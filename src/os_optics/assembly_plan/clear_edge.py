@@ -5,7 +5,9 @@ from math import dist, isfinite, sqrt
 
 from ..local.catalog import load_project
 from .kernel.catalog import CLEAR_EDGE_SUPPORT_UNSUPPORTED, KClearEdge, KernelCatalog
-from .kernel.geometry import add, q_conj, q_mul, q_normalize, rotate, sub
+from .kernel.geometry import (
+    PREVIEW_DIRECTION_TOL, PREVIEW_NORM_SQ_TOL, PREVIEW_POSITION_TOL_MM, add, q_conj, q_mul, q_normalize, rotate, sub,
+)
 from .mechanical.model import MechanicalSources
 from .translation_stage_plan import _digest, parse_stage_json
 
@@ -65,7 +67,7 @@ class ClearEdgePlanner:
             raise ValueError("CLEAR_EDGE_REQUIRES_FREE_OBSERVATION")
         position = _numbers(position_mm, 3)
         lab_q = _numbers(quaternion_wxyz, 4)
-        if abs(sum(v * v for v in lab_q) - 1) > 1e-6:
+        if abs(sum(v * v for v in lab_q) - 1) > PREVIEW_NORM_SQ_TOL:
             raise ValueError("INVALID_CLEAR_EDGE_QUATERNION")
         lab_q = q_normalize(lab_q)
 
@@ -75,8 +77,8 @@ class ClearEdgePlanner:
         reference = add(body_position, rotate(body_q, seat))
         optical_axis = rotate(body_q, (1, 0, 0))
         opening = rotate(lab_q, (0, face.opening_direction_y, 0))
-        if (dist(obs.pose.position_mm, reference) > 1e-6
-                or dist(rotate(obs.pose.unit_quaternion(), (0, 0, 1)), optical_axis) > 1e-6):
+        if (dist(obs.pose.position_mm, reference) > PREVIEW_POSITION_TOL_MM
+                or dist(rotate(obs.pose.unit_quaternion(), (0, 0, 1)), optical_axis) > PREVIEW_DIRECTION_TOL):
             raise ValueError("CLEAR_EDGE_PROJECT_REFERENCE_MISMATCH")
         body_pose = dict(position_mm=list(body_position), quaternion_wxyz=list(body_q))
         payload = dict(

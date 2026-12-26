@@ -9,11 +9,19 @@ from pydantic import ConfigDict, StrictInt, field_validator
 
 from ..._vendor.shared_contracts.base import StrictContractModel
 from .catalog import KBoard, KClamp, KernelCatalog
+from .geometry import AXIS_NORM_TOL
 from .resolve import _hole_xy
 from .tube_clamp import Pair, Positive, Vector
 from .tube_contact import fork_contact
 
 Hole = tuple[StrictInt, StrictInt]
+
+_DEFAULT_ORIGIN_MM = (100., 100., 105.)
+_REFERENCE_STUD_LENGTH_MM = 10.
+_REFERENCE_STUD_PROJECTION_MM = 5.
+_SLOT_TOLERANCE_MM = 1e-9
+_AXIAL_ROUNDOFF_MM = 1e-12
+_INSERTION_RANK_DIGITS = 12
 
 
 class IrisRequest(StrictContractModel):
@@ -24,7 +32,7 @@ class IrisRequest(StrictContractModel):
     iris_sku: str | None = None
     post_sku: str | None = None
     holder_sku: str | None = None
-    origin_mm: Vector = (100., 100., 105.)
+    origin_mm: Vector = _DEFAULT_ORIGIN_MM
     axis: Vector = (1., 0., 0.)
     opening_diameter_mm: Positive
     hole: Hole | None = None
@@ -73,7 +81,7 @@ def _stud_dimensions(request: IrisRequest) -> tuple[float, float]:
         if length is not None or projection is not None:
             raise ValueError("INVALID_STUD")
         # The #08 STEP pose is a rejection probe, independent of the selected post.
-        return 10., 5.
+        return _REFERENCE_STUD_LENGTH_MM, _REFERENCE_STUD_PROJECTION_MM
     if length is None or projection is None or not 0 < projection < length:
         raise ValueError("INVALID_STUD")
     return length, projection
@@ -98,7 +106,8 @@ def _reachable_holes(request: IrisRequest, board: KBoard, fork: KClamp):
             continue
         hx, hy = _hole_xy(board, *hole)
         distance = math.hypot(hx - x, hy - y)
-        if distance > 1e-9 and g.slot_start_mm - 1e-9 <= distance <= g.slot_end_mm + 1e-9:
+        if (distance > _SLOT_TOLERANCE_MM
+                and g.slot_start_mm - _SLOT_TOLERANCE_MM <= distance <= g.slot_end_mm + _SLOT_TOLERANCE_MM):
             options.append((abs(distance - middle), hole, (hx, hy)))
     return sorted(options)
 
@@ -112,7 +121,7 @@ def place_iris_chain(request: IrisRequest, catalog: KernelCatalog) -> IrisPlacem
     if not irises:
         raise ValueError("APERTURE_OUT_OF_RANGE")
     axis = request.axis
-    if axis[2] != 0 or not math.isclose(math.hypot(*axis), 1., rel_tol=0., abs_tol=1e-9):
+    if axis[2] != 0 or not math.isclose(math.hypot(*axis), 1., rel_tol=0., abs_tol=AXIS_NORM_TOL):
         raise ValueError("HORIZONTAL_UNIT_AXIS_REQUIRED")
 
     fork = catalog.member(request.fork_sku)
@@ -135,10 +144,10 @@ def place_iris_chain(request: IrisRequest, catalog: KernelCatalog) -> IrisPlacem
                 low, high = paired.insertion_min_mm, paired.insertion_max_mm
                 depth = paired.height_mm + post.length_mm - top
                 # The inclusive boundaries can differ by a few ulps after subtracting the centre height.
-                if not low - 1e-12 <= depth <= high + 1e-12:
+                if not low - _AXIAL_ROUNDOFF_MM <= depth <= high + _AXIAL_ROUNDOFF_MM:
                     continue
                 depth = min(max(depth, low), high)
-                rank = (view.iris.aperture_range_mm[1], -round(min(depth - low, high - depth), 12),
+                rank = (view.iris.aperture_range_mm[1], -round(min(depth - low, high - depth), _INSERTION_RANK_DIGITS),
                         post.length_mm, paired.height_mm, post.identity, paired.identity, view.identity)
                 supports.append((rank, view, post, paired, top, depth))
     if not supports:
@@ -146,7 +155,8 @@ def place_iris_chain(request: IrisRequest, catalog: KernelCatalog) -> IrisPlacem
 
     length, projection = _stud_dimensions(request)
     engagement = length - projection
-    clear = [candidate for candidate in supports if candidate[1].iris.first_contact_mm - projection > 1e-12]
+    clear = [candidate for candidate in supports
+             if candidate[1].iris.first_contact_mm - projection > _AXIAL_ROUNDOFF_MM]
     if not clear:
         raise ValueError("STUD_AXIAL_INTERFERENCE")
     if request.stud_mode == "REFERENCE":

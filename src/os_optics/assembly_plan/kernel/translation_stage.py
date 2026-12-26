@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from math import dist, isfinite
 
+from ..mechanical.model import QUARTER_TURN_DEG
 from .catalog import KBoard, KernelCatalog, KTranslationStage
 from .resolve import _hole_xy
 
@@ -19,6 +20,7 @@ _PAYLOAD_THICKNESS_MM = 8.0
 # Centres of the four Ø6.6 mm through-holes in the plate's UV plane.
 _PAYLOAD_HOLES = {(u, v) for u in (-12.5, 12.5) for v in (-12.5, 12.5)}
 _ALIGNMENT_MM = 1e-6  # Hole pattern matching only.
+STAGE_YAWS_DEG = tuple(turn * QUARTER_TURN_DEG for turn in range(4))
 _REQUEST_FIELDS = {
     "stage_sku", "board_sku", "holes", "payload", "yaw_deg", "occupied", "control", "required_axes",
     "required_normal", "require_lock", "counterbore_side", "use_auxiliary", "positions_mm",
@@ -32,7 +34,7 @@ def _number(value):
 
 def _rotate(vector: _Vector, yaw: int) -> _Vector:
     x, y, z = vector
-    return ((x, y, z), (-y, x, z), (-x, -y, z), (y, -x, z))[yaw // 90]
+    return ((x, y, z), (-y, x, z), (-x, -y, z), (y, -x, z))[yaw // QUARTER_TURN_DEG]
 
 
 def _add(a: _Vector, b: _Vector) -> _Vector:
@@ -148,6 +150,22 @@ def _check_payload(board, centers, normal, obstacles):
         raise ValueError("PATH_COLLISION")
 
 
+# T25 preview dimensions only. The embedded collision envelope is checked separately.
+_BASE_HEIGHT_MM = 8
+_BASE_BOX_MM = ((-33, -33, 0), (33, 33, _BASE_HEIGHT_MM))
+_UPRIGHT_BELOW_OUTPUT_MM = 38
+_UPRIGHT_ABOVE_OUTPUT_MM = 32.5
+_UPRIGHT_BACK_MM = 43
+_UPRIGHT_FRONT_MM = 14
+_RAIL_HALF_SIZE_MM = (29, 22)  # along and across the guide
+_RAIL_HEIGHT_MM = 4
+_VERTICAL_RAIL_FRONT_MM = 10
+_MICROMETER_SPAN_MM = (25, 48)  # near and far distances along the guide
+_VERTICAL_MICROMETER_BACK_MM = 16
+_SLIDE_HALF_WIDTH_MM = 31
+_OUTPUT_THICKNESS_MM = 9
+
+
 def _preview_envelopes(stage):
     """Yield each preview box in CAD coordinates and the body that carries it."""
     x, y, z = stage.output_origin_mm
@@ -159,33 +177,38 @@ def _preview_envelopes(stage):
         yield "base", "base", ((-half_base, -half_base, 0), (half_base, half_base, 1))
         yield "slide.Z", "Z", ((x - half_u, y - half_v, z - 1), (x + half_u, y + half_v, z))
         return
-    yield "base", "base", ((-33, -33, 0), (33, 33, 8))
+    yield "base", "base", _BASE_BOX_MM
     vertical = stage.output_normal == "+Y"
-    top = z - 38 if vertical else z
+    top = z - _UPRIGHT_BELOW_OUTPUT_MM if vertical else z
     horizontal_count = sum(guide != "Z" for guide in stage.guide_axes)
-    step = (top - 8) / horizontal_count
+    step = (top - _BASE_HEIGHT_MM) / horizontal_count
+    along, across = _RAIL_HALF_SIZE_MM
+    near, far = _MICROMETER_SPAN_MM
     parent = "base"
     for i, (key, guide) in enumerate(zip(stage.axis_keys, stage.guide_axes)):
-        d = 8 + i * step
+        d = _BASE_HEIGHT_MM + i * step
         if guide == "Z":
-            yield "upright", parent, ((x - half_u, y - 43, top), (x + half_u, y - 14, z + 32.5))
-            rail = ((x - 22, y - 14, z - 29), (x + 22, y - 10, z + 29))
-            micrometer = ((x - 5, y - 16, z + 25), (x + 5, y - 6, z + 48))
+            yield "upright", parent, ((x - half_u, y - _UPRIGHT_BACK_MM, top),
+                                      (x + half_u, y - _UPRIGHT_FRONT_MM, z + _UPRIGHT_ABOVE_OUTPUT_MM))
+            rail = ((x - across, y - _UPRIGHT_FRONT_MM, z - along),
+                    (x + across, y - _VERTICAL_RAIL_FRONT_MM, z + along))
+            micrometer = ((x - 5, y - _VERTICAL_MICROMETER_BACK_MM, z + near), (x + 5, y - 6, z + far))
         elif guide == "X":
-            rail = ((-29, -22, d), (29, 22, d + 4))
-            micrometer = ((-48, -5, d - 2), (-25, 5, d + 8))
+            rail = ((-along, -across, d), (along, across, d + _RAIL_HEIGHT_MM))
+            micrometer = ((-far, -5, d - 2), (-near, 5, d + 8))
         else:
-            rail = ((-22, -29, d), (22, 29, d + 4))
-            micrometer = ((-5, -48, d - 2), (5, -25, d + 8))
+            rail = ((-across, -along, d), (across, along, d + _RAIL_HEIGHT_MM))
+            micrometer = ((-5, -far, d - 2), (5, -near, d + 8))
         yield f"rail.{key}", parent, rail
         yield f"micrometer.{key}", parent, micrometer
 
         if key != stage.axis_keys[-1]:
-            slide = ((-31, -31, d + 4), (31, 31, d + step))
+            slide = ((-_SLIDE_HALF_WIDTH_MM, -_SLIDE_HALF_WIDTH_MM, d + _RAIL_HEIGHT_MM),
+                     (_SLIDE_HALF_WIDTH_MM, _SLIDE_HALF_WIDTH_MM, d + step))
         elif vertical:
-            slide = ((x - half_u, y - 9, z - half_v), (x + half_u, y, z + half_v))
+            slide = ((x - half_u, y - _OUTPUT_THICKNESS_MM, z - half_v), (x + half_u, y, z + half_v))
         else:
-            slide = ((x - half_u, y - half_v, z - 9), (x + half_u, y + half_v, z))
+            slide = ((x - half_u, y - half_v, z - _OUTPUT_THICKNESS_MM), (x + half_u, y + half_v, z))
         yield f"slide.{key}", key, slide
         parent = key
 
@@ -241,7 +264,7 @@ def place_translation_stage(catalog: KernelCatalog, /, **req) -> dict:
     counterbore_side = req.get("counterbore_side", "TOP")
     use_auxiliary = req.get("use_auxiliary", False)
     if (req.keys() - _REQUEST_FIELDS or any(type(s) is not str for s in (stage_sku, board_sku, control, counterbore_side))
-            or not _number(yaw) or yaw not in (0, 90, 180, 270)
+            or not _number(yaw) or yaw not in STAGE_YAWS_DEG
             or type(required_axes) is not list or any(type(a) is not str or a not in _UNIT for a in required_axes)
             or (required_normal is not None and (type(required_normal) is not str or required_normal not in _NORMALS))
             or type(require_lock) is not bool or type(use_auxiliary) is not bool):

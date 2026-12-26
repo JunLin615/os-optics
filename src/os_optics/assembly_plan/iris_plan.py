@@ -13,6 +13,7 @@ from .kernel.geometry import rotate
 from .kernel.iris import IrisPlacement, IrisRequest, place_iris_chain
 from .mechanical.model import MechanicalSources
 
+_AXIS_Z_ROUNDOFF = 1e-14
 _FRAME = {"opening_diameter_mm", "origin_mm", "axis"}
 _MATES = (
     ("IRIS_ON_POST", "iris.support.bottom.center", "post.top.tapped"),
@@ -93,7 +94,7 @@ class IrisPlanner:
         self.model_id = component.optical_model_id
         pose = component.nominal_pose
         axis = rotate(pose.quaternion_wxyz, (0., 0., 1.))
-        if abs(axis[2]) < 1e-14:
+        if abs(axis[2]) < _AXIS_Z_ROUNDOFF:
             axis = (*axis[:2], 0.)
         with localcontext() as ctx:
             ctx.prec = len(model.opening_radius_mm) + 2

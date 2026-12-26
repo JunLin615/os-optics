@@ -3,7 +3,9 @@
 from math import dist, isfinite
 
 from ..local.catalog import load_project
-from .kernel.geometry import add, q_normalize, rotate
+from .kernel.geometry import (
+    PREVIEW_DIRECTION_TOL, PREVIEW_NORM_SQ_TOL, PREVIEW_POSITION_TOL_MM, add, q_normalize, rotate,
+)
 from .translation_stage_plan import _digest
 
 
@@ -21,7 +23,7 @@ def pose(position, quaternion):
 def base_pose(position, quaternion, *, prefix):
     position = numbers(position, 3, f"INVALID_{prefix}_NUMBERS")
     quaternion = numbers(quaternion, 4, f"INVALID_{prefix}_NUMBERS")
-    if abs(sum(value * value for value in quaternion) - 1) > 1e-6:
+    if abs(sum(value * value for value in quaternion) - 1) > PREVIEW_NORM_SQ_TOL:
         raise ValueError(f"INVALID_{prefix}_QUATERNION")
     return position, q_normalize(quaternion)
 
@@ -33,7 +35,8 @@ def observation_frame(project, instance_id, position, quaternion, reference_loca
     if observation is None or observation.device_instance_id is not None:
         raise ValueError(f"{prefix}_REQUIRES_FREE_OBSERVATION")
     rotation = observation.pose.unit_quaternion()
-    if dist(observation.pose.position_mm, reference) > 1e-6 or dist(rotate(rotation, (0, 0, 1)), axis) > 1e-6:
+    if (dist(observation.pose.position_mm, reference) > PREVIEW_POSITION_TOL_MM
+            or dist(rotate(rotation, (0, 0, 1)), axis) > PREVIEW_DIRECTION_TOL):
         raise ValueError(f"{prefix}_PROJECT_REFERENCE_MISMATCH")
     return axis, reference, rotation
 

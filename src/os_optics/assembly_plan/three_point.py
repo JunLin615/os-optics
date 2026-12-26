@@ -5,7 +5,10 @@ from math import cos, dist, isfinite, radians, sin, sqrt
 
 from ..local.catalog import load_project
 from .kernel.catalog import KThreePoint, KernelCatalog, THREE_POINT_SUPPORT_UNSUPPORTED
-from .kernel.geometry import IDENTITY, add, dot, q_conj, q_mul, q_normalize, rotate, sub
+from .kernel.geometry import (
+    IDENTITY, PREVIEW_DIRECTION_TOL, PREVIEW_NORM_SQ_TOL, PREVIEW_POSITION_TOL_MM,
+    add, dot, q_conj, q_mul, q_normalize, rotate, sub,
+)
 from .mechanical.model import MechanicalSources
 from .translation_stage_plan import _digest, parse_stage_json
 
@@ -85,7 +88,7 @@ class ThreePointPlanner:
             raise ValueError("THREE_POINT_REQUIRES_FREE_OBSERVATION")
         position = _numbers(position_mm, 3)
         lab_q = _numbers(quaternion_wxyz, 4)
-        if abs(sum(value * value for value in lab_q) - 1) > 1e-6:
+        if abs(sum(value * value for value in lab_q) - 1) > PREVIEW_NORM_SQ_TOL:
             raise ValueError("INVALID_THREE_POINT_QUATERNION")
         lab_q = q_normalize(lab_q)
         base_q = q_normalize(q_mul(lab_q, q_conj(face_q)))
@@ -94,8 +97,8 @@ class ThreePointPlanner:
         reference = add(base_position, rotate(base_q, seat))
         reference_axis = rotate(base_q, (1, 0, 0))
         obs_q = obs.pose.unit_quaternion()
-        if (dist(obs.pose.position_mm, reference) > 1e-6
-                or dist(rotate(obs_q, (0, 0, 1)), reference_axis) > 1e-6):
+        if (dist(obs.pose.position_mm, reference) > PREVIEW_POSITION_TOL_MM
+                or dist(rotate(obs_q, (0, 0, 1)), reference_axis) > PREVIEW_DIRECTION_TOL):
             raise ValueError("THREE_POINT_PROJECT_REFERENCE_MISMATCH")
 
         joint, shift, displacements = _trial_motion(config.adjuster_centres_mm, tip, tilt)

@@ -7,7 +7,7 @@ import re
 from ..local.catalog import load_project
 from ._preview_pose import base_pose, numbers, observation_at, observation_frame, pose, reopen_snapshot
 from .kernel.catalog import KRectangularFilter, KernelCatalog, RECTANGULAR_FILTER_SUPPORT_UNSUPPORTED
-from .kernel.geometry import IDENTITY, add, rotate
+from .kernel.geometry import IDENTITY, PREVIEW_DIRECTION_TOL, add, rotate
 from .mechanical.model import FACT_AGREEMENT_MM, MechanicalSources
 from .translation_stage_plan import _digest, parse_stage_json
 
@@ -109,7 +109,7 @@ class RectangularFilterPlanner:
             self._project, instance_id, position, base_q, (0, 0, axis_height), prefix=_PREFIX,
         )
         # A rectangular coupon has a width direction as well as a surface normal.
-        if dist(rotate(obs_q, (0, 1, 0)), rotate(base_q, (0, 1, 0))) > 1e-6:
+        if dist(rotate(obs_q, (0, 1, 0)), rotate(base_q, (0, 1, 0))) > PREVIEW_DIRECTION_TOL:
             raise ValueError("RECTANGULAR_FILTER_PROJECT_REFERENCE_MISMATCH")
         centre = add(position, rotate(base_q, (config.reference_centre_x_mm, 0, axis_height)))
         faces = [

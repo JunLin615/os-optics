@@ -21,6 +21,9 @@ from .mechanical.model import Positive, VisualPrimitiveV1
 from .optics import TRANSMISSIVE_COLOR, mechanics_of, mounted_by_opensci
 from .request import public_ports
 
+#: The slope used by _bevel_gap is valid only for this bevel.
+_RING_BEVEL_DEG = 45
+
 
 class _Stud(StrictContractModel):
     post_thread: str
@@ -128,7 +131,7 @@ def _working_seat(mount: KMount, req: _Request, facts: _Evidence) -> tuple[KMoun
         if ring is None or any(getattr(ring, k) != v for k, v in selected.model_dump(exclude={"source"}).items()):
             raise ValueError("REPLACEMENT_RING_MISMATCH")
     inner, outer = ring.land_mm
-    if (ring.thickness_mm != seat.ring_thickness_mm or ring.bevel_deg != 45
+    if (ring.thickness_mm != seat.ring_thickness_mm or ring.bevel_deg != _RING_BEVEL_DEG
             or not 0 < ring.throat_mm < inner < seat.trial_diameter_mm <= outer <= ring.outer_mm <= facts.barrel_mm
             or facts.shoulder_land_mm[1] < seat.trial_diameter_mm):
         raise ValueError("RING_OR_SHOULDER_MISMATCH")

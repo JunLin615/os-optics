@@ -4,6 +4,10 @@ from math import isfinite
 
 KINDS = ("flat_seat", "reference_disc", "opposed_rings", "jaw_contact", "stage_pattern", "cube_relief", "slot_head")
 SCOPE = "INTERFACE_ONLY"
+_CONTACT_TOLERANCE_MM = 1e-6
+_RECESS_DIGITS = 9
+#: The catalog rounds cube intrusion to the nearest micrometre. Allow half a step.
+_INTRUSION_TOLERANCE_MM = 0.0005
 
 
 def _require(ok, reason):
@@ -37,7 +41,7 @@ def _reference(part, req, evidence):
     ref = part["rotation_reference"]
     left, right = evidence["contact_x_mm"]
     _require(req["diameter_mm"] == ref["optic_diameter_mm"], "SIZE_MISMATCH")
-    _require(abs(right - left - req["thickness_mm"]) <= 1e-6, "CONTACT_PLANES_MISMATCH")
+    _require(abs(right - left - req["thickness_mm"]) <= _CONTACT_TOLERANCE_MM, "CONTACT_PLANES_MISMATCH")
     return dict(
         contact_x_mm=[left, right],
         centre_mm=[(left + right) / 2, 0, part["centre_height_mm"]],
@@ -57,7 +61,7 @@ def _rings(part, req, evidence):
     _require(req["ring_count"] == 2 and req["diameter_mm"] == diameter, "PAIR_SIZE_MISMATCH")
     _require(_length(evidence["opening_mm"]) < diameter, "NO_RADIAL_OVERLAP")
     t, h = req["thickness_mm"], _length(evidence["ring_mm"])
-    margin = round((span - 2 * h - t) / 2, 9)
+    margin = round((span - 2 * h - t) / 2, _RECESS_DIGITS)
     _require(margin >= 0, "AXIAL_OVERRUN")
     centre = (t + h) / 2
     return dict(
@@ -82,7 +86,8 @@ def _jaw(part, req, evidence):
     arms = evidence["arms"]
     _require(len(arms) == 3 and set(arms) == {j["body_key"] for j in jaw["jaws"]}, "MISSING_JAW")
     shoulder = evidence["shoulder_x_mm"]
-    _require(all(abs(a["stem_axial_mm"][1] - shoulder) <= 1e-6 for a in arms.values()), "JAW_SHOULDER_MISMATCH")
+    _require(all(abs(a["stem_axial_mm"][1] - shoulder) <= _CONTACT_TOLERANCE_MM for a in arms.values()),
+             "JAW_SHOULDER_MISMATCH")
     limit = round(shoulder - max(v["stem_axial_mm"][0] for v in arms.values()), 6)
     _require(t <= limit, "ARM_INTERFERENCE")
     _require(t in evidence["contact_thicknesses_mm"], "UNREVIEWED_CONTACT")
@@ -130,8 +135,7 @@ def _cube(part, req, evidence):
     # mm of height. Vertical edge chamfers do not relieve a boss at mid-face.
     height = _length(evidence["boss_height_mm"])
     intrusion = _length(evidence["boss_tip_y_mm"] + side / 2)
-    # The catalog stores the centred penetration to the nearest micrometre.
-    _require(abs(intrusion - seat["intrusion_mm"]) <= 0.0005, "BOSS_DATUM_MISMATCH")
+    _require(abs(intrusion - seat["intrusion_mm"]) <= _INTRUSION_TOLERANCE_MM, "BOSS_DATUM_MISMATCH")
     margin = round(max(0, bevel - height) - intrusion, 6)
     _require(margin > 0, "BOSS_INTERFERENCE")
     _require(bevel == evidence["tested_bevel_mm"] and evidence["interior_hits"] == 0, "UNREVIEWED_BEVEL")

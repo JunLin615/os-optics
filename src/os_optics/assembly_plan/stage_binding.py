@@ -11,6 +11,8 @@ from .interfaces import ResolvedChain, chain_items, frame_pose, pose_of
 from .kernel.assemble import chain_bodies
 from .kernel.geometry import plan_bounds, q_conj, q_mul, rotate
 from .kernel.stage_selection import select_translation_stage
+from .kernel.translation_stage import STAGE_YAWS_DEG
+from .mechanical.model import STAGE_BASE_PITCH_MM
 
 
 def _observation(project, request):
@@ -179,10 +181,10 @@ def edit_stage(edit, op):
         if op.op == "set_fixation":
             # The supplied hole is the minimum (i, j) of the square, independent of yaw.
             i, j = op.hole
-            step = round(50 / edit.board().pitch_mm)
+            step = round(STAGE_BASE_PITCH_MM / edit.board().pitch_mm)
             holes = ((i, j), (i, j + step), (i + step, j), (i + step, j + step))
             yaw = item.stage.yaw_deg if op.base_yaw_deg is None else op.base_yaw_deg
-            if yaw not in (0, 90, 180, 270):
+            if yaw not in STAGE_YAWS_DEG:
                 raise ValueError("INVALID_STAGE_YAW")
             request = request.model_copy(update={"holes": holes, "yaw_deg": int(yaw)})
             stage = _solve(plan, edit.context, request, sku=item.stage.stage_sku)

@@ -7,6 +7,7 @@ from .catalog import KClamp, KHolder
 from .geometry import Pose, YawBox, overlap_depth, q_conj, rotate, yaw_quaternion
 
 _CONTACT_EPS = 1e-8
+_SCREW_BASE_TOLERANCE_MM = 1e-7
 
 
 def _cylinder_box(box: YawBox, xy: tuple[float, float], radius: float, low: float, high: float) -> bool:
@@ -31,7 +32,7 @@ def fork_contact(holder: KHolder, fork: KClamp, axis_xy: tuple[float, float],
         raise ValueError("CLAMP_INTERFACE_MISMATCH")
     direction = (hole_xy[0] - axis_xy[0], hole_xy[1] - axis_xy[1])
     along = hypot(*direction)
-    if along < (base.diameter_mm + float(g.thread[1:])) / 2 - 1e-7:
+    if along < (base.diameter_mm + float(g.thread[1:])) / 2 - _SCREW_BASE_TOLERANCE_MM:
         raise ValueError("SCREW_BASE_INTERFERENCE")
     if not (holder.knob_solid_mm or holder.tool_space_mm or g.arm_solid_mm or g.contact_thickness_mm):
         return ()

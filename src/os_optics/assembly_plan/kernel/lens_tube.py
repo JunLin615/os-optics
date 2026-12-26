@@ -5,10 +5,10 @@ from dataclasses import KW_ONLY, dataclass
 from math import isclose, isfinite
 from typing import Literal, Protocol
 
+from ..mechanical.model import SM1_PITCH_MM, SM1_PITCH_TOLERANCE_MM
 from .lens_seat import LensProfile
 
 _TOL = 1e-6
-_SM1_PITCH_MM = 25.4 / 40
 Interval = tuple[float, float]
 Mode = Literal["CAD", "DUAL_RING"]
 ContactStatus = Literal["TWO_SIDED", "GAP", "SINGLE_RING"]
@@ -164,7 +164,7 @@ def solve_lens_tube(
     if (
         not all(map(_positive, (length, tube.outer_diameter_mm, bore.nominal_length_mm, bore.pitch_mm,
                                 tube.cad_bore_mm, tube.ring_opening_mm, thickness)))
-        or not isclose(bore.pitch_mm, _SM1_PITCH_MM, rel_tol=0, abs_tol=1e-9)
+        or not isclose(bore.pitch_mm, SM1_PITCH_MM, rel_tol=0, abs_tol=SM1_PITCH_TOLERANCE_MM)
         or not isclose(length, bore.nominal_length_mm, rel_tol=0, abs_tol=_TOL)
         or bore.gender != "INTERNAL" or bore.thread != "SM1" or tube.ring_thread != bore.thread
         or not tube.ring_opening_mm < tube.cad_bore_mm < tube.outer_diameter_mm

@@ -5,9 +5,11 @@ from __future__ import annotations
 from itertools import product
 from math import dist, hypot
 
+from ..mechanical.model import STAGE_BASE_PITCH_MM
 from .catalog import KBoard, KernelCatalog
 from .resolve import _hole_xy
 from .translation_stage import (
+    STAGE_YAWS_DEG,
     _NORMALS,
     _PAYLOAD,
     _PAYLOAD_THICKNESS_MM,
@@ -22,7 +24,6 @@ from .translation_stage import (
 )
 
 _TOLERANCE = 1e-6
-_ANGLES = (0, 90, 180, 270)
 _KEYS = set("""
 board_sku payload required_normal local_axes quaternion_wxyz stage_sku holes yaw_deg
 occupied obstacles control require_lock assume_midstroke assume_reference_at_min target_anchor_mm start_positions_mm
@@ -52,9 +53,9 @@ def _basis(raw):
 
 
 def _square_groups(board):
-    stride = round(50 / board.pitch_mm)
+    stride = round(STAGE_BASE_PITCH_MM / board.pitch_mm)
     width, height = board.hole_count
-    if not 0 < stride < min(width, height) or abs(stride * board.pitch_mm - 50) > _TOLERANCE:
+    if not 0 < stride < min(width, height) or abs(stride * board.pitch_mm - STAGE_BASE_PITCH_MM) > _TOLERANCE:
         raise ValueError("BASE_PATTERN_MISMATCH")
     for i, j in product(range(width - stride), range(height - stride)):
         yield [(i, j), (i, j + stride), (i + stride, j), (i + stride, j + stride)]
@@ -106,7 +107,7 @@ def select_translation_stage(catalog: KernelCatalog, /, **req) -> dict:
             or type(control) is not str or type(assumed) is not bool or type(lock) is not bool
             or type(low_reference) is not bool or (low_reference and assumed)
             or ("stage_sku" in req and type(req["stage_sku"]) is not str)
-            or ("yaw_deg" in req and (not _number(req["yaw_deg"]) or req["yaw_deg"] not in _ANGLES))
+            or ("yaw_deg" in req and (not _number(req["yaw_deg"]) or req["yaw_deg"] not in STAGE_YAWS_DEG))
             or ("start_positions_mm" in req and not {"stage_sku", "yaw_deg", "holes"}.issubset(req))):
         raise ValueError("INVALID_REQUEST")
     frame = _basis(req.get("quaternion_wxyz"))
@@ -133,7 +134,7 @@ def select_translation_stage(catalog: KernelCatalog, /, **req) -> dict:
     if "start_positions_mm" in req:
         _axis_values(initial, members[0].translation_stage.axis_keys)
     hole_groups = [fixed] if fixed is not None else list(_square_groups(board))
-    angles = (int(req["yaw_deg"]),) if "yaw_deg" in req else _ANGLES
+    angles = (int(req["yaw_deg"]),) if "yaw_deg" in req else STAGE_YAWS_DEG
     world_normal = _NORMALS[normal]
     mounts = []
     for holes in hole_groups:

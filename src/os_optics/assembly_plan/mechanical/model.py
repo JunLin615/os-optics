@@ -116,6 +116,9 @@ DEFAULT_SIZE_TOLERANCE_MM = 0.1
 MIN_BEAM_POINTS = 2
 #: Floats that must agree (identity-defining parameters) agree within this (mm); the generator's rule, used by tests.
 FACT_AGREEMENT_MM = 1e-6
+QUARTER_TURN_DEG = 90
+HALF_TURN_DEG = 180
+_FULL_TURN_DEG = 360
 
 Positive = Annotated[float, Field(gt=0, strict=True)]
 FinitePositive = Annotated[Positive, Field(allow_inf_nan=False)]
@@ -882,10 +885,10 @@ class RotationReferenceV1(StrictContractModel):
 
     adjustment: Literal["MANUAL_UNVERIFIED", "INDEPENDENT_DIAL", "COARSE_FINE"]
     optic_diameter_mm: FinitePositive
-    scale_division_deg: Annotated[FinitePositive, Field(le=360)]
+    scale_division_deg: Annotated[FinitePositive, Field(le=_FULL_TURN_DEG)]
     clear_aperture_mm: FinitePositive | None = None
     post_thread: Literal["M4"] | None = None
-    rotation_range_deg: Annotated[FinitePositive, Field(le=360)] | None = None
+    rotation_range_deg: Annotated[FinitePositive, Field(le=_FULL_TURN_DEG)] | None = None
     fine_rotation_range_deg: tuple[Finite, Finite] | None = None
     vernier_resolution_arcmin: FinitePositive | None = None
     optic_port_thread: Literal["SM1.5"] | None = None
@@ -910,7 +913,7 @@ class RotationReferenceV1(StrictContractModel):
             raise ValueError("clear_aperture_mm exceeds optic_diameter_mm")
         if self.fine_rotation_range_deg is not None:
             lo, hi = self.fine_rotation_range_deg
-            if not -180 < lo < 0 < hi < 180:
+            if not -HALF_TURN_DEG < lo < 0 < hi < HALF_TURN_DEG:
                 raise ValueError("fine_rotation_range_deg must straddle zero within (-180, 180)")
         return self
 
@@ -1102,12 +1105,18 @@ class MountIdentityV1(MechanicalIdentityBaseV1):
                     or self.seat_stop_x_mm is not None):
                 raise ValueError("cube_seat requires a CUBE_PLATFORM holding a CUBE without an axial stop")
             height = self.cube_seat.support_height_mm + self.holds.size_mm / 2
-            if abs(self.centre_height_mm - height) > 1e-6:
+            if abs(self.centre_height_mm - height) > FACT_AGREEMENT_MM:
                 raise ValueError("cube_seat centre_height_mm must equal support_height_mm plus half the nominal edge")
         return self
 
     def mechanism(self, kind: MechanismKindV1 | str) -> MountMechanismV1 | None:
         return next((m for m in self.mechanisms if m.kind == kind), None)
+
+
+#: SM1 has 40 threads per inch. Catalog and solver check the same metric pitch.
+SM1_PITCH_MM = 25.4 / 40
+SM1_PITCH_TOLERANCE_MM = 1e-9
+_TUBE_AXIAL_TOLERANCE_MM = 1e-8
 
 
 class LensTubeBoreV1(StrictContractModel):
@@ -1122,7 +1131,7 @@ class LensTubeBoreV1(StrictContractModel):
 
     @model_validator(mode="after")
     def _end_depths(self) -> LensTubeBoreV1:
-        if abs(self.pitch_mm - 25.4 / 40) > 1e-9:
+        if abs(self.pitch_mm - SM1_PITCH_MM) > SM1_PITCH_TOLERANCE_MM:
             raise ValueError("SM1 requires 40 threads per inch")
         if any(depth is not None and depth > self.nominal_length_mm
                for depth in (self.front_depth_mm, self.rear_depth_mm)):
@@ -1155,7 +1164,7 @@ class LensTubeIdentityV1(MechanicalIdentityBaseV1):
 
     @model_validator(mode="after")
     def _tube_geometry(self) -> LensTubeIdentityV1:
-        if abs(self.length_mm - self.bore.nominal_length_mm) > 1e-8:
+        if abs(self.length_mm - self.bore.nominal_length_mm) > _TUBE_AXIAL_TOLERANCE_MM:
             raise ValueError("nominal bore length must equal tube length")
         if not self.ring_opening_mm < self.bore_diameter_mm < self.outer_diameter_mm < math.inf:
             raise ValueError("ring opening, CAD bore and outer diameter must be finite and strictly increasing")
@@ -1163,7 +1172,8 @@ class LensTubeIdentityV1(MechanicalIdentityBaseV1):
             raise ValueError("ring thickness must not exceed the tube length")
         end = 0.0
         for start in self.ring_starts_mm:
-            if start < end - 1e-8 or start + self.ring_thickness_mm > self.length_mm + 1e-8:
+            if (start < end - _TUBE_AXIAL_TOLERANCE_MM
+                    or start + self.ring_thickness_mm > self.length_mm + _TUBE_AXIAL_TOLERANCE_MM):
                 raise ValueError("CAD ring starts must be ordered with non-overlapping rings inside the tube")
             end = start + self.ring_thickness_mm
         return self
@@ -1341,7 +1351,7 @@ class LaserClampIdentityV1(MechanicalIdentityBaseV1):
         if not minimum < maximum <= self.ring_bore_diameter_mm:
             raise ValueError("clamp diameter range must increase and fit within the ring bore")
         tilt_min, tilt_max = self.base_tilt_range_deg
-        if not -90 < tilt_min < 0 < tilt_max < 90:
+        if not -QUARTER_TURN_DEG < tilt_min < 0 < tilt_max < QUARTER_TURN_DEG:
             raise ValueError("base tilt range must straddle zero within ±90 degrees")
         if 2 * self.tip_plane_radius_mm >= self.ring_bore_diameter_mm:
             raise ValueError("tip planes must lie inside the ring bore")
@@ -1415,6 +1425,27 @@ StageAuxiliarySpecV1 = Annotated[StageAuxiliaryThreadV1 | StageAuxiliaryBoreV1, 
 class StageOutputTapV1(StrictContractModel):
     thread: Literal["M4-6H", "M6-6H"]
     uv_mm: tuple[Finite, Finite]
+
+
+#: Lift through-holes and T25 counterbores share this square, centred on the base.
+STAGE_BASE_PITCH_MM = 50
+_BASE_OFFSETS_MM = (-STAGE_BASE_PITCH_MM / 2, STAGE_BASE_PITCH_MM / 2)
+_STAGE_BASE_HOLES_MM = tuple((u, v) for u in _BASE_OFFSETS_MM for v in _BASE_OFFSETS_MM)
+
+# Guide axes map to SKU token, ordered axis keys, first output span (mm) and auxiliary thread or bore (mm).
+_T25_CONFIGURATIONS = {
+    ("X",): ("S", ("single",), 65.0, "M3-6H"),
+    ("X", "Y"): ("XY", ("lower", "upper"), 64.9986, "M3-6H"),
+    ("X", "Z"): ("XZ", ("X", "Z"), 64.8222, 2.413),
+    ("Y", "Z"): ("YZ", ("Y", "Z"), 64.8222, 2.518),
+    ("X", "Y", "Z"): ("XYZ", ("X", "Y", "Z"), 64.8222, 2.413),
+}
+_T25_TRAVEL_MM = 25.0
+_T25_OUTPUT_V_MM = 65.0
+_T25_AUXILIARY_CROSS_MM = ((-19.05, 0), (0, -19.05), (0, 19.05), (19.05, 0))
+_T25_TAP_SQUARE_MM = tuple((u, v) for u in (-12.5, 12.5) for v in (-12.5, 12.5))
+_T25_U_TAPS_MM = ((-25, 0), (0, 0), (25, 0))
+_T25_V_TAPS_MM = ((0, -25), (0, 0), (0, 25))
 
 
 class TranslationStageIdentityV1(MechanicalIdentityBaseV1):
@@ -1497,8 +1528,7 @@ class TranslationStageIdentityV1(MechanicalIdentityBaseV1):
             raise ValueError("lift stages use through holes and per-hole output threads")
         if self.output_normal != "+Z" or self.output_origin_mm[2] <= 0:
             raise ValueError("a lift needs an upward output face above its base")
-        corners = tuple((u, v) for u in (-25., 25.) for v in (-25., 25.))
-        if self.base_through_uv_mm != corners or self.base_bore_diameter_mm is None:
+        if self.base_through_uv_mm != _STAGE_BASE_HOLES_MM or self.base_bore_diameter_mm is None:
             raise ValueError("a lift needs the sorted 50 mm square through-hole pattern and bore diameter")
         if self.base_bore_diameter_mm <= 6:
             raise ValueError("lift bores must clear the M6 fastener")
@@ -1511,28 +1541,20 @@ class TranslationStageIdentityV1(MechanicalIdentityBaseV1):
     def _validate_t25(self) -> None:
         if self.locking != "SIDE_PLATE" or self.auxiliary_spec is None:
             raise ValueError("legacy translation stages require locking and auxiliary_spec")
-        configurations = {
-            # guide axes: SKU token, ordered axis keys, first output span, auxiliary spec
-            ("X",): ("S", ("single",), 65.0, "M3-6H"),
-            ("X", "Y"): ("XY", ("lower", "upper"), 64.9986, "M3-6H"),
-            ("X", "Z"): ("XZ", ("X", "Z"), 64.8222, 2.413),
-            ("Y", "Z"): ("YZ", ("Y", "Z"), 64.8222, 2.518),
-            ("X", "Y", "Z"): ("XYZ", ("X", "Y", "Z"), 64.8222, 2.413),
-        }
-        configuration = configurations.get(self.guide_axes)
+        configuration = _T25_CONFIGURATIONS.get(self.guide_axes)
         if configuration is None:
             raise ValueError("unsupported translation stage guide_axes")
         token, axis_keys, output_span, auxiliary_spec = configuration
         if self.axis_keys != axis_keys or self.opensci_sku != f"OS-MECH-STAGE-{token}-T25":
             raise ValueError("translation stage SKU and axis_keys must agree with guide_axes")
-        if self.total_travel_mm != 25.0:
+        if self.total_travel_mm != _T25_TRAVEL_MM:
             raise ValueError("total_travel_mm must be 25 mm per axis")
         vertical = "Z" in self.guide_axes
         expected_normal = "+Y" if vertical else "+Z"
         _, y, z = self.output_origin_mm
         if self.output_normal != expected_normal or z <= 0 or (vertical and y <= 0):
             raise ValueError("output_origin_mm and output_normal must agree with the reference configuration")
-        if self.output_size_mm != (output_span, 65.0):
+        if self.output_size_mm != (output_span, _T25_OUTPUT_V_MM):
             raise ValueError("output_size_mm must agree with the reference configuration")
         aux = self.auxiliary_spec
         if (aux.thread if aux.kind == "THREAD" else aux.diameter_mm) != auxiliary_spec:
@@ -1541,14 +1563,11 @@ class TranslationStageIdentityV1(MechanicalIdentityBaseV1):
         if (self.output_thread, self.thread_scope) != expected_thread:
             raise ValueError("output_thread and thread_scope must agree with the reference configuration")
 
-        square = (-25.0, 25.0)
-        if self.base_counterbores_uv_mm != tuple((u, v) for u in square for v in square):
+        if self.base_counterbores_uv_mm != _STAGE_BASE_HOLES_MM:
             raise ValueError("base_counterbores_uv_mm must be the sorted 50 mm square")
-        if self.auxiliary_uv_mm != ((-19.05, 0), (0, -19.05), (0, 19.05), (19.05, 0)):
+        if self.auxiliary_uv_mm != _T25_AUXILIARY_CROSS_MM:
             raise ValueError("auxiliary_uv_mm must be the sorted 38.10 mm cross")
-        square = (-12.5, 12.5)
-        line = ((-25, 0), (0, 0), (25, 0)) if token == "S" else ((0, -25), (0, 0), (0, 25))
-        taps = tuple((u, v) for u in square for v in square) + line
+        taps = _T25_TAP_SQUARE_MM + (_T25_U_TAPS_MM if token == "S" else _T25_V_TAPS_MM)
         if self.output_taps_uv_mm != tuple(sorted(taps)):
             raise ValueError("output_taps_uv_mm must be the sorted 25 mm square and three axial taps")
 
@@ -1574,6 +1593,9 @@ class BreadboardIdentityV1(MechanicalIdentityBaseV1):
         return count(self.size_x_mm), count(self.size_y_mm)
 
 
+_SM2_NOMINAL_DIAMETER_MM = 51.689
+
+
 class ThreadAdapterIdentityV1(MechanicalIdentityBaseV1):
     """Nominal adapter facts. The STEP preview frame is centred axially, along +X."""
 
@@ -1592,7 +1614,8 @@ class ThreadAdapterIdentityV1(MechanicalIdentityBaseV1):
         thread_diameter = float(self.internal_thread[1:].split("×", 1)[0])
         if self.optic_diameter_mm != thread_diameter - 0.5:
             raise ValueError("optic_diameter_mm must match the nominal internal_thread size")
-        if self.spanner_hole_pitch_mm is not None and not thread_diameter < self.spanner_hole_pitch_mm < 51.689:
+        if (self.spanner_hole_pitch_mm is not None
+                and not thread_diameter < self.spanner_hole_pitch_mm < _SM2_NOMINAL_DIAMETER_MM):
             raise ValueError("spanner_hole_pitch_mm must lie between the internal and external nominal thread diameters")
         parameters = {name for name in PARAM_KEYS[self.KIND] if getattr(self, name) is not None}
         if set(self.basis) != parameters:

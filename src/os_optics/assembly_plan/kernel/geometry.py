@@ -23,6 +23,14 @@ _SNAP_QUANTUM = 1e-09
 _TURNED_BOUNDS_GROWTH = 1.5
 #: Decimals a snapped quaternion component keeps.
 _UNIT_DIGITS = 12
+#: Roundoff allowed at a transformed disk tangency, measured in ulps of the coordinate scale.
+_TANGENCY_ULPS = 16
+#: Component previews compare squared quaternion norms and distances between direction vectors.
+PREVIEW_NORM_SQ_TOL = 1e-6
+PREVIEW_DIRECTION_TOL = 1e-6
+PREVIEW_POSITION_TOL_MM = 1e-6
+#: Absolute tolerance on the length of a horizontal unit axis.
+AXIS_NORM_TOL = 1e-9
 
 
 Vec3 = tuple[float, float, float]
@@ -270,7 +278,7 @@ def overlap_depth(a: YawBox, b: YawBox) -> float:
             distance = math.sqrt(dx*dx + dy*dy) if dx > 0 and dy > 0 else max(dx, dy)
         gap = radius - distance
         # A few ulps in a transformed tangency should not turn contact into penetration.
-        tolerance = 16 * math.ulp(max(abs(x), abs(y), radius, abs(distance), 1.0))
+        tolerance = _TANGENCY_ULPS * math.ulp(max(abs(x), abs(y), radius, abs(distance), 1.0))
         return 0.0 if abs(gap) <= tolerance else min(depth, gap)
     ca, cb = a._corners, b._corners  # type: ignore[attr-defined]
     for axis in (*a._axes, *b._axes):  # type: ignore[attr-defined]

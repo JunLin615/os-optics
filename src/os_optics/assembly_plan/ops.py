@@ -70,6 +70,7 @@ HARDWARE_ROLES = (ItemRoleV1.MOUNT, ItemRoleV1.POST, ItemRoleV1.POST_HOLDER)
 HARDWARE_PREFIX = {ItemRoleV1.MOUNT: ItemPrefixV1.MNT, ItemRoleV1.POST: ItemPrefixV1.PST, ItemRoleV1.POST_HOLDER: ItemPrefixV1.HLD}
 #: Two chains' bodies closer than this penetration (mm) clear each other when a holder is re-fixed.
 CLEARANCE_TOLERANCE_MM = 1e-6
+_ANTIPARALLEL_COSINE_TOL = 1e-6
 CUSTOMER_TABLE_NAME = "Customer optical table"
 #: Rotation that takes local +Z onto the lab axis of a declared cylinder.
 _SQRT_HALF = math.sqrt(0.5)
@@ -699,7 +700,7 @@ def _reversed_lens_mount_axis(mount: Any, view: KMount | None, lab: Pose) -> tup
     if view is None or view.lens_seat is None or previous is None:
         return None
     mount_axis = rotate(previous.rotation, (1., 0., 0.))
-    return mount_axis if dot(axis_of(lab), mount_axis) < -1 + 1e-6 else None
+    return mount_axis if dot(axis_of(lab), mount_axis) < -1 + _ANTIPARALLEL_COSINE_TOL else None
 
 
 def op_rederive_chain(edit: _Edit, op: Any) -> None:

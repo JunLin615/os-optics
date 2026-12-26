@@ -7,6 +7,7 @@ from math import dist
 
 from ..local.catalog import load_project
 from .kernel.catalog import KernelCatalog
+from .kernel.geometry import PREVIEW_POSITION_TOL_MM
 from .kernel.stage_selection import select_translation_stage
 from .kernel.translation_stage import place_translation_stage
 from .mechanical.model import MechanicalSources
@@ -79,7 +80,7 @@ class TranslationStagePlanner:
         displacement = placement["body_offsets_mm"][placement["axis_keys"][-1]]
         anchor = placement["anchor_mm"]
         reference = [x - d for x, d in zip(anchor, displacement, strict=True)]
-        if dist(obs["pose"]["position_mm"], reference) > 1e-6:
+        if dist(obs["pose"]["position_mm"], reference) > PREVIEW_POSITION_TOL_MM:
             raise ValueError("OBSERVATION_NOT_AT_REFERENCE_ANCHOR")
         return dict(
             observation_id=obs["observation_id"], project_digest=_digest(self._project),

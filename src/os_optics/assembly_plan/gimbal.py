@@ -6,8 +6,10 @@ from typing import NoReturn
 
 from ..local.catalog import load_project, load_public_catalog
 from .kernel.catalog import KBoard, KGimbal, KernelCatalog, KTranslationStage, OpticMechanicsV1
-from .kernel.geometry import add, q_conj, q_mul, q_normalize, rotate, sub
-from .mechanical.model import MechanicalSources, MountIdentityV1
+from .kernel.geometry import (
+    PREVIEW_DIRECTION_TOL, PREVIEW_NORM_SQ_TOL, PREVIEW_POSITION_TOL_MM, add, q_conj, q_mul, q_normalize, rotate, sub,
+)
+from .mechanical.model import FACT_AGREEMENT_MM, MechanicalSources, MountIdentityV1
 from .optics import mechanics_of
 from .translation_stage_plan import _digest, parse_stage_json
 
@@ -31,7 +33,7 @@ def gimbal_pose(identity, *, pitch_deg=0, yaw_deg=0, preview_assumption=False,
     pitch, yaw = _numbers((pitch_deg, yaw_deg), 2)
     position = _numbers(position_mm, 3)
     base = _numbers(quaternion_wxyz, 4)
-    if abs(sum(v * v for v in base) - 1) > 1e-6:
+    if abs(sum(v * v for v in base) - 1) > PREVIEW_NORM_SQ_TOL:
         raise ValueError("INVALID_GIMBAL_QUATERNION")
     if (pitch or yaw) and (preview_assumption is not True or config.pivot_mm is None):
         raise ValueError("GIMBAL_PREVIEW_ASSUMPTION_AND_PIVOT_REQUIRED")
@@ -119,7 +121,7 @@ def gimbal_trial_clip(identity, *, diameter_mm, thickness_mm, shoulder_x_mm, ent
     if radial_overlap <= 0:
         raise ValueError("GIMBAL_TRIAL_SUPPORT_OVERLAP_MISSING")
     span = entry_x_mm - shoulder_x_mm
-    if abs(abs(span) - thickness_mm - ring_thickness_mm - recess_mm) > 1e-6:
+    if abs(abs(span) - thickness_mm - ring_thickness_mm - recess_mm) > FACT_AGREEMENT_MM:
         raise ValueError("GIMBAL_TRIAL_AXIAL_STACK_MISMATCH")
     rear_or_front = shoulder_x_mm + copysign(thickness_mm, span)
     front = max(shoulder_x_mm, rear_or_front)
@@ -175,8 +177,8 @@ class GimbalPlanner:
         base, carrier = (result["body_poses"][key] for key in ("base", "carrier"))
         base_q = tuple(base["quaternion_wxyz"])
         reference = add(base["position_mm"], rotate(base_q, seat))
-        if (dist(pose.position_mm, reference) > 1e-6
-                or dist(rotate(pose.unit_quaternion(), (0, 0, 1)), rotate(base_q, (1, 0, 0))) > 1e-6):
+        if (dist(pose.position_mm, reference) > PREVIEW_POSITION_TOL_MM
+                or dist(rotate(pose.unit_quaternion(), (0, 0, 1)), rotate(base_q, (1, 0, 0))) > PREVIEW_DIRECTION_TOL):
             raise ValueError("GIMBAL_PROJECT_REFERENCE_MISMATCH")
         carrier_q = tuple(carrier["quaternion_wxyz"])
         project = deepcopy(self._project.payload())

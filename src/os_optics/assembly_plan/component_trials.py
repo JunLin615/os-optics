@@ -12,6 +12,7 @@ from .mechanical import canonical_mechanical_bytes, load_mechanical_catalog, sea
 
 LIBRARY = "opensci.component_trials"
 SNAPSHOT = "opensci.assembly_plan.component_trial"
+_VERSION_DIGEST_DIGITS = 12
 MOUNTS = ("gimbal", "clear_edge", "three_point", "self_centering", "rectangular_filter")
 ACCESSORIES = {
     "iris": "IRIS_DIAPHRAGM",
@@ -62,7 +63,8 @@ def trial_document(base: bytes, additions: list[dict]) -> bytes:
     doc["identities"] = sorted(doc["identities"] + additions, key=lambda i: i["opensci_sku"])
     # Derive a distinct local binding before rebinding any observations to it.
     revision = source.mechanical_version.split(".")[0]
-    doc["mechanical_version"] = revision + "." + sha256(canonical_mechanical_bytes(doc)).hexdigest()[:12]
+    digest = sha256(canonical_mechanical_bytes(doc)).hexdigest()
+    doc["mechanical_version"] = revision + "." + digest[:_VERSION_DIGEST_DIGITS]
     trial = canonical_mechanical_bytes(seal_mechanical_document(doc))
     load_mechanical_catalog(trial, publisher="OPENSCI")
     return trial
@@ -120,6 +122,7 @@ def _same(left, right):
 def _same_beam(reference, design, delta):
     """Clear-edge exclusions depend on the source, incidence and coupon relative to the free plane."""
     from ..local.catalog import load_project
+    from .kernel.geometry import PREVIEW_POSITION_TOL_MM
 
     a, b = load_project(reference).payload(), design.payload()
     for doc in (a, b):
@@ -130,7 +133,7 @@ def _same_beam(reference, design, delta):
     for left, right in zip(a["components"], b["components"], strict=True):
         origin = left["nominal_pose"].pop("position_mm")
         shifted = right["nominal_pose"].pop("position_mm")
-        if dist([x + dx for x, dx in zip(origin, delta, strict=True)], shifted) > 1e-6:
+        if dist([x + dx for x, dx in zip(origin, delta, strict=True)], shifted) > PREVIEW_POSITION_TOL_MM:
             return False
     return _same(a, b)
 

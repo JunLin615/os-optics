@@ -9,7 +9,7 @@ from ..local.catalog import load_project
 from ._preview_pose import base_pose, numbers, observation_at, observation_frame, pose as _pose, reopen_snapshot
 from .kernel.catalog import KSelfCentering, KernelCatalog, SELF_CENTERING_SUPPORT_UNSUPPORTED
 from .kernel.geometry import IDENTITY, add, q_mul, q_normalize, rotate, sub
-from .mechanical.model import MechanicalSources
+from .mechanical.model import HALF_TURN_DEG, MechanicalSources
 from .translation_stage_plan import _digest, parse_stage_json
 
 _SHA256 = re.compile(r"[0-9a-f]{64}")
@@ -58,7 +58,7 @@ class _Case:
         diameter, thickness, offset = dimensions
         centre, = _numbers((row.get("optic_centre_x_mm"),), 1)
         angles = _numbers(row.get("jaw_angles_deg"), 3)
-        if diameter <= 0 or thickness <= 0 or offset != 0 or any(abs(angle) >= 180 for angle in angles):
+        if diameter <= 0 or thickness <= 0 or offset != 0 or any(abs(angle) >= HALF_TURN_DEG for angle in angles):
             raise ValueError("INVALID_SELF_CENTERING_PREVIEW_GEOMETRY")
         if status == "CAD_REFERENCE" and (pose != "reference" or any(angles)):
             raise ValueError("INVALID_SELF_CENTERING_CAD_REFERENCE")

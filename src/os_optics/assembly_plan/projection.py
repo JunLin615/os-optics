@@ -107,6 +107,8 @@ PROJECTOR_ID = "os-optics.assembly_plan.projection"
 PROJECTOR_VERSION = "1.1.0"
 POSITION_DECIMALS = 6
 DIRECTION_DECIMALS = 12
+_LENS_RADIAL_SEGMENTS = 16
+_MAX_RING_CLEARANCE_MM = 0.02
 #: Radius of the dark hole markers drawn on a breadboard's top (mm), as OpenSci's delivered packages draw them.
 BOARD_HOLE_MARKER_RADIUS_MM = 3.0
 #: A customer table marks every hole while it has at most this many (32 triangles each, about a third of the local
@@ -580,7 +582,7 @@ class _Projection:
                     profile, _, _ = self._lens_contact(item, mount)
                     if profile is not None:
                         edge = profile.diameter_mm / 2
-                        radii = sorted({*(edge * i / 16 for i in range(17)),
+                        radii = sorted({*(edge * i / _LENS_RADIAL_SEGMENTS for i in range(_LENS_RADIAL_SEGMENTS + 1)),
                                         *(bore / 2 for bore in (seat.ring_bore_mm, seat.shoulder_bore_mm) if bore / 2 < edge)})
                         contour = tuple((r, profile.front.z_at(r)) for r in radii) + tuple(
                             (r, profile.rear.z_at(r)) for r in reversed(radii))
@@ -620,7 +622,7 @@ class _Projection:
             face = details["ring_contact_x_mm"]
             bore = seat.ring_bore_mm / 2
             # Separate the preview ring from the outer wall by a sub-pixel radial clearance.
-            rim = trial - min(0.02, (trial - bore) / 2)
+            rim = trial - min(_MAX_RING_CLEARANCE_MM, (trial - bore) / 2)
             back = face - seat.ring_thickness_mm
             contours.append(((bore, back), (rim, back), (rim, face), (bore, face)))
         base = None

@@ -10,6 +10,10 @@ from .resolve import _hole_xy
 
 # Only for mapping world coordinates to the grid. Never enlarge the clamp range.
 _ALIGNMENT_MM = 1e-6
+_AXIS_TOLERANCE = 1e-12
+_DEFAULT_SPACER_HEIGHT_MM = 25
+_DEFAULT_SPACER_DIAMETER_MM = 16
+_DEFAULT_RING_SPACING_MM = 117
 
 
 @dataclass(frozen=True)
@@ -152,8 +156,9 @@ def _support(clamp, height, diameter):
 
 
 def place_laser_clamp(catalog: KernelCatalog, *, clamp_sku, board_sku, origin_mm, axis,
-                      sections=None, emission_depth_mm=0, spacer_height_mm=25, spacer_diameter_mm=16,
-                      holes=None, occupied=(), insertion_end="FRONT", tilt_deg=0, ring_spacing_mm=117) -> dict:
+                      sections=None, emission_depth_mm=0, spacer_height_mm=_DEFAULT_SPACER_HEIGHT_MM,
+                      spacer_diameter_mm=_DEFAULT_SPACER_DIAMETER_MM, holes=None, occupied=(),
+                      insertion_end="FRONT", tilt_deg=0, ring_spacing_mm=_DEFAULT_RING_SPACING_MM) -> dict:
     """Fit a stepped housing about a fixed optical ray, then reserve an ordered pair of board holes."""
     spans = _housing(sections, emission_depth_mm)
     if not isinstance(clamp_sku, str) or not isinstance(board_sku, str):
@@ -166,7 +171,7 @@ def place_laser_clamp(catalog: KernelCatalog, *, clamp_sku, board_sku, origin_mm
     c = holder.laser_clamp
     if not all(isinstance(v, (tuple, list)) and len(v) == 3 and all(map(_number, v)) for v in (origin_mm, axis)):
         raise ValueError("HORIZONTAL_UNIT_AXIS_REQUIRED")
-    if abs(axis[2]) > 1e-12 or abs(hypot(*axis) - 1) > 1e-12:
+    if abs(axis[2]) > _AXIS_TOLERANCE or abs(hypot(*axis) - 1) > _AXIS_TOLERANCE:
         raise ValueError("HORIZONTAL_UNIT_AXIS_REQUIRED")
     if not (_number(tilt_deg) and tilt_deg == 0 and _number(ring_spacing_mm) and ring_spacing_mm == c.ring_spacing_mm):
         raise ValueError("UNSUPPORTED_POSE")
