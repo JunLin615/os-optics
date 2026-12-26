@@ -302,7 +302,7 @@ os-optics assembly plan tube --catalog optics.json --mechanical mechanical.json 
 
 ## 双环激光头夹试装
 
-显式指定本地 1.2 机械目录、已有的 Project 光源实例及外壳请求。
+使用 1.2 或 1.3 机械目录、已有的 Project 光源实例及外壳请求。
 
 ```sh
 os-optics assembly plan laser-clamp --mechanical mechanical.json --project project.json --instance SRC --request housing.json --out trial.json
@@ -319,6 +319,22 @@ os-optics assembly plan laser-clamp --mechanical mechanical.json --project proje
 
 ## 手动位移台试摆
 
+执行 `os-optics catalog sync` 后，`translation-stage`、`iris`、`laser-clamp` 和 `tube` 可直接使用当前唯一的机械目录。配置了多个来源时，用 `--mechanical FILE` 指定其中一份。`tube` 还可按 Project 或当前版本查找光学目录。重开快照时需要同一份目录。
+
+让规划器自动选择台型和四个板孔时，将 `BOARD_SKU` 替换为目录里的面包板料号，将请求保存为 `select.json`。
+
+```json
+{"select":{"board_sku":"BOARD_SKU","payload":"VIRTUAL_PLATE_50X50X8","required_normal":"+Z",
+           "local_axes":["X","Y"],"quaternion_wxyz":[1,0,0,0]}}
+```
+
+```sh
+os-optics assembly plan translation-stage --request select.json --out trial.json --html trial.html
+os-optics assembly plan translation-stage --request select.json --reopen trial.json
+```
+
+在 `select` 里加入 `stage_sku`、`yaw_deg` 或 `holes` 可分别锁定型号、朝向或板孔。使用 1.3 内嵌几何时，规划器按各层运动路径扫过台体参考外包框，遇到出板或与指定障碍重叠会尝试其他未锁定的方案。外包框偏保守，可能拒绝实物能放下的姿态。结果仅供组件试摆，采购 BOM 为空。普通静态支撑链不会选取这些初筛部件。
+
 纯 Z 升降台用 `local_axes: ["Z"]` 与朝上的工作面选型。通用计划请求显式设置
 `assume_reference_at_min: true` 时，参考位作为预览行程下界，正向可移至标称总行程，
 并在计划中记录 `PREVIEW_ASSUMPTION`。省略该字段时仅可定位到参考位，计划没有
@@ -327,7 +343,7 @@ os-optics assembly plan laser-clamp --mechanical mechanical.json --project proje
 虚拟载荷板的四个孔都必须在对孔容差内匹配 M6 螺孔。缺孔或对应螺纹不匹配时，
 放置返回 `PAYLOAD_PATTERN_MISMATCH`，该工况无法生成 BOM。
 
-显式指定包含位移台和面包板的本地 1.2 机械目录。将下列请求保存为 `stage.json`。四个零基板孔组成边长 50 mm 的方阵。虚拟载荷板尺寸为 50 × 50 × 8 mm，四个 Ø6.6 mm 通孔组成边长 25 mm 的方阵。
+以下示例使用本地 1.2 机械目录指定台型和孔位。将请求保存为 `stage.json`。四个零基板孔组成边长 50 mm 的方阵。虚拟载荷板尺寸为 50 × 50 × 8 mm，四个 Ø6.6 mm 通孔组成边长 25 mm 的方阵。
 
 ```json
 {

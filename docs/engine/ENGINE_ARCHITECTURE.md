@@ -153,6 +153,15 @@ A plan using this schema reopens against that same document, with no separate co
 The kernel restricts static support choices to `solid` profiles. Checks and previews reject
 a mismatched binding. See [embedded geometry tests](../../tests/test_plan_embedded_collision.py).
 
+Dedicated component previews call `KernelCatalog.for_component_planning` on the original document.
+The typed preview roles can consume `screen` profiles from an embedded release. Ordinary supports
+still require `solid`. A component catalog cannot satisfy a static plan's collision binding.
+The stage trial checks the payload and sweeps the entire reference box by each layer's cumulative
+displacement along each motion segment. Selection retries free choices while preserving user pins.
+The output binds the document's content digest and records its assumptions. This separate trial
+does not enable embedded stage geometry in an ordinary `derive --translation-stage` plan.
+See [component catalog tests](../../tests/test_plan_component_catalog.py).
+
 For boards with `thickness_mm` listed in `profile.conservative_parameters`, the envelope uses the maximum thickness. Only these boards require `collision.min_thickness_mm`, strictly between zero and that maximum. The top is at Z = 0. Side clearance uses the highest possible supporting surface at minus the minimum thickness.
 
 #### Separate files for schemas 1.0 through 1.2

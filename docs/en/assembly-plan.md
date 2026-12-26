@@ -309,7 +309,7 @@ The trial assumes a removed stud, an M4 through screw with a 7 mm diameter head,
 
 ## Trial assembly of a dual-ring laser clamp
 
-Bind an existing source instance to an explicit local mechanical 1.2 catalog and a housing request.
+Bind an existing source instance to a mechanical 1.2 or 1.3 catalog and a housing request.
 
 ```sh
 os-optics assembly plan laser-clamp --mechanical mechanical.json --project project.json --instance SRC --request housing.json --out trial.json
@@ -326,6 +326,22 @@ Add `--html FILE` to either command to create a standalone Viewer preview. Use `
 
 ## Manual translation stage trial
 
+After `os-optics catalog sync`, the `translation-stage`, `iris`, `laser-clamp` and `tube` commands can use a single active mechanical catalog. An explicit `--mechanical FILE` selects that file. When multiple sources are configured, choose one file. The tube command can also resolve its optical catalog from the Project or active release. Keep the same catalog for replay.
+
+To let the planner choose a stage and four board holes, replace `BOARD_SKU` with a catalog identity and save this as `select.json`.
+
+```json
+{"select":{"board_sku":"BOARD_SKU","payload":"VIRTUAL_PLATE_50X50X8","required_normal":"+Z",
+           "local_axes":["X","Y"],"quaternion_wxyz":[1,0,0,0]}}
+```
+
+```sh
+os-optics assembly plan translation-stage --request select.json --out trial.json --html trial.html
+os-optics assembly plan translation-stage --request select.json --reopen trial.json
+```
+
+Add `stage_sku`, `yaw_deg` or `holes` inside `select` to lock those choices. With embedded 1.3 geometry, the planner sweeps the reference box along each stage layer's motion. It rejects board overhang and overlap with supplied obstacles, trying other unlocked placements. The conservative box can reject a physically clear pose. The result is a component preview with an empty purchase BOM. Ordinary static chains exclude these screened components.
+
 For a Z-only lift, select `local_axes: ["Z"]` with an upward output face. Add
 `assume_reference_at_min: true` to use the reference pose as the lower end of a
 preview stroke. The allowed positive displacement reaches the nominal total
@@ -337,7 +353,7 @@ Each of the four virtual load plate holes must match an M6 tap within the
 hole-alignment tolerance. A missing or wrong-thread tap returns
 `PAYLOAD_PATTERN_MISMATCH` before the plan can generate a BOM.
 
-Use an explicit local 1.2 mechanical file with a matching stage and board. Save these choices as `stage.json`. The four zero-based hole indices form a 50 mm square. The 50 × 50 × 8 mm plate is a virtual payload with four 6.6 mm through holes on a 25 mm square.
+For a fixed trial with a local 1.2 file, save these choices as `stage.json`. The four zero-based hole indices form a 50 mm square. The 50 × 50 × 8 mm plate is a virtual payload with four 6.6 mm through holes on a 25 mm square.
 
 ```json
 {
