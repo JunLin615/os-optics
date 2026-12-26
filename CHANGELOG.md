@@ -3,6 +3,16 @@
 Earlier releases are summarized in `src/os_optics/_version.py` and on
 [PyPI](https://pypi.org/project/os-optics/#history).
 
+## Unreleased
+
+### Changed
+
+- **Curved beams on a modulator** (#397). `results modulator` names a beam whose wavefront is too curved for the pixel
+  aperture moments to reach their tolerance (`validity.aperture_moments_unresolved`, reason
+  `MODULATOR_APERTURE_MOMENTS_UNRESOLVED`) with the share of its power they leave out and the bound on how far it may
+  move a relative power. The run's check `aperture_moment_omitted_share` fails, and above a bound of 0.01 every value but
+  the incident power is `OUT_OF_MODEL_SCOPE`. A beam the moments resolve keeps its payload and hashes.
+
 ## 0.19.0
 
 Projects need no change and keep their hashes. The Engine schema is 1.14.0 (was 1.13.0) and is part of the engine input, so
