@@ -1,5 +1,6 @@
 """Recompute one reviewed mechanical interface. No inferred support chain or purchase eligibility."""
 
+import re
 from math import isfinite
 
 KINDS = ("flat_seat", "reference_disc", "opposed_rings", "jaw_contact", "stage_pattern", "cube_relief", "slot_head")
@@ -140,6 +141,26 @@ def _pattern(part, req, stages):
     )
 
 
+def _cube_reference(part, req, evidence):
+    """Only pinned case evidence can select one virtual study of a quarantined model."""
+    if not part["cube_seat"]["model_version_conflict"]:
+        return {}
+    ref = evidence.get("selected_reference")
+    profile = part.get("collision", {})
+    _require(
+        isinstance(ref, dict)
+        and profile.get("mode") == "unverified"
+        and profile.get("quality") == "quarantined"
+        and ref.get("scope") == "VIRTUAL_ONLY"
+        and ref.get("sku") == part["opensci_sku"]
+        and ref.get("tested_request") == req
+        and isinstance(ref.get("source_sha256"), str)
+        and re.fullmatch("[a-f0-9]{64}", ref["source_sha256"]),
+        "CUBE_SEAT_CONFLICT",
+    )
+    return dict(model_version_conflict=True, reference_sha256=ref["source_sha256"])
+
+
 def _cube(part, req, evidence):
     _require(part["kind"] == "MOUNT" and part["mount_kind"] == "CUBE_PLATFORM", "CUBE_PLATFORM_REQUIRED")
     side = _length(req["edge_mm"])
@@ -149,7 +170,8 @@ def _cube(part, req, evidence):
         "CUBE_ORIENTATION_OR_SIZE",
     )
     seat = part["cube_seat"]
-    _require(not seat["model_version_conflict"] and seat["groove_width_mm"] >= side, "CUBE_SEAT_CONFLICT")
+    reference = _cube_reference(part, req, evidence)
+    _require(seat.get("groove_width_mm") is not None and seat["groove_width_mm"] >= side, "CUBE_SEAT_CONFLICT")
     # In a centred YZ section a 45 degree bottom chamfer loses one mm of relief per
     # mm of height. Vertical edge chamfers do not relieve a boss at mid-face.
     height = _length(evidence["boss_height_mm"])
@@ -164,6 +186,7 @@ def _cube(part, req, evidence):
         centre_height_mm=seat["support_height_mm"] + side / 2,
         shape="VIRTUAL_CUBE",
         floor_contact_mm2=_length(evidence["floor_contact_mm2"]),
+        **reference,
     )
 
 

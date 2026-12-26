@@ -146,6 +146,13 @@ the bound base catalog. A dimension budget may use an identity without a collisi
 `INTERFACE_ONLY` snapshot records a local fit, skips system collision checks, excludes external Projects
 and cannot grant ordinary planning or purchasing eligibility.
 
+For a cube seat with a model version conflict the default is refusal. A reviewed `cube_relief` case
+may bind `evidence.selected_reference` to the host `sku`, a lowercase `source_sha256`, the exact
+`tested_request` and scope `VIRTUAL_ONLY`. The reviewer checks the file digest before pinning the
+library. The engine checks these fields and requires a quarantined, unverified collision profile.
+The input request cannot supply this evidence. All seating and interference checks still run.
+The fit carries the conflict and reference digest, and the pose warns about the model version.
+
 An explicit `component solve --place` maps these same checks to [local poses](../../src/os_optics/assembly_plan/component_placement.py).
 The library loader still requires the reviewed inputs. For flat seats, opposed rings and fixed jaw
 openings the caller may override just the flat disc thickness. Request locks apply to the effective

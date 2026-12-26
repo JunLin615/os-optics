@@ -217,6 +217,50 @@ def test_cube_placement_preserves_test_geometry_and_excludes_the_sharp_corner():
         _place("cube_relief", part, dict(req, bottom_bevel_mm=1.9), facts)
 
 
+def test_conflicting_cube_requires_a_pinned_virtual_reference_and_keeps_the_conflict():
+    from test_plan_cube_seat import add_mount as cube
+
+    base, _, doc = _library()
+    part = cube(document(), 10, 3, 10, 0.45, True)
+    sku = part["opensci_sku"]
+    part["collision"] = dict(mode="unverified", quality="quarantined", bounds_mm=[-10, -10, 0, 10, 10, 3], bodies=[])
+    req = dict(edge_mm=10, edge="BOTTOM_NEGATIVE_Y", bottom_bevel_mm=2)
+    facts = dict(boss_height_mm=1.5, boss_tip_y_mm=-4.55, tested_bevel_mm=2, interior_hits=0, floor_contact_mm2=50)
+    doc["entries"] = [dict(kind="cube_relief", sku=sku, identity=part, cases=[_case(req, facts)])]
+    ref = dict(sku=sku, source_sha256="a" * 64, scope="VIRTUAL_ONLY", tested_request=req.copy())
+    with pytest.raises(ValueError, match="CUBE_SEAT_CONFLICT"):
+        _load(base, doc)
+    for wrong in (dict(sku="other"), dict(source_sha256="x" * 64), dict(scope="STATIC"), dict(tested_request={})):
+        facts["selected_reference"] = dict(ref, **wrong)
+        with pytest.raises(ValueError, match="CUBE_SEAT_CONFLICT"):
+            _load(base, doc)
+    facts["selected_reference"] = ref
+    part["collision"]["quality"] = "preview"
+    with pytest.raises(ValueError, match="CUBE_SEAT_CONFLICT"):
+        _load(base, doc)
+    part["collision"]["quality"] = "quarantined"
+    trials = _load(base, doc)
+    assert trials.candidates()["candidates"][0]["collision"] == "unverified"
+    snap = trials.solve(sku, "test", place=True)
+    assert trials.reopen(snap) == snap
+    result = snap["result"]
+    assert result["fit"]["model_version_conflict"] is True
+    assert result["fit"]["reference_sha256"] == ref["source_sha256"]
+    assert "MODEL_VERSION_CONFLICT" in result["placement"]["warnings"]
+    assert result["collision_status"] == "NOT_RUN" and result["physical_fit"] == "UNVERIFIED"
+    assert result["purchase_bom"] == []
+    with pytest.raises(TrialError, match="REQUEST_CONFLICT"):
+        trials.solve(sku, "test", request=dict(req, selected_reference=ref), place=True)
+    for width in (None, 9.99):
+        part["cube_seat"]["groove_width_mm"] = width
+        with pytest.raises(ValueError, match="CUBE_SEAT_CONFLICT"):
+            _load(base, doc)
+    part["cube_seat"]["groove_width_mm"] = 10
+    facts["interior_hits"] = 1
+    with pytest.raises(ValueError, match="UNREVIEWED_BEVEL"):
+        _load(base, doc)
+
+
 def test_reference_disc_uses_the_measured_planes():
     part = dict(kind="MOUNT", mount_kind="ROTATION", rotation_reference=dict(optic_diameter_mm=24), centre_height_mm=23)
     request = dict(diameter_mm=24, thickness_mm=4)

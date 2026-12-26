@@ -104,6 +104,8 @@ def place_interface(entry, case, fit, stages):
         frame, host = "MOUNT", entry["sku"]
         bodies = [_body("VIRTUAL_CUBE", [0, 0, fit["centre_height_mm"]], **req)]
         warnings.append("VIRTUAL_TEST_BLOCK_ONLY")
+        if fit.get("model_version_conflict"):
+            warnings.append("MODEL_VERSION_CONFLICT")
     else:
         host = entry["sku"]
         frame, bodies = _discs(kind, part, req, case["evidence"], fit, warnings)

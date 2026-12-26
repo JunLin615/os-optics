@@ -82,6 +82,8 @@ For a conditional pose, add `--place` to `component solve`. Read `result.placeme
 and `warnings` in the `LOCAL_PLACEMENT` result. Only use `--thickness-mm` when `component show`
 reports `local_placement.thickness_override`. Check the effective `case.request` against the user's
 dimensions and preserve the reference hardware. Report unverified contacts explicitly.
+With `MODEL_VERSION_CONFLICT`, report the selected reference and limit the result to the virtual
+test block. Keep the quarantined model out of automatic support selection.
 
 A plan with findings is still written. Read `status.state` (`READY`,
 `READY_WITH_WARNINGS`, `INCOMPLETE`, `HAS_ERRORS`; exit 0, 0, 2, 1) and each finding's

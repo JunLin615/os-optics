@@ -388,6 +388,11 @@ bevels on virtual cubes and screw head clearance in a slot. Do not infer an adju
 hardware silently or add a support chain. The snapshot remains `INCOMPLETE`, with
 `collision_status=NOT_RUN`, `physical_fit=UNVERIFIED` and an empty purchase BOM.
 
+A virtual cube study can use a quarantined model only when the reviewed library explicitly identifies
+the selected file and the tested configuration. Read `result.fit.model_version_conflict` and
+`result.fit.reference_sha256`. The placement retains the `MODEL_VERSION_CONFLICT` warning.
+The check covers the virtual block only. It cannot qualify a physical cube or clear the model for planning.
+
 #### Conditional local placement
 
 Use `os-optics assembly plan component solve SKU --case ID --place --out local.json` to place the

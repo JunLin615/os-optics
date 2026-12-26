@@ -372,6 +372,10 @@ os-optics assembly plan component reopen trial.json
 禁止外推调节范围、擅自换件或补成支撑链。快照保留 `INCOMPLETE`，结果中
 `collision_status=NOT_RUN`、`physical_fit=UNVERIFIED`，采购清单为空。
 
+立方体座模型有版本冲突时，仅当已核试装库明确绑定选定文件和试块构型，才可计算该虚拟方块的位置。
+请读取 `result.fit.model_version_conflict` 和 `result.fit.reference_sha256`。摆位保留
+`MODEL_VERSION_CONFLICT` 警告。这项计算仅适用于指定试块，不能据此认定实物适配或开放普通选型。
+
 #### 有条件的局部试装
 
 运行 `os-optics assembly plan component solve SKU --case ID --place --out local.json`，在指定接口摆放试件。
