@@ -9,7 +9,8 @@ from test_mechanical_translation_stage import VARIANTS, catalog_bytes, stage_row
 
 from os_optics.assembly_plan.bom import design_bom, purchase_bom
 from os_optics.assembly_plan.contract import (
-    AssemblyPlanError, ItemIdentityKindV1, ItemRoleV1, PlacementV1, PlanStatusV1, StagePlacementV1, StageRequestV1, SupplyV1,
+    AssemblyPlanError, ItemIdentityKindV1, ItemRoleV1, PlacementV1, PlanStatusV1, ProjectBindingV1, StagePlacementV1,
+    StageRequestV1, SupplyV1,
 )
 from os_optics.assembly_plan.kernel.catalog import KernelCatalog
 from os_optics.assembly_plan.kernel.translation_stage import place_translation_stage
@@ -33,10 +34,14 @@ def plan_inputs():
     mechanical = MechanicalSources.of(catalog_bytes(stage_row(VARIANTS[1])))
     stage = _item("stg-1", ItemRoleV1.TRANSLATION_STAGE, "OS-MECH-STAGE-XY-T25", selected=False)
     board = _item("brd-1", ItemRoleV1.BREADBOARD, "OS-MECH-TEST-BREADBOARD-300X300-M6G25", selected=True)
-    project = SimpleNamespace(content_hash=lambda: "project", observations=(SimpleNamespace(observation_id="P"),))
+    project = SimpleNamespace(content_hash=lambda: "a" * 64, observations=(SimpleNamespace(observation_id="P"),))
+    binding = ProjectBindingV1.model_validate_json(json.dumps({
+        "project_hash": {"profile": "osc1", "subject": "project", "digest": project.content_hash()},
+        "design_intent": "LAB_ASSEMBLY",
+    }))
     revision = SimpleNamespace(
         items=(board, stage), board_item_id=board.item_id, plan_id="plan", revision=1, content_digest="revision",
-        bindings=SimpleNamespace(project=SimpleNamespace(project_hash=SimpleNamespace(digest="project"))),
+        bindings=SimpleNamespace(project=binding),
         derive_options=SimpleNamespace(translation_stage=StageRequestV1(
             observation_id="P", board_sku=board.identity.opensci_sku, payload="VIRTUAL_PLATE_50X50X8",
             required_normal="+Z", local_axes=("X", "Y"),
@@ -47,7 +52,9 @@ def plan_inputs():
 
 def test_stage_is_design_hardware_and_refuses_purchase_and_legacy_projection(plan_inputs):
     revision, _, stage, board = plan_inputs
-    lines = design_bom(revision)["lines"]
+    design = design_bom(revision)
+    assert "configuration_id" not in design["plan"]
+    lines = design["lines"]
     assert [(line["role"], line["item_ids"], line["opensci_sku"]) for line in lines] == [
         ("BREADBOARD", ["brd-1"], board.identity.opensci_sku),
         ("TRANSLATION_STAGE", ["stg-1"], stage.identity.opensci_sku),
