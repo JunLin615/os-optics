@@ -657,8 +657,9 @@ def test_an_interference_coating_beyond_its_edge_shift_limit_states_no_held_poin
     assert {c["at"][0] for c in entry["validity"] if c["code"] == "COATING_AOI_OUTSIDE_RANGE"} == {"DM/S1", "DM/S2"}
 
 
-def _two_line_mirror(wavelength_nm: float):
-    """A fold mirror whose high reflector is stated at two laser lines only, 532 nm (R 0.99) and 1064 nm (R 0.5)."""
+def _two_line_mirror(wavelength_nm: float, *more_nm: float):
+    """A fold mirror whose high reflector is stated at two laser lines only, 532 nm (R 0.99) and 1064 nm (R 0.5); a source
+    of each further wavelength ``more_nm`` beside the first, 2 mm apart along z."""
     document = catalog_document() | {"catalog_version": "2026-01-01.2"}
     for coating in document["coatings"]:
         if coating["kind"] == "DIELECTRIC_HIGH_REFLECTOR":
@@ -667,8 +668,9 @@ def _two_line_mirror(wavelength_nm: float):
                                 dict(band, min_nm="1064", max_nm="1064", reflectance="0.5")]
     for sku in (FLAT_MIRROR, CONCAVE_MIRROR, DICHROIC):  # a model band lies inside its coatings' bands
         product_document(sku, document)["simulation_models"][0]["valid_band_nm"] = {"min_nm": "532", "max_nm": "532", "status": "SPECIFIED"}
-    mirror = project([source(position=(-100.0, 0.0, 0.0), wavelength_nm=wavelength_nm),
-                      element("M1", "mirror", FLAT_MIRROR, (0.0, 0.0, 0.0), FOLD_X_TO_Y, catalog_version=None)],
+    sources = [source(f"SRC{i}" if i else "SRC", position=(-100.0, 0.0, 2.0 * i), wavelength_nm=nm)
+               for i, nm in enumerate((wavelength_nm, *more_nm))]
+    mirror = project([*sources, element("M1", "mirror", FLAT_MIRROR, (0.0, 0.0, 0.0), FOLD_X_TO_Y, catalog_version=None)],
                      [plane("out", (0.0, 60.0, 0.0), ALONG_Y)],
                      [{"target_id": "folded", "metric": "power_W", "observation_id": "out", "minimum": 1e-4, "unit": "W"}])
     return run(mirror, catalog=document)
@@ -697,6 +699,37 @@ def test_light_between_two_stated_laser_lines_is_interpolated_not_held():
     expected = [("M1/S1", 532.0, "nm", "COATING_WAVELENGTH_OUTSIDE_BANDS")]
     assert _held(beyond.summary()["targets"][0]["value_basis"]["value"]) == expected
     assert _held(load_run(beyond).monitor("out")["value_basis"]["total_power_W"]) == expected
+
+
+def test_light_of_two_wavelengths_is_held_where_held_and_interpolated_where_interpolated():
+    """Sources at 450 nm and 800 nm on the two-line mirror: one finding with both values. The 450 nm light is beyond the
+    outermost line, held at 532 nm (R 0.99), and states it; the 800 nm light lies between the lines, interpolated, and
+    states only its check. The plane, which adds both, states the held point of the 450 nm light beside both checks."""
+
+    from os_optics.results import load_run  # noqa: PLC0415
+
+    mixed = _two_line_mirror(450.0, 800.0)
+    (issue,) = [i for i in mixed.model_scope_issues if i.code == "COATING_WAVELENGTH_OUTSIDE_BANDS"]
+    facts = issue.details["design_point"]
+    assert facts["observed"] == [450.0, 800.0] and facts["assumed"] == "HELD_AT_NEAREST_STATED_POINT"
+    assert facts["held_at"] == [532.0, None]
+    by_nm = {round(a.beam.wavelength_nm): a for a in arrivals(mixed.result, "out")}
+    assert abs(by_nm[450].beam.power_W / POWER_W - 0.99) < 1e-12  # the 532 nm line's value, held
+    assert abs(by_nm[800].beam.power_W / POWER_W - (0.99 - 0.49 * 268.0 / 532.0)) < 1e-9  # interpolated
+    expected = [("M1/S1", 532.0, "nm", "COATING_WAVELENGTH_OUTSIDE_BANDS")]
+    monitor = load_run(mixed).monitor("out")
+    assert _held(monitor["value_basis"]["total_power_W"]) == expected
+    assert sorted(c["observed"] for c in monitor["value_basis"]["total_power_W"]["validity"]
+                  if c["code"] == "COATING_WAVELENGTH_OUTSIDE_BANDS") == [450.0, 800.0]
+    held = {}
+    for arrival in monitor["arrivals"]:
+        entry = arrival["value_basis"]["beam.power_W"]
+        (check,) = [c for c in entry["validity"] if c["code"] == "COATING_WAVELENGTH_OUTSIDE_BANDS"]
+        held[check["observed"]] = _held(entry)
+    assert held == {450.0: expected, 800.0: []}
+    assert _held(mixed.summary()["targets"][0]["value_basis"]["value"]) == expected
+    # a single wavelength between the lines holds nothing, and its finding lists no per-value points
+    assert "held_at" not in _two_line_mirror(800.0).model_scope_issues[0].details["design_point"]
 
 
 def test_a_retarder_published_for_one_wavelength_states_its_checks_only():
