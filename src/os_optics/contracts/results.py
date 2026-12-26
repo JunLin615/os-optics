@@ -224,8 +224,9 @@ class ArrivalResult(BasisCarrier, OmitAbsentFields, StrictModel):
         "that states its phase at the line (a phase table) ends with '#phase', and one whose data bound its group delay "
         "with that bound, '<=<bound>fs' (CoatingModel.group_delay_bound_fs), after it. Where a pass the two beams do not "
         "share has no stated phase at the line (no '#phase'), their phase difference is stated at the interfaces' own "
-        "phases with an ESTIMATE entry (UNSTATED_PHASE_AS_INTERFACE), and has no value (PHASE_UNDEFINED) where such a pass "
-        "states no optical path either (an ideal or tabulated thin lens, a Faraday rotator, a diffraction grating). Two "
+        "phases with an ESTIMATE entry (UNSTATED_PHASE_AS_INTERFACE); where such a pass states no optical path either (an "
+        "ideal or tabulated thin lens, a Faraday rotator, a diffraction grating) on the thin-element path, an ESTIMATE "
+        "entry naming it (THIN_ELEMENT_PATH), and their optical path difference has no value. Two "
         "beams' relative envelope delay, and with it their degree of coherence, is known when these agree (the same passes "
         "at the same angles, points and polarization states, in any order), and known within a bound when every pass that "
         "differs carries one (InterferenceResult.group_delay_bound_mm); otherwise the coherence metrics have no value. "
@@ -773,14 +774,19 @@ class InterferenceResult(BasisCarrier, OmitAbsentFields, StrictModel):
     optical_path_length_mm_a: float | None = Field(None, description="None where that beam's ray_opl_defined is false.")
     optical_path_length_mm_b: float | None = Field(None, description="None where that beam's ray_opl_defined is false.")
     optical_path_difference_mm: float | None = Field(
-        None, description="None (issue PHASE_UNDEFINED) where a pass one beam makes and the other does not states no optical path: an ideal or "
-        "tabulated thin lens, a Faraday rotator or a diffraction grating; passes both beams make alike cancel.")
+        None, description="None where a pass one beam makes and the other does not states no optical path: an ideal or "
+        "tabulated thin lens, a Faraday rotator or a diffraction grating (phase_difference_rad is then an ESTIMATE naming the "
+        "pass, THIN_ELEMENT_PATH), or a modulator beam of open phase (issue PHASE_UNDEFINED); passes both beams make alike cancel.")
     phase_difference_rad: float | None = Field(
         None, description="phi_a - phi_b of the two fields at the plane, wrapped to (-pi, pi] in steps of 1e-6 rad. Where a pass one beam makes and "
         "the other does not has no stated phase at this wavelength (an element without a thickness, a coating that states no "
         "phase there: ArrivalResult.group_delay_unknown_at without '#phase'), the value at the trace's default interface "
-        "phases, value_basis naming the passes (UNSTATED_PHASE_AS_INTERFACE); None (issue PHASE_UNDEFINED) where such a pass "
-        "also states no optical path. Passes both beams make alike cancel. Where the two polarizations are orthogonal "
+        "phases, value_basis naming the passes (UNSTATED_PHASE_AS_INTERFACE). Where such a pass also states no optical path "
+        "(an ideal or tabulated thin lens, a Faraday rotator, a diffraction grating) the value on the thin-element path (a "
+        "lens's paraxial -n h^2/2f at the chief ray's height, nothing for the others, no substrate path), value_basis naming "
+        "those passes (THIN_ELEMENT_PATH): the phase may be any, so combined_power_collinear_min_W / _max_W give the power's "
+        "range over every phase beside it; None (issue PHASE_UNDEFINED) behind a modulator beam of open phase. Passes both "
+        "beams make alike cancel. Where the two polarizations are orthogonal "
         "(polarization_overlap at most energy_conservation_tol) the overlap has no phase: k0 (OPL_a - OPL_b) wrapped, "
         "value_basis ESTIMATE naming polarization_overlap.")
     coherence_length_mm: float | None = None

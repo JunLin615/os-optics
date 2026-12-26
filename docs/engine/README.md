@@ -869,8 +869,10 @@ The same passes leave the phase between the two beams open: the trace gives a co
 one and an element without a thickness none, and neither is a statement about the part. Where one beam makes such a pass
 and the other does not, their `phase_difference_rad` is stated at those default phases with `value_basis`
 (`UNSTATED_PHASE_AS_INTERFACE`, the passes) and a target on it is reported and not decided; behind an element that
-states no optical path (an ideal or tabulated thin lens, a Faraday rotator, a grating) it is not computed
-(`PHASE_UNDEFINED`). Passes both beams make alike cancel, and a coating that states its phases gives the value (a phase
+states no optical path (an ideal or tabulated thin lens, a Faraday rotator, a grating) it is stated the same way on the
+thin-element path (`THIN_ELEMENT_PATH`: a lens's paraxial `-n h^2 / 2f` at the chief ray's height, nothing for the others),
+beside the combined power's range over every phase, while their optical path difference has no value (a target on it is
+`UNKNOWN`, `PHASE_UNDEFINED`). Passes both beams make alike cancel, and a coating that states its phases gives the value (a phase
 table states the phase without its group delay: such a pass is listed in `group_delay_unknown_at` ending in `#phase`).
 The fringe period and the beams' spatial overlap do not depend on it.
 A coating may also state a bound of its group delay, `group_delay_bound_fs` (catalog coatings from catalog schema 3.2,

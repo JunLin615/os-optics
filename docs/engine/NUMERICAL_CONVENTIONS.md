@@ -105,7 +105,11 @@
   excluded). Where a pass one beam makes and the other does not has no stated phase at the wavelength (an element
   without a thickness, a coating without a stated phase: `group_delay_unknown_at` entries not ending in `#phase` or
   `#phase<=…fs`), the value at the default interface phases with `value_basis` (`ESTIMATE`,
-  `UNSTATED_PHASE_AS_INTERFACE`, the passes); None (`PHASE_UNDEFINED`) where such a pass also states no optical path.
+  `UNSTATED_PHASE_AS_INTERFACE`, the passes). Where such a pass also states no optical path (an ideal or tabulated thin lens, a
+  Faraday rotator, a grating) `OPL_a − OPL_b` is taken on the thin-element path: the trace's lengths plus, at each such lens, the
+  paraxial `−n h²/2f` at the chief ray's height `h` from its axis, nothing at a rotator or a grating (`ESTIMATE`,
+  `THIN_ELEMENT_PATH`, the passes); `optical_path_difference_mm` itself is None there. None (`PHASE_UNDEFINED`) behind a
+  modulator beam of open phase.
 * Phase resolution: the wrapped phases `phase_rad` (`k₀·OPL + arg(Eₓ)`, or `+ arg(E_y)` where `|E_y|²` exceeds `|Eₓ|²` by more
   than `DOMINANT_COMPONENT_REL_TOL` = 1e-9 relative: a beam at 45° keeps `Eₓ` whatever the rounding of its components) and `phase_difference_rad`
   are reported rounded to `PHASE_RESOLUTION_RAD` = 1e-6 rad (`os_optics.math.phase`). Wrapping keeps the absolute,

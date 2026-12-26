@@ -43,8 +43,9 @@ from ...units import NM_TO_MM
 from ..gaussian.state import GState
 from ..polarization import field_3d, polarization_overlap
 from ..rays.tracer import ArrivalRecord
-from .coherence import (REVIVAL_NEGLIGIBLE, cancelled_power_W, delay_bound_fs, differing_passes, mixed_open_passes,
-                        pass_id, pass_phase_stated, path_open, phase_open, relative_delay_bound, unstated_delay_passes)
+from .coherence import (NO_OPTICAL_PATH_EVENTS, REVIVAL_NEGLIGIBLE, THIN_PATH_EVENTS, cancelled_power_W, delay_bound_fs,
+                        differing_passes, mixed_open_passes, pass_id, pass_phase_stated, path_open, phase_open,
+                        relative_delay_bound, unstated_delay_passes)
 from .source_coherence import (MIXED_SPECTRA, LineCoherence, SourceCoherence, SpectrumCoherence, abs_complex, in_phase,
                                pair_model)
 from .spectrum import PAIR_MAX_INTERVALS
@@ -71,6 +72,17 @@ OPEN_PASSES_LISTED = 8
 def open_pass_ids(a: tuple[str, ...], b: tuple[str, ...]) -> list[str]:
     """The short ids (``'<surface_id>:<event>:<side>'``) of the passes two beams do not share that state no phase at the line."""
     return sorted({x.split("@")[0] for x in differing_passes(a, b) if not pass_phase_stated(x)})
+
+
+def thin_element_pass_ids(a: tuple[str, ...], b: tuple[str, ...]) -> list[str]:
+    """The short ids of the passes two beams do not share through an element that states no optical path, where every such
+    pass is an ideal or tabulated thin lens, a Faraday rotator or a grating (``THIN_PATH_EVENTS``): their phase difference is
+    then estimated with the thin-element path (``AssumedInput.THIN_ELEMENT_PATH``), their optical path difference not. Empty
+    where none differs or a differing one is a modulator pass of open phase, which has no such estimate."""
+    keys = [key for key in differing_passes(a, b) if any(event in key for event in NO_OPTICAL_PATH_EVENTS)]
+    if not keys or not all(any(event in key for event in THIN_PATH_EVENTS) for key in keys):
+        return []
+    return sorted({pass_id(key) for key in keys})
 
 
 def listed_passes(ids: list[str]) -> str:
@@ -234,6 +246,13 @@ def _analyse_pair(a: ArrivalRecord, b: ArrivalRecord, cfg: NumericalConfig,
     fields["optical_path_length_mm_b"] = b.opl_mm if b.ray_opl_defined else None
     opd = a.opl_mm - b.opl_mm
     opd_open = path_open(a.delays, b.delays)
+    # (a pass one beam makes and the other does not through an ideal or tabulated thin lens, a Faraday rotator or a grating:
+    # no optical path difference -- the error of any estimate of it is not bounded -- but the phase is estimated with the
+    # thin-element path, the lens's paraxial -n h^2 / 2f at the chief ray's height and nothing for the others, no substrate
+    # path, named by an ESTIMATE entry (THIN_ELEMENT_PATH), with the combined power's range over every phase beside it. A
+    # modulator pass of open phase has no such estimate)
+    thin_ids = thin_element_pass_ids(a.delays, b.delays) if opd_open else []
+    thin_opd = (a.opl_mm + a.thin_path_mm) - (b.opl_mm + b.thin_path_mm) if thin_ids else opd
     if not opd_open:
         fields["optical_path_difference_mm"] = opd
     fields["incoherent_power_sum_W"] = a.power_W + b.power_W
@@ -392,7 +411,7 @@ def _analyse_pair(a: ArrivalRecord, b: ArrivalRecord, cfg: NumericalConfig,
     # the convention arg(<E_a, E_b>) = 0, k0 (OPL_a - OPL_b) wrapped, an ESTIMATE naming the overlap below its limit)
     orthogonal = eta_pol <= cfg.energy_conservation_tol
     overlap_phase = float(atan2(overlap.imag, overlap.real)) if overlap != 0 and not orthogonal else 0.0
-    phase_difference = _wrap(k0 * opd - overlap_phase)
+    phase_difference = _wrap(k0 * thin_opd - overlap_phase)
     orthogonal_basis = ValueBasis(kind=ValueKind.ESTIMATE, validity=(ValidityCheck(
         parameter="polarization_overlap", unit="1", minimum=cfg.energy_conservation_tol, observed=eta_pol, within=False,
         setting="energy_conservation_tol",
@@ -403,12 +422,17 @@ def _analyse_pair(a: ArrivalRecord, b: ArrivalRecord, cfg: NumericalConfig,
         fields["phase_difference_rad"] = reported_phase(phase_difference)  # reported in steps of 1e-6 rad (math.phase)
         if orthogonal_basis is not None:
             bases["phase_difference_rad"] = orthogonal_basis
-    elif not opd_open:
+    elif not opd_open or thin_ids:
         # (a pass one beam makes and the other does not has no stated phase at the line: the value is on the trace's default
-        # interface phases there, the passes named in its basis; optics/interference/coherence.py)
+        # interface phases there, and on the thin-element path through an element that states no optical path, the passes
+        # named in its basis; optics/interference/coherence.py)
         open_ids = open_pass_ids(a.delays, b.delays)
+        coating_ids = tuple(x for x in open_ids if x not in thin_ids)
         phase_basis = ValueBasis(kind=ValueKind.ESTIMATE, assumed=(
-            Assumed(input=AssumedInput.UNSTATED_PHASE_AS_INTERFACE, at=tuple(open_ids)),))
+            *((Assumed(input=AssumedInput.UNSTATED_PHASE_AS_INTERFACE, at=coating_ids),) if coating_ids else ()),
+            *((Assumed(input=AssumedInput.THIN_ELEMENT_PATH, at=tuple(thin_ids)),) if thin_ids else ())))
+        if thin_ids:  # (the optical path difference stays without a value: the statement says what gives it)
+            fields["phase_statement"] = _phase_statement(open_ids, ranged=False, path_known=False)
         fields["phase_difference_rad"] = reported_phase(phase_difference)
         bases["phase_difference_rad"] = merge_bases(phase_basis, orthogonal_basis, monotone=None)  # type: ignore[assignment]
     else:
@@ -494,8 +518,9 @@ def _analyse_pair(a: ArrivalRecord, b: ArrivalRecord, cfg: NumericalConfig,
             term = None
             if counter_propagating:
                 fields["combined_power_collinear_W"] = received
-            elif not opd_open or not open_ids:
-                # (at the traced phase: the default interface phases where a differing pass states none, the basis says so)
+            elif not opd_open or thin_ids or not open_ids:
+                # (at the traced phase: the default interface phases where a differing pass states none, the thin-element path
+                # where it states no optical path; the basis says so)
                 if complex_gamma is not None:
                     carrier = cis(phase_difference)
                     term = 2.0 * math.sqrt(pa * pb) * eta_pol * eta_sp * in_phase(complex_gamma, carrier.real, carrier.imag)

@@ -63,7 +63,11 @@ line, ``psi(k0)``: the reflection / transmission phase of a coating whose phases
 the default convention there), and so is the phase through an element without a thickness. Where a pass the two beams
 do not share is of that kind, bounded or not (``phase_open``), their phase difference and coherent power are stated at the
 trace's default interface phases with an ``ESTIMATE`` entry naming the passes (``UNSTATED_PHASE_AS_INTERFACE``), beside the
-power's range over every phase; where such a pass also states no optical path (``path_open``) they have no value
+power's range over every phase; where such a pass also states no optical path (``path_open``) their optical path
+difference has no value -- the element's own path is not modelled, and the error of any estimate of it has no bound -- and
+the phase and coherent power are stated on the thin-element path (an ideal or tabulated lens's paraxial ``-n h^2 / 2f`` at
+the chief ray's height, a Faraday rotator or a grating nothing: ``THIN_PATH_EVENTS``) with an ``ESTIMATE`` entry naming the
+passes (``THIN_ELEMENT_PATH``) beside that range, except behind a modulator beam of open phase, where they have no value
 (``PHASE_UNDEFINED``). Passes they share cancel, and a coating that states its phase at the line (a tabulated phase) gives
 its value. The magnitude of the degree of coherence and every quantity built on it alone -- the
 coherence factor and margin, the fringe visibilities (the contrast of the fringes wherever they lie) and the peak
@@ -212,6 +216,9 @@ BOUND_UNIT = "fs"
 PHASE_MARK = "#phase"
 #: How ``delay_key`` writes a pass through an element that states no optical path (between the surface id and the side).
 NO_OPTICAL_PATH_EVENTS = (":thin_lens:", ":faraday_rotator:", ":grating_order_", ":modulator_open_")
+#: The passes of ``NO_OPTICAL_PATH_EVENTS`` whose optical path the thin-element path estimates (``AssumedInput.THIN_ELEMENT_PATH``:
+#: an ideal or tabulated thin lens its paraxial ``-n h^2 / 2f``, a Faraday rotator or a grating none); not a modulator's.
+THIN_PATH_EVENTS = (":thin_lens:", ":faraday_rotator:", ":grating_order_")
 #: A degree of coherence below this changes no value it enters (below half a unit in the last place of 1).
 REVIVAL_NEGLIGIBLE = 2.0 ** -55
 

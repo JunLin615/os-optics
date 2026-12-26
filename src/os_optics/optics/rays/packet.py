@@ -114,6 +114,11 @@ class _Packet:
     pupil_total: int = 0  # pupil samples: rays 1 .. pupil_total
     differential: int = 0  # differential rays: the last ``differential`` rays (0 or DIFFERENTIAL_RAY_COUNT)
     opl_undefined: bool = False  # a thin lens, Faraday rotator or grating was crossed (per-ray OPL undefined from there on)
+    # The chief ray's thin-element optical path (mm): the paraxial path -n h^2 / 2f an ideal or tabulated thin lens adds at
+    # the chief ray's height h above its axis, summed over the thin lenses crossed (``AssumedInput.THIN_ELEMENT_PATH``; a
+    # Faraday rotator or a grating adds none). Not part of ``opl``: it only gives an estimate of the optical path difference
+    # of two beams whose thin-element passes differ (``optics/interference/two_beam.py``).
+    thin_path: float = 0.0
     crossings: dict[str, int] = field(default_factory=dict)  # observation id -> crossings of it by this path so far
     # Observation planes through the hit point of the physical surface just met (scene index, sign of the incident
     # chief direction along the plane normal, that surface's scene index): a beam leaving that surface back toward the
@@ -264,6 +269,7 @@ class _Packet:
             self.o.copy(), self.d.copy(), self.e1.copy(), self.e2.copy(), self.jones.copy(), self.alive.copy(),
             self.opl.copy(), self.length.copy(), self.gstate, list(self.lineage), self.path_id, surface_id, kind,
             [], self.interactions, 0, self.pupil_total, self.differential, self.opl_undefined,
+            thin_path=self.thin_path,
             pending_observers=self.pending_observers, leg_crossed=self.leg_crossed, chief_obstructed=self.chief_obstructed,
             annulus_fraction=self.annulus_fraction, opening=self.opening, power_scope=self.power_scope, held=self.held,
             gpl=self.gpl, gdd=self.gdd, dispersive=self.dispersive, spread=self.spread, segment_normal=self.segment_normal, segment_surface=self.segment_surface, segment_start=self.segment_start,
