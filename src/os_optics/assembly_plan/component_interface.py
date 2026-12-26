@@ -1,0 +1,220 @@
+"""Recompute one reviewed mechanical interface. No inferred support chain or purchase eligibility."""
+
+from math import isfinite
+
+KINDS = ("flat_seat", "reference_disc", "opposed_rings", "jaw_contact", "stage_pattern", "cube_relief", "slot_head")
+SCOPE = "INTERFACE_ONLY"
+
+
+def _require(ok, reason):
+    if not ok:
+        raise ValueError(reason)
+
+
+def _length(value):
+    _require(type(value) in (float, int) and isfinite(value) and value > 0, "EXPECTED_POSITIVE_LENGTH")
+    return value
+
+
+def _flat(part, req, evidence):
+    from .kernel.lens_seat import flat_lens_fit
+    from .mechanical.model import LensSeatV1
+
+    _require(part["kind"] == "MOUNT" and part["mount_kind"] == "FIXED", "FIXED_MOUNT_REQUIRED")
+    seat = LensSeatV1.model_validate(part["lens_seat"])
+    _require(req["ring"] == evidence["ring"] and req["ring"] in ("supplied", "replacement"), "WRONG_RETAINER")
+    _require(type(req["washer_mm"]) in (int, float), "INVALID_WASHER")
+    error, pose = flat_lens_fit(seat, req["diameter_mm"], req["thickness_mm"], washer_mm=req["washer_mm"])
+    if error:
+        raise ValueError(error)
+    pose["clear_aperture_mm"] = min(pose["clear_aperture_mm"], part["holds"]["clear_aperture_mm"])
+    pose["centre_mm"] = [pose["shoulder_x_mm"] - req["thickness_mm"] / 2, 0, part["centre_height_mm"]]
+    return pose
+
+
+def _reference(part, req, evidence):
+    _require(part["kind"] == "MOUNT" and part["mount_kind"] == "ROTATION", "ROTATION_MOUNT_REQUIRED")
+    ref = part["rotation_reference"]
+    left, right = evidence["contact_x_mm"]
+    _require(req["diameter_mm"] == ref["optic_diameter_mm"], "SIZE_MISMATCH")
+    _require(abs(right - left - req["thickness_mm"]) <= 1e-6, "CONTACT_PLANES_MISMATCH")
+    return dict(
+        contact_x_mm=[left, right],
+        centre_mm=[(left + right) / 2, 0, part["centre_height_mm"]],
+        radial_margin_mm=evidence.get("radial_margin_mm"),
+    )
+
+
+def _rings(part, req, evidence):
+    if part["kind"] == "THREAD_ADAPTER":
+        diameter, span = part["optic_diameter_mm"], part["body_thickness_mm"]
+        _require(part["retaining_ring_count"] == 2 and req["ring"] == "drawing_pair", "PAIR_REQUIRED")
+    else:
+        _require(part["kind"] == "MOUNT" and part["mount_kind"] == "ROTATION", "ROTATION_MOUNT_REQUIRED")
+        diameter = part["rotation_reference"]["optic_diameter_mm"]
+        span = _length(evidence["span_mm"])
+        _require(req["ring"] == "replacement_pair", "REPLACEMENT_PAIR_REQUIRED")
+    _require(req["ring_count"] == 2 and req["diameter_mm"] == diameter, "PAIR_SIZE_MISMATCH")
+    _require(_length(evidence["opening_mm"]) < diameter, "NO_RADIAL_OVERLAP")
+    t, h = req["thickness_mm"], _length(evidence["ring_mm"])
+    margin = round((span - 2 * h - t) / 2, 9)
+    _require(margin >= 0, "AXIAL_OVERRUN")
+    centre = (t + h) / 2
+    return dict(
+        axis_origin="SPAN_MIDPOINT",
+        span_mm=span,
+        ring_mm=h,
+        disc_faces_mm=[-t / 2, t / 2],
+        ring_centres_mm=[-centre, centre],
+        recess_each_mm=margin,
+        flush_limit_mm=span - 2 * h,
+    )
+
+
+def _jaw(part, req, evidence):
+    _require(part["kind"] == "MOUNT" and part["mount_kind"] == "SELF_CENTERING", "JAW_MOUNT_REQUIRED")
+    jaw = part["self_centering"]
+    d, t = req["diameter_mm"], req["thickness_mm"]
+    _require(
+        jaw["diameter_min_mm"] <= d <= jaw["diameter_max_mm"] and d == evidence["diameter_mm"],
+        "UNREVIEWED_CLAMP_DIAMETER",
+    )
+    arms = evidence["arms"]
+    _require(len(arms) == 3 and set(arms) == {j["body_key"] for j in jaw["jaws"]}, "MISSING_JAW")
+    shoulder = evidence["shoulder_x_mm"]
+    _require(all(abs(a["stem_axial_mm"][1] - shoulder) <= 1e-6 for a in arms.values()), "JAW_SHOULDER_MISMATCH")
+    limit = round(shoulder - max(v["stem_axial_mm"][0] for v in arms.values()), 6)
+    _require(t <= limit, "ARM_INTERFERENCE")
+    _require(t in evidence["contact_thicknesses_mm"], "UNREVIEWED_CONTACT")
+    return dict(
+        centre_mm=[shoulder - t / 2, *jaw["optic_axis_origin_mm"][1:]],
+        shoulder_x_mm=shoulder,
+        local_limit_mm=limit,
+        remaining_mm=round(limit - t, 6),
+        jaw_angles_deg={k: v["angle_deg"] for k, v in arms.items()},
+    )
+
+
+def _pattern(part, req, stages):
+    _require(part["kind"] == "DETECTOR_ADAPTER", "DETECTOR_ADAPTER_REQUIRED")
+    stage = stages.get(req["stage_sku"])
+    _require(stage is not None and stage["kind"] == "TRANSLATION_STAGE", "UNKNOWN_STAGE")
+    _require(
+        stage.get("output_thread") in ("M6", "M6-6H") and part["stage_clearance_diameter_mm"] >= 6,
+        "STAGE_THREAD_MISMATCH",
+    )
+    x, y = part["mounting_pitch_mm"]
+    holes = [[i * x / 2, j * y / 2] for i in (-1, 1) for j in (-1, 1)]
+    _require(all(p in stage["output_taps_uv_mm"] for p in holes), "STAGE_HOLE_MISMATCH")
+    return dict(
+        stage_sku=req["stage_sku"],
+        hole_uv_mm=holes,
+        origin_mm=stage["output_origin_mm"],
+        normal=stage["output_normal"],
+        radial_clearance_mm=(part["stage_clearance_diameter_mm"] - 6) / 2,
+        detector_attachment="UNVERIFIED",
+    )
+
+
+def _cube(part, req, evidence):
+    _require(part["kind"] == "MOUNT" and part["mount_kind"] == "CUBE_PLATFORM", "CUBE_PLATFORM_REQUIRED")
+    side = _length(req["edge_mm"])
+    bevel = _length(req["bottom_bevel_mm"])
+    _require(
+        req["edge"] == "BOTTOM_NEGATIVE_Y" and side == part["holds"]["size_mm"] and bevel < side,
+        "CUBE_ORIENTATION_OR_SIZE",
+    )
+    seat = part["cube_seat"]
+    _require(not seat["model_version_conflict"] and seat["groove_width_mm"] >= side, "CUBE_SEAT_CONFLICT")
+    # In a centred YZ section a 45 degree bottom chamfer loses one mm of relief per
+    # mm of height. Vertical edge chamfers do not relieve a boss at mid-face.
+    height = _length(evidence["boss_height_mm"])
+    intrusion = _length(evidence["boss_tip_y_mm"] + side / 2)
+    # The catalog stores the centred penetration to the nearest micrometre.
+    _require(abs(intrusion - seat["intrusion_mm"]) <= 0.0005, "BOSS_DATUM_MISMATCH")
+    margin = round(max(0, bevel - height) - intrusion, 6)
+    _require(margin > 0, "BOSS_INTERFERENCE")
+    _require(bevel == evidence["tested_bevel_mm"] and evidence["interior_hits"] == 0, "UNREVIEWED_BEVEL")
+    return dict(
+        centred_threshold_mm=round(height + intrusion, 6),
+        boss_margin_y_mm=margin,
+        centre_height_mm=seat["support_height_mm"] + side / 2,
+        shape="VIRTUAL_CUBE",
+        floor_contact_mm2=_length(evidence["floor_contact_mm2"]),
+    )
+
+
+def _slot(part, req, evidence, stages):
+    _require(part["kind"] == "MOUNT" and part["gimbal"]["slot_fastener"] == "M4", "M4_SLOT_REQUIRED")
+    stage = stages.get(req["stage_sku"])
+    _require(
+        stage
+        and stage["output_normal"] == "+Z"
+        and any(
+            tap["uv_mm"] == req["hole_uv_mm"] and tap["thread"] in ("M4", "M4-6H")
+            for tap in stage.get("output_taps", [])
+        ),
+        "STAGE_THREAD_MISMATCH",
+    )
+    _require(req == evidence["tested_request"] and evidence["interior_hits"] == 0, "UNREVIEWED_SLOT_POSE")
+    _length(req["head_diameter_mm"])
+    _length(req["head_height_mm"])
+    width = part["gimbal"]["slot_width_mm"]
+    insertion = _length(req["underhead_mm"]) - _length(evidence["wall_mm"])
+    _require(width > 4 and 0 < insertion <= _length(evidence["bore_span_mm"]), "INVALID_SLOT_CLEARANCE")
+    return dict(
+        shank_margin_mm=round((width - 4) / 2, 6),
+        insertion_mm=round(insertion, 6),
+        head_gap_mm=_length(evidence["head_gap_mm"]),
+        base_contact_mm2=_length(evidence["base_contact_mm2"]),
+        mount_translation_mm=evidence["translation_mm"],
+        optic_seating="NOT_CHECKED",
+    )
+
+
+def solve(entry, case, stages):
+    """Recompute the selected, digest-bound interface without inferring neighboring hardware."""
+    kind, part, req = entry["kind"], entry["identity"], case["request"]
+    evidence = case["evidence"]
+    _require(
+        case.get("geometry_status") == SCOPE
+        and case.get("optical_path_status") == "UNVERIFIED"
+        and case.get("project") is None
+        and isinstance(evidence, dict)
+        and all(isinstance(case.get(k), list) and case[k] for k in ("conditions", "exclusions")),
+        "INTERFACE_SCOPE_REQUIRED",
+    )
+    parts = [dict(role=part["kind"], sku=entry["sku"], quantity=1)]
+    if kind == "slot_head":
+        _require(
+            set(req)
+            == {"stage_sku", "hole_uv_mm", "slot_offset_x_mm", "underhead_mm", "head_diameter_mm", "head_height_mm"},
+            "SLOT_ONLY",
+        )
+        fit = _slot(part, req, evidence, stages)
+        parts.append(dict(role="TRANSLATION_STAGE", sku=req["stage_sku"], quantity=1))
+    elif kind == "cube_relief":
+        _require(set(req) == {"edge_mm", "edge", "bottom_bevel_mm"}, "CUBE_ONLY")
+        fit = _cube(part, req, evidence)
+    elif kind == "stage_pattern":
+        _require(set(req) == {"stage_sku"}, "STAGE_ONLY")
+        fit = _pattern(part, req, stages)
+        parts.append(dict(role="TRANSLATION_STAGE", sku=req["stage_sku"], quantity=1))
+    else:
+        _length(req["diameter_mm"])
+        _length(req["thickness_mm"])
+        extra = {"flat_seat": {"ring", "washer_mm"}, "opposed_rings": {"ring", "ring_count"}}
+        _require(set(req) == {"diameter_mm", "thickness_mm"} | extra.get(kind, set()), "UNSUPPORTED_INTERFACE_INPUT")
+        compute = {"flat_seat": _flat, "reference_disc": _reference, "opposed_rings": _rings, "jaw_contact": _jaw}[kind]
+        fit = compute(part, req, evidence)
+    return dict(
+        scope=SCOPE,
+        status="INCOMPLETE",
+        geometry_status=SCOPE,
+        optical_path_status="UNVERIFIED",
+        collision_status="NOT_RUN",
+        fit=fit,
+        physical_fit="UNVERIFIED",
+        design_bom=dict(parts=parts, accessories=case.get("required_accessories", [])),
+        purchase_bom=[],
+    )

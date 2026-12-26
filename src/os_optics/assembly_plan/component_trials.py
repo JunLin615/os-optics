@@ -7,6 +7,7 @@ from copy import deepcopy
 from hashlib import sha256
 from math import dist
 
+from . import component_interface
 from .mechanical import canonical_mechanical_bytes, load_mechanical_catalog, seal_mechanical_document
 
 LIBRARY = "opensci.component_trials"
@@ -18,7 +19,7 @@ ACCESSORIES = {
     "lens_tube": "LENS_TUBE",
     "tube_clamp": "TUBE_CLAMP",
 }
-KINDS = (*MOUNTS, *ACCESSORIES, "fixed_lens")
+KINDS = (*MOUNTS, *ACCESSORIES, "fixed_lens", *component_interface.KINDS)
 
 
 class TrialError(ValueError):
@@ -80,7 +81,8 @@ def _check_entry(entry):
         and part["kind"] == ACCESSORIES[kind]
     )
     mode = "solid" if kind == "fixed_lens" else "screen"
-    if not valid or key != part["opensci_sku"] or part["collision"]["mode"] != mode:
+    local = kind in component_interface.KINDS
+    if key != part["opensci_sku"] or (not local and (not valid or part["collision"]["mode"] != mode)):
         raise TrialError("COMPONENT_PROFILE_MISMATCH", sku=key)
     if not isinstance(cases, list) or not cases:
         raise TrialError("COMPONENT_CASE_REQUIRED", sku=key)
@@ -238,6 +240,19 @@ class ComponentTrials:
                     _target(entry["kind"], case)
             self._mechanical = trial_document(base, [e["identity"] for e in entries])
             self._entries = {e["sku"]: e for e in entries}
+            self._scope = "COMPONENT_PREVIEW_ONLY"
+            if any(e["kind"] in component_interface.KINDS for e in entries):
+                if not all(e["kind"] in component_interface.KINDS for e in entries):
+                    raise TrialError("MIXED_TRIAL_SCOPES")
+                self._scope = component_interface.SCOPE
+                self._stages = {
+                    r["opensci_sku"]: r for r in json.loads(base)["identities"] if r["kind"] == "TRANSLATION_STAGE"
+                }
+                # A budget can use an unscreened part. Require a valid local computation
+                # before listing it and never dispatch it to a support planner.
+                for entry in entries:
+                    for case in entry["cases"]:
+                        component_interface.solve(entry, case, self._stages)
         except (TypeError, KeyError, AttributeError, StopIteration) as exc:
             raise TrialError("INVALID_COMPONENT_LIBRARY") from exc
         self._pins["trial_digest"] = json.loads(self._mechanical)["content_digest"]
@@ -276,7 +291,7 @@ class ComponentTrials:
                         case_ids=[c["id"] for c in cases],
                     )
                 )
-        return {"scope": "COMPONENT_PREVIEW_ONLY", "bindings": dict(self._pins), "count": len(rows), "candidates": rows}
+        return {"scope": self._scope, "bindings": dict(self._pins), "count": len(rows), "candidates": rows}
 
     def inspect(self, sku, case_id=None):
         entry = self._get(sku)
@@ -284,7 +299,7 @@ class ComponentTrials:
             raise TrialError("UNKNOWN_COMPONENT_CASE", sku=sku, case_id=case_id)
         return deepcopy(
             {
-                "scope": "COMPONENT_PREVIEW_ONLY",
+                "scope": self._scope,
                 "bindings": self._pins,
                 "sku": sku,
                 "kind": entry["kind"],
@@ -332,7 +347,10 @@ class ComponentTrials:
             bound, target = _bind_project(entry, case, project, instance)
         elif instance is not None:
             raise TrialError("PROJECT_REQUIRED")
-        result = _dispatch(self._mechanical, self._optical, entry, bound)
+        if self._scope == component_interface.SCOPE:
+            result = component_interface.solve(entry, bound, self._stages)
+        else:
+            result = _dispatch(self._mechanical, self._optical, entry, bound)
         if target and entry["kind"] in ("iris", "laser_clamp"):
             prior = _dispatch(self._mechanical, self._optical, entry, case)
             if not _same(result["placement"], prior["placement"]):
@@ -347,7 +365,7 @@ class ComponentTrials:
         snapshot = {
             "schema": SNAPSHOT,
             "schema_version": "1.0",
-            "scope": "COMPONENT_PREVIEW_ONLY",
+            "scope": self._scope,
             "status": "INCOMPLETE",
             "bindings": self._pins,
             "sku": sku,

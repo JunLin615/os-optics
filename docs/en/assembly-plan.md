@@ -363,6 +363,21 @@ virtual parts and required accessories. The purchase BOM stays empty. Optical cl
 and collisions outside the stated scope remain unverified. Reopening recomputes the entire snapshot
 and refuses changed inputs or results.
 
+### Single-interface calculations
+
+Point the same commands at a separate reviewed library of interface cases and verify its SHA-256
+independently. Check the returned `scope` before using a result. For `INTERFACE_ONLY`, choose an
+exact case with `component list --kind stage_pattern` or
+`component list --kind jaw_contact --match '{"request":{"diameter_mm":25}}'`.
+Read `component show SKU`, then use `solve` and `reopen` as above without a Project.
+
+Read `result.fit` together with the case conditions and exclusions. A stage pattern can align mounting
+holes while the sensor side remains unknown. A jaw calculation covers one opening and the tested
+thicknesses only. Other cases cover nominal flat seats, original disc positions, opposed rings,
+bevels on virtual cubes and screw head clearance in a slot. Do not infer an adjustment range, replace
+hardware silently or add a support chain. The snapshot remains `INCOMPLETE`, with
+`collision_status=NOT_RUN`, `physical_fit=UNVERIFIED` and an empty purchase BOM.
+
 ## Manual translation stage trial
 
 After `os-optics catalog sync`, the `translation-stage`, `iris`, `laser-clamp` and `tube` commands can use a single active mechanical catalog. An explicit `--mechanical FILE` selects that file. When multiple sources are configured, choose one file. The tube command can also resolve its optical catalog from the Project or active release. Keep the same catalog for replay.

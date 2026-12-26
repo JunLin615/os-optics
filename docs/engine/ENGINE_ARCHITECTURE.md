@@ -139,6 +139,13 @@ datum, including the relative source and coupon geometry for clear-edge cases. K
 remain visible for diagnosis. A saved preview binds the inputs and any external Project. Reopening
 recomputes every result field, including the empty purchase BOM, before accepting the snapshot.
 
+An interface library contains only [single-interface cases](../../src/os_optics/assembly_plan/component_interface.py).
+Mixing these with component previews is rejected. The loader recalculates all interface cases before
+listing them. The solver uses the selected identity, its reviewed evidence and, for stage references,
+the bound base catalog. A dimension budget may use an identity without a collision model. The resulting
+`INTERFACE_ONLY` snapshot records a local fit, skips system collision checks, excludes external Projects
+and cannot grant ordinary planning or purchasing eligibility.
+
 ### Estimated rotation stops
 
 [Rotation seating](../../src/os_optics/assembly_plan/kernel/rotation_seat.py) applies when a `ROTATION` mount

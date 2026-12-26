@@ -75,6 +75,10 @@ report the reason or select a permitted alternative. `component solve SKU --case
 and `component reopen trial.json` return a preview with a design BOM only. Exit 0 means the trial ran.
 The snapshot remains `INCOMPLETE`. Never submit it for a quote or claim full-system clearance.
 
+For `scope=INTERFACE_ONLY`, use the [separate interface library](docs/en/assembly-plan.md#single-interface-calculations)
+without a Project. Report only the local measurements in `result.fit` with the case assumptions and
+exclusions. A hole pattern match leaves the payload side open. A trial disc does not define a range.
+
 A plan with findings is still written. Read `status.state` (`READY`,
 `READY_WITH_WARNINGS`, `INCOMPLETE`, `HAS_ERRORS`; exit 0, 0, 2, 1) and each finding's
 items, interface and basis before editing. Edits are atomic. `--op-id` replays safely.

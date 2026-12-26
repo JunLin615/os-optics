@@ -350,6 +350,18 @@ os-optics assembly plan component reopen trial.json
 查看 `case.conditions`、`case.exclusions` 和 `result.design_bom` 了解假设、虚拟件和所需配件。
 采购清单为空。整束通光、实物配合与范围外的碰撞仍待验证。重开时重新计算并比对整份快照，输入或结果变化会被拒绝。
 
+### 单个接口计算
+
+使用相同命令，切换到单独审核的接口库并独立核对 SHA-256。先检查返回的 `scope`。
+当范围是 `INTERFACE_ONLY`，可以用 `component list --kind stage_pattern` 查台面孔组，或用
+`component list --kind jaw_contact --match '{"request":{"diameter_mm":25}}'` 查指定爪位。
+先读 `component show SKU`，选取符合约束的构型，再按上文求解和重开。此处不绑定外部 Project。
+
+结合构型条件和排除项读取 `result.fit`。例如，台面孔组对齐时，探测端仍可未知。三爪只计算指定开口和
+已核厚度。还可核对名义平片落座、原圈位试片、双圈轴向占用、虚拟方块倒角和槽内螺帽间隙。
+禁止外推调节范围、擅自换件或补成支撑链。快照保留 `INCOMPLETE`，结果中
+`collision_status=NOT_RUN`、`physical_fit=UNVERIFIED`，采购清单为空。
+
 ## 手动位移台试摆
 
 执行 `os-optics catalog sync` 后，`translation-stage`、`iris`、`laser-clamp` 和 `tube` 可直接使用当前唯一的机械目录。配置了多个来源时，用 `--mechanical FILE` 指定其中一份。`tube` 还可按 Project 或当前版本查找光学目录。重开快照时需要同一份目录。
