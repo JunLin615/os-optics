@@ -869,8 +869,10 @@ The same passes leave the phase between the two beams open: the trace gives a co
 one and an element without a thickness none, and neither is a statement about the part. Where one beam makes such a pass
 and the other does not, their `phase_difference_rad` is stated at those default phases with `value_basis`
 (`UNSTATED_PHASE_AS_INTERFACE`, the passes) and a target on it is reported and not decided; behind an element that
-states no optical path (an ideal or tabulated thin lens, a Faraday rotator, a grating) it is not computed
-(`PHASE_UNDEFINED`). Passes both beams make alike cancel, and a coating that states its phases gives the value (a phase
+states no optical path (an ideal or tabulated thin lens, a Faraday rotator, a grating) it is stated the same way on the
+thin-element path (`THIN_ELEMENT_PATH`: a lens's paraxial `-n h^2 / 2f` at the chief ray's height, nothing for the others),
+beside the combined power's range over every phase, while their optical path difference has no value (a target on it is
+`UNKNOWN`, `PHASE_UNDEFINED`). Passes both beams make alike cancel, and a coating that states its phases gives the value (a phase
 table states the phase without its group delay: such a pass is listed in `group_delay_unknown_at` ending in `#phase`).
 The fringe period and the beams' spatial overlap do not depend on it.
 A coating may also state a bound of its group delay, `group_delay_bound_fs` (catalog coatings from catalog schema 3.2,
@@ -1814,8 +1816,9 @@ the 3D view as its real body. A Project made only of declared models needs no ca
   replacing an air segment of length `L` by vacuum changes the optical path by `(1 − n_air) L`. Wavelengths are vacuum
   wavelengths in every environment: changing the environment is physics, not notation. Materials with thermo-optic data
   are evaluated at the environment temperature.
-  A coating is piecewise-constant `bands`, a tabulated `spectrum` (unpolarized, or with `reflectance_s` / `_p` and
-  `transmittance_s` / `_p` per wavelength) or an `angular_spectrum`: s / p tables over wavelength × angle of incidence,
+  A coating is `bands` (constant within each band, linear between the edges of neighbouring bands), a tabulated
+  `spectrum` (unpolarized, or with `reflectance_s` / `_p` and `transmittance_s` / `_p` per wavelength) or an
+  `angular_spectrum`: s / p tables over wavelength × angle of incidence,
   read at the angle in the medium the light arrives from and interpolated bilinearly. An optional `phase` states the
   coating's reflection and / or transmission phases per polarization (constant, or tabulated over wavelength), with
   `r = √R e^{iφ}`, `t = √T e^{iφ}` in the Engine's s / p triad and the time dependence `exp(−iωt)`: a mirror, splitter
@@ -1828,7 +1831,10 @@ the 3D view as its real body. A Project made only of declared models needs no ca
   `details.design_point`: `quantity` (`angle_of_incidence_deg` / `wavelength_nm`), `design_values`, `observed`, for an
   angle its `reading` (`AIR_EQUIVALENT` / `INCIDENT_MEDIUM`), `tolerance_deg` / `tolerance_rel`, the `setting` that
   holds it and its `source` (`PROJECT` / `ENGINE_DEFAULT`), the `coating_kind`, and `assumed:
-  HELD_AT_NEAREST_STATED_POINT` where the run used the coefficient published at the point.
+  HELD_AT_NEAREST_STATED_POINT` where the run used the coefficient published at the point (not for light between two
+  of a coating's single wavelengths, whose values the Engine interpolates). The numbers a coating finding with
+  `assumed` qualifies state that stand-in in their `value_basis` (`RESULTS_AND_EXPORT.md`, a coating met beyond its
+  single design point).
 * A reflecting surface (`traced: REFLECTED`) that states no `coating_id` is an ideal reflector: reflectance 1 for both
   polarizations, reflection phases π (s) and 0 (p). The run summary's `element_models` row lists such surfaces in
   `ideal_reflectors`; the light behind them carries no coating loss. A splitting surface with the same medium on both

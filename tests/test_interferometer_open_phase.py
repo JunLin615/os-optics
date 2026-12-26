@@ -367,24 +367,27 @@ def test_the_pair_range_is_the_numerically_integrated_range_over_every_phase(bea
 
 
 def test_a_phase_statement_lists_the_first_passes_and_counts_the_rest():
-    """Where the passes of open phase also state no optical path (here thin lenses) the phase has no value and the statement
-    names them; the coherence is stated at no added delay there (their delay is not bounded either)."""
-    delays_a = tuple(f"S{i:02d}/lens:thin_lens:+@0.000000" for i in range(11))
+    """Where the passes of open phase also state no optical path and the thin-element path gives no estimate (here modulator
+    passes of open phase) the phase has no value and the statement names them; the coherence is stated at no added delay there
+    (their delay is not bounded either)."""
+    delays_a = tuple(f"S{i:02d}/slm:modulator_open_modulated:+@0.000000" for i in range(11))
     a = _record("a", 1e-3, (0.0, 0.0), 1.0, 0.0, delays_a, 100.0, 1000.0)
     b = _record("b", 1e-3, (0.0, 0.0), 1.0, 0.0, (), 100.0, 1000.0)
     pair, issues = analyse_pair(a, b, NumericalConfig())
-    assert "S07/lens:thin_lens:+ and 3 more state no phase" in pair.phase_statement and "S08" not in pair.phase_statement
+    assert "S07/slm:modulator_open_modulated:+ and 3 more state no phase" in pair.phase_statement and "S08" not in pair.phase_statement
     assert len(next(i for i in issues if i.code.value == "PHASE_UNDEFINED").numerical_context["passes"]) == 8
     assert pair.phase_difference_rad is None and pair.combined_power_collinear_W is None
     assert len(pair.value_basis["coherence_factor"].assumed[0].at) == 11  # (the basis names every pass)
 
 
-def test_a_phase_undefined_names_the_element_without_an_optical_path_and_never_a_coating_phase():
-    """PHASE_UNDEFINED arises only where a pass one beam makes states neither its phase nor its optical path (here an ideal
-    thin lens in one arm of a combiner of stated phases); a coating without a stated phase alone gives the phase on the
-    default phases with an ESTIMATE entry (``test_phase_difference_open.py``). So the issue, the pair's statement and a
-    target on the phase difference name that element and its remedy -- model it with its surfaces / thickness and
-    material -- and never ask for the coating's phases, which do not clear the code."""
+def test_a_thin_lens_in_one_arm_estimates_the_phase_and_names_the_element_never_a_coating_phase():
+    """Where a pass one beam makes states neither its phase nor its optical path (here an ideal thin lens in one arm of a
+    combiner of stated phases) the phase difference and the combined power are estimates on the thin-element path
+    (THIN_ELEMENT_PATH, the lens named), beside the combined power's range over every phase, and the optical path
+    difference has no value; a coating without a stated phase alone gives the phase on the default phases with an
+    ESTIMATE entry (``test_phase_difference_open.py``). So the pair's statement and a target on the optical path difference
+    name that element and its remedy -- model it with its surfaces / thickness and material -- and never ask for the
+    coating's phases; a target on the phase difference is reported and not decided."""
 
     from os_optics import builders as B
     from os_optics.contracts import ProjectSnapshot, Target
@@ -404,21 +407,30 @@ def test_a_phase_undefined_names_the_element_without_an_optical_path_and_never_a
     bs = bs.model_copy(update={"surfaces": (surface.model_copy(update={"interaction": interaction}),)})
     lens = B.thin_lens("TL", focal_length_mm=1e6, clear_radius_mm=5.0, position=(0.0, -50.0, 0.0), axis=(0.0, 1.0, 0.0))
     out = B.observation_plane("P", position=(50.0, 0.0, 0.0), normal=(1.0, 0.0, 0.0), radius_mm=10.0)
-    target = Target(target_id="phi", metric="phase_difference_rad", observation_id="P", source_id="A", source_id_b="B",
-                    minimum=0.0, unit="rad")
-    result = run(ProjectSnapshot(project_id="c", components=(a, b, bs, lens), observations=(out,), targets=(target,)))
-    (pair,) = [x for x in result.interference if "PHASE_UNDEFINED" in x.issue_codes]
-    assert pair.phase_difference_rad is None and pair.combined_power_collinear_W is None
+    targets = (Target(target_id="phi", metric="phase_difference_rad", observation_id="P", source_id="A", source_id_b="B",
+                      minimum=0.0, unit="rad"),
+               Target(target_id="opd", metric="optical_path_difference_mm", observation_id="P", source_id="A", source_id_b="B",
+                      minimum=-1.0, maximum=1.0, unit="mm"))
+    result = run(ProjectSnapshot(project_id="c", components=(a, b, bs, lens), observations=(out,), targets=targets))
+    (pair,) = result.interference
+    assert "PHASE_UNDEFINED" not in pair.issue_codes and not [i for i in result.issues if i.code.value == "PHASE_UNDEFINED"]
+    assert pair.optical_path_difference_mm is None and pair.optical_path_length_mm_b is None
+    for name in ("phase_difference_rad", "combined_power_collinear_W"):
+        entry = pair.value_basis[name]
+        assert entry.kind.value == "ESTIMATE" and getattr(pair, name) is not None
+        (thin,) = [x for x in entry.assumed if x.input.value == "THIN_ELEMENT_PATH"]
+        assert thin.at == ("TL/lens:thin_lens:-",)
+        assert not [x for x in entry.assumed if x.input.value == "UNSTATED_PHASE_AS_INTERFACE"]
+    # (the stated bound: the combined power's range over every phase)
+    assert pair.combined_power_collinear_min_W <= pair.combined_power_collinear_W <= pair.combined_power_collinear_max_W
     assert pair.phase_statement.endswith("To obtain the value, model the element with its thickness and material.")
-    (issue,) = [i for i in result.issues if i.code.value == "PHASE_UNDEFINED"]
-    assert issue.suggested_action == "model the element with its thickness and material"
-    (graded,) = result.targets
-    assert graded.status.value == "UNKNOWN" and "thin lens, a Faraday rotator or a diffraction grating" in graded.message
-    for text in (pair.phase_statement, issue.suggested_action, graded.message):
+    graded = {t.target_id: t for t in result.targets}
+    assert graded["phi"].value == pair.phase_difference_rad and graded["phi"].assessment.value == "INDETERMINATE"
+    assert graded["phi"].value_basis["value"].kind.value == "ESTIMATE"
+    assert graded["opd"].value is None and graded["opd"].status.value == "UNKNOWN" and "PHASE_UNDEFINED" in graded["opd"].issue_codes
+    assert "thin lens, a Faraday rotator or a diffraction grating" in graded["opd"].message
+    for text in (pair.phase_statement, graded["opd"].message):
         assert "coating" not in text, text
-    # A headless consumer receives structured phase reasons directly, not translated editor strings.
-    assert pair.phase_difference_rad is None and "PHASE_UNDEFINED" in pair.issue_codes
-    assert issue.suggested_action == "model the element with its thickness and material"
 
 
 def test_beams_crossing_the_plane_in_opposite_directions_add_and_have_no_range():

@@ -398,7 +398,7 @@ class Observations:
                 detected_power_min_W=None if pk.power_bound_W is not None else reading.detected_min_W, parent_path_id=pk.parent_path_id,
                 within_acceptance=accepted, tail_within_acceptance=reading.tail_accepted, chief_obstructed=pk.chief_obstructed,
                 transfer=transfer,
-                transfer_issue=transfer_issue, ray_opl_defined=not pk.opl_undefined, source_e1=pk.src.e1.copy(), source_e2=pk.src.e2.copy(),
+                transfer_issue=transfer_issue, ray_opl_defined=not pk.opl_undefined, thin_path_mm=pk.thin_path, source_e1=pk.src.e1.copy(), source_e2=pk.src.e2.copy(),
                 power_scope=pk.power_scope, held=pk.held, met_first=pk.met_first, left_beyond=pk.left_beyond, group_opl_mm=pk.gpl, gdd_mm2=pk.gdd,
                 dispersive=pk.dispersive, delays=pk.delays,
                 power_bound_W=(min(pk.power_bound_W, pk.chief_power()) if pk.bulk_loss_unknown and pk.power_bound_W is not None

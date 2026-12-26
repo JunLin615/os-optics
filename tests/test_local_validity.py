@@ -29,6 +29,7 @@ from local_helpers import (
     HWP,
     PCX_F100,
     PLATE_BS,
+    POWER_W,
     POLARIZER,
     SQRT_HALF,
     TEST_CATALOG_VERSION,
@@ -609,6 +610,106 @@ def test_a_finding_at_a_single_design_angle_carries_the_point_the_tolerance_and_
     # a finding that is not at a single design point has no details (and its row keeps its keys)
     mirror = _mirror_at(50.0)  # the mirror's coating is published for a range, 0-45 deg
     assert [i.details for i in mirror.model_scope_issues] == [None] and "details" not in mirror.model_scope_issues[0].as_dict()
+
+
+def _held(basis: dict | None) -> list[tuple[str, float, str, str]]:
+    """The ``HELD_AT_NEAREST_STATED_POINT`` stand-ins of a stored value-basis entry: (surface, point, unit, code)."""
+    return sorted((a["at"][0], a["value"], a["unit"], a["code"]) for a in (basis or {}).get("assumed") or ()
+                  if a["input"] == "HELD_AT_NEAREST_STATED_POINT")
+
+
+def test_values_computed_with_a_held_single_design_angle_state_the_held_point():
+    """The plate splitter turned 4 deg: the Engine computes both faces with the coefficients published for 45 deg (held at
+    that point), so every number the findings qualify states it -- ``HELD_AT_NEAREST_STATED_POINT`` at each surface with
+    the published 45 deg -- beside the failed check of the angle the light met; never as a value known there."""
+
+    from os_optics.results import load_run  # noqa: PLC0415
+
+    result = run(_splitter_fold(4.0), catalog=with_lossless_bulk(catalog_document()))
+    expected = [("BS/S1", 45.0, "deg", "COATING_AOI_OUTSIDE_RANGE"), ("BS/S2", 45.0, "deg", "COATING_AOI_OUTSIDE_RANGE")]
+    (target,) = result.summary()["targets"]
+    entry = target["value_basis"]["value"]
+    assert entry["kind"] == "ESTIMATE" and _held(entry) == expected
+    assert sorted(c["at"][0] for c in entry["validity"] if c["within"] is False) == ["BS/S1", "BS/S2"]  # the checks stay
+    monitor = load_run(result).monitor("t")
+    assert _held(monitor["value_basis"]["total_power_W"]) == expected
+    (arrival,) = monitor["arrivals"]
+    assert _held(arrival["value_basis"]["beam.power_W"]) == expected
+    assert not any(_held(entry) for field, entry in arrival["value_basis"].items() if field.startswith("beam.position"))
+    # the Engine result is the same with a Project tolerance that keeps the light in scope: then nothing is held
+    stated = run(_splitter_fold(4.0, {"single_angle_deg": {"beamsplitter": 5, "anti_reflection": 5}}),
+                 catalog=with_lossless_bulk(catalog_document()))
+    assert not _held(stated.summary()["targets"][0].get("value_basis", {}).get("value"))
+
+
+def test_an_interference_coating_beyond_its_edge_shift_limit_states_no_held_point():
+    """The dichroic turned 3.2 deg: its anti-reflection back face is held at 45 deg (3 deg tolerance), but its interference
+    face beyond the edge-shift limit is not -- its published spectrum does not stand for the light's -- so only the back face
+    is stated as held; both checks stay."""
+
+    from os_optics.results import load_run  # noqa: PLC0415
+
+    result = _dichroic_fold(3.2, catalog=with_lossless_bulk(catalog_document()))
+    facts = {i.surface_id: i.details["design_point"] for i in result.model_scope_issues if i.code == "COATING_AOI_OUTSIDE_RANGE"}
+    assert "assumed" not in facts["S2"] and facts["S1"]["assumed"] == "HELD_AT_NEAREST_STATED_POINT"
+    entry = load_run(result).monitor("t")["value_basis"]["total_power_W"]
+    assert _held(entry) == [("DM/S1", 45.0, "deg", "COATING_AOI_OUTSIDE_RANGE")]
+    assert {c["at"][0] for c in entry["validity"] if c["code"] == "COATING_AOI_OUTSIDE_RANGE"} == {"DM/S1", "DM/S2"}
+
+
+def _two_line_mirror(wavelength_nm: float):
+    """A fold mirror whose high reflector is stated at two laser lines only, 532 nm (R 0.99) and 1064 nm (R 0.5)."""
+    document = catalog_document() | {"catalog_version": "2026-01-01.2"}
+    for coating in document["coatings"]:
+        if coating["kind"] == "DIELECTRIC_HIGH_REFLECTOR":
+            band = coating["bands"][0]
+            coating["bands"] = [dict(band, min_nm="532", max_nm="532", reflectance="0.99"),
+                                dict(band, min_nm="1064", max_nm="1064", reflectance="0.5")]
+    for sku in (FLAT_MIRROR, CONCAVE_MIRROR, DICHROIC):  # a model band lies inside its coatings' bands
+        product_document(sku, document)["simulation_models"][0]["valid_band_nm"] = {"min_nm": "532", "max_nm": "532", "status": "SPECIFIED"}
+    mirror = project([source(position=(-100.0, 0.0, 0.0), wavelength_nm=wavelength_nm),
+                      element("M1", "mirror", FLAT_MIRROR, (0.0, 0.0, 0.0), FOLD_X_TO_Y, catalog_version=None)],
+                     [plane("out", (0.0, 60.0, 0.0), ALONG_Y)],
+                     [{"target_id": "folded", "metric": "power_W", "observation_id": "out", "minimum": 1e-4, "unit": "W"}])
+    return run(mirror, catalog=document)
+
+
+def test_light_between_two_stated_laser_lines_is_interpolated_not_held():
+    """Between two single design wavelengths the Engine interpolates the coating's values (800 nm: R = 0.99 - 0.49 * 268 /
+    532), which holds neither point: the finding states no held value and no number claims one. Beyond the outermost line
+    (450 nm) the value is the 532 nm line's, held there, and is stated so."""
+
+    from os_optics.results import load_run  # noqa: PLC0415
+
+    between = _two_line_mirror(800.0)
+    (issue,) = [i for i in between.model_scope_issues if i.code == "COATING_WAVELENGTH_OUTSIDE_BANDS"]
+    assert issue.details["design_point"]["design_values"] == [532.0, 1064.0] and "assumed" not in issue.details["design_point"]
+    (arrival,) = arrivals(between.result, "out")
+    assert abs(arrival.beam.power_W / POWER_W - (0.99 - 0.49 * 268.0 / 532.0)) < 1e-9  # interpolated, not either line's value
+    assert not _held(between.summary()["targets"][0]["value_basis"]["value"])
+    assert not _held(load_run(between).monitor("out")["value_basis"]["total_power_W"])
+
+    beyond = _two_line_mirror(450.0)
+    (issue,) = [i for i in beyond.model_scope_issues if i.code == "COATING_WAVELENGTH_OUTSIDE_BANDS"]
+    assert issue.details["design_point"]["assumed"] == "HELD_AT_NEAREST_STATED_POINT"
+    (arrival,) = arrivals(beyond.result, "out")
+    assert abs(arrival.beam.power_W / POWER_W - 0.99) < 1e-12  # the 532 nm line's value
+    expected = [("M1/S1", 532.0, "nm", "COATING_WAVELENGTH_OUTSIDE_BANDS")]
+    assert _held(beyond.summary()["targets"][0]["value_basis"]["value"]) == expected
+    assert _held(load_run(beyond).monitor("out")["value_basis"]["total_power_W"]) == expected
+
+
+def test_a_retarder_published_for_one_wavelength_states_its_checks_only():
+    """A waveplate's single design wavelength is a finding of the model's band, which touches every kind of quantity: the
+    Engine computes the plate's retardance at the light's wavelength (zero-order: lambda0 / lambda), so its numbers carry the
+    failed check, and no held coefficient."""
+
+    from os_optics.results import load_run  # noqa: PLC0415
+
+    for multi_order, wavelength_nm in ((False, 650.0), (True, 633.5)):
+        monitor = load_run(_hwp_scope(_single_wavelength_hwp(multi_order=multi_order), wavelength_nm)).monitor("out")
+        entry = monitor["value_basis"]["total_power_W"]
+        assert [c["code"] for c in entry["validity"]] == ["MODEL_WAVELENGTH_OUTSIDE_BAND"] and not _held(entry)
 
 
 def test_a_run_directory_with_a_design_point_finding_verifies(tmp_path):

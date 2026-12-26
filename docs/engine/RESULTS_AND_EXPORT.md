@@ -706,6 +706,19 @@ not cover goes on with the coating's values at the nearest stated point. Its pow
 at, `validity` the data's range, the value asked for and `within` false, both with `code` `COATING_OUT_OF_RANGE`; the
 surface is also in `power_out_of_scope_at`. Positions, directions and beam sizes there are the model's values.
 
+**A coating met beyond its single design point.** A coating published for one design angle (a metallic, dielectric
+high-reflector, anti-reflection or beamsplitter coating) or for single design wavelengths, met beyond the tolerance in force,
+is a model-scope finding (`COATING_AOI_OUTSIDE_RANGE`, `COATING_WAVELENGTH_OUTSIDE_BANDS`) whose `details.design_point`
+states `assumed: HELD_AT_NEAREST_STATED_POINT`: the Engine computed with the coefficients published at that point. Every
+number the finding qualifies -- a target's `value`, the plane's `total_power_W`, an arrival's powers and polarization, a
+line's power, a reading, an analysis quantity -- then carries, beside the failed check of the value the light met, an
+`assumed` entry `HELD_AT_NEAREST_STATED_POINT` at the check's surface with the published point the coefficients were read
+at (`value`, in the check's `unit`) and the finding's `code`. Light between two of a coating's single design wavelengths
+is not held: the Engine interpolates the coating's values between them, so that finding states no `assumed` and the
+numbers carry its checks only. An interference coating beyond its edge-shift limit, a filter and a published model's
+band (`MODEL_WAVELENGTH_OUTSIDE_BAND`, which touches every kind of quantity) carry their checks only. The plane and the
+target stay `OUT_OF_MODEL_SCOPE` and `INDETERMINATE`.
+
 ## Power on a plane where beams of one source arrive
 
 **What `power_W` adds.** `power_W` and `ObservationResult.total_power_W` add the powers of the beams that arrive on the plane: Pa + Pb. The
@@ -731,7 +744,12 @@ interferometer the arms meet those coatings differently, so:
   phases (a splitter's reflection pi/2 from its transmission, a mirror's (pi, 0), a bare interface's Fresnel phases): each carries
   `value_basis` of kind `ESTIMATE` with `UNSTATED_PHASE_AS_INTERFACE` and the passes that leave the phase open, in the form
   `<surface_id>:<event>:<side>`. Where such a pass also states no optical path (an ideal or tabulated thin lens, a Faraday rotator, a
-  grating) they have no value (`PHASE_UNDEFINED`) and `phase_statement` names the passes.
+  grating) the pair's `phase_difference_rad` and `combined_power_collinear_W` are stated on the thin-element path (a lens's paraxial
+  `-n h^2 / 2f` at the chief ray's height, nothing for the others, no substrate path) with `THIN_ELEMENT_PATH` and those passes in their
+  entry, `optical_path_difference_mm` has no value (the error of any estimate of it has no bound) and `phase_statement` names the
+  passes; the phase may be any, so the range below is the statement. Behind a modulator beam of open phase they have no value
+  (`PHASE_UNDEFINED`), and so does the plane's `CoherentSuperposition.total_power_W` behind any of these elements (its arrivals
+  state no optical path).
 - The degree of coherence and the fringe visibility keep their values, within `coherence_factor_min` / `coherence_factor_max`. Where a
   differing pass bounds no group delay they are stated at no added delay there (`value_basis`: `UNSTATED_GROUP_DELAY_ZERO` with the passes);
   where a pass of open phase meets a beam mixing s and p, the polarization overlap and the visibilities are on the default phases
@@ -1544,7 +1562,7 @@ the share of the beam its cold stop cuts, for every configuration of a design.
 ## Imaging analysis
 
 `RunResults.imaging(monitor, request=None, catalog=None)`, `os-optics results imaging RUN --monitor ID [--request R.json] [--catalog FILE] [--format json|text]` and `json_api.run_results(files, {"kind": "imaging", "monitor", "request"})`
-trace the run's fields again with a dense pupil grid (`os-optics schema imaging-request`; `PHYSICS_SCOPE.md`, P10h). The request states `fields` (source ids), `wavelengths_nm`,
+trace the run's fields again with a dense pupil grid (`os-optics schema imaging-request`; `PHYSICS_SCOPE.md`, P10h). The request states `fields` (the run's beam sources, the components with a `source`, named by their `source.source_id`: an extended emitter, a sample's emission among them, is not traced again, and named it is a `<source>.field` quantity `NOT_APPLICABLE` with reason `FIELD_NOT_A_BEAM_SOURCE`, as an unknown id is), `wavelengths_nm`,
 `crossing_index`, `launch_grid`, `launch_radius_beam_radii` (the pupil, when stated), `max_launch_radius_beam_radii` (how far the search for the system's aperture grows the launch disc, default 16 beam radii; where
 nothing cuts it the field is analysed on a disc of 2 beam radii and each number carries `value_basis` `ESTIMATE` / `UNIFORM_PUPIL` beside the state `UNKNOWN`, `PUPIL_NOT_BOUNDED`), `psf_samples`, `psf_half_width_um`, `frequencies_cyc_per_mm`, `reference` (`CENTROID`, `CHIEF`), `include_psf_map` and `image_plane` (below),
 and what the analysis computes: `convergence` (default `true`: the analysis is done again with twice the rays per axis and every value is that finer grid's, with
@@ -1708,7 +1726,7 @@ Exit codes: 0 the analysis ran to its end, 1 an invalid request (`IMAGING_INVALI
 
 `RunResults.ghosts(monitor, request=None, catalog=None)`, `os-optics results ghosts RUN --monitor ID [--request R.json] [--catalog FILE]` and `json_api.run_results(files, {"kind": "ghosts", "monitor", "request"})`
 trace the run's request again with the reflection of every lens or window face followed as a ghost branch (`os-optics schema ghost-request`; `PHYSICS_SCOPE.md`, P10i). The request
-states `fields` (source ids; by default the run's beam sources, the components with a `source`: an extended emitter, a sample's emission among them, is not traced again,
+states `fields` (source ids; by default the run's beam sources, the components with a `source`, named by their `source.source_id`: an extended emitter, a sample's emission among them, is not traced again,
 and named it is a `<source>.field` quantity `NOT_APPLICABLE` with reason `FIELD_NOT_A_BEAM_SOURCE`), `wavelengths_nm`, `max_bounce_order` (1-4, default 2), `relative_power_floor` (default 1e-9 of the line's input), `max_listed` (per line, default 64)
 and the ghost trace's own `max_paths` / `max_trace_steps`, and `convergence` (default `true`: the trace is done again with twice the pupil rings and points per ring, and
 the values are the finer trace's; `false`: one trace with the sources' own pupil sampling, each value's `convergence.method` `NONE` with its sampling resolution kept).

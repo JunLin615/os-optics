@@ -3,7 +3,8 @@
 The lowering compiles every catalog product into the Engine's general physics (``compile.py``) and the Engine traces
 it without any product-specific rule. Published models are characterized only for a wavelength band, for the bands
 of their coatings and for a range of angles of incidence; outside them the Engine still computes something (a
-material's dispersion formula, a coating's value held between its bands), but that number is not published data.
+material's dispersion formula, a coating's values interpolated between its bands or held beyond them), but that number is
+not published data.
 So after the single Engine run, this module reads the Engine's own recorded paths and ray paths -- nothing is
 re-traced -- and reports every use outside a published characterization:
 
@@ -204,7 +205,7 @@ from .._vendor.shared_contracts.design_catalog import (
     WavelengthBandV1,
 )
 from ..config import NumericalConfig
-from ..contracts.basis import ValidityCheck
+from ..contracts.basis import Assumed, ValidityCheck
 from ..contracts.project import Target
 from ..contracts.results import ValidationResult
 from ..errors.status import AssumedInput
@@ -902,7 +903,9 @@ def design_point_facts(element: CompiledElement, envelope: SurfaceEnvelope | Non
     * ``assumed``: ``HELD_AT_NEAREST_STATED_POINT`` where the Engine computed with the coefficient published at the point
       (a metallic, dielectric high-reflector, anti-reflection or beamsplitter coating's single angle; a single wavelength
       of a non-filter form other than a multi-order retarder). Absent where the published value does not stand for the
-      light's (an interference coating beyond its edge-shift limit, a filter, a multi-order retarder)."""
+      light's (an interference coating beyond its edge-shift limit, a filter, a multi-order retarder), and where the light
+      met a coating stated at several single wavelengths between two of them: the Engine interpolates its values there
+      (``compile.engine_coating``), which holds neither point."""
 
     point = element.design_point
     facts: dict
@@ -927,7 +930,9 @@ def design_point_facts(element: CompiledElement, envelope: SurfaceEnvelope | Non
         facts = {"quantity": WAVELENGTH_NM, "design_values": sorted(float(Decimal(b.min_nm)) for b in coating.bands or ()),
                  "observed": sorted(float(v) for v in values), "tolerance_rel": float(wavelength_tolerance(element, coating)),
                  "coating_kind": coating.kind.value}
-        held = setting == WAVELENGTH_SETTING
+        # (several single wavelengths: the Engine interpolates between them, so only light beyond the outermost is held)
+        held = setting == WAVELENGTH_SETTING and all(_nearest_stated_point(facts["design_values"], v) is not None
+                                                     for v in facts["observed"])
     else:
         return None
     if setting is not None:
@@ -936,6 +941,58 @@ def design_point_facts(element: CompiledElement, envelope: SurfaceEnvelope | Non
     if held:
         facts["assumed"] = AssumedInput.HELD_AT_NEAREST_STATED_POINT.value
     return {"design_point": facts}
+
+
+def _nearest_stated_point(design_values, observed: float) -> float | None:
+    """The stated point a value ``observed`` beyond a coating's single design points is held at: the outermost one on its
+    side (the only one, for a single point); ``None`` strictly between two of them, where the Engine interpolates."""
+
+    low, high = min(design_values), max(design_values)
+    if low < observed < high:
+        return None
+    return low if observed <= low else high
+
+
+#: The findings at a coating's single design point whose published coefficients the Engine computes with, held at that
+#: point (``design_point_facts``: ``assumed``): the power and polarization behind the surface rest on them.
+HELD_POINT_CODES = frozenset({COATING_AOI_OUTSIDE_RANGE, COATING_WAVELENGTH_OUTSIDE_BANDS})
+
+
+def held_assumptions(row: dict, checks: Iterable[ValidityCheck]) -> tuple[Assumed, ...]:
+    """The stand-ins a number qualified by the checks ``checks`` of the finding ``row`` (``ModelScopeIssue.as_dict``) was
+    computed with: per check of a coating's single design point the Engine held (``HELD_POINT_CODES`` with ``details.
+    design_point.assumed``), ``HELD_AT_NEAREST_STATED_POINT`` at the check's surface with the published point the
+    coefficient was read at (``value``, in the check's unit) and the finding's code. None for any other finding, for a
+    row without its details (a record's, or a run of an earlier Engine) and for a value between two stated points."""
+
+    code = row.get("code")
+    facts = (row.get("details") or {}).get("design_point") or {}
+    design = facts.get("design_values") or ()
+    if code not in HELD_POINT_CODES or facts.get("assumed") != AssumedInput.HELD_AT_NEAREST_STATED_POINT.value or not design:
+        return ()
+    assumed: list[Assumed] = []
+    for check in checks:
+        if check.code != code or check.parameter != facts.get("quantity") or check.observed is None:
+            continue
+        point = _nearest_stated_point(design, check.observed)
+        entry = None if point is None else Assumed(input=AssumedInput.HELD_AT_NEAREST_STATED_POINT, at=check.at, value=point,
+                                                    unit=check.unit, code=code)
+        if entry is not None and entry not in assumed:
+            assumed.append(entry)
+    return tuple(assumed)
+
+
+class ScopeChecks(tuple):
+    """The validity checks of model-scope findings that qualify a number (a tuple of ``ValidityCheck``), with ``assumed``:
+    the stand-ins those findings state the number was computed with (``held_assumptions``). Whatever builds a number's
+    ``ESTIMATE`` from the checks states them beside the checks."""
+
+    assumed: tuple[Assumed, ...]
+
+    def __new__(cls, checks: Iterable[ValidityCheck] = (), assumed: Iterable[Assumed] = ()) -> "ScopeChecks":
+        self = super().__new__(cls, checks)
+        self.assumed = tuple(assumed)
+        return self
 
 
 #: The parameter a finding's validity check names, per code (``finding_validity``).
@@ -1761,7 +1818,8 @@ def reading_scope_checks(target: Target, rows: Iterable[dict], result: Validatio
     declared target by (``_TargetReads``: on its plane the beams and sampled lines its selection reads, on the element it
     names its beams: ``affected_element_beams``; a row of an earlier Engine lists the elements alone, and a reading on an
     element then reads every finding on it). Of a finding's checks those whose light the target reads
-    (``validity_reach``), all of them where it does not say per check or names none of the target's light."""
+    (``validity_reach``), all of them where it does not say per check or names none of the target's light; the checks
+    carry the stand-ins the value was computed with (``ScopeChecks.assumed``: ``held_assumptions``)."""
 
     reads = _TargetReads(result, numerical)
 
@@ -1782,7 +1840,8 @@ def reading_scope_checks(target: Target, rows: Iterable[dict], result: Validatio
         reach = row.get("validity_reach") or ()
         if len(reach) == len(stated):
             stated = [c for c, part in zip(stated, reach, strict=True) if reads.reads(target, *light(part), set())] or stated
-        marks.append((code, tuple(stated) or (ValidityCheck(parameter=code.lower(), within=False, at=(row["instance_id"],), code=code),)))
+        marks.append((code, ScopeChecks(stated or (ValidityCheck(parameter=code.lower(), within=False, at=(row["instance_id"],), code=code),),
+                                        held_assumptions(row, stated))))
     return tuple(marks)
 
 

@@ -1588,8 +1588,14 @@ coatings state exactly the default phases gives the same power (`tests/test_boun
 `phase_difference_rad` follows the same rule without a bound: where a pass one beam makes and the other does not has no
 stated phase at the line (an element without a thickness, a coating without a stated phase, bounded or not), it is the
 value at the default phases with that entry, and a target on it is reported and not decided; where such a pass also
-states no optical path (`path_open`: an ideal or tabulated thin lens, a Faraday rotator, a grating) it is None
-(`PHASE_UNDEFINED`, informational, `phase_statement` naming the passes). Passes both make alike cancel, and a coating pass
+states no optical path (`path_open`: an ideal or tabulated thin lens, a Faraday rotator, a grating) the optical path
+difference is None -- the element's own path is not modelled, and the error of any estimate of it has no bound -- and the
+phase difference and the combined power are stated on the thin-element path (a lens's paraxial `-n h^2 / 2f` at the chief
+ray's height, nothing for a rotator or a grating, no substrate path) with an `ESTIMATE` entry naming the passes
+(`THIN_ELEMENT_PATH`), beside the combined power's range over every phase, the statement of the estimate's bound; behind a
+modulator beam of open phase they are None (`PHASE_UNDEFINED`, informational, `phase_statement` naming the passes); the
+plane's coherent sum reads the arrivals, which state no optical path behind any of these elements, and keeps no value there
+(reference: `tests/test_thin_element_phase_estimate.py`). Passes both make alike cancel, and a coating pass
 that states its phase (record `…#phase`) keeps the value without an entry (reference: `tests/test_phase_difference_open.py`).
 The fringe period and spatial overlap are geometry and do not depend on it. An oblique coating of unstated phase also
 changes the polarization of a beam that meets it in a state mixing s and p (its s and p phases differ by an unstated
@@ -3018,7 +3024,13 @@ resonance (`local/cavity_build_up.py`):
   apart: the value is the trace's power with every screen in place, the interval beside it keeps both ends). Each share is taken against the unscreened trace, not the beam the trace carries behind an earlier screen: past a screen
   that takes more than `gaussian_clip_scope_fraction` the trace carries only the sample rays that pass it, which a later screen may
   clear although it cuts the unscreened beam. Where the trace without the screens does not deliver the light, the bound is the
-  source's power. With a Project's `control_spec` the screens are kept in the trace.
+  source's power. Where the trace reaches `M1` but does not compute the power there (the pupil rays behind a screen do not follow the
+  beam's diffraction within reach of `M1`'s clear aperture, `GAUSSIAN_SEVERE_TRUNCATION`: the path's `final_power_W` is null), the
+  light still arrives with a power not known: at most the bound the trace states (`power_upper_bound_W`, the power behind the screen, the
+  one raised where the path's power stops being computed, not one a modulator raises under the same `path_id` for a beam it branches
+  off; every element after it is passive), and `sj` is the share the trace computes at the screen (one less the power leaving it over the
+  power arriving at it, of at most `P0`), or not known where it does not compute that either (the least is then zero); `arriving_W`
+  is `null` and `arriving_at_most_W` that bound. With a Project's `control_spec` the screens are kept in the trace.
   `arrays.injection.traced_arrival.screen` names the screen, its place and its open share;
   `arriving_at_most_W` is the bound where the arriving power is not known.
   The injected beam is the source's own TEM00 beam (waist and position from its model; an astigmatic one with its axes along the
@@ -3373,7 +3385,8 @@ way of its rays, and the light it scatters is bounded over the longest. A piece'
 leave the path the trace follows is entered whole (`OFF_PATH`): a cell that may pass beside the surface, meet another surface's clear aperture first, meet the surface it left again, be
 totally reflected where the chief ray is refracted (or the other way round), or whose rays the bounds above no longer hold together. Whether a cell may meet another surface first is
 also decided by where its light starts and ends: behind a surface it met, every ray starts on that surface's support, and where every hit on the surface ahead lies inside its support
-every ray goes straight on to it. The support of a surface lies in the cylinder of its reach about its own axis, over its extent along that axis, so along any axis it spans at most
+every ray goes straight on to it. A sphere's support is its cap, which the equator bounds too where the reach (clear aperture and mount ring) exceeds the radius: a cell
+whose hits may lie below the equator has rays that may miss the cap and go on, so it neither ends on the sphere nor has a leg the sphere bounds. The support of a surface lies in the cylinder of its reach about its own axis, over its extent along that axis, so along any axis it spans at most
 `h |cos γ| + r sin γ` about that cylinder's centre (`h` half the extent, `r` the reach, `γ` the angle between the axes); and a straight way never leaves the range its two ends span
 along an axis. So a cell does not meet a surface whose clear aperture lies, along that surface's own axis, wholly beyond the spans of both the surface its light starts on and the
 surface it ends on, or wholly beyond the first where every ray goes on away from it. Light inside a lens thus is not said to meet the faces of the lenses close before and behind it,

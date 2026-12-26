@@ -1163,8 +1163,9 @@ def test_every_result_table_reads_a_run_of_unknown_power(tmp_path):
 
 def test_the_coherent_sum_of_two_known_orders_is_open_over_every_phase():
     """Orders 0 and +1 of one line reach one plane in the same direction after a second grating folds them together: their relative phase
-    is not stated: the pair has no phase difference, and the plane's coherent power is the sum on the trace's conventions (no added
-    delay at the order passes, the line taken as monochromatic) with its entry -- an estimate that decides nothing."""
+    is not stated: the pair's phase difference is an estimate on the thin-element path (no groove phase at the order passes,
+    THIN_ELEMENT_PATH), and the plane's coherent power is the sum on the trace's conventions (no added delay at the order passes, the
+    line taken as monochromatic) with its entry -- estimates that decide nothing."""
 
     first = grating("first", mode="TRANSMISSION", density="100", orders=(0, 1), response=table([te_tm("550", "0", 0, "0.5", "0.5"), te_tm("550", "0", 1, "0.5", "0.5")]))
     result = run([laser(550.0, polarization_deg=90.0), declared_component("G", "other_optical", "first", (0.0, 0.0, 0.0), ALONG_X)],
@@ -1176,7 +1177,10 @@ def test_the_coherent_sum_of_two_known_orders_is_open_over_every_phase():
     assert target.value == pytest.approx(POWER_W, rel=REL) and (target.status.value, target.assessment.value) == ("UNKNOWN", "INDETERMINATE")
     assert target.value_basis["value"].kind.value == "ESTIMATE"
     (pair,) = result.interference
-    assert pair.phase_difference_rad is None and "PHASE_UNDEFINED" in pair.issue_codes
+    assert pair.phase_difference_rad is not None and "PHASE_UNDEFINED" not in pair.issue_codes
+    (thin,) = [x for x in pair.value_basis["phase_difference_rad"].assumed if x.input.value == "THIN_ELEMENT_PATH"]
+    assert pair.value_basis["phase_difference_rad"].kind.value == "ESTIMATE" and all(":grating_order_" in at for at in thin.at)
+    assert pair.optical_path_difference_mm is None
     assert pair.beam_crossing_angle_deg == pytest.approx(theta_m(0.0, 1, 550.0, 100.0), abs=1e-6), "geometry stays available"
 
 
