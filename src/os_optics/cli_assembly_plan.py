@@ -721,7 +721,7 @@ def register(assembly: Any) -> None:
 
     from .cli import add_tolerance_argument
 
-    p_plan = assembly.add_parser("plan", help="a local assembly plan: derive, show, check, edit, preview, draw, bom, run-optics "
+    p_plan = assembly.add_parser("plan", help="a local assembly plan: derive, show, check, edit, sequence, preview, draw, bom, run-optics "
                                               "(no token, no network)", description=PLAN_DESCRIPTION, epilog=PLAN_EPILOG)
     sub = p_plan.add_subparsers(dest="plan_command", required=True)
 
@@ -729,6 +729,9 @@ def register(assembly: Any) -> None:
         parser = sub.add_parser(name, help=help_text, description=help_text, epilog=epilog)
         parser.set_defaults(handler=_guard(work))
         return parser
+
+    from . import cli_sequence
+    cli_sequence.register(add, _common)
 
     stage = add("translation-stage", "try a manual stage and a virtual payload on four board holes", _translation_stage)
     stage.add_argument("--mechanical", required=True, help="explicit local 1.2 mechanical catalog")

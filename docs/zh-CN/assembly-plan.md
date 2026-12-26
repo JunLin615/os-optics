@@ -344,3 +344,19 @@ os-optics view stage-plan --mechanical mechanical.json --catalog optical.json --
 显式请求表示接受虚拟载荷板。没有光学支撑链时，设计坐标采用板上坐标，可另加光束高度。已有链时沿用原装配坐标、占孔和链包络。不填 `stage_sku`、`holes` 和 `yaw_deg` 即可搜索。优先选择轴数较少、所需位移较小、底座较靠近板中心的组合。接受中位假设后可按名义 ±12.5 mm 试摆，否则仅支持 CAD 参考位。
 
 按返回的行程编号调节。`adjust` 固定底座，Project 里只移动绑定观察面，光学结果需重算。`set_hardware` 按当前锚点重新匹配新型号。`set_fixation` 指定四孔中索引最小的角孔，可另给整 90° 的转角。重开会回放编辑并复核行程与碰撞，编辑失败时保留上一版。
+
+## 复核装配顺序
+
+先运行 `assembly plan check`，确认光学结果有效、布局检查通过。使用经过复核的本地证据，提供计划标识、修订号、内容与 BOM 摘要、毫米外廓、支撑依赖、运动偏移以及几何组与供货单元的完整映射。附加同版场景可生成离线 Viewer。摘要只用于发现文件变更，几何本身仍需独立核实。
+
+```bash
+os-optics assembly plan sequence PLAN --evidence envelopes.json --request request.json --scene scene.json --out trial
+```
+
+请求采用 `opensci.sequence_request/1`，绑定计划摘要和证据文件的 SHA-256。entry 为 AUTO 或已提供的方向名，installed_prefix 为按顺序完成的步骤名，measurements 为实测值对象。allow_reorder 必须是布尔值，仅在授权后开启。输出到新目录。退出 0 表示有条件预览，2 表示受阻且无可执行步骤或 Viewer，65 表示证据过期或输入无效。几何变化后重建证据。不得据此确认实装或发起采购。
+
+仅有光学定位点的自备光源可在证据的 `source_anchors` 中逐件声明。只接受未采购的 CUSTOMER_LIGHT_SOURCE。保留 BOM 数量，并通过 `unmodelled_sources` 返回未检查外壳和安装路径的光源。存在外壳时应提供对应几何，不能同时声明为定位点。
+
+每个步骤的 `members` 和 `requires` 均为字符串数组。几何成员与供货单元同名时必须映射到自身。一个套件的多个别名应在同一步装入。计划中有支撑关系的两个零件可以同组安装，分组时必须通过直接或间接的 `requires` 先安装支撑件，以免重排时颠倒顺序。
+
+按设计 BOM 的供货来源和采购数量填报 `units`。OPENSCI 全选时为 `native_selected`，未选时为 `native_unselected`。只有 CUSTOMER_OWNED 且未采购的零件使用 `customer_owned`。来源未定、同一行部分选购或含备件时，顺序命令拒绝预览。

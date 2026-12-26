@@ -351,3 +351,19 @@ These plan commands return 2 for a written or inspected `INCOMPLETE` plan. The l
 An explicit request authorizes the virtual plate. Without optical support chains, the design coordinates are board coordinates plus the optional beam height. Otherwise the existing lab frame, occupied fixations and chain boxes constrain placement. Omit `stage_sku`, `holes` and `yaw_deg` to search. The selector prefers fewer axes, less travel and then central bases. The midpoint assumption enables nominal travel of ±12.5 mm. Without it only the CAD reference is available.
 
 Use the returned range IDs. Each `adjust` moves only the bound observation in the Project, so rerun optics. The stage base stays fixed. `set_hardware` matches the new SKU to the current target. For `set_fixation`, specify the minimum grid indices of the four holes and optionally a quarter-turn yaw. Reopening replays edits and checks travel and collisions. A failed edit leaves the previous revision intact.
+
+## Review an assembly order
+
+After `assembly plan check`, use a current optical run and a passing layout. A reviewed local evidence file must provide the matching plan ID, revision, content and BOM digests, millimetre envelopes, dependencies, motion offsets and a complete mapping of geometry to BOM units. Supply an independently reviewed scene to include a standalone Viewer. A digest detects changed inputs, it does not certify their geometry.
+
+```bash
+os-optics assembly plan sequence PLAN --evidence envelopes.json --request request.json --scene scene.json --out trial
+```
+
+Pin the plan digest and evidence SHA-256 in an `opensci.sequence_request/1` request. Use `entry` set to `AUTO` or a supplied route, an ordered `installed_prefix` of completed step names, a `measurements` object and an explicit boolean `allow_reorder`. Leave reordering disabled unless authorized. Use a fresh output directory. Read the decision before using the steps. Exit 0 provides a conditional preview. Exit 2 records a blocked decision without steps or a Viewer. Exit 65 refuses stale or invalid inputs. Recompute evidence after a geometry change. The output never certifies physical fit or authorizes purchase.
+
+For a customer light source represented only by a design point, explicitly list its item ID in the evidence array `source_anchors`. Only unpurchased CUSTOMER_LIGHT_SOURCE items qualify. They remain in the BOM. Read `unmodelled_sources` for the housings and installation paths excluded from screening. A source with a body must use its geometry instead.
+
+Use arrays of strings for each step's `members` and `requires`. A member sharing a unit ID must map to that unit. Install all aliases of a kit in one step. Install a part with its native support or declare the support step as a direct or transitive prerequisite in `requires`. This preserves support order during reordering.
+
+Set the supply in `units` from the design BOM. Use `native_selected` for fully selected OPENSCI lines and `native_unselected` for unselected ones. Reserve `customer_owned` for unpurchased CUSTOMER_OWNED parts. Unresolved supply, partial selection within a line and spares prevent preview.

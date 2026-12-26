@@ -1,0 +1,39 @@
+#main { grid-template-columns: minmax(0,1fr) 340px; }
+#stage canvas { z-index: 0; }
+#labels, #triad, #tooltip, #banner { z-index: 2; }
+#seqPath { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; z-index: 1; }
+#seqPath circle { fill: #d93926; stroke: white; stroke-width: 2; }
+#seqLabel {
+  position: absolute; top: 16px; left: 18px; z-index: 1; pointer-events: none; padding: 9px 14px;
+  color: white; background: #133d42; border-radius: 6px; font-weight: 600; max-width: 72%; overflow-wrap: anywhere;
+}
+#modes, #planes, #rotation, #part-legend, aside > h2[data-i18n="parts"],
+#views button:not([data-view="iso"]):not([data-view="front"]):not([data-view="top"]):not([data-view="side"]) {
+  display: none !important;
+}
+aside { padding: 15px; }
+#sequence {
+  display: flex; flex-direction: column; gap: 9px; padding-bottom: 12px;
+  border-bottom: 1px solid var(--line); overflow-wrap: anywhere;
+}
+.seq-title, .seq-choices, .seq-index { display: flex; justify-content: space-between; align-items: center; gap: 10px; }
+.seq-title strong { font-size: 17px; }
+#seqFit { background: var(--warn-bg); color: var(--warn-ink); padding: 4px 7px; border-radius: 4px; font-size: 12px; }
+.seq-choices label { flex: 1; min-width: 0; color: var(--muted); font-size: 12px; }
+.seq-choices select { display: block; width: 100%; font-size: 13px; margin-top: 4px; padding: 6px; }
+#seqStatus { background: var(--bg); border-left: 3px solid #008678; line-height: 1.55; padding: 8px 10px; }
+#seqStatus.alert { color: var(--error-ink); border-color: currentColor; }
+#seqRange { width: 100%; accent-color: var(--accent); margin: 0; }
+#seqCount, #seqList { font-variant-numeric: tabular-nums; }
+#seqList { display: grid; gap: 2px; max-height: 45vh; overflow: auto; }
+#seqList button { text-align: left; padding: 5px 8px; border: none; background: transparent; white-space: normal; }
+#seqList button:hover, #seqList button[aria-current="step"] { background: var(--row-line); }
+#seqList button[aria-current="step"] { color: var(--accent); font-weight: 650; box-shadow: inset 3px 0 currentColor; }
+#seqList button.stop { color: var(--error-ink); font-weight: 650; }
+#seqScope, #seqMeasurements { line-height: 1.55; color: var(--muted); font-size: 12px; }
+#seqMeasurements { color: var(--warn-ink); }
+@media (max-width: 760px) {
+  #main { grid-template-columns: 1fr; grid-template-rows: 54% 46%; }
+  header { padding: 6px; gap: 4px; max-height: 22vh; overflow: auto; }
+  #seqLabel { top: 6px; left: 8px; padding: 5px 8px; }
+}
