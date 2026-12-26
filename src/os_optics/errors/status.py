@@ -256,8 +256,9 @@ class AssumedInput(StrEnum):
     UNSTATED_GROUP_DELAY_ZERO = "UNSTATED_GROUP_DELAY_ZERO"
     #: A coating whose phase the data does not state is given the phases of the bare interface.
     UNSTATED_PHASE_AS_INTERFACE = "UNSTATED_PHASE_AS_INTERFACE"
-    #: An element stated without a thickness adds the thin-element optical path (an ideal lens -h^2/2f at the chief ray's
-    #: height, any other element none) and no substrate path.
+    #: An element stated without a thickness adds the thin-element optical path (an ideal or tabulated thin lens its paraxial
+    #: -n h^2/2f at the chief ray's height h from its axis, n the index of the medium it sits in; a grating both beams take in
+    #: the same orders the groove phase m K . (r_a - r_b) of their hit points; any other element none) and no substrate path.
     THIN_ELEMENT_PATH = "THIN_ELEMENT_PATH"
     #: A source that declares no coherence length is coherent at every path difference.
     FULL_COHERENCE = "FULL_COHERENCE"

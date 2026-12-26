@@ -905,7 +905,10 @@ def design_point_facts(element: CompiledElement, envelope: SurfaceEnvelope | Non
       of a non-filter form other than a multi-order retarder). Absent where the published value does not stand for the
       light's (an interference coating beyond its edge-shift limit, a filter, a multi-order retarder), and where the light
       met a coating stated at several single wavelengths between two of them: the Engine interpolates its values there
-      (``compile.engine_coating``), which holds neither point."""
+      (``compile.engine_coating``), which holds neither point. Light of several wavelengths can be both: ``assumed`` is
+      stated where any value was held, and at a coating of several single wavelengths ``held_at`` (with it) says per value
+      of ``observed``, in its order, the point it was held at, ``None`` for a value interpolated between two points
+      (``held_assumptions`` marks each number by the values its light met)."""
 
     point = element.design_point
     facts: dict
@@ -930,16 +933,19 @@ def design_point_facts(element: CompiledElement, envelope: SurfaceEnvelope | Non
         facts = {"quantity": WAVELENGTH_NM, "design_values": sorted(float(Decimal(b.min_nm)) for b in coating.bands or ()),
                  "observed": sorted(float(v) for v in values), "tolerance_rel": float(wavelength_tolerance(element, coating)),
                  "coating_kind": coating.kind.value}
-        # (several single wavelengths: the Engine interpolates between them, so only light beyond the outermost is held)
-        held = setting == WAVELENGTH_SETTING and all(_nearest_stated_point(facts["design_values"], v) is not None
-                                                     for v in facts["observed"])
+        # (several single wavelengths: the Engine interpolates between them, so only light beyond the outermost is held --
+        # per value: light of several wavelengths can be held at one and interpolated at another)
+        held = setting == WAVELENGTH_SETTING
     else:
         return None
     if setting is not None:
         facts["setting"] = setting
         facts["source"] = point.source(setting)
-    if held:
+    held_at = [_nearest_stated_point(facts["design_values"], v) if held else None for v in facts["observed"]]
+    if any(p is not None for p in held_at):
         facts["assumed"] = AssumedInput.HELD_AT_NEAREST_STATED_POINT.value
+        if len(facts["design_values"]) > 1:  # (a single point holds every value at itself)
+            facts["held_at"] = held_at
     return {"design_point": facts}
 
 

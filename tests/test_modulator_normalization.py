@@ -163,3 +163,41 @@ def test_a_documents_axes_keep_the_pixel_centres():
     centres = (np.arange(1920) - 959.5) * 0.008
     assert np.max(np.abs(np.array(_json(centres)) - centres)) < 1e-11  # (mm: 0.01 pm; 2e-10 at a map's rounding)
     assert _json(np.array([-1.0, 1e-17, 1.0])) == [-1.0, 0.0, 1.0]
+
+
+def test_the_correlation_at_the_resolved_lags_is_the_inverse_transform_there():
+    rng = np.random.default_rng(3)
+    product = rng.normal(size=(40, 36)) + 1j * rng.normal(size=(40, 36))
+    found = kernel._low_lags(product.copy(), (5, 7))
+    full = np.fft.ifft2(product)
+    lags_r, lags_c = np.arange(-5, 6), np.arange(-7, 8)
+    np.testing.assert_allclose(found, full[np.ix_(lags_r % 40, lags_c % 36)], rtol=0, atol=1e-15)
+
+
+def test_left_out_and_coarser_pairs_of_moments_move_the_integral_within_their_bounds(monkeypatch):
+    """A curved beam's 15 aperture moments (``k a w / R`` of 0.6) under a random phase pattern: the integral with the pairs of
+    small bounds left out and the small pairs' weights at fewer samples (``_propagating_terms``) against every pair at the
+    light's samples. They differ by less than the left-out bound plus both error estimates, and the bound stays within
+    ``NORMALIZATION_PAIR_RTOL``."""
+
+    pitch, columns, rows = 3.0 * WAVELENGTH, 64, 48
+    aperture = (0.95 * pitch,) * 2
+    x, y = (np.arange(columns) - (columns - 1) / 2) * pitch, ((rows - 1) / 2 - np.arange(rows)) * pitch
+    w = 8.0 * pitch
+    beam = kernel.IncidentBeam(position_mm=(0.0, 0.0), direction=(0.0, 0.0, -1.0), radius_mm=(w, 0.8 * w), axis_x=(1.0, 0.0, 0.0),
+                               wavelength_nm=WAVELENGTH * 1e6, curvature_radius_mm=(K * aperture[0] * w / 0.6, -K * aperture[0] * w / 0.6))
+    d, a1, a2 = kernel._beam_frame(beam)
+    moments, orders, *_ = kernel._incident(beam, d, a1, a2, x, y, K, (pitch, pitch), aperture)
+    pattern = np.exp(1j * np.random.default_rng(7).uniform(0.0, math.tau, (rows, columns)))
+    states = kernel._moment_states(moments * pattern, (0.0, 0.0), orders)
+    lattice = device(pitch, 0.95 ** 2, (columns, rows))
+    fast = kernel._propagating_terms(states, (0.0, 0.0), lattice, aperture, WAVELENGTH, omit=True)
+    levels = kernel._propagating_total(states, fast, lattice, aperture, WAVELENGTH)
+    omitted = kernel._omitted(states, fast, lattice, aperture, WAVELENGTH)
+    monkeypatch.setattr(kernel, "NORMALIZATION_PAIR_ZONE_RTOL", 0.0)
+    every = kernel._propagating_total(states, kernel._propagating_terms(states, (0.0, 0.0), lattice, aperture, WAVELENGTH), lattice, aperture,
+                                      WAVELENGTH)
+    assert len(orders) == 15 and fast.omitted
+    assert 0.0 < omitted <= kernel.NORMALIZATION_PAIR_RTOL * every[0]
+    assert abs(levels[0] - every[0]) <= omitted + kernel._estimate(levels) + kernel._estimate(every)
+    assert kernel._relative(levels) + omitted / levels[0] < 1e-5

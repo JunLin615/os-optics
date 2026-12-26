@@ -193,6 +193,15 @@ def response_shares(g: GratingG, wavelength_nm: float, *, from_pos: bool, incide
     )
 
 
+def groove_path(point: Array, origin: Array, k_axis: Array, m: int, ratio: float) -> float:
+    """The groove phase ``m K . (r - r0)`` order ``m`` adds at ``point`` (``r``), ``r0`` the grating's ``origin``, ``K`` its
+    grating vector (``2 pi / L`` along the unit ``k_axis``), as a path (mm): ``m (lambda / L) k_axis . (r - r0)``, ``ratio``
+    being ``lambda / L`` (the phase over ``k0``). The phase of the order's field across the plane that the grating equation's
+    tangential shift ``m (lambda / L) K`` stands for. Plain ``+ - x`` on the components: identical bits in every runtime."""
+    along = sum((float(point[i]) - float(origin[i])) * float(k_axis[i]) for i in range(3))
+    return (m * ratio) * along
+
+
 def order_state(cfg: NumericalConfig, accounting: TraceAccounting, child: _Packet, pk: _Packet, surf: SurfaceG, inter: InteractionG, d_in: Array, d_out: Array, ok: NDArray[np.bool_], s_in: Array,
                  ok_s: NDArray[np.bool_], p_in: Array, j_s: CArray, j_p: CArray, share: OrderShare, m: int, power: float, n1: float, n2: float, exit_medium: str,
                  aoi: float, from_pos: bool, h: Hits) -> None:
@@ -217,6 +226,7 @@ def order_state(cfg: NumericalConfig, accounting: TraceAccounting, child: _Packe
     child.gstate = apply_grating(pk.gstate, d_in[0], d_out[0], surf.normal, n1, n2, cfg)
     child.opl_undefined = True
     child.grating_steps = (*pk.grating_steps, (surf.surface_id, m))
+    child.groove_path = (*pk.groove_path, groove_path(h.point[0], surf.origin, g.k_axis, m, pk.wavelength_nm / g.period_nm))
     child.lineage.append(f"{surf.surface_id}:{'grating_reflect' if g.reflection else 'grating_transmit'}")
     state = None if share.fraction is None else interfaces.sp_state(pk, s_in, aoi)
     child.delays = (*pk.delays, interfaces.delay(pk, surf, f"grating_order_{m:+d}", aoi, from_pos, (float(h.u[0]), float(h.v[0])), state=state))
