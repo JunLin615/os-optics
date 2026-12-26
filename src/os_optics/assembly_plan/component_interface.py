@@ -1,12 +1,15 @@
 """Recompute one reviewed mechanical interface. No inferred support chain or purchase eligibility."""
 
 import re
-from math import isfinite
+from math import hypot, isfinite
 
-KINDS = ("flat_seat", "reference_disc", "opposed_rings", "jaw_contact", "stage_pattern", "cube_relief", "slot_head")
+KINDS = (
+    "flat_seat", "reference_disc", "opposed_rings", "jaw_contact", "stage_pattern", "cube_relief", "slot_head",
+    "ring_stack", "screen_spot",
+)
 SCOPE = "INTERFACE_ONLY"
 PLACED = "LOCAL_PLACEMENT"
-VARIABLE_THICKNESS = ("flat_seat", "opposed_rings", "jaw_contact")
+VARIABLE_THICKNESS = ("flat_seat", "opposed_rings", "jaw_contact", "ring_stack")
 _CONTACT_TOLERANCE_MM = 1e-6
 _RECESS_DIGITS = 9
 #: The catalog rounds cube intrusion to the nearest micrometre. Allow half a step.
@@ -29,6 +32,8 @@ def with_thickness(kind, case, thickness_mm):
     request = case["request"]
     if _length(thickness_mm) == request["thickness_mm"]:
         return case
+    if kind == "ring_stack":
+        return dict(case, request=dict(request, thickness_mm=thickness_mm))
     return dict(
         case,
         request=dict(request, thickness_mm=thickness_mm),
@@ -89,6 +94,83 @@ def _rings(part, req, evidence):
         ring_centres_mm=[-centre, centre],
         recess_each_mm=margin,
         flush_limit_mm=span - 2 * h,
+    )
+
+
+def _stack(part, req, evidence, accessories):
+    """An assumed pair describes required space, independently of any available adapter span."""
+    _require(
+        part["kind"] == "THREAD_ADAPTER"
+        and set(req) == {"diameter_mm", "thickness_mm", "host_sku", "host_thread", "ring_model",
+                         "ring_thread", "ring_count"}
+        and req["host_sku"] == evidence["host_sku"]
+        and req["host_thread"] == evidence["host_thread"] == part["external_thread"]
+        and _length(req["diameter_mm"]) == part["optic_diameter_mm"]
+        and len(accessories) == 1,
+        "STACK_INTERFACE_MISMATCH",
+    )
+    ring = accessories[0]
+    _require(
+        ring["purpose"] == "ASSUMED_RING" and req["ring_model"] == ring["model"]
+        and req["ring_thread"] == ring["thread"] == part["internal_thread"]
+        and req["ring_count"] == ring["quantity"] == 2,
+        "STACK_RING_MISMATCH",
+    )
+    t, h = _length(req["thickness_mm"]), _length(ring["thickness_mm"])
+    opening = _length(evidence["opening_mm"])
+    inner, outer = map(_length, evidence["land_diameters_mm"])
+    land = (min(req["diameter_mm"], outer) - inner) / 2
+    _require(opening <= inner and land > 0, "NO_RADIAL_OVERLAP")
+    needed = _length(t + 2 * h)
+    if part.get("body_thickness_mm") is not None:
+        _require(needed <= part["body_thickness_mm"], "AXIAL_OVERRUN")
+    centre = (t + h) / 2
+    return dict(
+        interface_status="NOMINAL_ONLY", host_sku=req["host_sku"], host_thread=req["host_thread"],
+        ring_thread=req["ring_thread"], required_span_mm=needed, ring_mm=h,
+        disc_faces_mm=[-t / 2, t / 2], ring_centres_mm=[-centre, centre],
+        radial_land_mm=land, ring_opening_mm=opening,
+    )
+
+
+def _vector(value, size):
+    _require(
+        isinstance(value, (list, tuple)) and len(value) == size
+        and all(type(x) in (int, float) and isfinite(x) for x in value),
+        "INVALID_SCREEN_VECTOR",
+    )
+    return value
+
+
+def _screen_spot(part, req, evidence):
+    """A circular footprint incident along +X. Test the whole spot against the front projections."""
+    _require(
+        part["kind"] == "OBSERVATION_SCREEN"
+        and set(req) == {"endpoint_mm", "spot_yz_mm", "beam_mm", "direction"}
+        and req["direction"] == "+X", "SCREEN_REQUIRED",
+    )
+    x, y, z = _vector(req["endpoint_mm"], 3)
+    u, v = _vector(req["spot_yz_mm"], 2)
+    radius = _length(req["beam_mm"]) / 2
+    width, height = part["screen_size_mm"]
+    edge = min(width / 2 - abs(u), height / 2 - abs(v)) - radius
+    _require(edge >= 0, "SPOT_OUTSIDE_SCREEN")
+    boxes = evidence["front_shadow_yz_bounds_mm"]
+    _require(isinstance(boxes, dict) and boxes, "SCREEN_SHADOW_REQUIRED")
+    margins = {}
+    for key, (low, high) in boxes.items():
+        y0, z0 = _vector(low, 2)
+        y1, z1 = _vector(high, 2)
+        _require(y0 <= y1 and z0 <= z1, "INVALID_SCREEN_SHADOW")
+        margins[key] = hypot(max(y0 - u, u - y1, 0), max(z0 - v, v - z1, 0)) - radius
+    closest = min(margins, key=margins.get)
+    _require(margins[closest] > 0, "FRONT_SHADOW_RISK")
+    front = [x, y - u, z - v]
+    centre = [x + part["screen_thickness_mm"] / 2, *front[1:]]
+    return dict(
+        front_center_mm=_vector(front, 3), centre_mm=_vector(centre, 3),
+        edge_margin_mm=edge, shadow_margin_mm=margins[closest], nearest_shadow=closest,
+        shadow_basis="REVIEWED_FRONT_BOUNDS", support_status="NOT_PLACED",
     )
 
 
@@ -231,7 +313,11 @@ def solve(entry, case, stages, *, place=False):
         "INTERFACE_SCOPE_REQUIRED",
     )
     parts = [dict(role=part["kind"], sku=entry["sku"], quantity=1)]
-    if kind == "slot_head":
+    if kind == "ring_stack":
+        fit = _stack(part, req, evidence, case.get("required_accessories", []))
+    elif kind == "screen_spot":
+        fit = _screen_spot(part, req, evidence)
+    elif kind == "slot_head":
         _require(
             set(req)
             == {"stage_sku", "hole_uv_mm", "slot_offset_x_mm", "underhead_mm", "head_diameter_mm", "head_height_mm"},

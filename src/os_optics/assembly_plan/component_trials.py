@@ -306,6 +306,8 @@ class ComponentTrials:
                 "scope": component_interface.PLACED,
                 "thickness_override": entry["kind"] in component_interface.VARIABLE_THICKNESS,
             }
+            if entry["kind"] == "screen_spot":
+                options["local_placement"]["screen_inputs"] = ["endpoint_mm", "spot_yz_mm", "beam_mm"]
         return deepcopy(
             {
                 **options,
@@ -344,6 +346,7 @@ class ComponentTrials:
     def solve(
         self, sku: str, case_id: str, *, request: dict | None = None, project=None, instance=None,
         place: bool = False, thickness_mm: float | None = None,
+        endpoint_mm=None, spot_yz_mm=None, beam_mm: float | None = None,
     ):
         entry, case = self._select(sku, case_id)
         original = case
@@ -353,6 +356,14 @@ class ComponentTrials:
             if not place:
                 raise TrialError("LOCAL_PLACEMENT_REQUIRED")
             case = component_interface.with_thickness(entry["kind"], case, thickness_mm)
+        if any(v is not None for v in (endpoint_mm, spot_yz_mm, beam_mm)):
+            if not place:
+                raise TrialError("LOCAL_PLACEMENT_REQUIRED")
+            if entry["kind"] != "screen_spot":
+                raise TrialError("SCREEN_REQUIRED")
+            spot = dict(endpoint_mm=endpoint_mm, spot_yz_mm=spot_yz_mm, beam_mm=beam_mm)
+            effective = {k: v for k, v in spot.items() if v is not None}
+            case = dict(case, request={**case["request"], **effective})
         if request is not None and not isinstance(request, dict):
             raise TrialError("EXPECTED_OBJECT")
         if request is not None and not _same(request, case["request"]):
@@ -414,8 +425,13 @@ class ComponentTrials:
         if place and not isinstance(request, dict):
             raise TrialError("INVALID_COMPONENT_SNAPSHOT")
         thickness = None
-        if place and self._get(saved["sku"])["kind"] in component_interface.VARIABLE_THICKNESS:
-            thickness = request.get("thickness_mm")
+        screen = {}
+        if place:
+            kind = self._get(saved["sku"])["kind"]
+            if kind in component_interface.VARIABLE_THICKNESS:
+                thickness = request.get("thickness_mm")
+            if kind == "screen_spot" and "reference" in saved["case"]:
+                screen = {key: request.get(key) for key in ("endpoint_mm", "spot_yz_mm", "beam_mm")}
         fresh = self.solve(
             saved["sku"],
             saved["case"].get("id"),
@@ -423,6 +439,7 @@ class ComponentTrials:
             instance=binding.get("instance") if binding else None,
             place=place,
             thickness_mm=thickness,
+            **screen,
         )
         if encode(fresh) != encode(saved):
             raise TrialError("STALE_COMPONENT_TRIAL")

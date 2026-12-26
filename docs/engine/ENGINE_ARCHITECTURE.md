@@ -162,6 +162,17 @@ snapshot records its host, poses, warnings and assumptions. Reopening recalculat
 the pinned case and the effective thickness and compares the full snapshot. Neither mode runs a
 system collision check or binds a Project.
 
+The `ring_stack` interface binds an assumed pair with a reviewed working face, ring thread and host
+port. The opposed faces set the minimum occupied length. The model has no adapter datum or remaining
+travel. An optional thickness override changes the stack about the disc center.
+
+For `screen_spot` the operator pins front fixture projections in panel-centered YZ coordinates.
+The caller may change the endpoint, offset or diameter for a +X circular spot. Subtract the offset
+from the front endpoint and add half the thickness along X to find the panel center. A negative
+edge margin or nonpositive distance margin to any projected box prevents placement. The latter is
+a conservative screen. Reopening uses the effective request and the original projections.
+Neither interface derives a support chain or updates the underlying catalog facts.
+
 ### Native display adapters
 
 The command line supplies an authorized reader to the [display resolver](../../src/os_optics/viewer/display_geometry.py).

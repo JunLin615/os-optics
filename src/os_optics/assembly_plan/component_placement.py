@@ -68,7 +68,14 @@ def _pair_origin(part, evidence, fit, warnings):
 
 def _discs(kind, part, req, evidence, fit, warnings):
     frame, rings = "MOUNT", []
-    if kind == "opposed_rings":
+    if kind == "ring_stack":
+        frame, centre = "DISC_CENTER", [0, 0, 0]
+        left, right = fit["ring_centres_mm"]
+        # Both working faces touch the disc. The two tool slots face away from it.
+        info = dict(model=req["ring_model"], thickness_mm=fit["ring_mm"])
+        rings = [_body("RING", [left, 0, 0], (0, 0, 1, 0), **info), _body("RING", [right, 0, 0], **info)]
+        warnings.extend(["ASSUMED_RING_PAIR", "ADAPTER_SEATING_UNVERIFIED", "THREAD_ENGAGEMENT_UNVERIFIED"])
+    elif kind == "opposed_rings":
         frame, centre = _pair_origin(part, evidence, fit, warnings)
         for offset in fit["ring_centres_mm"]:
             rings.append(_body("RING", [centre[0] + offset, *centre[1:]], thickness_mm=fit["ring_mm"]))
@@ -100,6 +107,11 @@ def place_interface(entry, case, fit, stages):
         else:
             bodies = _slot(part, req, fit, stages[host])
             warnings.append("EMPTY_MOUNT_ONLY")
+    elif kind == "screen_spot":
+        frame, host = "ENDPOINT_FRAME", entry["sku"]
+        bodies = [_body("SCREEN_PANEL", fit["centre_mm"], size_mm=part["screen_size_mm"],
+                        thickness_mm=part["screen_thickness_mm"])]
+        warnings.extend(["FRONT_SHADOW_BOUNDS_ONLY", "SUPPORT_NOT_PLACED"])
     elif kind == "cube_relief":
         frame, host = "MOUNT", entry["sku"]
         bodies = [_body("VIRTUAL_CUBE", [0, 0, fit["centre_height_mm"]], **req)]

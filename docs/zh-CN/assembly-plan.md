@@ -390,6 +390,16 @@ os-optics assembly plan component reopen trial.json
 原接触记录只适用于复核过的厚度。例如爪位上限为 4 mm，未测过的 3.98 mm 试片余 0.02 mm，
 会提示 `JAW_CONTACT_UNVERIFIED`。4.01 mm 试片会因 `ARM_INTERFERENCE` 被拒绝。
 
+`ring_stack` 采用两枚假设配备的压圈，工作面相对，以平片中心 `DISC_CENTER` 定位。
+主架与压圈的名义螺纹须分别匹配转接环。改变 `--thickness-mm` 可重算所需轴向空间
+`result.fit.required_span_mm`。环体实际厚度、随附圈数与螺纹啮合仍待核。
+
+`screen_spot` 可用 `--place --endpoint-mm 100 10 50 --spot-yz-mm 2 -3 --beam-mm 4`。
+前三个数是光斑中心在屏板前表面的位置，接着是光斑中心相对屏心的 Y、Z 偏移，末项是圆斑直径。
+单位为 mm，未指定的值沿用参考构型。沿 +X 正入射时，本例前表面中心为 (100, 8, 53)，
+屏板中心再沿 +X 移半个板厚。圆斑须完整落在矩形内，允许贴边。触及夹具投影包围框时返回
+`FRONT_SHADOW_RISK`，提示需要复核。试摆只放屏板，不推断支撑件。
+
 检查 `result.placement.warnings` 和 `case.exclusions`。摆位只覆盖局部尺寸。整机碰撞、通光、锁紧和承载
 仍待验证。状态保留 `INCOMPLETE`，采购清单为空。
 

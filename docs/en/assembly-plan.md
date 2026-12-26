@@ -410,6 +410,19 @@ changes, `case.reference` records the source inputs and conditions. The original
 applies only at reviewed thicknesses. For a 4 mm jaw limit, an untested 3.98 mm disc has 0.02 mm
 remaining and a `JAW_CONTACT_UNVERIFIED` warning. A 4.01 mm disc fails with `ARM_INTERFERENCE`.
 
+For `ring_stack`, two assumed retaining rings face a flat disc in the `DISC_CENTER` frame.
+The nominal threads of the host and rings must match the adapter. A different `--thickness-mm`
+changes the required axial space in `result.fit.required_span_mm`. The body depth, supplied
+ring count and thread engagement remain unknown.
+
+For `screen_spot`, use `--place --endpoint-mm 100 10 50 --spot-yz-mm 2 -3 --beam-mm 4`.
+The first three numbers locate the beam center on the front face. The offset is measured from the
+screen center along Y and Z. The last number is the circular spot diameter in mm. All omitted values
+come from the case. At normal incidence along +X the front center in this example is (100, 8, 53).
+The panel center is half its thickness farther along +X. The entire spot must fit the rectangle.
+Touching its boundary is allowed. Touching a projected fixture box raises `FRONT_SHADOW_RISK`,
+which calls for review. The screen trial omits all support hardware.
+
 Read `result.placement.warnings` and `case.exclusions`. The pose covers local dimensions only. System
 collision checks, optical clearance, locking and load capacity remain unverified. The trial stays
 `INCOMPLETE`, with an empty purchase BOM.

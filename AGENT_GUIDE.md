@@ -85,6 +85,12 @@ dimensions and preserve the reference hardware. Report unverified contacts expli
 With `MODEL_VERSION_CONFLICT`, report the selected reference and limit the result to the virtual
 test block. Keep the quarantined model out of automatic support selection.
 
+For `ring_stack`, report the assumed pair and `required_span_mm`. Adapter depth, seating and thread
+engagement remain separate checks. For `screen_spot`, use a +X incident endpoint on the front face
+with `--place --endpoint-mm X Y Z --beam-mm DIAMETER --spot-yz-mm Y Z`. These dimensions describe a
+circular footprint relative to the screen center. A projected shadow is a risk indication. Report
+the panel pose without inferring any post, holder or board attachment.
+
 A plan with findings is still written. Read `status.state` (`READY`,
 `READY_WITH_WARNINGS`, `INCOMPLETE`, `HAS_ERRORS`; exit 0, 0, 2, 1) and each finding's
 items, interface and basis before editing. Edits are atomic. `--op-id` replays safely.
