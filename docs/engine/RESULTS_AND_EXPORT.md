@@ -714,8 +714,10 @@ number the finding qualifies -- a target's `value`, the plane's `total_power_W`,
 line's power, a reading, an analysis quantity -- then carries, beside the failed check of the value the light met, an
 `assumed` entry `HELD_AT_NEAREST_STATED_POINT` at the check's surface with the published point the coefficients were read
 at (`value`, in the check's `unit`) and the finding's `code`. Light between two of a coating's single design wavelengths
-is not held: the Engine interpolates the coating's values between them, so that finding states no `assumed` and the
-numbers carry its checks only. An interference coating beyond its edge-shift limit, a filter and a published model's
+is not held: the Engine interpolates the coating's values between them, so the numbers of that light carry its checks
+only. One finding can hold both: beams of 450 nm and 800 nm on a coating stated at 532 nm and 1064 nm give one finding
+with `observed` `[450, 800]`, `assumed` and `held_at` `[532, null]`; the 450 nm arrival states the held 532 nm point,
+the 800 nm arrival its check alone, and the plane, which adds both, the held point beside both checks. An interference coating beyond its edge-shift limit, a filter and a published model's
 band (`MODEL_WAVELENGTH_OUTSIDE_BAND`, which touches every kind of quantity) carry their checks only. The plane and the
 target stay `OUT_OF_MODEL_SCOPE` and `INDETERMINATE`.
 
@@ -745,7 +747,8 @@ interferometer the arms meet those coatings differently, so:
   `value_basis` of kind `ESTIMATE` with `UNSTATED_PHASE_AS_INTERFACE` and the passes that leave the phase open, in the form
   `<surface_id>:<event>:<side>`. Where such a pass also states no optical path (an ideal or tabulated thin lens, a Faraday rotator, a
   grating) the pair's `phase_difference_rad` and `combined_power_collinear_W` are stated on the thin-element path (a lens's paraxial
-  `-n h^2 / 2f` at the chief ray's height, nothing for the others, no substrate path) with `THIN_ELEMENT_PATH` and those passes in their
+  `-n h^2 / 2f` at the chief ray's height, at a grating both beams take in the same orders the groove phase `m K . (r_a - r_b)` of
+  their hit points, nothing for the others, no substrate path) with `THIN_ELEMENT_PATH` and those passes in their
   entry, `optical_path_difference_mm` has no value (the error of any estimate of it has no bound) and `phase_statement` names the
   passes; the phase may be any, so the range below is the statement. Behind a modulator beam of open phase they have no value
   (`PHASE_UNDEFINED`), and so does the plane's `CoherentSuperposition.total_power_W` behind any of these elements (its arrivals
@@ -1424,8 +1427,9 @@ Handoff beams: a beam's radii and curvatures lie along its own two Gaussian axes
 
 `RunResults.modulator_field(device_id, request=None)`, `os-optics results modulator RUN --device ID [--request R.json]` and `json_api.run_results`
 kind `modulator` (`device`, `request`: a JSON object, as in Pyodide) analyse the light a spatial light modulator of a run (a component whose model is a
-`MODULATOR`: an LCOS phase modulator or a digital micromirror device, declared or a catalog product) returns from its pixels. The method, its
-power normalization and its validation are in `PHYSICS_SCOPE.md`, P10n; the request schema is `os-optics schema modulator-field-request`.
+`MODULATOR`: an LCOS phase modulator or a digital micromirror device, declared or a catalog product) returns from its pixels. The method (each
+beam integrated over every pixel's active aperture by its Legendre moments, to `1e-10` of its power), its power normalization and its
+validation are in `PHYSICS_SCOPE.md`, P10n; the request schema is `os-optics schema modulator-field-request`.
 
 In both the run summary and `manifest.json`, the `element_models` row for a `MODULATOR` reports `fidelity` as
 `IDEAL_THIN_ELEMENT`. The [run](../../src/os_optics/local/run.py), catalog listing and 3D view use the same

@@ -260,19 +260,22 @@ def test_a_beam_narrower_than_the_pixels_puts_the_analysis_out_of_the_model_s_do
     assert check.within is False and check.observed == pytest.approx(0.5, rel=1e-3) and check.minimum == 4.0
 
 
-def test_from_four_pitches_the_pixel_sampling_holds_the_strongest_order_within_one_percent():
-    """Why four pitches: a uniform pattern's orders do not depend on the beam's width (each is the beam's Gaussian lobe times
-    the pixel comb's coefficient), so a wide beam's zero order is the reference. The field taken constant over each pixel
-    departs from it as (pitch / radius)^2: within 1 % from four pitches, by several percent at two."""
+def test_from_two_pitches_the_aperture_integration_holds_a_uniform_pattern_s_orders():
+    """A uniform pattern's orders hardly depend on the beam's width (each is the beam's Gaussian lobe times the pixel comb's
+    coefficient, the obliquity averaged over the lobe), so a wide beam's are the reference. Integrated over each pixel's
+    aperture the beam holds them within 1e-5 from two pitches; the field taken at the pixel centres and held over each pixel
+    departed as (pitch / radius)^2, the zero order 0.9 % at four pitches and 3.6 % at two."""
     device = ModulatorInteraction(**{**SMALL, "pixel_count": (1024, 1024)}, pattern=ModulatorPattern(content="phase_rad", uniform_value=0.0))
 
-    def zero_order(radius_pitches: float) -> float:
+    def orders(radius_pitches: float) -> dict[tuple[int, int], float]:
         w = radius_pitches * 0.008
         beam = IncidentBeam(position_mm=(0.004, 0.004), direction=(0.0, 0.0, -1.0), radius_mm=(w, w), axis_x=(1.0, 0.0, 0.0),
                             wavelength_nm=WAVELENGTH_NM, jones=(1.0, 0.0), power_w=1.0)
-        out = modulator_field(device, 0.0, "PHASE_RAD", [beam], {"output": {"kind": "ORDERS", "period_px": [1, 1], "max_order": 0}})
-        return out.scalars["orders"][0]["relative_power"]
+        out = modulator_field(device, 0.0, "PHASE_RAD", [beam], {"output": {"kind": "ORDERS", "period_px": [1, 1], "max_order": 1}})
+        return {(row["p"], row["q"]): row["relative_power"] for row in out.scalars["orders"]}
 
-    wide = zero_order(30.0)
-    assert abs(zero_order(4.0) / wide - 1.0) < 0.01
-    assert abs(zero_order(2.0) / wide - 1.0) > 0.02
+    wide = orders(30.0)
+    for radius in (2.0, 4.0):
+        narrow = orders(radius)
+        for order in ((0, 0), (1, 0), (0, -1)):
+            assert abs(narrow[order] / wide[order] - 1.0) < 1e-5, (radius, order)

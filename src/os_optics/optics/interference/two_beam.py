@@ -25,6 +25,7 @@ overlap, without the fields' tilt across the plane: for beams at an angle within
 from __future__ import annotations
 
 import math
+from collections import Counter
 
 import numpy as np
 from numpy.typing import NDArray
@@ -83,6 +84,30 @@ def thin_element_pass_ids(a: tuple[str, ...], b: tuple[str, ...]) -> list[str]:
     if not keys or not all(any(event in key for event in THIN_PATH_EVENTS) for key in keys):
         return []
     return sorted({pass_id(key) for key in keys})
+
+
+def groove_path_difference(a: ArrivalRecord, b: ArrivalRecord) -> float:
+    """The groove phase of two beams' grating orders as a path difference (mm, a - b; ``ArrivalRecord.groove_path_mm``),
+    summed over the gratings at which both take the same orders (the same multiset of orders of one grating surface):
+    there the grooves' registration to the grating's origin, which no grating states, cancels and ``m K . (r_a - r_b)``
+    remains. A grating whose orders the two beams do not share adds nothing: its groove phase relative to the other beam is
+    not known, and the estimate stays within the range over every phase beside it."""
+    def orders(record: ArrivalRecord) -> dict[str, Counter[int]]:
+        found: dict[str, Counter[int]] = {}
+        for surface, order in record.grating_steps:
+            found.setdefault(surface, Counter())[order] += 1
+        return found
+
+    if len(a.groove_path_mm) != len(a.grating_steps) or len(b.groove_path_mm) != len(b.grating_steps):
+        return 0.0  # (a record that does not state the groove path of every order)
+    of_a, of_b = orders(a), orders(b)
+    shared = {surface for surface, counts in of_a.items() if of_b.get(surface) == counts}
+    total = 0.0
+    for (surface, _), path in zip(a.grating_steps, a.groove_path_mm, strict=True):
+        total += path if surface in shared else 0.0
+    for (surface, _), path in zip(b.grating_steps, b.groove_path_mm, strict=True):
+        total -= path if surface in shared else 0.0
+    return total
 
 
 def listed_passes(ids: list[str]) -> str:
@@ -248,11 +273,14 @@ def _analyse_pair(a: ArrivalRecord, b: ArrivalRecord, cfg: NumericalConfig,
     opd_open = path_open(a.delays, b.delays)
     # (a pass one beam makes and the other does not through an ideal or tabulated thin lens, a Faraday rotator or a grating:
     # no optical path difference -- the error of any estimate of it is not bounded -- but the phase is estimated with the
-    # thin-element path, the lens's paraxial -n h^2 / 2f at the chief ray's height and nothing for the others, no substrate
+    # thin-element path, the lens's paraxial -n h^2 / 2f at the chief ray's height, a shared grating order's groove phase
+    # (groove_path_difference) and nothing for the others, no substrate
     # path, named by an ESTIMATE entry (THIN_ELEMENT_PATH), with the combined power's range over every phase beside it. A
     # modulator pass of open phase has no such estimate)
     thin_ids = thin_element_pass_ids(a.delays, b.delays) if opd_open else []
-    thin_opd = (a.opl_mm + a.thin_path_mm) - (b.opl_mm + b.thin_path_mm) if thin_ids else opd
+    # (at a grating both beams take in the same orders, the groove phase m K . (r_a - r_b) of their hit points: the order's
+    # field across the grating carries the phase the grating equation's tangential shift stands for)
+    thin_opd = ((a.opl_mm + a.thin_path_mm) - (b.opl_mm + b.thin_path_mm) + groove_path_difference(a, b)) if thin_ids else opd
     if not opd_open:
         fields["optical_path_difference_mm"] = opd
     fields["incoherent_power_sum_W"] = a.power_W + b.power_W

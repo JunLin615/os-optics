@@ -195,6 +195,11 @@ class _Packet:
     polarization_open: bool = False
     # the grating orders on its way: (surface id, order)
     grating_steps: tuple[tuple[str, int], ...] = ()
+    # Per grating order of ``grating_steps`` (in its order), the groove phase the order adds at the chief ray's hit point
+    # ``r``, as a path (mm): ``m (lambda / L) K . (r - r0)``, ``r0`` the grating's origin (``interactions.grating.groove_path``).
+    # Not part of ``opl``: the grooves' registration to that origin is not stated, so only the difference of two beams that
+    # take the same orders of one grating is known (``optics/interference/two_beam.py``).
+    groove_path: tuple[float, ...] = ()
     # The packet's power is on the geometric pupil-sample basis (``Tracer._geometric_cut``): a clear aperture cut its pupil
     # rays while it had no valid Gaussian state, and its power is the incident power times the share of its equal-power
     # pupil samples that passed. The value is the sampling resolution of that power, as a fraction of it (``None``: the
@@ -275,7 +280,7 @@ class _Packet:
             gpl=self.gpl, gdd=self.gdd, dispersive=self.dispersive, spread=self.spread, segment_normal=self.segment_normal, segment_surface=self.segment_surface, segment_start=self.segment_start,
             segment_mm=self.segment_mm, launch_rows=self.launch_rows, delays=self.delays, power_bound_W=self.power_bound_W,
             bulk_loss_unknown=self.bulk_loss_unknown, conversion_loss_unknown=self.conversion_loss_unknown,
-            polarization_open=self.polarization_open, grating_steps=self.grating_steps, sampling=self.sampling, crystal=self.crystal,
+            polarization_open=self.polarization_open, grating_steps=self.grating_steps, groove_path=self.groove_path, sampling=self.sampling, crystal=self.crystal,
             gaussian_error_mm=self.gaussian_error_mm, launch_spread=self.launch_spread, edge_cells=self.edge_cells,
             openings=self.openings, reference_promoted=self.reference_promoted, transfer_base=self.transfer_base,
             shadow=self.shadow, harmonic_at=self.harmonic_at, coherent_twin=self.coherent_twin,
