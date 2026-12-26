@@ -457,6 +457,42 @@ def test_a_stop_whose_traced_power_is_not_computed_at_the_mirror_still_bounds_th
         assert run.quantity("circulating_power_W").state.value == "BOUNDED"
 
 
+def test_the_bound_of_a_path_ending_on_the_mirror_is_its_own_not_one_raised_for_a_beam_it_branches(monkeypatch):
+    """Review of #381: a modulator raises the bound of each beam it branches off under the parent's path id. The bound the path
+    carries to the mirror is the one raised where its own power stops being computed (the end of its last segment with a computed
+    power), not the least of every bound under its id: smaller bounds under the same id, before it and after it at that surface, leave
+    the injected power's interval as it is."""
+
+    from os_optics.validation import ray_paths
+
+    real = ray_paths.validate_with_ray_paths
+    added: list[str] = []
+
+    def with_branch_bounds(request, **kwargs):
+        result, paths = real(request, **kwargs)
+        own = next((issue for issue in result.issues if (issue.numerical_context or {}).get("power_upper_bound_W") is not None
+                    and (issue.numerical_context or {}).get("path_id") == "S#0"), None)
+        if own is None:  # (a trace in which the path's power is computed)
+            return result, paths
+        added.append(own.location)
+        bound = float(own.numerical_context["power_upper_bound_W"])
+
+        def branch(location, share):
+            return own.model_copy(update={"location": location, "numerical_context": {**own.numerical_context, "power_upper_bound_W": share * bound}})
+
+        issues = list(result.issues)
+        at = issues.index(own)
+        issues[at:at + 1] = [branch("surface:P/stop", 0.5), own, branch(own.location, 0.25)]
+        return result.model_copy(update={"issues": issues}), paths
+
+    plain = _beside_a_lens("0.23").quantity("injected_power_W").interval
+    monkeypatch.setattr(ray_paths, "validate_with_ray_paths", with_branch_bounds)
+    run = _beside_a_lens("0.23")
+    branched = run.quantity("injected_power_W").interval
+    assert added == ["surface:M1/S1"] * len(added) and added and (branched.lower, branched.upper) == (plain.lower, plain.upper)
+    assert run.arrays["injection"]["traced_arrival"]["arriving_at_most_W"] == plain.upper
+
+
 def test_two_rims_known_within_the_negligible_level_keep_the_first_rim_alone_as_the_upper_end():
     """Review of #363: two 0.6 mm rims, 870 and 869 mm before the mirror, each take about 8e-6 of the beam the lens formed. With a
     negligible level of 2e-2 the injected power is KNOWN, its value the trace with both rims in place; the interval beside it runs from

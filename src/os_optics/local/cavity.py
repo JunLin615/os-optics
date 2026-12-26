@@ -1887,15 +1887,20 @@ def _traced_arrival(layout: Any, source_id: str, first: _Placed, emitted: float,
     roots = [path for path in result.paths if path.source_id == source_id and path.parent_path_id is None]
     own = f"{first.instance_id}/"
     reached = [path for path in roots if path.termination == BLOCKED_BACK and (path.termination_surface_id or "").startswith(own)]
-    #: The reached paths whose power the trace does not compute: (the path, the surfaces at which the trace states a bound on its power,
-    #: the least of those bounds or None).
+    #: The reached paths whose power the trace does not compute: (the path, the surface at which the trace states the bound on its
+    #: power, that bound or None).
     uncomputed: list[tuple[Any, tuple[str | None, ...], float | None]] = []
     for path in reached:
         if path.final_power_W is None:
             bounds = [(issue.location.removeprefix("surface:") if issue.location else None, float(issue.numerical_context["power_upper_bound_W"]))
                       for issue in result.issues if (issue.numerical_context or {}).get("path_id") == path.path_id
                       and (issue.numerical_context or {}).get("power_upper_bound_W") is not None]
-            uncomputed.append((path, tuple(surface for surface, _bound in bounds), min((bound for _surface, bound in bounds), default=None)))
+            # (the bound the path carries is the first one raised where its power stops being computed, at the end of its last
+            # segment with a computed power: a modulator there or before raises the bounds of the beams it branches off under the
+            # path's id too, so neither the least nor the first of all of them need be the path's own)
+            ends = [segment.end_surface_id for segment in path.segments if segment.power_end_W is not None]
+            own_bounds = [entry for entry in bounds if ends and entry[0] == ends[-1]] or bounds[:1]
+            uncomputed.append((path, tuple(surface for surface, _bound in own_bounds[:1]), own_bounds[0][1] if own_bounds else None))
     met: list[str] = []
     for path in roots:
         for event in path.lineage:
