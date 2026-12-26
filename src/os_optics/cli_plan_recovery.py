@@ -375,7 +375,7 @@ def _fallback(plan_dir: Any, head: Any, inputs: CommandInputs, mountable: Sequen
         if not bound:
             command = named_command(["os-optics", "assembly", "plan", "run-optics", NEW_PLAN_DIR, "--out", "RUN_DIR", *inputs.argv()])
             out.notes.append(f"NEW_PLAN_DIR has no optics run bound: bind one with: {command}")
-        if (pin := head.derive_options.collision_sha256) is not None:
+        if (pin := head.external_collision_sha256) is not None:
             bound += ["--collision", command_path(Path(plan_dir) / "collision" / f"{pin}.json"), "--collision-sha256", pin]
         out.argvs += [_plan("derive", _stored(plan_dir, head), "--out", NEW_PLAN_DIR, *settings.argv, *bound, *inputs.argv()),
                       _plan("draw", NEW_PLAN_DIR, "--out", DRAWING_DIR, *inputs.argv())]

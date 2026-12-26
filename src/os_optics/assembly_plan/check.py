@@ -29,6 +29,7 @@ from typing import Any
 from .._vendor.shared_contracts.assembly_preview import AssemblyLocalValidationV1
 from .._version import ENGINE_VERSION
 from .bom import purchase_line_count
+from .collision import verify_collision_binding
 from .contract import (AssemblyPlanContentV1, AssemblyPlanError, AssemblyPlanRevisionV1, CheckedWithV1, EvidenceSummaryV1,
                        FindingCheckV1, FindingSourceV1, FindingV1, ItemIdentityKindV1, LayoutValidationRefV1, OpticsResultsStateV1,
                        PlanFactBasisV1, PlanFindingCodeV1, PlanStatusV1, PurchaseSummaryV1, SupplyV1, build_revision,
@@ -219,11 +220,7 @@ def check_content(content: Any, context: Any, *, derive_findings: Iterable[Findi
     """The check of one revision's decisions (module docstring)."""
 
     revision = unchecked_revision(content)
-    collision = context.mechanical.collision
-    if revision.derive_options.collision_sha256 != (collision.sha256 if collision else None):
-        from .collision import invalid
-
-        raise invalid("plan and collision evidence do not match")
+    verify_collision_binding(revision, context.mechanical.collision)
     if revision.derive_options.translation_stage:
         from .stage_binding import verify_stage
 

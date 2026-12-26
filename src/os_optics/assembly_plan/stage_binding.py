@@ -217,7 +217,8 @@ def verify_stage_history(opened):
         if revision.origin in (PlanOriginV1.EDIT, PlanOriginV1.REVERT):
             if not parent or not line.stage_plan_ops or EditRequestV1(ops=line.stage_plan_ops).request_digest() != line.request_digest:
                 raise ValueError("STAGE_EDIT_REQUEST_MISMATCH")
-            result = apply_ops(parent, opened.project(parent), line.stage_plan_ops, opened.context(parent), revisions=earlier)
+            result = apply_ops(parent, opened.project(parent), line.stage_plan_ops, opened.context(parent), revisions=earlier,
+                               context_for_revision=opened.context)
             replay = AssemblyPlanContentV1.model_validate(normalize_numbers(result.content))
             if (replay.item(item.item_id) != item or replay.derive_options != revision.derive_options
                     or replay.frame != revision.frame or result.project.content_hash() != context.project.content_hash()):

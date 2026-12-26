@@ -1,8 +1,8 @@
 """Pinned collision geometry for ordinary, vertically supported hardware.
 
-One verified file per mechanical document. The digest must come from an independent
-offline review. Runtime checks establish identity, units, integrity and structure.
-Only the producer can check a decomposition against the original CAD.
+Mechanical schema 1.3 carries the geometry on the identity. Earlier releases
+can use a separately pinned file. The producer checks each decomposition
+against the original CAD. Runtime checks cover identity and structure.
 """
 
 from __future__ import annotations
@@ -18,7 +18,7 @@ from pydantic import Field, StrictFloat, ValidationError, model_validator
 
 from .._vendor.shared_contracts.base import StrictContractModel
 from .._vendor.shared_contracts.common.hashes import Sha256Digest
-from .contract import AssemblyPlanError, AssemblyPlanErrorCode
+from .contract import AssemblyPlanContentV1, AssemblyPlanError, AssemblyPlanErrorCode
 
 if TYPE_CHECKING:
     from .mechanical import MechanicalSources
@@ -56,16 +56,16 @@ class Cylinder(StrictContractModel):
         return (x - r, y - r, z - h), (x + r, y + r, z + h)
 
 
-class Profile(StrictContractModel):
-    role: str
+class CollisionGeometry(StrictContractModel):
+    """An identity's public, local-frame geometry. Source digests stay with the producer."""
+
     quality: Literal["reviewed", "derived", "preview", "quarantined"]
     mode: Literal["solid", "screen", "unverified"]
-    source_sha256: Sha256Digest
     bounds_mm: tuple[Coordinate, Coordinate, Coordinate, Coordinate, Coordinate, Coordinate]
     bodies: tuple[Annotated[Box | Cylinder, Field(discriminator="kind")], ...] = Field(max_length=MAX_BODIES)
 
     @model_validator(mode="after")
-    def _geometry(self) -> Profile:
+    def _geometry(self) -> CollisionGeometry:
         blocked = self.quality in ("preview", "quarantined")
         if blocked != (self.mode == "unverified") or blocked != (not self.bodies):
             raise ValueError("inconsistent evidence and collision mode")
@@ -81,6 +81,13 @@ class Profile(StrictContractModel):
         return self
 
 
+class Profile(CollisionGeometry):
+    """An externally verified row in a legacy collision document."""
+
+    role: str
+    source_sha256: Sha256Digest
+
+
 class Document(StrictContractModel):
     schema_id: Literal["assembly.collision/1"] = Field(alias="schema")
     mechanical_sha256: Sha256Digest
@@ -92,7 +99,7 @@ class Document(StrictContractModel):
 class CollisionCatalog:
     sha256: str
     mechanical_sha256: str
-    profiles: Mapping[str, Profile]
+    profiles: Mapping[str, CollisionGeometry]
 
 
 def _unique(items: list[tuple[str, Any]]) -> dict[str, Any]:
@@ -107,9 +114,21 @@ def invalid(reason: str) -> AssemblyPlanError:
                              f"collision catalog: {reason}", {"location": "collision"})
 
 
+def verify_collision_binding(revision: AssemblyPlanContentV1, collision: CollisionCatalog | None) -> None:
+    """Check the same evidence on read, check and preview, including hosts without a plan directory."""
+
+    pin = revision.derive_options.collision_sha256
+    if pin != (collision.sha256 if collision else None):
+        raise invalid("plan and collision evidence do not match")
+    if collision and pin == collision.mechanical_sha256 and revision.external_collision_sha256 is not None:
+        raise invalid("embedded collision geometry does not match the mechanical release bound by the plan")
+
+
 def load_collision(data: bytes, pin: str, sources: MechanicalSources) -> CollisionCatalog:
     """Validate bytes before candidate selection. Never fall back to nominal geometry on an error."""
 
+    if sources.embedded_collision:
+        raise invalid("cannot override collision geometry embedded in the mechanical catalog")
     if not isinstance(data, bytes) or len(data) > MAX_BYTES or hashlib.sha256(data).hexdigest() != pin:
         raise invalid("expected a bounded file matching the verified SHA-256")
     try:

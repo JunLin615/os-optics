@@ -110,16 +110,21 @@ class EditOutcome:
     origin: PlanOriginV1 = PlanOriginV1.EDIT
     invalidated: set[str] = field(default_factory=set)
     known_findings: tuple[Any, ...] | None = None
+    context: Any = field(default=None, repr=False, compare=False)
 
 
 class _Edit:
     """The working copy of one edit call."""
 
-    def __init__(self, base: AssemblyPlanContentV1, project: ProjectDocumentV2, context: Any, revisions: Any) -> None:
+    def __init__(self, base: AssemblyPlanContentV1, project: ProjectDocumentV2, context: Any, revisions: Any,
+                 context_for_revision: Any) -> None:
         self.data: dict[str, Any] = content_payload(base.payload())
         self.project = project
-        self.context = context if context.project.content_hash() == project.content_hash() else context.with_project(project)
+        self.context = context
+        if context is not None and context.project.content_hash() != project.content_hash():
+            self.context = context.with_project(project)
         self.revisions = revisions
+        self.context_for_revision = context_for_revision
         self.base = base
         self.touched: set[str] = set()
         self.retired: set[str] = set()
@@ -829,7 +834,8 @@ def op_revert_to(edit: _Edit, op: Any) -> None:
     if project.content_hash() != edit.project.content_hash():
         edit.project_changed = True
     edit.project = project
-    edit.context = edit.context.with_project(project)
+    # A revert also restores the target's collision evidence for subsequent ops and for the final check.
+    edit.context = edit.context_for_revision(target) if edit.context_for_revision else edit.context.with_project(project)
 
 
 OPS = {"move_optic": op_move_optic, "adjust": op_adjust, "set_hardware": op_set_hardware, "set_fixation": op_set_fixation,
@@ -839,12 +845,13 @@ OPS = {"move_optic": op_move_optic, "adjust": op_adjust, "set_hardware": op_set_
 
 
 def apply_ops(base: AssemblyPlanContentV1 | AssemblyPlanRevisionV1, project: ProjectDocumentV2, ops: Any, context: Any, *,
-              revisions: Any = None) -> EditOutcome:
+              revisions: Any = None, context_for_revision: Any = None) -> EditOutcome:
     """Apply ``ops`` (``AssemblyPlanOpV1`` models) to ``base`` (module docstring). ``revisions(n)`` returns
-    ``(revision, project)`` of revision ``n`` of the plan (for ``revert_to``). The outcome's ``content`` is the next
+    ``(revision, project)`` of revision ``n`` of the plan (for ``revert_to``). ``context_for_revision(target)`` resolves
+    its bound inputs. With a leading revert it may supply the first context. The outcome's ``content`` is the next
     revision's decisions without ``revision`` / ``parent_digest`` / ``origin`` set (the caller sets them)."""
 
-    edit = _Edit(base, project, context, revisions)
+    edit = _Edit(base, project, context, revisions, context_for_revision)
     results: list[OpResultV1] = []
     origin = PlanOriginV1.EDIT
     for index, op in enumerate(ops):
@@ -882,7 +889,7 @@ def apply_ops(base: AssemblyPlanContentV1 | AssemblyPlanRevisionV1, project: Pro
             origin = PlanOriginV1.REBIND
     return EditOutcome(content=edit.data, project=edit.project, results=results, touched=edit.touched, retired=edit.retired,
                        derive_findings=edit.derive_findings, project_changed=edit.project_changed, origin=origin,
-                       invalidated=edit.invalidated, known_findings=edit.known_findings)
+                       invalidated=edit.invalidated, known_findings=edit.known_findings, context=edit.context)
 
 
 def carried_findings(base: AssemblyPlanRevisionV1, outcome: EditOutcome) -> list[Any]:

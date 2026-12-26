@@ -94,6 +94,7 @@ from .._vendor.shared_contracts.common.geometry import PoseV1
 from .._vendor.shared_contracts.common.hashes import HashProfile, HashRef, osc1_digest
 from .._vendor.shared_contracts.optical_design import (DofControlIntentV1, LocalValidationRecordV1, ProjectDocumentV2,
                                                         check_local_validation_binding, validated_project_ref)
+from .collision import verify_collision_binding
 from .contract import (AssemblyPlanError, AssemblyPlanErrorCode, AssemblyPlanRevisionV1, ChainLinkKindV1, DofResultStatusV1,
                        DofResultV1, ItemIdentityKindV1, ItemRoleV1, MountingV1, PlanFactBasisV1, PlanItemV1,
                        ReservedEnvelopeV1 as PlanEnvelopeV1, SupplyReasonV1, SupplyV1)
@@ -373,6 +374,7 @@ def project_plan(revision: AssemblyPlanRevisionV1, context: ProjectionContext) -
             "the Assembly Preview Package protocol cannot represent a translation stage; use the native stage view",
             reason="TRANSLATION_STAGE_NOT_PROJECTABLE", item_ids=stage_ids,
         )
+    verify_collision_binding(revision, getattr(context.mechanical, "collision", None))
     return _Projection(revision, context).run()
 
 

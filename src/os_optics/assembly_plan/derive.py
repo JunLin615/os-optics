@@ -44,6 +44,7 @@ from .. import run_control
 from ..run_monitor import RunMonitor
 from .._vendor.shared_contracts.optical_design import ProjectDocumentV2
 from .._vendor.shared_contracts.optical_design.optical_model import DesignIntentV1
+from .collision import invalid as invalid_collision
 from .contract import (CUSTOMER_TABLE_SKU, CUSTOMER_TABLE_THICKNESS_MM, DISPLAY_TEXT_MAX, PLAN_SCHEMA_ID, PLAN_SCHEMA_VERSION,
                        UNIT_AXIS_TOLERANCE, AssemblyPlanContentV1, AssemblyPlanError, AssemblyPlanErrorCode, ChainLinkKindV1,
                        DeriveOptionsV1, FindingCheckV1, FindingSourceV1, FindingV1, ItemPrefixV1, ItemRoleV1, MountingV1,
@@ -331,6 +332,36 @@ def chain_demotion(component: Any, opensci_sku: str, mechanics: Any, kcatalog: K
     return None
 
 
+def _collision_options(sources: Any, options: DeriveOptionsV1, base: AssemblyPlanContentV1 | None,
+                       kcatalog: KernelCatalog | None) -> DeriveOptionsV1:
+    """Bind the evidence before selection and plan-id generation, also for in-memory derivations."""
+
+    geometry = sources.collision if sources is not None else None
+    if kcatalog is not None and not kcatalog.matches_collision(geometry):
+        raise invalid_collision("kernel catalog and collision evidence do not match")
+    if options.collision_sha256 is not None and (geometry is None or options.collision_sha256 != geometry.sha256):
+        raise invalid_collision("derive options do not match supplied evidence")
+    if base is not None and base.derive_options.collision_sha256:
+        if geometry is None or (base.external_collision_sha256 is None and not sources.embedded_collision):
+            raise invalid_collision("cannot downgrade a plan bound to collision geometry")
+    if geometry is None:
+        return options
+    if options.translation_stage:
+        raise invalid_collision("collision geometry is only supported for static support plans")
+    if base is not None:
+        if sources.embedded_collision and any(
+            ref.mechanical_version == sources.opensci.document.mechanical_version and ref.sha256 != geometry.sha256
+            for ref in base.bindings.mechanical if ref.publisher.value == "OPENSCI"
+        ):
+            raise invalid_collision("the same mechanical version cannot supply different embedded collision geometry")
+        for item in base.items:
+            if item.pinned and item.identity.kind.value in ("OS_MECH", "USER_MECH"):
+                profile = geometry.profiles.get(item.identity.opensci_sku)
+                if profile is None or profile.mode != "solid":
+                    raise invalid_collision(f"unverified pinned hardware {item.item_id}")
+    return options.model_copy(update={"collision_sha256": geometry.sha256})
+
+
 def derive_plan_content(project: Any, catalog: Any, sources: Any, options: DeriveOptionsV1, from_revision: Any = None,
                         run: Any = None, *, plan_id: str | None = None, revision: int = 1, parent_digest: str | None = None,
                         kcatalog: KernelCatalog | None = None) -> DeriveOutcome:
@@ -344,6 +375,7 @@ def derive_plan_content(project: Any, catalog: Any, sources: Any, options: Deriv
 
     if not isinstance(project, ProjectDocumentV2):
         project = ProjectDocumentV2.model_validate(project)
+    options = _collision_options(sources, options, from_revision, kcatalog)
     if kcatalog is None:
         if sources is None or (sources.empty if hasattr(sources, "empty") else not sources.documents):
             raise AssemblyPlanError(AssemblyPlanErrorCode.MECHANICAL_CATALOG_NOT_AVAILABLE,

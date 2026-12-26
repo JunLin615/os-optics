@@ -26,7 +26,7 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field, replace
 from typing import Literal
 
-from ..collision import CollisionCatalog, Profile
+from ..collision import CollisionCatalog, CollisionGeometry
 from ..mechanical.model import (
     DEFAULT_MAX_GEOMETRY_CHECKS,
     FACT_BASES,
@@ -86,7 +86,7 @@ class KMember:
     without an entry is not recorded (``basis_of`` is None, which the kernel's fact rule treats as no assumption)."""
 
     identity: str
-    collision: Profile | None = None
+    collision: CollisionGeometry | None = None
     publisher: str = "OPENSCI"
     display_name: str = ""
     display_name_zh_cn: str | None = None
@@ -373,7 +373,7 @@ KMechanical = KRotationReference | KDetectorAdapter | KObservationScreen | KThre
 
 
 def _common(identity: MechanicalIdentityBaseV1, publisher: str) -> dict[str, object]:
-    return {"identity": identity.opensci_sku, "publisher": publisher, "display_name": identity.display_name,
+    return {"identity": identity.opensci_sku, "collision": identity.collision, "publisher": publisher, "display_name": identity.display_name,
             "display_name_zh_cn": identity.display_name_zh_cn, "profile": identity.profile.kind,
             "conservative_parameters": tuple(identity.profile.conservative_parameters),
             "basis": tuple(sorted(identity.basis.items())), "visual": tuple(identity.visual),
@@ -498,6 +498,8 @@ class KernelCatalog:
                    *self.detector_adapters]
         index: dict[str, KMechanical] = {}
         for member in members:
+            if member.collision is not None and member.collision.mode != "solid":
+                raise ValueError(f"unverified collision geometry for {member.identity}")
             if member.identity in index:
                 raise ValueError(f"duplicate identity {member.identity} in the kernel catalog")
             index[member.identity] = member
@@ -511,10 +513,15 @@ class KernelCatalog:
         """The catalog of ``(identity, publisher)`` pairs; ``boards`` replaces the catalog's boards (a customer table)."""
 
         views = [view_of(identity, publisher) for identity, publisher in identities]
-        if collision is not None:
+        embedded = any(v.collision is not None for v in views)
+        if embedded:
+            if collision is not None and any(v.collision != collision.profiles.get(v.identity) for v in views):
+                raise ValueError("cannot override embedded collision geometry")
+        elif collision is not None:
+            views = [replace(v, collision=collision.profiles.get(v.identity)) for v in views]
+        if embedded or collision is not None:
             # Filter before ranking, including single-chain fallback and edits.
-            views = [replace(v, collision=profile) for v in views
-                     if (profile := collision.profiles[v.identity]).mode == "solid"
+            views = [v for v in views if v.collision is not None and v.collision.mode == "solid"
                      and isinstance(v, (KBoard, KMount, KHolder, KClamp, KPost))]
         own_boards = tuple(v for v in views if isinstance(v, KBoard))
         return cls(policy=policy, posts=tuple(v for v in views if isinstance(v, KPost)),
@@ -550,6 +557,14 @@ class KernelCatalog:
 
     def member(self, identity: str) -> KMechanical | None:
         return self._index.get(identity)
+
+    def matches_collision(self, collision: CollisionCatalog | None) -> bool:
+        """A prebuilt catalog may restrict candidates, but must use the selected geometry for every member."""
+
+        if collision is None:
+            return all(member.collision is None for member in self._index.values())
+        return all(member.collision is not None and member.collision == collision.profiles.get(identity)
+                   for identity, member in self._index.items())
 
     def with_boards(self, boards: Iterable[KBoard]) -> KernelCatalog:
         """This catalog with only ``boards`` to stand on."""

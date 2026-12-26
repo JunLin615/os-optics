@@ -1,4 +1,4 @@
-"""The public mechanical catalog: ``opensci.public_mechanical_catalog`` 1.0 through 1.2 (a contract the Engine itself owns).
+"""The public mechanical catalog: ``opensci.public_mechanical_catalog`` 1.0 through 1.3 (a contract the Engine itself owns).
 
 The document lists the mechanical hardware a local assembly plan may use, one entry per OpenSci identity
 (``OS-MECH-*``; a customer's own hardware document uses ``USER-MECH-*``), described only by the engineering parameters
@@ -43,23 +43,22 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import Path
-from typing import TYPE_CHECKING, Annotated, Any, ClassVar, Literal, Union
-
-if TYPE_CHECKING:
-    from ..collision import CollisionCatalog
+from types import MappingProxyType
+from typing import Annotated, Any, ClassVar, Literal, Union
 
 from pydantic import ConfigDict, Field, StrictBool, StringConstraints, ValidationError, field_validator, model_validator
 
-from ..._vendor.shared_contracts.base import StrictContractModel
+from ..._vendor.shared_contracts.base import OmitAbsentFields, StrictContractModel
 from ..._vendor.shared_contracts.common.frozen_string_map import FrozenStringMap
 from ..._vendor.shared_contracts.common.hashes import Sha256Digest
 from ..._vendor.shared_contracts.common.osc1 import Osc1Error, canonicalize_osc1_bytes, canonicalize_osc1_text, osc1_digest
 from ..._vendor.shared_contracts.common.timestamps import UtcTimestamp
+from ..collision import CollisionCatalog, CollisionGeometry
 
 MECHANICAL_CATALOG_SCHEMA_ID = "opensci.public_mechanical_catalog"
-MECHANICAL_CATALOG_SCHEMA_VERSION = "1.2"
+MECHANICAL_CATALOG_SCHEMA_VERSION = "1.3"
 #: The document schema versions this Engine reads (a newer minor version is refused, never read partly).
-SUPPORTED_MECHANICAL_SCHEMA_VERSIONS = ("1.0", "1.1", "1.2")
+SUPPORTED_MECHANICAL_SCHEMA_VERSIONS = ("1.0", "1.1", "1.2", "1.3")
 MECHANICAL_PART_FRAMES = "opensci.mechanical_part_frames.v1"
 MECHANICAL_MANIFEST_SCHEMA_ID = "opensci.public_mechanical_catalog.manifest"
 MECHANICAL_MANIFEST_VERSION = "1.0"
@@ -477,11 +476,12 @@ class MountHoldsV1(StrictContractModel):
 # ------------------------------------------------------------------------------------------------------------ identities
 
 
-class MechanicalIdentityBaseV1(StrictContractModel):
+class MechanicalIdentityBaseV1(OmitAbsentFields, StrictContractModel):
     """Fields every identity carries. ``basis`` maps a parameter of the kind (``PARAM_KEYS``) to its
     ``PublicBasisV1``; a parameter without an entry is NOT_RECORDED (``basis_of`` returns None)."""
 
     KIND: ClassVar[MechanicalKindV1]
+    _omit_when_none = ("collision",)
 
     opensci_sku: IdentitySku
     display_name: DisplayName
@@ -492,6 +492,7 @@ class MechanicalIdentityBaseV1(StrictContractModel):
     basis: FrozenStringMap = Field(default_factory=FrozenStringMap)
     visual: tuple[VisualPrimitiveV1, ...] = Field(min_length=1, max_length=MAX_VISUAL_PRIMITIVES)
     color_rgb: tuple[UnitInterval, UnitInterval, UnitInterval]
+    collision: CollisionGeometry | None = None
 
     @model_validator(mode="after")
     def _identity_rules(self) -> MechanicalIdentityBaseV1:
@@ -1718,8 +1719,17 @@ class PublicMechanicalCatalogV1(StrictContractModel):
     USER: ``USER-MECH-*`` identities, a short lower-case version, no policy. ``content_digest`` is checked against the
     parsed JSON by ``load_mechanical_catalog`` (a model dump may add defaults a USER document left out)."""
 
+    model_config = ConfigDict(json_schema_extra={
+        "if": {"properties": {"schema_version": {"const": "1.3"}}},
+        "then": {"properties": {
+            "publisher": {"const": "OPENSCI"},
+            "identities": {"items": {"required": ["collision"], "properties": {"collision": {"type": "object"}}}},
+        }},
+        "else": {"properties": {"identities": {"items": {"not": {"required": ["collision"]}}}}},
+    })
+
     schema_id: Literal["opensci.public_mechanical_catalog"] = Field(alias="schema")
-    schema_version: Literal["1.0", "1.1", "1.2"]
+    schema_version: Literal["1.0", "1.1", "1.2", "1.3"]
     publisher: Publisher
     mechanical_version: MechanicalVersion
     frames: Literal["opensci.mechanical_part_frames.v1"]
@@ -1729,6 +1739,10 @@ class PublicMechanicalCatalogV1(StrictContractModel):
 
     @model_validator(mode="after")
     def _document_rules(self) -> PublicMechanicalCatalogV1:
+        if self.schema_version == "1.3":
+            self._validate_collision()
+        elif any("collision" in i.model_fields_set for i in self.identities):
+            raise ValueError("collision requires mechanical schema 1.3")
         if self.schema_version == "1.0" and any(
             isinstance(i, ForkClampIdentityV1) or (isinstance(i, PostHolderIdentityV1) and isinstance(i.base, RoundBaseV1))
             or (isinstance(i, PostIdentityV1) and (i.bottom_relief_mm is not None or i.top_relief_mm is not None))
@@ -1741,9 +1755,9 @@ class PublicMechanicalCatalogV1(StrictContractModel):
         if self.schema_version == "1.0" and any(isinstance(i, MountIdentityV1) and i.lens_seat is not None
                                               for i in self.identities):
             raise ValueError("lens_seat requires mechanical schema 1.1")
-        if self.schema_version != "1.2" and any(isinstance(i, LensTubeIdentityV1) for i in self.identities):
+        if self.schema_version in ("1.0", "1.1") and any(isinstance(i, LensTubeIdentityV1) for i in self.identities):
             raise ValueError("LENS_TUBE requires mechanical schema 1.2")
-        if self.schema_version != "1.2":
+        if self.schema_version in ("1.0", "1.1"):
             if any(isinstance(i, MountIdentityV1) and i.rotation_reference is not None for i in self.identities):
                 raise ValueError("rotation_reference requires mechanical schema 1.2")
             if any(isinstance(i, DetectorAdapterIdentityV1) for i in self.identities):
@@ -1805,10 +1819,33 @@ class PublicMechanicalCatalogV1(StrictContractModel):
             raise ValueError("a USER document carries no policy (the OpenSci policy applies)")
         return self
 
-    def payload(self) -> dict[str, Any]:
-        """Keep the original 1.2 field set so a default on a legacy BOX cannot invalidate its digest."""
+    def _validate_collision(self) -> None:
+        """Only ordinary static supports can participate in placement. All other rows stay visible for inspection."""
 
-        preserve_field_set = self.schema_version == "1.2"
+        if self.publisher != PUBLISHER_OPENSCI:
+            raise ValueError("mechanical schema 1.3 requires an OPENSCI release")
+        for item in self.identities:
+            geometry = item.collision
+            if geometry is None:
+                raise ValueError(f"{item.opensci_sku} needs collision geometry or an explicit unverified record")
+            if any(body.id != f"b{index}" for index, body in enumerate(geometry.bodies)):
+                raise ValueError("public collision bodies must use consecutive identifiers starting at b0")
+            if (isinstance(item, MountIdentityV1) and item.cube_seat and item.cube_seat.model_version_conflict
+                    and geometry.mode != "unverified"):
+                raise ValueError("a conflicting cube seat must be marked unverified")
+            if geometry.mode == "solid":
+                specialized = item.model_fields_set.intersection({
+                    "gimbal", "clear_edge", "three_point", "self_centering", "rectangular_filter", "rotation_reference",
+                })
+                if specialized or item.kind not in ("MOUNT", "POST", "POST_HOLDER", "FORK_CLAMP", "BREADBOARD"):
+                    raise ValueError(f"{item.opensci_sku} is outside the static collision solver")
+        if not any(i.kind == "BREADBOARD" and i.collision and i.collision.mode == "solid" for i in self.identities):
+            raise ValueError("at least one BREADBOARD must have solid collision geometry")
+
+    def payload(self) -> dict[str, Any]:
+        """Keep the original field set so a default on a legacy BOX cannot invalidate its digest."""
+
+        preserve_field_set = self.schema_version in ("1.2", "1.3")
         payload = self.model_dump(mode="json", by_alias=True, exclude_none=True,
                                   exclude_unset=preserve_field_set)
         if preserve_field_set:
@@ -1849,7 +1886,7 @@ def canonical_mechanical_bytes(document: Mapping[str, Any] | PublicMechanicalCat
 
 
 def mechanical_catalog_json_schema() -> dict[str, Any]:
-    """The JSON Schema of ``opensci.public_mechanical_catalog`` 1.0 through 1.2 (``os-optics schema public-mechanical-catalog``)."""
+    """The JSON Schema of ``opensci.public_mechanical_catalog`` 1.0 through 1.3 (``os-optics schema public-mechanical-catalog``)."""
 
     return PublicMechanicalCatalogV1.model_json_schema(by_alias=True)
 
@@ -1932,7 +1969,7 @@ def _load(data: bytes | str, publisher: Publisher | None) -> tuple[PublicMechani
 
 class MechanicalReleaseEntryV1(StrictContractModel):
     mechanical_version: OpenSciMechanicalVersion
-    schema_version: Literal["1.0", "1.1", "1.2"]
+    schema_version: Literal["1.0", "1.1", "1.2", "1.3"]
     sha256: Sha256Digest
     size_bytes: Annotated[int, Field(gt=0, le=MAX_DOCUMENT_BYTES, strict=True)]
     published_at: UtcTimestamp
@@ -2014,6 +2051,24 @@ class LoadedMechanicalDocument:
                                        sha256=self.sha256)
 
 
+def _local_preview(model: PublicMechanicalCatalogV1, source: MechanicalSourceKind) -> str | None:
+    """Earlier previews lack 1.3's per-row solver restrictions. Keep their original local-only rules."""
+
+    if model.schema_version == "1.3" or source not in (MechanicalSourceKind.STORE, MechanicalSourceKind.PLAN):
+        return None
+    for kind in ("TRANSLATION_STAGE", "LASER_CLAMP", "IRIS_DIAPHRAGM"):
+        if model.of_kind(kind):
+            return kind
+    if source is MechanicalSourceKind.STORE:
+        mounts = model.of_kind("MOUNT")
+        for field in ("rectangular_filter", "self_centering", "three_point", "lens_seat"):
+            if any(getattr(mount, field) is not None for mount in mounts):
+                return field
+        if model.of_kind("TUBE_CLAMP"):
+            return "TUBE_CLAMP"
+    return None
+
+
 def load_mechanical_document(data: bytes | str, *, source: MechanicalSourceKind | str = MechanicalSourceKind.DIRECT,
                              location: str | Path | None = None,
                              publisher: Publisher | None = None) -> LoadedMechanicalDocument:
@@ -2022,55 +2077,15 @@ def load_mechanical_document(data: bytes | str, *, source: MechanicalSourceKind 
     try:
         model, raw = _load(data, publisher)
         source = MechanicalSourceKind(source)
-        if source in (MechanicalSourceKind.STORE, MechanicalSourceKind.PLAN) and any(
-            isinstance(identity, TranslationStageIdentityV1) for identity in model.identities
-        ):
+        if (preview := _local_preview(model, source)) is not None:
             raise MechanicalCatalogError(MechanicalErrorCode.MECHANICAL_CATALOG_INVALID,
-                                         "TRANSLATION_STAGE requires an explicit local mechanical preview document")
-        if source in (MechanicalSourceKind.STORE, MechanicalSourceKind.PLAN) and any(
-            isinstance(identity, LaserClampIdentityV1) for identity in model.identities
-        ):
-            raise MechanicalCatalogError(MechanicalErrorCode.MECHANICAL_CATALOG_INVALID,
-                                         "LASER_CLAMP requires an explicit local mechanical preview document")
-        if source in (MechanicalSourceKind.STORE, MechanicalSourceKind.PLAN) and any(
-            isinstance(identity, IrisDiaphragmIdentityV1) for identity in model.identities
-        ):
-            raise MechanicalCatalogError(MechanicalErrorCode.MECHANICAL_CATALOG_INVALID,
-                                         "IRIS_DIAPHRAGM requires an explicit local mechanical preview document")
-        if source is MechanicalSourceKind.STORE and any(
-            isinstance(identity, MountIdentityV1) and identity.rectangular_filter is not None
-            for identity in model.identities
-        ):
-            raise MechanicalCatalogError(MechanicalErrorCode.MECHANICAL_CATALOG_INVALID,
-                                         "rectangular_filter requires an explicit local mechanical preview document")
-        if source is MechanicalSourceKind.STORE and any(
-            isinstance(identity, MountIdentityV1) and identity.self_centering is not None
-            for identity in model.identities
-        ):
-            raise MechanicalCatalogError(MechanicalErrorCode.MECHANICAL_CATALOG_INVALID,
-                                         "self_centering requires an explicit local mechanical preview document")
-        if source is MechanicalSourceKind.STORE and any(
-            isinstance(identity, MountIdentityV1) and identity.three_point is not None
-            for identity in model.identities
-        ):
-            raise MechanicalCatalogError(MechanicalErrorCode.MECHANICAL_CATALOG_INVALID,
-                                         "three_point requires an explicit local mechanical preview document")
-        if MechanicalSourceKind(source) is MechanicalSourceKind.STORE and any(
-            isinstance(identity, MountIdentityV1) and identity.lens_seat is not None for identity in model.identities
-        ):
-            raise MechanicalCatalogError(MechanicalErrorCode.MECHANICAL_CATALOG_INVALID,
-                                         "lens_seat requires an explicit local mechanical preview document")
-        if MechanicalSourceKind(source) is MechanicalSourceKind.STORE and any(
-            isinstance(identity, TubeClampIdentityV1) for identity in model.identities
-        ):
-            raise MechanicalCatalogError(MechanicalErrorCode.MECHANICAL_CATALOG_INVALID,
-                                         "TUBE_CLAMP requires an explicit local mechanical preview document")
+                                         f"{preview} requires an explicit local mechanical preview document")
     except MechanicalCatalogError as exc:
         if location is not None:
             exc.details.setdefault("location", str(location))
         raise
     return LoadedMechanicalDocument(document=model, sha256=hashlib.sha256(raw).hexdigest(), size_bytes=len(raw),
-                                    source=MechanicalSourceKind(source), location=None if location is None else str(location))
+                                    source=source, location=None if location is None else str(location))
 
 
 @dataclass(frozen=True)
@@ -2117,6 +2132,14 @@ class MechanicalSources:
             raise MechanicalCatalogError(MechanicalErrorCode.MECHANICAL_CATALOG_INVALID,
                                          f"at most {MAX_USER_DOCUMENTS} USER mechanical documents are used at a time",
                                          {"user_documents": len(users)})
+        if self.embedded_collision:
+            release = opensci[0]
+            profiles = {i.opensci_sku: i.collision for i in release.document.identities if i.collision is not None}
+            embedded = CollisionCatalog(release.sha256, release.sha256, MappingProxyType(profiles))
+            if self.collision is not None and self.collision != embedded:
+                raise MechanicalCatalogError(MechanicalErrorCode.MECHANICAL_CATALOG_INVALID,
+                                             "cannot override embedded collision geometry")
+            object.__setattr__(self, "collision", embedded)
         seen: dict[str, LoadedMechanicalDocument] = {}
         for doc in documents:
             for identity in doc.document.identities:
@@ -2137,6 +2160,10 @@ class MechanicalSources:
     @property
     def opensci(self) -> LoadedMechanicalDocument | None:
         return next((d for d in self.documents if d.publisher == PUBLISHER_OPENSCI), None)
+
+    @property
+    def embedded_collision(self) -> bool:
+        return (release := self.opensci) is not None and release.document.schema_version == "1.3"
 
     @property
     def users(self) -> tuple[LoadedMechanicalDocument, ...]:

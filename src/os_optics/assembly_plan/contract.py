@@ -1285,6 +1285,15 @@ class AssemblyPlanContentV1(StrictContractModel):
     retired_item_ids: tuple[ItemId, ...] = Field(default=(), max_length=MAX_RETIRED_ITEMS)
     derive_options: DeriveOptionsV1
 
+    @property
+    def external_collision_sha256(self) -> str | None:
+        """A legacy sidecar pin. In schema 1.3 the mechanical document itself is the collision evidence."""
+
+        pin = self.derive_options.collision_sha256
+        if any(b.publisher is MechanicalPublisherV1.OPENSCI and b.sha256 == pin for b in self.bindings.mechanical):
+            return None
+        return pin
+
     @model_validator(mode="after")
     def _content(self) -> AssemblyPlanContentV1:
         problems = content_problems(self)

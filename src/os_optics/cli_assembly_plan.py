@@ -428,13 +428,14 @@ def _drawing_next(plan: Any, args: argparse.Namespace, details: dict[str, Any]) 
     read-only commands for it."""
 
     from .assembly_plan.interfaces import catalog_binding_changes
-    from .cli_plan_recovery import (bound_run_record, inputs_of, next_payload, policy_budget_of, pre_apply, recovery_argvs,
-                                    recovery_ops)
+    from .cli_plan_recovery import (CommandInputs, bound_run_record, inputs_of, next_payload, policy_budget_of, pre_apply,
+                                    recovery_argvs, recovery_ops)
 
     head = plan.head
     drawn = plan.revision(args.revision)
     mountable = list(details.get("mountable") or ())
     mechanical = args.mechanical or None
+    inputs = inputs_of(args)
     pre_applied = record = budget = None
     rebind = False
     if drawn.revision == head.revision and mountable:
@@ -442,8 +443,12 @@ def _drawing_next(plan: Any, args: argparse.Namespace, details: dict[str, Any]) 
         pre_applied = pre_apply(plan, head, recovery_ops(mountable, rebind=rebind), mechanical)
         if not pre_applied.applies:
             record = bound_run_record(plan, head)
-            budget = policy_budget_of(plan.sources(head, mechanical))
-    recovery = recovery_argvs(plan.path, head=head, project=None, inputs=inputs_of(args), drawn=drawn, mountable=mountable,
+            sources = plan.sources(head, mechanical)
+            budget = policy_budget_of(sources)
+            if sources.embedded_collision:
+                # A separate plan has no --from binding. Repeat the resolved files even if the active release changed.
+                inputs = CommandInputs(inputs.catalog, tuple(d.location for d in sources.documents if d.location))
+    recovery = recovery_argvs(plan.path, head=head, project=None, inputs=inputs, drawn=drawn, mountable=mountable,
                               pre_applied=pre_applied, run_record=record, policy_budget=budget, rebind=rebind)
     return next_payload(recovery.argvs, recovery.note)
 
@@ -803,7 +808,8 @@ def register(assembly: Any) -> None:
     derive.add_argument("--max-board-size-mm", nargs=2, type=float, metavar=("X", "Y"),
                         help="the largest board the derive may choose")
     derive.add_argument("--translation-stage", metavar="FILE", help="local manual-stage request for a free observation")
-    derive.add_argument("--collision", metavar="FILE", help="verified local collision geometry for ordinary support chains")
+    derive.add_argument("--collision", metavar="FILE",
+                        help="verified collision geometry for older mechanical catalogs only. Schema 1.3 uses its own bodies automatically")
     derive.add_argument("--collision-sha256", metavar="SHA256", help="independently verified SHA-256 of --collision")
     derive.add_argument("--beam-height-mm", type=float,
                         help="the lab height of design z = 0 above the board (the Project's design +Z is lab height); "
