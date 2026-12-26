@@ -125,6 +125,10 @@ os-optics results freshness run --project project.json
 对应的额定值目标保持 `INDETERMINATE`。`LIGHT_HELD_IN_LENS` 表示追迹未跟随的光以超过临界角的角度射到透镜表面，
 或在下一次反射前两次穿过同一表面；提示会列出透镜的各个表面和角度。减小该透镜处的光束尺寸或入射角即可得到上界。
 `CLOSED_RETURN_NOT_BOUNDED` 会列出光可能循环经过的表面。
+引擎无法为其内部折返给出上界的实心元件也会在此列出，原因见 `solid_fold_reasons`：例如 `SEVERAL_BODY_MEDIA`
+（胶合复合棱镜或格兰棱镜）、`CRYSTAL_BODY` 或 `NOT_ONE_CONVEX_BODY`（L 形、U 形或 V 形实心元件，或同一元件中的两块平板）。
+各表面依次排成一列的实心元件（胶合平板叠层、沃拉斯顿或罗雄棱镜）保留其上界；若该列中的平面彼此倾斜，
+引擎尚未证明这些上界涵盖全部内部折返（issue #420）。
 
 光束旁边的元件可能把一部分光转到有功率额定值的表面上。该表面的曝光结果会在 `turned_light` 中列出这部分光，
 包括使其转向的表面（`turned_at`）以及它在该处可能产生的最大辐照度。这个上界较宽，因此即使到达的光很少，
