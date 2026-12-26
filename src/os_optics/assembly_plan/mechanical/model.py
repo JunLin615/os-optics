@@ -1828,6 +1828,12 @@ class PublicMechanicalCatalogV1(StrictContractModel):
             geometry = item.collision
             if geometry is None:
                 raise ValueError(f"{item.opensci_sku} needs collision geometry or an explicit unverified record")
+            minimum = geometry.min_thickness_mm
+            if isinstance(item, BreadboardIdentityV1) and "thickness_mm" in item.profile.conservative_parameters:
+                if minimum is None or minimum >= item.thickness_mm:
+                    raise ValueError("a multi-thickness board requires a distinct lower thickness")
+            elif minimum is not None:
+                raise ValueError("only a multi-thickness board requires a distinct lower thickness")
             if any(body.id != f"b{index}" for index, body in enumerate(geometry.bodies)):
                 raise ValueError("public collision bodies must use consecutive identifiers starting at b0")
             if (isinstance(item, MountIdentityV1) and item.cube_seat and item.cube_seat.model_version_conflict

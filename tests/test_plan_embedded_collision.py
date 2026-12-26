@@ -273,3 +273,54 @@ def test_an_older_schema_cannot_carry_an_embedded_record_even_if_null(version):
     legacy["identities"][0]["collision"] = None
     with pytest.raises(MechanicalCatalogError):
         load_mechanical_catalog(packed(legacy))
+
+
+def test_edge_clearance_uses_thinnest_board_with_the_same_mounting_surface():
+    from os_optics.assembly_plan.interfaces import LabBody
+    from os_optics.assembly_plan.kernel.assemble import board_pose
+
+    doc = document()
+    board = next(row for row in doc["identities"] if row["kind"] == "BREADBOARD")
+    thickness = board["thickness_mm"]
+    minimum = thickness / 2
+    axes = ((1., 0., 0.), (0., 1., 0.), (0., 0., 1.))
+    x = board["size_x_mm"] + 5
+
+    def beside(depth):
+        return LabBody(((x, 5., -depth), (x, 5., 0.)), axes, 1.)
+
+    def selected():
+        cat = KernelCatalog.from_sources(MechanicalSources.of(packed(doc)))
+        return cat.member(board["opensci_sku"])
+
+    fixed = selected()
+    assert not beside(minimum + 1.).below_board(fixed)
+    board["profile"] = {"kind": "CONSERVATIVE", "conservative_parameters": ["thickness_mm"]}
+    board["collision"]["min_thickness_mm"] = minimum
+    common = selected()
+    assert board_pose(common) == board_pose(fixed)
+    assert common.thickness_mm == thickness and common.underside_clearance_mm == minimum
+    assert beside(minimum + 1.).below_board(common)
+    assert not beside(minimum).below_board(common)
+
+
+@pytest.mark.parametrize("bad", [None, -3, 0, True, "2", 500])
+def test_inconsistent_board_clearance_is_rejected(bad):
+    doc = document()
+    board = next(row for row in doc["identities"] if row["kind"] == "BREADBOARD")
+    board["profile"] = {"kind": "CONSERVATIVE", "conservative_parameters": ["thickness_mm"]}
+    board["collision"]["min_thickness_mm"] = bad
+    with pytest.raises(MechanicalCatalogError):
+        MechanicalSources.of(packed(doc))
+
+
+def test_board_limit_is_required_only_when_thickness_varies():
+    doc = document()
+    board = next(row for row in doc["identities"] if row["kind"] == "BREADBOARD")
+    board["collision"]["min_thickness_mm"] = board["thickness_mm"] / 2
+    with pytest.raises(MechanicalCatalogError):
+        MechanicalSources.of(packed(doc))
+    del board["collision"]["min_thickness_mm"]
+    board["profile"] = {"kind": "CONSERVATIVE", "conservative_parameters": ["thickness_mm"]}
+    with pytest.raises(MechanicalCatalogError):
+        MechanicalSources.of(packed(doc))

@@ -16,7 +16,7 @@ from typing import TYPE_CHECKING, Annotated, Any, Literal
 
 from pydantic import Field, StrictFloat, ValidationError, model_validator
 
-from .._vendor.shared_contracts.base import StrictContractModel
+from .._vendor.shared_contracts.base import OmitAbsentFields, StrictContractModel
 from .._vendor.shared_contracts.common.hashes import Sha256Digest
 from .contract import AssemblyPlanContentV1, AssemblyPlanError, AssemblyPlanErrorCode
 
@@ -56,16 +56,20 @@ class Cylinder(StrictContractModel):
         return (x - r, y - r, z - h), (x + r, y + r, z + h)
 
 
-class CollisionGeometry(StrictContractModel):
+class CollisionGeometry(OmitAbsentFields, StrictContractModel):
     """An identity's public, local-frame geometry. Source digests stay with the producer."""
 
     quality: Literal["reviewed", "derived", "preview", "quarantined"]
     mode: Literal["solid", "screen", "unverified"]
     bounds_mm: tuple[Coordinate, Coordinate, Coordinate, Coordinate, Coordinate, Coordinate]
     bodies: tuple[Annotated[Box | Cylinder, Field(discriminator="kind")], ...] = Field(max_length=MAX_BODIES)
+    min_thickness_mm: Length | None = None
+    _omit_when_none = ("min_thickness_mm",)
 
     @model_validator(mode="after")
     def _geometry(self) -> CollisionGeometry:
+        if "min_thickness_mm" in self.model_fields_set and self.min_thickness_mm is None:
+            raise ValueError("an explicit minimum thickness must be positive")
         blocked = self.quality in ("preview", "quarantined")
         if blocked != (self.mode == "unverified") or blocked != (not self.bodies):
             raise ValueError("inconsistent evidence and collision mode")
@@ -86,6 +90,12 @@ class Profile(CollisionGeometry):
 
     role: str
     source_sha256: Sha256Digest
+
+    @model_validator(mode="after")
+    def _legacy_shape(self) -> Profile:
+        if self.min_thickness_mm is not None:
+            raise ValueError("board thickness ranges require embedded collision geometry")
+        return self
 
 
 class Document(StrictContractModel):

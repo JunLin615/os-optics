@@ -271,6 +271,13 @@ class KBoard(KMember):
     thread: str
 
     @property
+    def underside_clearance_mm(self) -> float:
+        """Distance from the common top face to the highest possible supporting surface."""
+        if self.collision is not None and self.collision.min_thickness_mm is not None:
+            return self.collision.min_thickness_mm
+        return self.thickness_mm
+
+    @property
     def hole_count(self) -> tuple[int, int]:
         def count(size: float) -> int:
             return int(round((size - 2 * self.edge_offset_mm) / self.pitch_mm)) + 1

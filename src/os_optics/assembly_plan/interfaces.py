@@ -445,7 +445,7 @@ class LabBody:
     def below_board(self, board: KBoard) -> bool:
         """Below the board top inside the board rectangle; beside the board, below its underside (what carries it)."""
 
-        return self.enters_board(board) or self.z_range()[0] < -board.thickness_mm - PLACEMENT_TOLERANCE_MM
+        return self.enters_board(board) or self.z_range()[0] < -board.underside_clearance_mm - PLACEMENT_TOLERANCE_MM
 
 
 def declared_body(item: PlanItemV1, context: Any) -> LabBody | None:
