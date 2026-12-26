@@ -3,7 +3,8 @@
 The lowering compiles every catalog product into the Engine's general physics (``compile.py``) and the Engine traces
 it without any product-specific rule. Published models are characterized only for a wavelength band, for the bands
 of their coatings and for a range of angles of incidence; outside them the Engine still computes something (a
-material's dispersion formula, a coating's value held between its bands), but that number is not published data.
+material's dispersion formula, a coating's values interpolated between its bands or held beyond them), but that number is
+not published data.
 So after the single Engine run, this module reads the Engine's own recorded paths and ray paths -- nothing is
 re-traced -- and reports every use outside a published characterization:
 

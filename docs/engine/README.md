@@ -1814,8 +1814,9 @@ the 3D view as its real body. A Project made only of declared models needs no ca
   replacing an air segment of length `L` by vacuum changes the optical path by `(1 − n_air) L`. Wavelengths are vacuum
   wavelengths in every environment: changing the environment is physics, not notation. Materials with thermo-optic data
   are evaluated at the environment temperature.
-  A coating is piecewise-constant `bands`, a tabulated `spectrum` (unpolarized, or with `reflectance_s` / `_p` and
-  `transmittance_s` / `_p` per wavelength) or an `angular_spectrum`: s / p tables over wavelength × angle of incidence,
+  A coating is `bands` (constant within each band, linear between the edges of neighbouring bands), a tabulated
+  `spectrum` (unpolarized, or with `reflectance_s` / `_p` and `transmittance_s` / `_p` per wavelength) or an
+  `angular_spectrum`: s / p tables over wavelength × angle of incidence,
   read at the angle in the medium the light arrives from and interpolated bilinearly. An optional `phase` states the
   coating's reflection and / or transmission phases per polarization (constant, or tabulated over wavelength), with
   `r = √R e^{iφ}`, `t = √T e^{iφ}` in the Engine's s / p triad and the time dependence `exp(−iωt)`: a mirror, splitter
