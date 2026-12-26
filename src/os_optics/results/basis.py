@@ -324,11 +324,14 @@ def scope_checks(findings: Iterable[Any], plane: str, light: set[Arrival] | None
     wavelength, or the finding states no wavelength check (its other checks stay). A finding that does not say per check,
     or whose checks name none of that light, gives all of its checks; one listed without checks (a run of an earlier Engine)
     a check of its code at its element. ``touches``: the kinds of quantity the number reads (``QuantityKind`` values): only
-    the findings whose code touches one of them (``finding_quantity_kinds``) qualify it."""
+    the findings whose code touches one of them (``finding_quantity_kinds``) qualify it. The checks come as ``ScopeChecks``,
+    with the stand-ins their findings state the number was computed with (``local.validity.held_assumptions``: a coating's
+    single design point the Engine held, ``HELD_AT_NEAREST_STATED_POINT``)."""
 
-    from ..local.validity import finding_quantity_kinds
+    from ..local.validity import ScopeChecks, finding_quantity_kinds, held_assumptions
 
     checks: list[ValidityCheck] = []
+    assumed: list[Assumed] = []
     for issue in findings:
         row = _finding_row(issue)
         if plane not in (row.get("affected_observation_ids") or ()):
@@ -357,15 +360,18 @@ def scope_checks(findings: Iterable[Any], plane: str, light: set[Arrival] | None
         for check in stated or [ValidityCheck(parameter=row["code"].lower(), within=False, at=(row["instance_id"],), code=row["code"])]:
             if check not in checks:
                 checks.append(check)
-    return tuple(checks)
+        assumed += [a for a in held_assumptions(row, stated) if a not in assumed]
+    return ScopeChecks(checks, assumed)
 
 
 def _with_checks(entry: ValueBasis | None, checks: tuple[ValidityCheck, ...]) -> ValueBasis | None:
-    """``entry`` with an ``ESTIMATE`` stating ``checks`` merged in: the number is the model's outside a model's validity."""
+    """``entry`` with an ``ESTIMATE`` stating ``checks`` merged in: the number is the model's outside a model's validity;
+    with the stand-ins the findings state it was computed with (``ScopeChecks.assumed``) beside them."""
 
     if not checks:
         return entry
-    return merge_bases(entry, ValueBasis(kind=ValueKind.ESTIMATE, validity=checks), monotone=None)
+    return merge_bases(entry, ValueBasis(kind=ValueKind.ESTIMATE, validity=tuple(checks), assumed=getattr(checks, "assumed", ())),
+                       monotone=None)
 
 
 #: The kinds of quantity a Gaussian beam state's numbers are read as (its radii, waists, Rayleigh ranges, divergences,

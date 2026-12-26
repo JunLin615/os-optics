@@ -67,12 +67,32 @@ def test_separate_fork_owns_the_hole_and_bom_line(tmp_path):
     assert sum(r["quantity"] for r in purchase["lines"]) == 6
     old = list(fork.placement.fixation.board_holes[0])
     bad = plan.edit([{"op": "set_fixation", "item_id": fork.item_id, "hole": [0, 0]}]).revision
-    assert "FIXATION_HOLE_INVALID" in h.codes(bad, "ERROR")
+    slot, = [r for r in bad.item("opt-1").placement.ranges
+             if r.kind.value == "SLOT_TRAVEL" and r.provided_by == fork.item_id]
+    error, = h.finding(bad, "RANGE_EXCEEDED")
+    assert "RANGE_EXCEEDED" in h.codes(bad, "ERROR") and error.item_ids == ("opt-1",)
+    assert error.details["range_id"] == slot.range_id and error.details["hole"] == [0, 0]
+    assert "FIXATION_HOLE_INVALID" not in h.codes(bad, "ERROR")
     assert bad.item(tube.item_id).placement.pose_in_lab == tube.placement.pose_in_lab
     restored = plan.edit([{"op": "set_fixation", "item_id": fork.item_id, "hole": old}]).revision
     assert not h.codes(restored, "ERROR")
     again = plan.edit([{"op": "rederive_chain", "item_id": "opt-1", "keep": [fork.item_id]}]).revision
     assert again.item(fork.item_id).placement.fixation and not h.codes(again, "ERROR")
+
+
+def test_separate_fork_rejects_inconsistent_thread_or_recorded_offset(tmp_path):
+    from os_optics.assembly_plan.interfaces import plan_findings
+
+    plan = derive(tmp_path, catalog())
+    fork = h.hardware(plan.head, "opt-1")["FORK_CLAMP"]
+    fix = fork.placement.fixation
+    for change in ({"thread": "M4"}, {"slot_offset_mm": fix.slot_offset_mm + 1}):
+        placement = fork.placement.model_copy(update={"fixation": fix.model_copy(update=change)})
+        items = tuple(i.model_copy(update={"placement": placement}) if i.item_id == fork.item_id else i
+                      for i in plan.head.items)
+        findings = plan_findings(plan.head.model_copy(update={"items": items}), plan.context())
+        assert any(f.code.value == "FIXATION_HOLE_INVALID" and f.item_ids == (fork.item_id,) for f in findings)
+        assert not any(f.code.value == "RANGE_EXCEEDED" for f in findings)
 
 
 @pytest.mark.parametrize("issue", ["no_fork", "no_relief", "wrong_shoulder", "wrong_thread"])

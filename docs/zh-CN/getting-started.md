@@ -44,7 +44,9 @@ os-optics project example --kind beam_expander | Out-File -Encoding utf8 project
 
 目录版本给出各镀膜的群延迟上限时（目录 schema 3.2，例如 `2026-10-28.1`），
 `two_beam_interference` 会给出条纹可见度和相干性，并同时注明该延迟上限。镀膜未给出相位时，
-`phase_difference_rad` 没有数值，结果中列出 `PHASE_UNDEFINED`。
+`phase_difference_rad` 按裸界面的相位计算，其 `value_basis` 为注明该镀膜的 `ESTIMATE`
+（`UNSTATED_PHASE_AS_INTERFACE`）。经过理想薄透镜、法拉第旋光器或光栅时，它是按薄元件光程得到的
+`ESTIMATE`（`THIN_ELEMENT_PATH`）。只有在相位未定的调制器光束之后，它才没有数值，结果中列出 `PHASE_UNDEFINED`。
 
 ## 3. 运行仿真
 

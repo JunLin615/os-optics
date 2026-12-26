@@ -156,3 +156,62 @@ def test_a_displaced_plane_states_its_own_omissions(selection, paths):
         # 30 mm nearer the lens, the second field falls inside the area and is analysed.
         assert ("omitted_fields" in shown) == ("fields" not in selection and position["focus_offset_mm"] != -30.0)
         assert [q["quantity_id"] for q in position["analysis"]["quantities"]] == [q["quantity_id"] for q in fresh["quantities"]]
+
+
+def test_a_sample_s_emission_is_not_an_imaging_field(monkeypatch):
+    """A fluorescence sample's sampled rays are among the run's paths (``S#0.0``, ... at 680 nm), but the imaging analysis traces
+    the beam sources alone (``imaging_trace.trace_fields`` keeps no emitter). Asked for, the sample is a field that is not a beam
+    source, as an unknown id is, in the imaging analysis and at every position of a through-focus one; a default through-focus
+    analysis probes only beam sources for the rays that may reach a displaced plane."""
+
+    from os_optics.results import through_focus
+
+    from test_ghost_completeness import sample_behind_a_plate_run
+
+    results = sample_behind_a_plate_run()
+    assert any(path.source_id == "S" for path in results.result.paths)
+    refused = [("S.field", "NOT_APPLICABLE", "FIELD_NOT_A_BEAM_SOURCE")]
+    for request in ({**GRID, "fields": ["S"]}, {**GRID, "fields": ["S"], "polychromatic": True, "diffraction": True}):
+        # before: S#0.field UNKNOWN / NO_ARRIVAL (its 680 nm line selected); polychromatic, an IMAGING_INVALID error
+        doc = results.imaging("sample_plane", request)
+        assert [(q.quantity_id, q.state.value, q.reason) for q in doc.quantities] == refused
+    report = results.through_focus_imaging("sample_plane", {"focus_offsets_mm": [0.0, 0.05], "imaging": {**GRID, "fields": ["S"]}})
+    for position in report["positions"]:
+        assert [(q["quantity_id"], q["state"], q["reason"]) for q in position["analysis"]["quantities"]] == refused
+    probed: list[str] = []
+    bundle = through_focus._Traces.bundle
+
+    def spy(self, source, *args):
+        probed.append(source)
+        return bundle(self, source, *args)
+
+    monkeypatch.setattr(through_focus._Traces, "bundle", spy)
+    default = results.through_focus_imaging("sample_plane", {"focus_offsets_mm": [0.0, 0.05], "imaging": GRID})
+    assert set(probed) == {"SRC"}
+    for position in default["positions"]:
+        assert {q["scope"]["source_id"] for q in position["analysis"]["quantities"]} == {"SRC"}
+
+
+def test_a_beam_source_is_named_by_its_source_id_not_its_instance_id():
+    """A beam source's paths, the lowered scene's sources and the dense trace carry ``source.source_id``
+    (``scene.lower._lower_source``), which may differ from the component's instance id (``builders.laser(..., source_id=...)``).
+    The imaging analysis keys its beam sources on that id: the component SRC whose source is ``beam`` is the field ``beam``,
+    analysed as it is when the two ids agree."""
+
+    from test_imaging_throughput import _project, _variant
+
+    from local_helpers import run as run_project
+
+    plain = load_run(run_project(_project()))
+    renamed = _variant(plain, source={"source_id": "beam"})
+    assert renamed.request["project"]["components"][0]["instance_id"] == "SRC"
+    assert {path.source_id for path in renamed.result.paths} == {"beam"}
+    for fields in (None, ["beam"]):
+        # before: keyed on the instance id, the default and the named field were one ``beam.field`` NOT_APPLICABLE row
+        doc = renamed.imaging("image", {**GRID, "fields": fields})
+        same = plain.imaging("image", {**GRID, "fields": None if fields is None else ["SRC"]})
+        shown = [(q.quantity_id, q.state.value, q.value) for q in doc.quantities]
+        assert shown == [(q.quantity_id.replace("SRC#", "beam#"), q.state.value, q.value) for q in same.quantities]
+        assert any(state == "KNOWN" for _, state, _ in shown)
+    (refused,) = renamed.imaging("image", {**GRID, "fields": ["SRC"]}).quantities
+    assert (refused.quantity_id, refused.state.value, refused.reason) == ("SRC.field", "NOT_APPLICABLE", "FIELD_NOT_A_BEAM_SOURCE")

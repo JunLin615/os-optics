@@ -5,12 +5,17 @@ supply and agreement with its Project, recomputed on every write and every ``pla
   the seat (``INTERFACE_MISMATCH`` rules SHAPE, SIZE, THICKNESS_RANGE, THICKNESS_RANGE_UNKNOWN, TRANSMISSIVE), the post
   stud (THREAD; several fastenings allowed: ``FASTENING_VARIES``), the post in the holder (POST_DIAMETER; the insertion
   depth within the holder's interval and the post length: ``INSERTION_OUT_OF_RANGE``; the recorded depth closing the
-  optic's height: ``HEIGHT_CLOSURE_MISMATCH``), the fork screw in the board (BOARD_THREAD); the DOF results
+  optic's height: ``HEIGHT_CLOSURE_MISMATCH``), the fork screw in the board (BOARD_THREAD); the mount's bore against the
+  Project's nominal beam at its incidence on the optic, by the rule derive selects mounts by (``BEAM_CLIPPED_AT_INCIDENCE``
+  when it clips the beam footprint, ``OBLIQUE_CLEARANCE_UNVERIFIED`` when only an assumed clear aperture lets it pass);
+  the DOF results
   (``DOF_NOT_DELIVERED``, ``DOF_MANUAL_FALLBACK``); identities the bound catalogs do not hold
   (``IDENTITY_NOT_IN_CATALOG``), optics without mechanics (``MISSING_MECHANICAL_DATA``) and catalogs other than the bound
   ones (``CATALOG_BINDING_CHANGED``).
 * PLAN_LAYOUT: every holder's fixing hole on the board grid, on its fork slot's centreline within the slot, and not
-  shared (``FIXATION_HOLE_INVALID``; a resolved holder without one: ``NO_FIXING_HOLE``); every declared envelope kept
+  shared (``FIXATION_HOLE_INVALID``; a resolved holder without one: ``NO_FIXING_HOLE``; a hole on the slot's centreline
+  that the slot does not reach, as a ``KEEP_HOLE`` move leaves it: ``RANGE_EXCEEDED`` of the optic's slot-travel range
+  when the optic declares one); every declared envelope kept
   clear of every chain body (``RESERVED_SPACE_INTRUSION``, the envelope with the intruding hardware item); every design
   item the layout check does not hold (an anchor, a component, an optic without a complete chain) against the board: its
   declared body, else its origin, below the board top (``PLACEMENT_BELOW_BOARD``), its origin outside the board
@@ -34,12 +39,12 @@ from typing import Any
 
 from .._vendor.shared_contracts.assembly_preview.validation import AssemblyIssueCodeV1
 from .contract import (CUSTOMER_TABLE_SKU, MAX_TABLE_SIZE_MM, AssemblyPlanContentV1, ChainLinkKindV1, FindingBasisV1, FindingCheckV1,
-                       FindingSourceV1, FindingV1, ItemIdentityKindV1, ItemRoleV1, MountingV1, PlanFindingCodeV1, PlanItemV1,
+                       FindingSourceV1, FindingV1, ItemIdentityKindV1, ItemRoleV1, MountingV1, PlanFindingCodeV1, PlanItemV1, RangeKindV1,
                        SettingKindV1, SupplyReasonV1, SupplyV1)
 from .declared import component_geometry
 from .designations import same_board_thread
 from .findings import make_finding
-from .kernel import KBoard, KHolder, KMount, KPost, rotation_seat, table_board
+from .kernel import Incidence, KBoard, KHolder, KMount, KPost, oblique_clearance, oblique_status, rotation_seat, table_board
 from .chain import slot_offset
 from .kernel.assemble import ChainPoses, chain_bodies, collision_bodies, fixation_thread
 from .kernel.geometry import (IDENTITY, Pose, Vec3, YawBox, cross, dot, is_yaw_only, norm, overlap_depth, plan_bounds, q_mul, rotate, scale,
@@ -48,7 +53,8 @@ from .kernel.cube_seat import cube_contact_datums, cube_seat_details
 from .kernel.catalog import KClamp
 from .kernel.models import BeamPathV2
 from .kernel.lens_seat import lens_seat_details, lens_profile_of
-from .kernel.resolve import PLACEMENT_TOLERANCE_MM, SIZE_TOL, board_overhang, _incidences, oblique_basis, oblique_clearance, oblique_status
+from .kernel.resolve import (PLACEMENT_TOLERANCE_MM, SIZE_TOL, _incidences, _largest_clear_incidence, board_overhang,
+                             oblique_basis)
 from .request import chain_optic
 from .mechanical.model import MountKindV1, OpticShapeV1
 
@@ -60,6 +66,8 @@ ROTATION_DOT_TOLERANCE = 1e-9
 CLOSURE_TOLERANCE_MM = 2e-6
 #: Declared-envelope clearance: a penetration deeper than this is an intrusion (mm).
 INTRUSION_TOLERANCE_MM = 1e-6
+#: Decimals of the incidence, offset and clearance an oblique-clearance finding states (deg / mm).
+OBLIQUE_DECIMALS = 3
 
 _I = PlanFindingCodeV1
 
@@ -314,6 +322,74 @@ def _chain_findings(chain: ResolvedChain, board: KBoard | None, board_id: str, c
     return out
 
 
+class _BeamVisit:
+    """A nominal beam path of the context as the kernel's incidence rule reads it (its design-frame points and visits)."""
+
+    def __init__(self, axis: Any) -> None:
+        self.points_design = axis.points_design_mm
+        self.through = axis.through
+
+
+def chain_incidences(chains: Iterable[ResolvedChain], context: Any) -> dict[str, tuple[Any, Incidence]]:
+    """Optic item id -> (its kernel request, how the Project's nominal beam meets it) for every complete chain whose optic
+    the beam visits: the incidence derive selects mounts by (``kernel.resolve._incidences`` over the context's beam axes)."""
+
+    requests: dict[str, tuple[str, Any]] = {}
+    for chain in chains:
+        if not chain.complete:
+            continue
+        component = context.component(chain.optic.design_instance_id)
+        product = context.product(chain.optic.identity.opensci_sku)
+        if component is None or product is None:
+            continue
+        try:
+            requests[component.instance_id] = (chain.optic.item_id, chain_optic(component, product))
+        except ValueError:
+            continue
+    if not requests or not context.beam_axes:
+        return {}
+    worst = _incidences([r for _, r in requests.values()], [_BeamVisit(a) for a in context.beam_axes])
+    return {item_id: (request, worst[instance]) for instance, (item_id, request) in requests.items() if instance in worst}
+
+
+def _oblique_findings(chains: list[ResolvedChain], context: Any) -> list[FindingV1]:
+    """The mount's bore against the beam at the incidence the Project gives (the rule derive selects mounts by,
+    ``kernel.resolve.oblique_status``): ``BEAM_CLIPPED_AT_INCIDENCE`` when it clips the beam footprint,
+    ``OBLIQUE_CLEARANCE_UNVERIFIED`` when only the lenient check passes on an unrecorded clear aperture. A cube is not
+    judged, as in the kernel."""
+
+    out: list[FindingV1] = []
+    policy = context.kcatalog.policy
+    incidences = chain_incidences(chains, context)
+    for chain in chains:
+        if chain.optic.item_id not in incidences:
+            continue
+        request, incidence = incidences[chain.optic.item_id]
+        mount = chain.mount_view
+        assert isinstance(mount, KMount) and chain.mount is not None
+        # The seat checks above already use the actual lens orientation or
+        # rotation stop and handle missing beam traces for those mounts.
+        if (request.mechanics.shape is OpticShapeV1.CUBE or mount.lens_seat is not None
+                or mount.mount_kind is MountKindV1.ROTATION):
+            continue
+        status = oblique_status(request, mount, incidence, policy)
+        if status == "CLEAR":
+            continue
+        items = (chain.optic.item_id, chain.mount.item_id)
+        details: dict[str, Any] = {"incidence_deg": round(incidence.degrees, OBLIQUE_DECIMALS),
+                                   "offset_mm": round(incidence.offset_mm, OBLIQUE_DECIMALS),
+                                   "assumed_mount_facts": list(oblique_basis(request, mount, incidence))}
+        if status == "CLIPPED":
+            clearance = oblique_clearance(request, mount, incidence, policy)
+            if math.isfinite(clearance):
+                details["clearance_mm"] = round(clearance, OBLIQUE_DECIMALS)
+            details["max_incidence_deg"] = _largest_clear_incidence(request, mount, incidence, policy)
+            out.append(_finding(_I.BEAM_CLIPPED_AT_INCIDENCE, items, FindingCheckV1.PLAN_INTERFACES, details=details))
+        else:
+            out.append(_finding(_I.OBLIQUE_CLEARANCE_UNVERIFIED, items, FindingCheckV1.PLAN_INTERFACES, details=details))
+    return out
+
+
 def _dof_findings(optic: PlanItemV1) -> list[FindingV1]:
     out = []
     for dof in () if optic.placement is None else optic.placement.dofs:
@@ -328,6 +404,13 @@ def _dof_findings(optic: PlanItemV1) -> list[FindingV1]:
 
 
 # ------------------------------------------------------------------------------------------------ layout
+
+
+def _slot_travel(optic: PlanItemV1, holder_id: str) -> Any:
+    """The slot-travel range ``holder_id`` gives ``optic`` (its declared ``SLOT_TRAVEL`` range), or None."""
+
+    ranges = () if optic.placement is None else optic.placement.ranges
+    return next((r for r in ranges if r.kind is RangeKindV1.SLOT_TRAVEL and r.provided_by == holder_id), None)
 
 
 def _fixation_findings(chains: list[ResolvedChain], board: KBoard | None, board_id: str) -> list[FindingV1]:
@@ -367,9 +450,15 @@ def _fixation_findings(chains: list[ResolvedChain], board: KBoard | None, board_
                 continue
             along, across = slot_offset(board, tuple(hole), (pose.position[0], pose.position[1]), pose.rotation)  # type: ignore[arg-type]
             base = chain.holder_view.base
-            if (abs(across) > POSITION_TOLERANCE_MM or fixation.thread != fixation_thread(chain.holder_view)
-                    or abs(fixation.slot_offset_mm - along) > POSITION_TOLERANCE_MM
-                    or not base.slot_start_mm - POSITION_TOLERANCE_MM <= along <= base.slot_end_mm + POSITION_TOLERANCE_MM):
+            on_axis = abs(across) <= POSITION_TOLERANCE_MM
+            in_reach = base.slot_start_mm - POSITION_TOLERANCE_MM <= along <= base.slot_end_mm + POSITION_TOLERANCE_MM
+            slot = _slot_travel(chain.optic, holder.item_id) if on_axis and not in_reach else None
+            if slot is not None:
+                out.append(_finding(_I.RANGE_EXCEEDED, (chain.optic.item_id,), FindingCheckV1.PLAN_LAYOUT,
+                                    details={"range_id": slot.range_id, "hole": list(hole),
+                                             "slot_mm": [base.slot_start_mm, base.slot_end_mm], "along_mm": along}))
+            if (not on_axis or (not in_reach and slot is None) or fixation.thread != fixation_thread(chain.holder_view)
+                    or abs(fixation.slot_offset_mm - along) > POSITION_TOLERANCE_MM):
                 out.append(_finding(_I.FIXATION_HOLE_INVALID, (holder.item_id,), FindingCheckV1.PLAN_LAYOUT,
                                     details={"hole": list(hole), "reason": "NOT_ON_SLOT",
                                              "slot_mm": [base.slot_start_mm, base.slot_end_mm], "along_mm": along,
@@ -806,6 +895,7 @@ def plan_findings(content: AssemblyPlanContentV1, context: Any) -> list[FindingV
         if chain.complete:
             out += _chain_findings(chain, board, content.board_item_id, context)
         out += _dof_findings(chain.optic)
+    out += _oblique_findings(chains, context)
     if content.derive_options.collision_sha256:
         out += _collision_findings(content, board, chains, context)
     out += _fixation_findings(chains, board, content.board_item_id)

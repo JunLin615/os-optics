@@ -35,6 +35,9 @@ os-optics project verify run
 在 [24° 入射的条纹示例](../engine/PHYSICS_SCOPE.md#p10n-modulator-field-focal-pattern-directions-and-orders-of-a-pixelated-modulator) 中，
 改按倾斜镜面的投影面积分配后，两个强衍射级次的功率分别增加和减少约 9.5%。即使级次功率标为 `KNOWN`，也依赖这项模型假设。
 
+每个像素在其有效孔径上对入射光束积分，因此在较窄或带曲率的光束下，像素包络零点附近的弱衍射级次更接近精确值。
+曲率很强的光束（相位在一个像素上的变化超过约 0.7 rad）达不到所述容差，目前也没有字段报告这一点（issue #397）。
+
 对于 LCOS，`arrays.summary.reflection_matrix` 表示各驱动级使用完整的偏振响应矩阵，
 `arrays.summary.subpixel_field` 记录像素内的场采样。使用任何调制器的功率结果前，请检查
 `arrays.summary.validity.normalization_unresolved`。若出现 `QUADRATURE_NOT_CONVERGED`，
@@ -49,6 +52,12 @@ os-optics project verify run
 数值可读，但判定明确表示它不能说明声明范围外的结果有效。需要 `MET` 或 `UNMET` 判定时，
 请将计算保持在适用范围内；os-optics-kit 中的
 [超表面案例](https://github.com/JunLin615/os-optics-kit/tree/main/cases/interop-metasurface)演示了这一适用范围。
+
+只给出单一设计角度或设计波长的膜层，在光线超出容差使用时仍沿用其公布数值。依赖它的数值会在
+`value_basis.assumed` 中另外列出 `HELD_AT_NEAREST_STATED_POINT`，并给出读取数值时所用的公布角度或波长。
+落在同一膜层两个单一波长之间的光采用插值，而非保持值，只带有范围检查；多个波长的光束照到同一膜层时，
+每个数值只为其所读取、且采用保持值的那部分光列出保持值。干涉膜（二向色、带通、边通或陷波）超出角度容差时，
+以及滤光片，都不列出保持值，因为其公布数值不能描述偏离该设计点的光；依赖它们的数值只带有范围检查。
 
 ```bash
 os-optics results targets run
@@ -220,7 +229,7 @@ os-optics results ghosts run-focus --monitor focal_plane
 
 `results imaging` 给出像面上每个视场的点扩散函数、MTF 和环围能量。`results ghosts` 列出透镜和窗口
 表面反射形成的鬼像，并给出未列出鬼像光功率的上界。该上界按最坏情况估计：若系统含有许多大孔径面，它可能远高于实际光功率；
-`completeness.proven` 说明该上界是否已得到证明。它只追迹运行中的光束光源：在 `fields` 中指定样品发射或其他扩展发光体时，
+`completeness.proven` 说明该上界是否已得到证明。两者都只追迹运行中的光束光源（在 `fields` 中以其 `source.source_id` 指定）：在 `fields` 中指定样品发射或其他扩展发光体时，
 得到一个原因为 `FIELD_NOT_A_BEAM_SOURCE` 的 `NOT_APPLICABLE` 物理量。两条命令默认都输出 `opensci.analysis_result`
 JSON 文档，包含各物理量的状态、区间和收敛依据、模型有效性检查及完整性说明。
 

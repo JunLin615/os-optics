@@ -63,6 +63,19 @@ def axis_components(cfg: NumericalConfig, accounting: TraceAccounting, pk: _Pack
     return a1, a2
 
 
+def thin_lens_path(point: Array, center: Array, axis: Array, focal_length_mm: float, n: float) -> float:
+    """The paraxial optical path ``-n h^2 / 2f`` (mm) an ideal thin lens of focal length ``focal_length_mm`` in a medium of
+    index ``n`` adds at ``point``, ``h`` its distance from the lens axis through ``center`` (``AssumedInput.THIN_ELEMENT_PATH``;
+    0 for an infinite focal length). Plain ``+ - x /`` on the components: identical bits in every runtime."""
+    if not math.isfinite(focal_length_mm) or focal_length_mm == 0.0:
+        return 0.0
+    rel = [float(point[i]) - float(center[i]) for i in range(3)]
+    along = rel[0] * float(axis[0]) + rel[1] * float(axis[1]) + rel[2] * float(axis[2])
+    lateral = [rel[i] - along * float(axis[i]) for i in range(3)]
+    h2 = lateral[0] * lateral[0] + lateral[1] * lateral[1] + lateral[2] * lateral[2]
+    return -n * h2 / (2.0 * focal_length_mm)
+
+
 @dataclass(eq=False)
 class ThinElements:
     """Thin lens, polarizer, retarder and Faraday interactions on a ray bundle."""
@@ -113,6 +126,7 @@ class ThinElements:
         pk.jones = pk.jones * math.sqrt(transmittance)
         pk.e1, pk.e2, pk.d = e1n, e2n, np.where(pk.alive[:, None], d_out, pk.d)
         pk.opl_undefined = True
+        pk.thin_path += thin_lens_path(h.point[0], surf.origin, axis, focal_length, pk.n)
         self.paths.end_event(pk, "thin_lens", aoi0)
         pk.lineage.append(f"{surf.surface_id}:thin_lens")
         pk.delays = (*pk.delays, interfaces.delay(pk, surf, "thin_lens", aoi0, float(dot(d_in0, axis)) < 0.0,

@@ -146,8 +146,9 @@ Every item has a stable id (`opt-1`, `mnt-1`, `pst-1`, `hld-1`, `clp-1`, `brd-1`
 
 Each revision records the check made when it was written. `os-optics assembly plan check PLAN` checks it again with this Engine and the catalogs you have now. It leaves revisions unchanged. Use `--out FILE` to save the result. The check covers:
 
-- the interfaces of each chain: the optic in its mount (shape, size, thickness range, clear aperture for a transmissive optic), the mount's thread on the post, the post diameter in the holder, the insertion depth and the height it closes, the fixing screw's thread in the board;
-- the layout: each fixing hole within its fork slot, no hole shared, nothing inside a declared envelope;
+- Each chain must fit the optic's shape, size, thickness and clear aperture. The check uses the same beam angle and offset as selection. A clipped footprint gives `BEAM_CLIPPED_AT_INCIDENCE`. Clearance that relies on an assumed aperture gives `OBLIQUE_CLEARANCE_UNVERIFIED`.
+- Check the mount thread against the post, its diameter and insertion depth against the holder, the height reached and the fixing screw against the board thread.
+- Keep each fixing hole within its fork slot, leave declared envelopes clear and avoid sharing holes. When a `KEEP_HOLE` move stays on the slot centreline but exceeds its travel, the check reports `RANGE_EXCEEDED` with the optic's slot-travel `range_id`.
 - placement: each part you place yourself: its body, or its origin when no geometry is known, below the board top (error); its origin outside the board (warning; a light source may stand beside it) or above the highest beam height the hardware reaches (warning);
 - the layout and collision check of the plan's preview package: interference between parts, parts outside the board, the beam axis blocked by hardware;
 - supply and catalogs: parts nobody supplies, optics OpenSci supplies without a mount, identities missing from the catalogs in use;
@@ -170,7 +171,7 @@ A finding whose part rests on a conservative profile of the mechanical catalog h
 
 | Operation | What it does |
 | --- | --- |
-| `move_optic` | moves an optic (`delta_design_mm` or `position_design_mm`, optional `quaternion_wxyz`) in the Project; its chain follows and the holder is fixed again when its slot no longer reaches the hole (`refix`) |
+| `move_optic` | moves an optic (`delta_design_mm` or `position_design_mm`, optional `quaternion_wxyz`) in the Project; its chain follows and the holder is fixed again when its slot no longer reaches the hole (`refix` `NEAREST_HOLE`, the default; `KEEP_HOLE` keeps the hole and the check reports `RANGE_EXCEEDED`) |
 | `adjust` | moves an optic within one of its declared ranges (`range_id`, `delta`) |
 | `set_hardware` | replaces a mount, post, holder or clamp (`opensci_sku`, OS-MECH or USER-MECH) |
 | `set_fixation` | moves the integrated base or separate clamp to another fixing hole (`hole: [i, j]`) |

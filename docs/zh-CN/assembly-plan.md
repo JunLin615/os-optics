@@ -139,8 +139,9 @@ os-optics assembly plan check plan --mechanical mechanical.json --json
 
 每个修订版都记录写入时所做的检查。`os-optics assembly plan check PLAN` 用当前的 Engine 和你现有的目录重新检查，保持各修订版不变。用 `--out FILE` 保存检查结果。检查包括：
 
-- 每条链的接口：光学元件在镜架中（形状、尺寸、厚度范围、透射元件的通光孔径）、镜架螺纹与立杆、立杆直径与杆座、插入深度及其闭合的高度、固定螺钉与面包板螺纹；
-- 布局：每个固定孔都在对应的叉槽范围内，孔不共用，声明的包络内没有任何零件；
+- 逐条检查镜片的形状、尺寸、厚度和通光孔径。按选型时的光束入射角和偏移复核镜架内孔。遮挡光束时报告 `BEAM_CLIPPED_AT_INCIDENCE`，依赖假定孔径才能通过时报告 `OBLIQUE_CLEARANCE_UNVERIFIED`。
+- 核对镜架与立杆螺纹、立杆与杆座直径、插入深度和对应高度，以及固定螺钉与面包板螺纹。
+- 固定孔须在相应叉槽内，孔不共用，声明的包络内没有零件。用 `KEEP_HOLE` 移动后，孔仍在槽中心线上但超出行程时，报告 `RANGE_EXCEEDED` 并给出光学元件叉槽行程的 `range_id`。
 - 放置：你自己放置的每个零件：本体（几何未知时为原点）低于面包板顶面（错误）；原点超出面包板（警告；光源可以放在其旁边）或高于硬件能达到的最高光束高度（警告）；
 - 方案预览包的布局与碰撞检查：零件之间的干涉、零件超出面包板、光束轴被硬件遮挡；
 - 供应与目录：无人提供的零件、OpenSci 不带镜架提供的光学元件、当前目录中缺失的标识；
@@ -163,7 +164,7 @@ os-optics assembly plan check plan --mechanical mechanical.json --json
 
 | 操作 | 作用 |
 | --- | --- |
-| `move_optic` | 在 Project 中移动光学元件（`delta_design_mm` 或 `position_design_mm`，可选 `quaternion_wxyz`）；其链随之移动，叉槽够不到原孔时杆座重新固定（`refix`） |
+| `move_optic` | 在 Project 中移动光学元件（`delta_design_mm` 或 `position_design_mm`，可选 `quaternion_wxyz`）；其链随之移动，叉槽够不到原孔时杆座重新固定（`refix` 为 `NEAREST_HOLE`，默认；`KEEP_HOLE` 保留原孔，由检查报告 `RANGE_EXCEEDED`） |
 | `adjust` | 在声明的某个范围内移动光学元件（`range_id`、`delta`） |
 | `set_hardware` | 替换镜架、立杆、杆座或压板（`opensci_sku`，OS-MECH 或 USER-MECH） |
 | `set_fixation` | 将一体叉座或独立压板固定到另一个面包板孔（`hole: [i, j]`） |

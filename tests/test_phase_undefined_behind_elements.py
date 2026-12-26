@@ -285,10 +285,13 @@ def test_the_coherent_sum_behind_a_shared_lens_still_conserves_power_and_reads_b
 
 @pytest.mark.parametrize("metric", ["optical_path_difference_mm", "optical_path_difference_abs_mm"])
 def test_a_lens_in_one_arm_leaves_the_optical_path_difference_unstated(metric):
+    """The Mach-Zehnder's splitters state their phases, so the phase difference's entry names only the lens."""
     # on arm 1, between the first splitter and its mirror
     result = run_snapshot(_mach_zehnder(50.0, target=_opd_target(metric)))
     (pair,) = [p for p in result.interference if p.observation_id == "OUT"]
-    assert pair.optical_path_difference_mm is None and "PHASE_UNDEFINED" in pair.issue_codes
+    # (the phase is an estimate on the thin-element path, the optical path difference has none)
+    assert pair.optical_path_difference_mm is None and "PHASE_UNDEFINED" not in pair.issue_codes
+    assert [x.input.value for x in pair.value_basis["phase_difference_rad"].assumed] == ["THIN_ELEMENT_PATH"]
     assert {pair.optical_path_length_mm_a is None, pair.optical_path_length_mm_b is None} == {True, False}
     (target,) = result.targets
     assert target.value is None and target.status.value == "UNKNOWN" and "PHASE_UNDEFINED" in target.issue_codes

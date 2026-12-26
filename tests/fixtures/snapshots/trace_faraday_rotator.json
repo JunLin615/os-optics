@@ -310,8 +310,7 @@
    "incoherent_power_sum_W": 0.001801899999999999,
    "intensity_balance": 0.787583771342457,
    "issue_codes": [
-    "NO_FRINGES",
-    "PHASE_UNDEFINED"
+    "NO_FRINGES"
    ],
    "mean_irradiance_W_per_mm2": 0.004549385054355235,
    "observation_id": "RETURN",
@@ -326,7 +325,7 @@
     0.0,
     0.0
    ],
-   "phase_difference_rad": null,
+   "phase_difference_rad": 2.913294,
    "phase_statement": "The phase between these beams is open: the passes F/rotator:faraday_rotator:+, F/rotator:faraday_rotator:-, M/S1:reflect:+ state no phase at this wavelength. To obtain the value, model the element with its thickness and material.",
    "polarization_overlap": 0.5000000000000002,
    "source_id_a": "S",
@@ -461,6 +460,24 @@
      ],
      "kind": "ESTIMATE"
     },
+    "phase_difference_rad": {
+     "assumed": [
+      {
+       "at": [
+        "M/S1:reflect:+"
+       ],
+       "input": "UNSTATED_PHASE_AS_INTERFACE"
+      },
+      {
+       "at": [
+        "F/rotator:faraday_rotator:+",
+        "F/rotator:faraday_rotator:-"
+       ],
+       "input": "THIN_ELEMENT_PATH"
+      }
+     ],
+     "kind": "ESTIMATE"
+    },
     "polarization_overlap": {
      "assumed": [
       {
@@ -500,25 +517,6 @@
    },
    "status": "NOT_APPLICABLE",
    "suggested_action": null
-  },
-  {
-   "affected_targets": [],
-   "code": "PHASE_UNDEFINED",
-   "location": "observation:RETURN",
-   "message": "a pass one beam makes and the other does not states neither its phase nor its optical path, so the pair's phase difference, optical path difference and combined power have no value",
-   "numerical_context": {
-    "pair": "S#0@0|S#0@1",
-    "passes": [
-     "F/rotator:faraday_rotator:+",
-     "F/rotator:faraday_rotator:-",
-     "M/S1:reflect:+"
-    ],
-    "source_ids": [
-     "S"
-    ]
-   },
-   "status": "NOT_APPLICABLE",
-   "suggested_action": "model the element with its thickness and material"
   }
  ],
  "layout": null,
@@ -690,7 +688,7 @@
   "prng_id": null,
   "project_hash_identity_masked": "07e6d6682690aafd499c5f38ea77386deaa40781dd42ce11f7593ffd84696a26",
   "random_seed": null,
-  "result_hash": "5e14b4bb15632b2a30513c421bb58f1fc0905cbf094b8cdc19ae0e2377e1aa24",
+  "result_hash": "ba4e356af2175d2a228e747d58f5d3a6ff79990238fc3d81b81b81b5970d2616",
   "trace_hash": "fcf8e1604e74c590b2489130211768dba5c70c754f67781e5d2367407c2f9958",
   "warnings": []
  },
@@ -1886,8 +1884,7 @@
  "status": "PASS",
  "summary": {
   "issue_counts": {
-   "NO_FRINGES": 2,
-   "PHASE_UNDEFINED": 1
+   "NO_FRINGES": 2
   },
   "observation_count": 2,
   "path_count": 1,

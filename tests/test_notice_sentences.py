@@ -86,8 +86,9 @@ def test_the_two_beam_findings_that_remain_follow_the_rule():
     from os_optics.optics.interference import analyse_pair  # noqa: PLC0415
     from test_interferometer_open_phase import _record  # noqa: PLC0415
 
-    lens = tuple(f"S{i:02d}/lens:thin_lens:+@0.000000" for i in range(3))
-    a = _record("a", 1e-3, (0.0, 0.0), 1.0, 0.0, lens, 100.0, 1000.0)
+    # (modulator passes of open phase: the thin-element path estimates no phase there)
+    open_ = tuple(f"S{i:02d}/slm:modulator_open_modulated:+@0.000000" for i in range(3))
+    a = _record("a", 1e-3, (0.0, 0.0), 1.0, 0.0, open_, 100.0, 1000.0)
     b = _record("b", 1e-3, (0.0, 0.0), 1.0, 0.0, (), 100.0, 1000.0)
     _pair, issues = analyse_pair(a, b, NumericalConfig())
     (phase,) = [i for i in issues if i.code.value == "PHASE_UNDEFINED"]

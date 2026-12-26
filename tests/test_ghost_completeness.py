@@ -77,9 +77,9 @@ def test_every_sink_of_unknown_fate_enters_the_bound_with_its_own_reason():
     assert SINK_REASONS["BULK_SCATTER"] == SINK_REASONS["SURFACE_SCATTER"] == "SCATTERED"
 
 
-@pytest.fixture(scope="module")
-def sample_behind_a_plate() -> RunResults:
-    """A 633 nm Gaussian source SRC, a 5 mm homogeneous plate and, behind it, a fluorescence sample S excited at ``sample_plane``."""
+def sample_behind_a_plate_run() -> RunResults:
+    """A 633 nm Gaussian source SRC, a 5 mm homogeneous plate and, behind it, a fluorescence sample S excited at ``sample_plane``
+    (its sampled 680 nm rays are among the run's paths)."""
 
     from local_helpers import ALONG_X, plane
     from test_gradient_index import material
@@ -98,6 +98,11 @@ def sample_behind_a_plate() -> RunResults:
     run = run_optical_project(document, catalog=None)
     assert sum(line.sinks.get("SOURCE_NOT_DERIVED", 0.0) for line in run.result.power_budget.lines if line.source_id == "S") > 0.0
     return load_run(run)
+
+
+@pytest.fixture(scope="module")
+def sample_behind_a_plate() -> RunResults:
+    return sample_behind_a_plate_run()
 
 
 def test_a_ghost_trace_does_not_meet_a_sample_s_underived_emission(sample_behind_a_plate):
@@ -130,6 +135,33 @@ def test_a_sample_s_emission_is_not_a_ghost_field(sample_behind_a_plate):
     default = results.ghosts("sample_plane")
     assert default.quantities and {q.scope.source_id for q in default.quantities} == {"SRC"}
 
+
+def test_a_beam_source_is_named_by_its_source_id_not_its_instance_id(sample_behind_a_plate):
+    """The ghost trace follows the lowered scene's sources by ``source.source_id`` (``_trace``; ``scene.lower._lower_source``),
+    which may differ from the component's instance id (``builders.laser(..., source_id=...)``): the component SRC whose source
+    is ``beam`` is the field ``beam``, traced as SRC's is when the two ids agree, and the sample S is still no beam source."""
+
+    import copy
+
+    from os_optics.results.ghosts import _beam_sources
+
+    base = copy.deepcopy(sample_behind_a_plate.request)
+    (component,) = [c for c in base["project"]["components"] if c["instance_id"] == "SRC"]
+    component["source"]["source_id"] = "beam"
+    request = ValidationRequest.model_validate(base)
+    renamed = RunResults(result=validate(request), request=request.model_dump(mode="json"))
+    assert {path.source_id for path in renamed.result.paths} == {"beam", "S"}
+    assert set(_beam_sources(renamed)) == {"beam"}
+    same = sample_behind_a_plate.ghosts("sample_plane")
+    expected = [(q.quantity_id.replace("SRC#", "beam#"), q.state, q.value) for q in same.quantities]
+    assert any(state is QuantityState.KNOWN for _, state, _ in expected)
+    for fields in (None, ["beam"]):
+        # before: keyed on the instance id, the default traced no line at all and ``beam`` was a field that is not a beam source
+        doc = renamed.ghosts("sample_plane", {"fields": fields})
+        assert [(q.quantity_id, q.state, q.value) for q in doc.quantities] == expected
+        assert doc.completeness.enumerated == same.completeness.enumerated > 0
+    (refused,) = renamed.ghosts("sample_plane", {"fields": ["SRC"]}).quantities
+    assert (refused.quantity_id, refused.state, refused.reason) == ("SRC.field", QuantityState.NOT_APPLICABLE, "FIELD_NOT_A_BEAM_SOURCE")
 
 # ------------------------------------------------------------------------------------------------- scattered light
 

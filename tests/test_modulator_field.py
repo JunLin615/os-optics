@@ -122,7 +122,9 @@ def test_the_device_plane_field_keeps_the_original_pixel_indices_and_the_deliver
     d = np.asarray(beam.direction)
     field_z = -(d[0] * arrays["field_x"][0] + d[1] * arrays["field_y"][0]) / d[2]
     delivered = float(np.sum(np.abs(arrays["field_x"][0]) ** 2 + np.abs(arrays["field_y"][0]) ** 2 + np.abs(field_z) ** 2)) * a_x * a_y
-    assert delivered == pytest.approx(result.scalars["delivered_relative_power"], rel=1e-12)
+    # (the field at the pixel centres: its power sums to the delivered fraction, the field's integral over the apertures, to
+    # within the midpoint rule's error over a pixel)
+    assert delivered == pytest.approx(result.scalars["delivered_relative_power"], rel=1e-5)
     ab = float(np.sum(np.abs(arrays["field_a"][0]) ** 2 + np.abs(arrays["field_b"][0]) ** 2)) * a_x * a_y
     assert ab == pytest.approx(delivered, rel=1e-12)
     # the modulated axis at 30 deg: a_t its part across the beam, b_t = d x a_t; (x, y) are those of a a_t + b b_t

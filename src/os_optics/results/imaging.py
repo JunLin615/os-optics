@@ -856,6 +856,16 @@ def _selection_notes(results: Any, observation: ObservationResult, request: Imag
     return notes
 
 
+def beam_source_ids(results: Any) -> set[str]:
+    """The run's beam sources: the ``source.source_id`` of each component with a ``source``, the ids that its paths, the lowered
+    scene's sources and ``imaging_trace.trace_fields`` carry (``scene.lower._lower_source``), which may differ from the component's
+    instance id. These are the sources the analysis traces again (``trace_fields`` keeps the scene's sources and no emitter).
+    An extended emitter, a sample's emission among them, is not one, although its sampled rays are among the run's paths."""
+
+    return {component["source"]["source_id"] for component in results.request["project"]["components"]
+            if component.get("source") is not None}
+
+
 def _fields(results: Any, monitor: str, request: ImagingRequestV1) -> tuple[list[_Line], dict[tuple[str, float], str], list[str], dict[str, Any]]:
     """Lines to analyse, the strongest path of each at the plane, named non-beam sources and selection diagnostics."""
 
@@ -868,9 +878,11 @@ def _fields(results: Any, monitor: str, request: ImagingRequestV1) -> tuple[list
         power = beam.power_W or 0.0
         if key not in strongest or power > strongest[key]:
             strongest[key], preferred[key] = power, beam.path_id
+    beams = beam_source_ids(results)
     beam_sources: dict[str, dict[float, int]] = {}
-    for path in results.result.paths:  # the run's beam paths: its Gaussian sources' spectral lines (an extended emitter has none)
-        beam_sources.setdefault(path.source_id, {}).setdefault(path.wavelength_nm, path.spectral_index)
+    for path in results.result.paths:  # (an extended emitter's sampled rays are run paths too: not a beam source's lines)
+        if path.source_id in beams:
+            beam_sources.setdefault(path.source_id, {}).setdefault(path.wavelength_nm, path.spectral_index)
     wanted = list(request.fields) if request.fields is not None else sorted({source for source, _ in preferred})
     candidates = []
     refused = []
@@ -957,9 +969,10 @@ def _field_marks(findings: list[tuple[dict[str, Any], set[Arrival]]], light: set
                  ) -> list[tuple[str, frozenset[Any], tuple[ValidityCheck, ...]]]:
     """The findings that reach the light a field analyses (``_field_light``): ``(code, the kinds of quantity it touches, the
     validity checks it states of that light)`` -- per check, the light met at its value (``validity_reach``); a finding
-    that does not say per check, or whose checks name none of this light, gives all of its checks."""
+    that does not say per check, or whose checks name none of this light, gives all of its checks; with the stand-ins the
+    finding states that light was computed with (``ScopeChecks.assumed``)."""
 
-    from ..local.validity import finding_quantity_kinds
+    from ..local.validity import ScopeChecks, finding_quantity_kinds, held_assumptions
 
     marks = []
     for finding, arrivals in findings:
@@ -971,9 +984,10 @@ def _field_marks(findings: list[tuple[dict[str, Any], set[Arrival]]], light: set
         if len(reach) == len(checks):
             checks = [c for c, met in zip(checks, reach, strict=True)
                       if not light.isdisjoint(_arrivals(met.get("affected_arrivals")))] or checks
+        assumed = held_assumptions(finding, checks)
         if not checks:  # (a finding a run of an earlier Engine listed without its checks)
             checks = [ValidityCheck(parameter=code.lower(), within=False, at=(finding["instance_id"],), code=code)]
-        marks.append((code, finding_quantity_kinds(code), tuple(checks)))
+        marks.append((code, finding_quantity_kinds(code), ScopeChecks(checks, assumed)))
     return marks
 
 
@@ -982,8 +996,8 @@ def outside_model(quantity: Quantity, marks: list[tuple[str, frozenset[Any], tup
     """``quantity`` with the findings of ``marks`` that touch what it reads (``geometry``: the quantity ids that read the light's
     geometry only; every other one reads every kind): a number of the field is the model's number outside its validity --
     state ``OUT_OF_MODEL_SCOPE`` (reason the finding's code, or its own where it was out of scope already), the number kept,
-    its ``value_basis`` an ``ESTIMATE`` with the findings' checks beside what qualified it. A quantity without a number stays
-    as it is."""
+    its ``value_basis`` an ``ESTIMATE`` with the findings' checks (and the stand-ins they state: ``ScopeChecks.assumed``)
+    beside what qualified it. A quantity without a number stays as it is."""
 
     from ..validation.quantity_kinds import ALL_QUANTITY_KINDS, QuantityKind
 
@@ -993,7 +1007,8 @@ def outside_model(quantity: Quantity, marks: list[tuple[str, frozenset[Any], tup
     applying = [(code, checks) for code, kinds, checks in marks if kinds & reads]
     if not applying:
         return quantity
-    scope = ValueBasis(kind=ValueKind.ESTIMATE, validity=tuple(check for _, checks in applying for check in checks))
+    scope = ValueBasis(kind=ValueKind.ESTIMATE, validity=tuple(check for _, checks in applying for check in checks),
+                       assumed=tuple(dict.fromkeys(a for _, checks in applying for a in getattr(checks, "assumed", ()))))
     out_of_scope = quantity.state is QuantityState.OUT_OF_MODEL_SCOPE
     return Quantity.model_validate({**quantity.model_dump(mode="python"), "state": QuantityState.OUT_OF_MODEL_SCOPE,
                                     "reason": quantity.reason if out_of_scope else applying[0][0],

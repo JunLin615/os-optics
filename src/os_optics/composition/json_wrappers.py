@@ -189,7 +189,7 @@ def workspace_record_validation(workspace: Any, request: Any) -> dict[str, Any]:
     def call() -> dict[str, Any]:
         ws, entry = val.record_validation(workspace, request)
         identity = val.current_identity(ws)
-        rows = val.freshness_rows(ws, identity)
+        rows = val.freshness_rows(ws, identity, val.compared_configurations(ws, identity))
         row = next(r for r in reversed(rows) if r["project_hash"] == entry["project_hash"] and r["engine_input_hash"] == entry["engine_input_hash"])
         return {"ok": True, "workspace": ws.payload(), "workspace_digest": ws.workspace_digest(), "validation": entry,
                 "freshness": {"freshness": row["freshness"], "reasons": row["reasons"]}}

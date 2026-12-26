@@ -23,16 +23,29 @@ Field model (scalar, Fraunhofer):
 1. The region of interest is the smallest rectangle of pixels holding every pixel within ``roi_beam_radii`` beam radii of a
    beam's centre (its footprint on the face, widened by the tilt), clipped to the array; every array reported keeps the
    original pixel indices (``roi``).
-2. Each beam's field is sampled at the pixel centres: ``g = sqrt(2 |d_z| / (pi w1 w2)) exp(-(t1^2 / w1^2 + t2^2 / w2^2))
-   exp(i k (d_x dx + d_y dy + t1^2 / (2 R1) + t2^2 / (2 R2)))`` for unit power (``t1``, ``t2``: the in-plane offset along
-   the beam's axes; ``|d_z|``: the cosine of incidence, the flux through the face). The field is taken constant over a
-   pixel apart from the incident tilt. That holds for a beam whose radius along each pixel axis (``_pixel_radii``) is at
-   least ``BEAM_RADIUS_MIN_PITCHES`` (4) pitches: there a uniform pattern's strongest order lies within 1 % of its value
-   for a wide beam (0.9 % at fill factor 0.9; 0.4 % at 6 pitches, 0.13 % at 10, 3.6 % at 2). Below, every value but the
-   incident power is out of the model's domain (``validity.beam_resolved`` false, ``BEAM_BELOW_PIXEL_SCALE``): the field
-   varies within a pixel. A beam narrower than ``BEAM_SAMPLES_PER_RADIUS`` centre samples per radius (2 pitches) has its
-   irradiance integrated over each pixel (each pixel's amplitude the root of its mean irradiance, its phase the
-   centre's), so its power on the array is its integral over the pixels, never above the beam's power.
+2. Each beam's field ``g = sqrt(2 |d_z| / (pi w1 w2)) exp(-(t1^2 / w1^2 + t2^2 / w2^2)) exp(i k (d_x dx + d_y dy + t1^2 /
+   (2 R1) + t2^2 / (2 R2)))`` for unit power (``t1``, ``t2``: the in-plane offset along the beam's axes; ``|d_z|``: the
+   cosine of incidence, the flux through the face) is integrated over each pixel's active aperture (step 3): apart from the
+   incident tilt it is expanded about each pixel centre in the Legendre polynomials orthonormal over the aperture, ``g(x_n
+   + u, y_n + v) = sum_m g_m,n P_mx(2 u / a_x) P_my(2 v / a_y)``, each moment ``g_m,n`` the mean of ``g P_mx P_my`` over the
+   aperture (``_aperture_moments``: Gauss-Legendre, ``APERTURE_QUADRATURE_NODES`` per axis), to the least total degree, at
+   most ``APERTURE_MOMENT_MAX_DEGREE`` (4), whose omitted moments carry at most ``APERTURE_MOMENT_RTOL`` (``1e-10``) of the
+   beam's power on the region's apertures. ``a_x a_y sum_m |g_m,n|^2`` is the field's power on the aperture, and each moment
+   radiates its own envelope (step 4). The omitted part's far field holds at most that share of the power over all
+   directions (Parseval), so a relative power ``s`` moves by at most about ``2 sqrt(1e-10 s)`` through it. Measured against
+   an independent quadrature of the apertures (``tests/test_modulator_aperture.py``) the orders of a uniform pattern under a
+   beam of 8 pitches agree within ``1e-4`` relative down to shares of ``7e-6`` (the field at the pixel centres, held over
+   each pixel, put the first order 16 % high). A curved beam whose wavefront's tilt makes its phase change by more than
+   about 0.7 rad across a pixel at its radius (``k a w / |R|`` above about 0.7; ``2e-9`` of its power omitted at 1, ``2e-6``
+   at 2) is not resolved to that tolerance by degree 4; its omitted share is not reported. The incident power on the array
+   stays the beam's pixel-sampled power, the field at the pixel centres times the pitch cell. The model's domain stays a beam
+   radius along each pixel axis (``_pixel_radii``) of at least ``BEAM_RADIUS_MIN_PITCHES`` (4) pitches; degree 4 resolves a
+   flat beam to the tolerance down to about 2.5. Below,
+   every value but the incident power is out of the model's domain (``validity.beam_resolved`` false,
+   ``BEAM_BELOW_PIXEL_SCALE``): the field varies within a pixel. A beam narrower than ``BEAM_SAMPLES_PER_RADIUS`` centre
+   samples per radius (2 pitches) has its irradiance integrated over each pixel instead (each pixel's amplitude the root of
+   its mean irradiance, its phase the centre's, its only moment), so its power on the array is its integral over the
+   pixels, never above the beam's power.
 3. The active aperture of a pixel is the centred rectangle ``a = pitch sqrt(fill_factor)`` per axis (the contract's
    rectangle of the pixel's aspect ratio); light on the gaps is not delivered.
 4. ``LCOS_PHASE``: the field across the beam is split as the trace splits it (``optics.modulator.modulated_basis``):
@@ -51,55 +64,72 @@ Field model (scalar, Fraunhofer):
    unpolarized beam as the incoherent halves from each incident polarization (``field_ab`` / ``field_ba`` too where ``M``
    couples them), and a beam of unknown polarization is bounded by the least and the most over every polarization of the
    share a stated one would put there, each output with its own normalization ``kappa_o(J)`` as a stated polarization takes
-   it (``_Spread``, ``_polarization_extremes``). Each pixel's aperture radiates about the specular direction: ``E(alpha,
-   beta) = (a_x a_y / lambda) sinc(a_x (alpha - alpha_0) / lambda) sinc(a_y (beta - beta_0) / lambda)``.
+   it (``_Spread``, ``_polarization_extremes``). Each pixel's aperture radiates about the specular direction, each aperture
+   moment ``m`` its own envelope: ``E_m(alpha, beta) = (a_x a_y / lambda) e_mx(a_x (alpha - alpha_0) / lambda)
+   e_my(a_y (beta - beta_0) / lambda)``, ``e_m(z)`` the mean over the aperture of ``P_m exp(-i pi z xi)``, ``(-i)^m sqrt(2 m + 1)
+   j_m(pi z)`` (``_envelope``; ``j_m`` the spherical Bessel function): ``sinc(z)`` for the zeroth, the field's mean over
+   the aperture.
 5. ``DMD_BINARY_TILT``: a mirror in state ``s`` (1: on, 0: off) radiates its aperture's pattern about the direction the
    tilted mirror reflects the beam into (``reflect(d, n_s)``, ``n_s`` from ``optics.modulator.dmd_normals``):
-   ``E_s(alpha, beta) = (a_x a_y / lambda) sinc(a_x (alpha - alpha_s) / lambda) sinc(a_y (beta - beta_s) / lambda)``; the
-   two states add coherently, each with its flux-conserving amplitude factor (power normalization): ``F = c_on E_on AF_on +
-   c_off E_off AF_off``.
-6. The array factor ``AF_s(alpha, beta) = sum_n c_n exp(-i k ((alpha - alpha_0) x_n + (beta - beta_0) y_n))`` over the
-   region's pixels is a matrix Fourier transform onto the requested grid: two matrix products, ``E_beta C E_alpha^T``,
-   any grid, no transform-size limit.
+   ``E_s,m(alpha, beta) = (a_x a_y / lambda) e_mx(a_x (alpha - alpha_s) / lambda) e_my(a_y (beta - beta_s) / lambda)`` from
+   each aperture moment (step 4); the two states add coherently, each with its flux-conserving amplitude factor (power
+   normalization): ``F = c_on sum_m E_on,m AF_on,m + c_off sum_m E_off,m AF_off,m``.
+6. The array factor ``AF_s,m(alpha, beta) = sum_n c_n,m exp(-i k ((alpha - alpha_0) x_n + (beta - beta_0) y_n))`` of each
+   field's moment ``m`` over the region's pixels is a matrix Fourier transform onto the requested grid: two matrix
+   products, ``E_beta C E_alpha^T``, any grid, no transform-size limit.
 7. ``LCOS_PHASE`` with a pattern's sub-pixel field at the light's wavelength (``optics.modulator.SubpixelFieldG``: ``(s_x,
    s_y)`` samples per pixel, ``_Sub``): the samples take the pixels' place. They tile each pixel's active aperture in equal
    parts ``a / s`` wide, centred at ``x_c + ((j + 1/2) / s_x - 1/2) a_x``, ``y_r + (1/2 - (i + 1/2) / s_y) a_y``; each beam is
-   sampled at the sample centres (step 2 on a lattice of ``pitch / s``, each sample lit over that share of the pitch
-   cell), each sample's field is its a-a element times the ``a_t`` component (the ``b_t`` component unmodulated) or its
+   integrated over each sample's aperture (step 2 on a lattice of ``pitch / s``, its moments over the aperture ``a / s``,
+   each sample lit over that share of the pitch cell), each sample's field is its a-a element times the ``a_t`` component
+   (the ``b_t`` component unmodulated) or its
    matrix times ``(a_t, b_t)`` as in step 4, and it radiates its own aperture's envelope from its own position, one
-   matrix Fourier transform over the sample positions. The normalization's propagating integral takes each sample of a
-   pixel as a state on the pixel lattice (``_subpixel_propagating_total``). A field equal on every sample of a pixel is
-   the per-pixel model's: the samples' envelopes sum to the pixel's, ``sum_j (a / s) sinc(a alpha / (s lambda)) exp(-i k
-   alpha dx_j) = a sinc(a alpha / lambda)``, so only the incident beam's sampling differs. The domain (step 2) stays four
+   matrix Fourier transform over the sample positions per moment. The normalization's propagating integral takes each
+   moment of each sample of a pixel as a state on the pixel lattice (``_subpixel_propagating_total``). A field equal on
+   every sample of a pixel is the per-pixel model's: the samples' envelopes sum to the pixel's, ``sum_j (a / s) sinc(a alpha
+   / (s lambda)) exp(-i k alpha dx_j) = a sinc(a alpha / lambda)``, and the samples' moments hold the same field over the
+   aperture, so both give the aperture's integral of the beam to the moments' tolerance. The domain (step 2) stays four
    pixel pitches.
 
 Power normalization. ``relative`` values are fractions of the power incident on the pixel array (the region's pixel-sampled
 power of each beam). The density over direction cosines is the obliquity-weighted scalar Fraunhofer density
 ``gamma |F|^2`` (``gamma = sqrt(1 - alpha^2 - beta^2)``, zero for evanescent directions), each independent field (an LCOS
 component; a DMD's two states together) scaled so that its total over all propagating directions equals its total power
-on the active apertures (``Parseval: sum_n |c_n|^2 a_x a_y``)::
+on the active apertures (``Parseval: sum_n sum_m |c_n,m|^2 a_x a_y`` over its aperture moments, step 2)::
 
-    rho(alpha, beta) = sum_fields kappa gamma |F|^2 / P_array,   kappa = sum_n |c_n|^2 a_x a_y / integral_{alpha^2+beta^2<1} gamma |F|^2
+    rho(alpha, beta) = sum_fields kappa gamma |F|^2 / P_array,   kappa = sum_n,m |c_n,m|^2 a_x a_y / integral_{alpha^2+beta^2<1} gamma |F|^2
 
 A DMD field's two states conserve their flux each: a tilted mirror sends out the power it receives, while a wave leaving at
 ``gamma_s`` (the cosine of state ``s``'s reflected direction about the device normal) carries ``gamma_s`` times its field's power
 through the face, so one ``kappa`` for both would weight the off cluster by ``gamma_off / gamma_on`` (cos 48 deg for +/-12 deg
 mirrors lit at 24 deg) and give the difference to the on cluster. Each state takes the amplitude factor ``c_s``, ``c_s^2``
-proportional to ``P_s / T_ss`` (``P_s = sum_{n in s} |c_n|^2 a_x a_y`` its power on its active apertures, ``T_ss`` its own
-propagating integral; to first order ``sqrt(gamma_in / gamma_s)``, the tilted facet's flux correction), so that each state alone
+proportional to ``P_s / T_ss`` (``P_s = sum_{n in s} sum_m |c_n,m|^2 a_x a_y`` its power on its active apertures, ``T_ss`` its
+own propagating integral, its moments together; to first order ``sqrt(gamma_in / gamma_s)``, the tilted facet's flux correction), so that each state alone
 carries ``P_s`` over the propagating directions; ``kappa`` then brings the coherent sum, the states' interference included, to
 the field's power. The factors are relative to the smallest (that state keeps 1 exactly), so a field of one state (a uniform
 pattern, an LCOS component) is computed exactly as without them; the summary reports them (``beams[].state_scale``).
 
 so the relative power over all propagating directions is the delivered fraction: ``fill_factor`` for a DMD,
-``fill_factor (|J_a|^2 <amplitude^2> + |J_b|^2)`` for an LCOS (``<amplitude^2>`` weighted by the incident power). No power
+``fill_factor (|J_a|^2 <amplitude^2> + |J_b|^2)`` for an LCOS (``<amplitude^2>`` weighted by each pixel's mean incident
+irradiance over its aperture). No power
 is lost to evanescent waves or to the obliquity factor. The propagating integral uses the pixel lattice's periodicity:
 ``|AF|^2`` is a trigonometric polynomial whose lags are the pixel offsets, so the integral is ``G_x G_y sum_lags R_lag
 w_lag`` with ``R`` the autocorrelation of the pixel field (a zero-padded FFT) and ``w`` the Fourier coefficients of the
-obliquity-weighted envelope summed over all lattice replicas (``G = lambda / pitch``). ``w`` is taken from 64 to 1024 samples
+obliquity-weighted envelope summed over all lattice replicas (``G = lambda / pitch``), one pair of envelopes for each pair of
+states (a DMD's mirror states and the fields' aperture moments: ``T_ji`` is ``conj(T_ij)``). ``w`` is taken from 64 to 1024 samples
 per lattice period and axis (``_zone_samples``: 512 at a pitch of 2 wavelengths, 128 at 16), and every lag that both the field
-and the samples have enters. With as many samples as twice the field's pixels that is the mean of ``|AF|^2`` times the envelope,
-never negative. What is left is the horizon's share: the obliquity ends there as a square root, whose lags fall slowly. Against
+and the samples have enters. Each correlation is taken at those lags alone (``_propagating_terms``: a
+transform of the region's pixels plus the largest lag per axis, not twice the pixels), and the pairs of one real envelope
+product share one transform. The aperture moments make many pairs (up to 120 at degree 4), most of them small: a pair whose
+``sqrt(P_i P_j)`` is a small share of the field's power takes its weights at fewer samples (``_pair_zone``: halved while four
+times that share stays within ``NORMALIZATION_PAIR_ZONE_RTOL``, 1e-2), and the change between its own sample counts enters the
+estimate. Over all directions the states are orthogonal, so ``T_ij = -D_ij`` with ``D`` the positive integral of ``(1 - gamma)
+|...|^2`` (``gamma`` zero outside the propagating directions) and ``|T_ij| <= sqrt(D_ii D_jj)``: the pairs of the smallest such
+bounds are left out while their bounds sum to at most ``NORMALIZATION_PAIR_RTOL`` (``1e-6``) of the integral, those within one
+mirror state to at most that share of the state's own integral (which alone sets its scale), and the estimate
+takes their sum in (not through stated reflection matrices, whose bounds over the polarizations take every pair, ``_ratio``). The transforms held at once stay within ``SPECTRA_BYTES`` (128 MB; past it some are taken again) and the
+weights computed at once within ``WEIGHT_GROUP_SAMPLES``. With as many
+samples as twice the field's pixels that is the mean of ``|AF|^2`` times the envelope, never negative. What is left is the horizon's share: the obliquity ends there as a square root, whose lags fall slowly. Against
 an independent quadrature of the hemisphere the integral is within 4e-4 (relative) for a blaze or a checkerboard that sends its
 light to the horizon and within 1e-6 where the light stays off it. The change between sample counts estimates the error
 (``_estimate``), relative to the integral itself: a field that is nearly evanescent (a checkerboard below ``lambda / sqrt 2``
@@ -126,8 +156,9 @@ sums its trigonometric polynomial exactly), and at 256 per lattice period where 
 on the first period alone, which repeat over the others up to a phase its fields share (``_order_cells``), the same bins and
 sums, up to ``ORDER_TABLE_MAX_POINTS`` bins; ``COLLECTION`` the bin powers whose ray from the beam's hit point lands inside
 the plane's aperture (bins of ``lambda / (N pitch)``, finer where the aperture's directions span fewer than
-``COLLECTION_MIN_BINS_ACROSS`` of them; ``step`` per beam), valid in the far field only (below); ``DEVICE_PLANE`` the reflected relative field at the pixel centres,
-normalized so that ``sum |E|^2 a_x a_y`` is the delivered relative power (LCOS ``field_a`` / ``field_b`` along ``a_t`` /
+``COLLECTION_MIN_BINS_ACROSS`` of them; ``step`` per beam), valid in the far field only (below); ``DEVICE_PLANE`` the reflected relative field at the pixel centres
+(its aperture moments' values there), normalized as the far field is: ``sum |E|^2 a_x a_y`` is the delivered relative power to
+within the field's change over a pixel, the midpoint rule's error of that integral (LCOS ``field_a`` / ``field_b`` along ``a_t`` /
 ``b_t``; ``field_x`` / ``field_y`` the x and y of the field, its z following as for ``jones``, where every beam states its
 polarization; with a sub-pixel field, at the samples, ``[sample rows][sample columns]`` at ``x_mm`` / ``y_mm``, with
 ``a / s`` in that sum and the samples' elements ``subpixel_aa`` .. ``subpixel_bb``). Maps are ``[rows][columns]`` with rows along v
@@ -157,6 +188,8 @@ as separate beams (the plane far enough for them not to overlap).
 from __future__ import annotations
 
 import math
+import threading
+from collections import Counter, OrderedDict
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field, replace
 from typing import Any
@@ -164,6 +197,8 @@ from typing import Any
 import numpy as np
 from numpy.typing import NDArray
 from pydantic import ValidationError
+from scipy import fft as sfft
+from scipy.special import spherical_jn
 
 from .._vendor.shared_contracts.design_catalog.modulator import JONES_PASSIVITY_TOL, LinearPhaseResponseV1, ModulatorModelV1
 from ..contracts.modulator_field import (
@@ -213,7 +248,7 @@ MODEL_NAME = "Scalar Fraunhofer diffraction of a pixelated modulator lit by TEM0
 ASSUMPTIONS = (
     "scalar diffraction of a thin pixelated plane: no fringing fields, pixel crosstalk or polarization change besides the LCOS projection",
     "each pixel's active aperture is the centred rectangle pitch * sqrt(fill_factor) per axis; light on the gaps is not delivered",
-    "the incident field is taken at the pixel centres, constant over a pixel apart from the incident tilt (a beam radius of at least four pitches)",
+    "the incident field is integrated over each pixel's active aperture, by its Legendre moments to 1e-10 of its power (a beam radius of at least four pitches)",
     "a micromirror radiates its aperture's pattern about the direction its tilted face reflects the beam into",
     "obliquity-weighted density gamma |F|^2, each field's propagating total equal to its power on the active apertures",
     "each micromirror state sends into the propagating directions the power its mirrors receive (flux conserved per state)",
@@ -223,7 +258,7 @@ ASSUMPTIONS = (
 SUBPIXEL_ASSUMPTIONS = (
     "scalar diffraction of a thin plane whose reflected field the pattern's sub-pixel field states at s_x x s_y samples per pixel: "
     "the fringing and crosstalk it states enter, structure finer than a sample does not",
-    "the incident field is taken at the sample centres, constant over a sample apart from the incident tilt (a beam radius of at least four pitches)",
+    "the incident field is integrated over each sample's aperture, by its Legendre moments to 1e-10 of its power (a beam radius of at least four pitches)",
 )
 #: The assumption a response that states its reflection matrix adds (``ASSUMPTIONS``' first holds for the rest).
 JONES_ASSUMPTION = ("each pixel maps the incident (a, b) field by its level's stated reflection matrix, relative to an ideal mirror: "
@@ -292,15 +327,24 @@ NORMALIZATION_ZONE_SAMPLES_MAX = 1024
 #: The envelope evaluations one propagating integral's weights may take above ``NORMALIZATION_ZONE_SAMPLES_MIN`` samples. A pitch
 #: of 2 wavelengths gets 512 samples, one of 16 wavelengths 128: there the horizon holds a small part of the light.
 NORMALIZATION_ZONE_BUDGET = 1 << 24
-#: The model takes the incident field constant over a pixel: a beam's radius along each pixel axis (its amplitude's 1/e
-#: half width there) is at least this many pitches, else its values are out of the model's domain
-#: (``BEAM_BELOW_PIXEL_SCALE``; module docstring, step 2: the error it allows).
+#: A beam's radius along each pixel axis (its amplitude's 1/e half width there) is at least this many pitches, else its
+#: values are out of the model's domain (``BEAM_BELOW_PIXEL_SCALE``; module docstring, step 2: the aperture moments resolve
+#: a flat beam to their tolerance down to about 2.5 pitches).
 BEAM_RADIUS_MIN_PITCHES = 4.0
 #: The fewest samples per beam radius along each pixel axis of a beam's irradiance integrated over each pixel; a beam
-#: coarser than this on the pixel centres is sampled there (one sample per pixel).
+#: coarser than this on the pixel centres is integrated over its aperture (``_aperture_moments``).
 BEAM_SAMPLES_PER_RADIUS = 2.0
+#: A resolved beam's field over each pixel's active aperture is expanded in Legendre polynomials orthonormal over the aperture
+#: (its aperture moments, module docstring, step 2), up to the least total degree whose omitted moments carry at most this
+#: share of its power on the region's apertures, and at most ``APERTURE_MOMENT_MAX_DEGREE``.
+APERTURE_MOMENT_RTOL = 1e-10
+APERTURE_MOMENT_MAX_DEGREE = 4
+#: The Gauss-Legendre nodes per aperture axis that the moments and the aperture irradiance are integrated with.
+APERTURE_QUADRATURE_NODES = APERTURE_MOMENT_MAX_DEGREE + 3
 #: A beam whose direction runs within this of the modulated axis has no modulated field direction (grazing incidence).
 BASIS_ZERO_TOLERANCE = 1e-12
+#: The most values of the obliquity taken at once (``_lattice_weights``: in strips of alpha samples, for memory).
+WEIGHT_CHUNK_SAMPLES = 1 << 22
 #: The fewest samples per order cell of an order table.
 MIN_SAMPLES_PER_ORDER = 4
 #: The fewest samples per lattice period and axis of an order table of at most ``ORDER_FINE_POINTS`` directions. As many samples
@@ -421,7 +465,9 @@ class _Device:
 
 class _Weights:
     """The normalization weights of the latest light (``_lattice_weights``, ``_subpixel_weights``): every field of a beam is
-    integrated with the same ones, so each is computed once. Another light's take their place."""
+    integrated with the same ones, so each is computed once. Another light's take their place. The latest weights of any
+    device are also kept across analyses (``_SharedWeights``): a pattern or polarization changed under the same light reuses
+    them."""
 
     def __init__(self) -> None:
         self._light: tuple[Any, ...] = ()
@@ -433,8 +479,62 @@ class _Weights:
         if light != self._light:
             self._light, self._held = light, {}
         if (compute, *key) not in self._held:
-            self._held[(compute, *key)] = compute(*light, *key)
+            self._held[(compute, *key)] = _SHARED_WEIGHTS.of(compute, light, key)
         return self._held[(compute, *key)]
+
+
+class _SharedWeights:
+    """The latest normalization weights computed, of every light and device, up to ``SHARED_WEIGHTS_BYTES`` in all (the least
+    recently used leave first). The weights depend on their arguments and on the sampling's settings alone, which the key
+    holds, and their arrays are read-only."""
+
+    def __init__(self) -> None:
+        self._held: OrderedDict[tuple[Any, ...], tuple[Any, int]] = OrderedDict()
+        self._bytes = 0
+        self._lock = threading.Lock()
+
+    def of(self, compute: Callable[..., Any], light: tuple[Any, ...], key: tuple[Any, ...]) -> Any:
+        value = self.get(compute, light, key)
+        if value is None:
+            value = compute(*light, *key)
+            self.put(compute, light, key, value)
+        return value
+
+    def get(self, compute: Callable[..., Any], light: tuple[Any, ...], key: tuple[Any, ...]) -> Any:
+        """The weights held for ``compute(*light, *key)``, else ``None``."""
+
+        with self._lock:
+            index = (compute, light, key, _WEIGHT_SETTINGS)
+            if index in self._held:
+                self._held.move_to_end(index)
+                return self._held[index][0]
+        return None
+
+    def put(self, compute: Callable[..., Any], light: tuple[Any, ...], key: tuple[Any, ...], value: Any) -> None:
+        index = (compute, light, key, _WEIGHT_SETTINGS)
+        size = sum(level.nbytes for levels in (value.values() if isinstance(value, dict) else (value,)) for level in levels)
+        with self._lock:
+            if index not in self._held and size <= SHARED_WEIGHTS_BYTES:
+                self._held[index] = (value, size)
+                self._bytes += size
+                while self._bytes > SHARED_WEIGHTS_BYTES:
+                    _, (_, dropped) = self._held.popitem(last=False)
+                    self._bytes -= dropped
+
+
+def _lattice_coefficients(light_dir: tuple[float, float], pitch: tuple[float, float], aperture: tuple[float, float], wavelength: float,
+                          pairs: tuple[_Pair, ...], zone: int, shape: tuple[int, int]) -> dict[_Pair, tuple[_Gathered, ...]]:
+    """The Fourier coefficients (``_coefficients``) of each pair of envelopes' weights (``_lattice_weights``) at the lags of a
+    field of ``shape`` (``_gather``): what ``_pair_sums`` holds of them across analyses, one pair at a time
+    (``_SharedWeights``, keyed by this function)."""
+
+    samples = _lattice_weights(light_dir, pitch, aperture, wavelength, pairs, zone)
+    return {pair: _gather(_coefficients(samples[pair][0]), shape) for pair in pairs}
+
+
+#: The most bytes of normalization weights kept across analyses (``_SharedWeights``).
+SHARED_WEIGHTS_BYTES = 64 << 20
+_SHARED_WEIGHTS = _SharedWeights()
 
 
 @dataclass
@@ -448,6 +548,10 @@ class _State:
     scale: float = 1.0
     # (a field stated finer than one pixel: the sample (i, j) of every pixel these values are, ``_Sub``)
     sub_index: tuple[int, int] | None = None
+    # (the aperture moment ``(m_x, m_y)`` these values are, ``_aperture_moments``: they radiate its envelope, ``_envelope``)
+    order: tuple[int, int] = (0, 0)
+    # (the mirror state these values belong to, 0 on and 1 off: the states that share one ``scale``, ``_conserve_per_state``)
+    group: int = 0
 
 
 @dataclass
@@ -500,6 +604,8 @@ class _Light:
     # LCOS of unknown polarization through a stated matrix that couples the polarizations: per output (``a``, ``b``) its
     # normalization ``kappa(J)`` as a function of the polarization ``J`` (``_ratio``; ``None``: that output carries no light)
     ratios: dict[str, _Ratio | None] | None = None
+    # the aperture moments ``incident`` holds along its first axis (``_aperture_moments``)
+    orders: tuple[tuple[int, int], ...] = ((0, 0),)
     # irradiance samples per pixel along x and y (1: the pixel centre), the beam's radius along x and y in pitches
     samples: tuple[int, int] = (1, 1)
     radius_pitches: tuple[float, float] = (math.inf, math.inf)
@@ -672,17 +778,19 @@ def _pixel_radii(beam: IncidentBeam, a1: Array, a2: Array) -> tuple[float, float
             1.0 / math.sqrt(a1[1] * a1[1] / (w1 * w1) + a2[1] * a2[1] / (w2 * w2)))
 
 
-def _incident(beam: IncidentBeam, d: Array, a1: Array, a2: Array, x: Array, y: Array, k: float,
-              pitch: tuple[float, float]) -> tuple[CArray, tuple[int, int], tuple[float, float]]:
-    """The beam's unit-power field at the pixel centres ``[rows][columns]`` without its specular tilt (module docstring,
-    step 2): the tilt ``exp(i k (alpha_0 x + beta_0 y))`` is the demodulation the array factor is taken about. Also its
-    irradiance samples per pixel along x and y and its radius along x and y in pitches (``_pixel_radii``).
+def _incident(beam: IncidentBeam, d: Array, a1: Array, a2: Array, x: Array, y: Array, k: float, pitch: tuple[float, float],
+              aperture: tuple[float, float]) -> tuple[CArray, tuple[tuple[int, int], ...], CArray, tuple[int, int], tuple[float, float]]:
+    """The beam's unit-power field over the pixels ``[rows][columns]`` without its specular tilt (module docstring, step 2):
+    the tilt ``exp(i k (alpha_0 x + beta_0 y))`` is the demodulation the array factor is taken about. Returns its aperture
+    moments ``[moment][rows][columns]`` over each pixel's active ``aperture`` and the moments they are (``_aperture_moments``),
+    its field at the pixel centres, its irradiance samples per pixel along x and y and its radius along x and y in pitches
+    (``_pixel_radii``).
 
     A beam narrower than ``BEAM_SAMPLES_PER_RADIUS`` pixel-centre samples per radius along an axis has its irradiance
-    integrated over each pixel (the midpoint rule on ``s_x x s_y`` equal parts of it, at least that many samples per radius):
-    each pixel's amplitude is the root of its mean irradiance, its phase the field's at its centre. Its power on the array is
-    then the beam's integral over the pixels, never above the beam's power, where centre samples alone would hold an
-    arbitrary multiple of it."""
+    integrated over each pixel instead (the midpoint rule on ``s_x x s_y`` equal parts of it, at least that many samples per
+    radius): each pixel's amplitude is the root of its mean irradiance, its phase the field's at its centre, its one moment
+    that value. Its power on the array is then the beam's integral over the pixels, never above the beam's power, where centre
+    samples alone would hold an arbitrary multiple of it."""
 
     w1, w2 = beam.radius_mm
     flux = 2.0 * abs(float(d[2])) / (math.pi * w1 * w2)
@@ -699,34 +807,131 @@ def _incident(beam: IncidentBeam, d: Array, a1: Array, a2: Array, x: Array, y: A
     for t, radius in ((t1, beam.curvature_radius_mm[0]), (t2, beam.curvature_radius_mm[1])):
         if radius is not None:
             phase = phase + k * t * t / (2.0 * radius)
+    radii = (rx / pitch[0], ry / pitch[1])
     if samples == (1, 1):
-        amplitude = np.sqrt(flux) * np.exp(-(t1 * t1 / (w1 * w1) + t2 * t2 / (w2 * w2)))
-    else:
-        _check_points(x.size * y.size * samples[0] * samples[1], "sampling a beam narrower than the pixels")
-        parts_x = ((np.arange(samples[0]) + 0.5) / samples[0] - 0.5) * pitch[0]
-        parts_y = ((np.arange(samples[1]) + 0.5) / samples[1] - 0.5) * pitch[1]
-        irradiance = np.zeros(phase.shape)
-        for oy in parts_y.tolist():
-            for ox in parts_x.tolist():
-                s1, s2 = offsets(dx + ox, dy + oy)
-                irradiance += np.exp(-2.0 * (s1 * s1 / (w1 * w1) + s2 * s2 / (w2 * w2)))
-        amplitude = np.sqrt(flux * irradiance / (samples[0] * samples[1]))
-    return amplitude * np.exp(1j * phase), samples, (rx / pitch[0], ry / pitch[1])
+        g = np.sqrt(flux) * np.exp(-(t1 * t1 / (w1 * w1) + t2 * t2 / (w2 * w2))) * np.exp(1j * phase)
+        moments, orders = _aperture_moments(beam, a1, a2, x, y, k, aperture, g)
+        return moments, orders, g, samples, radii
+    _check_points(x.size * y.size * samples[0] * samples[1], "sampling a beam narrower than the pixels")
+    parts_x = ((np.arange(samples[0]) + 0.5) / samples[0] - 0.5) * pitch[0]
+    parts_y = ((np.arange(samples[1]) + 0.5) / samples[1] - 0.5) * pitch[1]
+    irradiance = np.zeros(phase.shape)
+    for oy in parts_y.tolist():
+        for ox in parts_x.tolist():
+            s1, s2 = offsets(dx + ox, dy + oy)
+            irradiance += np.exp(-2.0 * (s1 * s1 / (w1 * w1) + s2 * s2 / (w2 * w2)))
+    g = np.sqrt(flux * irradiance / (samples[0] * samples[1])) * np.exp(1j * phase)
+    return g[None].copy(), ((0, 0),), g, samples, radii
+
+
+def _moment_orders(degree: int) -> list[tuple[int, int]]:
+    """The aperture moments ``(m_x, m_y)`` of total degree ``degree``, ``m_x`` descending."""
+
+    return [(degree - m, m) for m in range(degree + 1)]
+
+
+def _legendre(order: int, points: Array) -> Array:
+    """The Legendre polynomial of ``order`` orthonormal over ``[-1, 1]`` in the mean, ``sqrt(2 m + 1) P_m``, at ``points``."""
+
+    return math.sqrt(2.0 * order + 1.0) * np.polynomial.legendre.legval(points, [0.0] * order + [1.0])
+
+
+def _aperture_moments(beam: IncidentBeam, a1: Array, a2: Array, x: Array, y: Array, k: float, aperture: tuple[float, float],
+                      centre: CArray) -> tuple[CArray, tuple[tuple[int, int], ...]]:
+    """The beam's field over each pixel's active aperture (``a_x x a_y`` about each centre ``(x, y)``) as its moments in the
+    Legendre polynomials orthonormal over the aperture (module docstring, step 2): ``g(x_n + u, y_n + v) = sum_m g_m,n
+    P_mx(2 u / a_x) P_my(2 v / a_y)`` (``P`` as ``_legendre``), ``g_m,n`` the mean of ``g P_mx P_my`` over the aperture, so that
+    ``a_x a_y sum_m |g_m,n|^2`` is the field's power on it and the aperture radiates ``a_x a_y sum_m g_m,n E_mx(alpha) E_my(beta)``
+    (``_envelope``). Taken up to the least total degree whose omitted moments carry at most ``APERTURE_MOMENT_RTOL`` of the
+    beam's power on the region's apertures (``APERTURE_MOMENT_MAX_DEGREE`` at most), by Gauss-Legendre quadrature of
+    ``APERTURE_QUADRATURE_NODES`` nodes per axis. The field's logarithm is a quadratic form ``L`` in the offset from the beam's
+    centre (its Gaussian amplitude and wavefront curvature), so at a node ``(u, v)`` of the pixel at ``(X, Y)`` from it the field
+    is the centre's times ``exp(2 X (q_xx u + q_xy v)) exp(2 Y (q_xy u + q_yy v)) exp(L(u, v))``: a factor per column, one per
+    row and one per node, and each moment of every pixel is one matrix product over the nodes. ``centre``: the field at the
+    pixel centres."""
+
+    zetas = [complex(-1.0 / (w * w), 0.0 if radius is None else k / (2.0 * radius)) for w, radius in zip(beam.radius_mm, beam.curvature_radius_mm)]
+    qxx = zetas[0] * a1[0] * a1[0] + zetas[1] * a2[0] * a2[0]
+    qxy = zetas[0] * a1[0] * a1[1] + zetas[1] * a2[0] * a2[1]
+    qyy = zetas[0] * a1[1] * a1[1] + zetas[1] * a2[1] * a2[1]
+    nodes, node_weights = np.polynomial.legendre.leggauss(APERTURE_QUADRATURE_NODES)
+    u = (0.5 * aperture[0] * nodes)[:, None]  # [node along x, node along y]
+    v = (0.5 * aperture[1] * nodes)[None, :]
+    mean = (0.25 * node_weights[:, None] * node_weights[None, :]).ravel()  # (the quadrature of the aperture's mean)
+    along_columns = np.exp(2.0 * (x - beam.position_mm[0])[:, None] * (qxx * u + qxy * v).ravel()[None, :])  # [columns, nodes]
+    along_rows = np.exp(2.0 * (y - beam.position_mm[1])[:, None] * (qxy * u + qyy * v).ravel()[None, :])  # [rows, nodes]
+    at_nodes = np.exp(qxx * u * u + 2.0 * qxy * u * v + qyy * v * v).ravel()
+    irradiance = (centre * np.conj(centre)).real * (((along_rows * np.conj(along_rows)).real * (mean * (at_nodes * np.conj(at_nodes)).real)[None, :])
+                                                    @ (along_columns * np.conj(along_columns)).real.T)
+    total = float(np.sum(irradiance))
+    legendre = [_legendre(m, nodes) for m in range(APERTURE_MOMENT_MAX_DEGREE + 1)]
+
+    def moment(order: tuple[int, int]) -> CArray:
+        weights = mean * at_nodes * (legendre[order[0]][:, None] * legendre[order[1]][None, :]).ravel()
+        return centre * ((along_rows * weights[None, :]) @ along_columns.T)
+
+    # (the degree first, from each moment's power, then the moments into one array: never two copies of them, for memory)
+    orders: list[tuple[int, int]] = []
+    held = 0.0
+    for degree in range(APERTURE_MOMENT_MAX_DEGREE + 1):
+        for order in _moment_orders(degree):
+            value = moment(order)
+            orders.append(order)
+            held += float(np.sum((value * np.conj(value)).real))
+        if total - held <= APERTURE_MOMENT_RTOL * total:
+            break
+    if len(orders) == 1:
+        return value[None], tuple(orders)
+    moments = np.empty((len(orders), *centre.shape), dtype=np.complex128)
+    for n, order in enumerate(orders):
+        moments[n] = moment(order)
+    return moments, tuple(orders)
 
 
 def _reflect(d: Array, n: Array) -> Array:
     return d - 2.0 * float(np.dot(d, n)) * n
 
 
-def _envelope(alpha: Array, centre: float, width: float, wavelength: float) -> Array:
-    return np.sinc(width * (alpha - centre) / wavelength)
+#: ``(-i)^m`` by ``m`` modulo 4.
+_MINUS_I_POWERS = (1.0 + 0.0j, -1j, -1.0 + 0.0j, 1j)
 
 
-def _array_factor(values: CArray, x: Array, y: Array, s_alpha: Array, s_beta: Array, k: float) -> CArray:
-    """``sum_n c_n exp(-i k (s_alpha x_n + s_beta y_n))`` on the grid ``[beta][alpha]``: two matrix products."""
+def _envelope(alpha: Array, centre: float, width: float, wavelength: float, order: int = 0) -> Array:
+    """The pattern an aperture of ``width`` radiates about ``centre`` along one axis from its moment ``order``
+    (``_aperture_moments``): the mean over the aperture of ``P_m(2 u / width) exp(-i k (alpha - centre) u)``, ``(-i)^m sqrt(2 m +
+    1) j_m(pi width (alpha - centre) / lambda)`` (``j_m`` the spherical Bessel function), ``sinc(width (alpha - centre) /
+    lambda)`` for the zeroth (real)."""
 
-    e_alpha = np.exp(-1j * k * np.outer(s_alpha, x))
-    e_beta = np.exp(-1j * k * np.outer(s_beta, y))
+    if order == 0:
+        return np.sinc(width * (alpha - centre) / wavelength)
+    return (_MINUS_I_POWERS[order % 4] * math.sqrt(2.0 * order + 1.0)) * spherical_jn(order, math.pi * width * (alpha - centre) / wavelength)
+
+
+def _centre_value(order: tuple[int, int]) -> float:
+    """``P_mx(0) P_my(0)`` (``_legendre``): a moment's share of the field at the aperture's centre."""
+
+    return float(_legendre(order[0], np.zeros(1))[0] * _legendre(order[1], np.zeros(1))[0])
+
+
+def _moment_states(values: CArray, centre: tuple[float, float], orders: tuple[tuple[int, int], ...], group: int = 0) -> list[_State]:
+    """One state per aperture moment of a field's moments ``values`` ``[moment][rows][columns]`` (``_aperture_moments``)."""
+
+    return [_State(np.ascontiguousarray(values[m]), centre, order=order, group=group) for m, order in enumerate(orders)]
+
+
+def _array_factor(values: CArray, x: Array, y: Array, s_alpha: Array, s_beta: Array, k: float,
+                  kernels: dict[tuple[int, int], tuple[CArray, CArray]] | None = None) -> CArray:
+    """``sum_n c_n exp(-i k (s_alpha x_n + s_beta y_n))`` on the grid ``[beta][alpha]``: two matrix products. ``kernels`` keeps
+    their exponentials for the next values on the same positions and grid (a beam's fields and aperture moments)."""
+
+    key = (id(x), id(y))
+    if kernels is not None and key in kernels:
+        e_alpha, e_beta = kernels[key]
+    else:
+        e_alpha = np.exp(-1j * k * np.outer(s_alpha, x))
+        e_beta = np.exp(-1j * k * np.outer(s_beta, y))
+        if kernels is not None:
+            kernels[key] = (e_alpha, e_beta)
     return (e_beta @ values) @ e_alpha.T
 
 
@@ -750,31 +955,81 @@ def _zone_samples(evaluations: int) -> int:
     return zone
 
 
-def _lattice_weights(light_dir: tuple[float, float], pitch: tuple[float, float], aperture: tuple[float, float], wavelength: float,
-                     centres: tuple[tuple[float, float], ...]) -> dict[tuple[int, int], tuple[CArray, ...]]:
-    """The obliquity-weighted envelope products summed over every lattice replica, ``sum_m gamma E_i conj(E_j)``, sampled at
-    ``_zone_samples`` points per lattice period along each axis from the light's direction, for each pair of envelope
-    ``centres`` (``_propagating_terms``), as their Fourier coefficients (``_coefficients``)."""
+#: The sampling settings the weights depend on beside their arguments (``_SharedWeights``' keys).
+_WEIGHT_SETTINGS = (_zone_samples, NORMALIZATION_ZONE_SAMPLES_MIN, NORMALIZATION_ZONE_SAMPLES_MAX, NORMALIZATION_ZONE_BUDGET)
 
-    pairs = [(i, j) for i in range(len(centres)) for j in range(len(centres))]
+
+def _lattice_plan(light_dir: tuple[float, float], pitch: tuple[float, float], wavelength: float) -> tuple[Array, Array, NDArray[np.bool_], int]:
+    """The lattice replicas along x and y that reach the propagating directions (``_replicas``), the cells of them whose
+    directions nearest the normal propagate (``[y replica][x replica]``) and the weights' samples per lattice period and
+    axis (``_zone_samples``) under the light ``light_dir``."""
+
     gx, gy = wavelength / pitch[0], wavelength / pitch[1]
     alpha0, beta0 = light_dir
     mx, my = _replicas(light_dir, pitch, wavelength)
-    # (the replicas whose directions nearest the normal propagate)
     near_x = np.maximum(np.maximum(alpha0 + gx * mx, -(alpha0 + gx * (mx + 1))), 0.0)
     near_y = np.maximum(np.maximum(beta0 + gy * my, -(beta0 + gy * (my + 1))), 0.0)
     inside = near_x[None, :] ** 2 + near_y[:, None] ** 2 < 1.0
-    zone = _zone_samples(int(np.count_nonzero(inside)))
-    alpha = alpha0 + np.arange(zone) * (gx / zone) + gx * mx[:, None]
-    beta = beta0 + np.arange(zone) * (gy / zone) + gy * my[:, None]
-    env_x = [_envelope(alpha, centre[0], aperture[0], wavelength) for centre in centres]
-    env_y = [_envelope(beta, centre[1], aperture[1], wavelength) for centre in centres]
-    weights = {pair: np.zeros((zone, zone)) for pair in pairs}
-    for row, column in zip(*np.nonzero(inside)):
-        gamma = np.sqrt(np.maximum((1.0 - beta[row] * beta[row])[:, None] - alpha[column] * alpha[column], 0.0))
-        for i, j in pairs:
-            weights[(i, j)] += gamma * ((env_y[i][row] * env_y[j][row])[:, None] * (env_x[i][column] * env_x[j][column]))
-    return {pair: _coefficients(values) for pair, values in weights.items()}
+    return mx, my, inside, _zone_samples(int(np.count_nonzero(inside)))
+
+
+#: A pair of envelopes as the normalization weights see it (``_envelope_pair``): along x the two (centre, moment) and along
+#: y the two, each pair in ascending order.
+_Pair = tuple[tuple[tuple[float, int], tuple[float, int]], tuple[tuple[float, int], tuple[float, int]]]
+
+
+def _envelope_pair(first: _State, second: _State) -> _Pair:
+    """The real envelope product ``e_i e_j`` of two states (``_lattice_weights``): it is the same for either order of them, and
+    for the two states that swap their moments along one axis where their centres agree along it."""
+
+    along_x = sorted(((first.centre[0], first.order[0]), (second.centre[0], second.order[0])))
+    along_y = sorted(((first.centre[1], first.order[1]), (second.centre[1], second.order[1])))
+    return (along_x[0], along_x[1]), (along_y[0], along_y[1])
+
+
+def _lattice_weights(light_dir: tuple[float, float], pitch: tuple[float, float], aperture: tuple[float, float], wavelength: float,
+                     pairs: tuple[_Pair, ...], zone: int) -> dict[_Pair, tuple[Array]]:
+    """The obliquity-weighted envelope products summed over every lattice replica, ``sum_m gamma e_i e_j``, sampled at
+    ``zone`` points per lattice period along each axis from the light's direction, for each pair of envelopes
+    ``pairs`` (``_envelope_pair``: ``e`` the real part of an envelope, ``(-i)^-m E_m``, ``_envelope``; its pair of states
+    takes the product times ``(-i)^(m_i - m_j)``, ``_propagating_terms``), ``[beta][alpha]`` (each alone in a tuple, read-only;
+    ``_pair_sums`` takes their Fourier coefficients, ``_coefficients``). The obliquity is summed against the x factors
+    along each x replica first, one matrix product per alpha sample for every pair's x factors at once, then against the y
+    factors, in strips of alpha samples of at most ``WEIGHT_CHUNK_SAMPLES`` values."""
+
+    if not pairs:
+        return {}
+    gx, gy = wavelength / pitch[0], wavelength / pitch[1]
+    alpha0, beta0 = light_dir
+    mx, my, inside, _ = _lattice_plan(light_dir, pitch, wavelength)
+    mx, my = mx[np.any(inside, axis=0)], my[np.any(inside, axis=1)]  # (a replica no propagating cell lies on adds nothing)
+    alpha = alpha0 + np.arange(zone) * (gx / zone) + gx * mx[:, None]  # [x replica, sample]
+    beta = beta0 + np.arange(zone) * (gy / zone) + gy * my[:, None]  # [y replica, sample]
+
+    def real(values: CArray, order: int) -> Array:
+        return (values * _MINUS_I_POWERS[order % 4].conjugate()).real
+
+    along_x = list(dict.fromkeys(pair[0] for pair in pairs))
+    along_y = list(dict.fromkeys(pair[1] for pair in pairs))
+    env_x = {key: real(_envelope(alpha, key[0], aperture[0], wavelength, key[1]), key[1]) for key in dict.fromkeys(k for p in along_x for k in p)}
+    env_y = {key: real(_envelope(beta, key[0], aperture[1], wavelength, key[1]), key[1]) for key in dict.fromkeys(k for p in along_y for k in p)}
+    factors_x = np.ascontiguousarray(np.stack([env_x[a] * env_x[b] for a, b in along_x]).transpose(2, 1, 0))  # [alpha sample, x replica, x pair]
+    factors_y = [env_y[a] * env_y[b] for a, b in along_y]  # each [y replica, sample]
+    index_x, index_y = {key: n for n, key in enumerate(along_x)}, {key: n for n, key in enumerate(along_y)}
+    rows = my.size
+    one_minus = (1.0 - beta * beta).reshape(-1)  # [(y replica, beta sample)]
+    weights = [np.empty((zone, zone)) for _ in pairs]  # (each pair's [beta, alpha] its own array: each is held on its own)
+    strip = max(1, WEIGHT_CHUNK_SAMPLES // (one_minus.size * max(mx.size, len(along_x))))
+    for start in range(0, zone, strip):
+        stop = min(zone, start + strip)
+        a = alpha[:, start:stop]
+        gamma = np.sqrt(np.maximum(one_minus[None, :, None] - (a * a).T[:, None, :], 0.0))  # [alpha sample, (y replica, beta), x replica]
+        summed = (gamma @ factors_x[start:stop]).reshape(stop - start, rows, zone, len(along_x))  # [alpha, y replica, beta, x pair]
+        for n, (first, second) in enumerate(pairs):
+            weights[n][:, start:stop] = np.einsum("arb,rb->ba", summed[..., index_x[first]], factors_y[index_y[second]])
+    for values in weights:
+        values.flags.writeable = False
+    return {pair: (weights[n],) for n, pair in enumerate(pairs)}
 
 
 def _coefficients(weights: NDArray[Any]) -> tuple[CArray, ...]:
@@ -789,18 +1044,47 @@ def _coefficients(weights: NDArray[Any]) -> tuple[CArray, ...]:
     return tuple(out)
 
 
-def _lag_sums(correlation: CArray, weights: Sequence[CArray], shape: tuple[int, int]) -> CArray:
+@dataclass(frozen=True)
+class _Gathered:
+    """The weights' Fourier coefficients at the lags a field of one shape has and the samples resolve (``_gather``):
+    ``values[..., r, c]`` at the lags ``(lag_r[r], lag_c[c])``."""
+
+    lag_r: NDArray[np.int64]
+    lag_c: NDArray[np.int64]
+    values: CArray
+
+    def at(self, *index: int) -> _Gathered:
+        return _Gathered(self.lag_r, self.lag_c, self.values[index])
+
+    @property
+    def nbytes(self) -> int:
+        return int(self.values.nbytes)
+
+
+def _gather(levels: tuple[CArray, ...], shape: tuple[int, int]) -> tuple[_Gathered, ...]:
+    """Each sample count's Fourier coefficients (``_coefficients``, their last two axes) at the lags of ``_lag_sums`` for a field
+    of ``shape``: all that the sums read."""
+
+    out = []
+    for coefficients in levels:
+        zone = coefficients.shape[-1]
+        lags = np.arange(-(zone // 2) + 1, zone // 2)
+        lag_r, lag_c = lags[np.abs(lags) < shape[0]], lags[np.abs(lags) < shape[1]]
+        values = np.ascontiguousarray(coefficients[..., ((-lag_r) % zone)[:, None], (lag_c % zone)[None, :]])
+        values.flags.writeable = False
+        out.append(_Gathered(lag_r, lag_c, values))
+    return tuple(out)
+
+
+def _lag_sums(correlation: CArray, weights: Sequence[CArray | _Gathered], shape: tuple[int, int]) -> CArray:
     """``sum_l R_l w_l`` over the lags the field has and the samples resolve, ``R`` the zero-padded circular ``correlation`` of a
-    field of ``shape`` and ``w`` each of the sample counts of ``weights`` (``_coefficients``), whose differences estimate the
-    error (``_estimate``)."""
+    field of ``shape`` and ``w`` each of the sample counts of ``weights`` (``_coefficients``, or as ``_gather`` took them for
+    that shape), whose differences estimate the error (``_estimate``)."""
 
     out = np.empty(3, dtype=np.complex128)
     for level, coefficients in enumerate(weights):
-        zone = coefficients.shape[0]
-        lags = np.arange(-(zone // 2) + 1, zone // 2)
-        lag_r, lag_c = lags[np.abs(lags) < shape[0]], lags[np.abs(lags) < shape[1]]
-        out[level] = np.sum(correlation[np.ix_(lag_r % correlation.shape[0], lag_c % correlation.shape[1])]
-                            * coefficients[np.ix_((-lag_r) % zone, lag_c % zone)])
+        gathered = coefficients if isinstance(coefficients, _Gathered) else _gather((coefficients,), shape)[0]
+        out[level] = np.sum(correlation[np.ix_(gathered.lag_r % correlation.shape[0], gathered.lag_c % correlation.shape[1])] * gathered.values)
     return out
 
 
@@ -818,31 +1102,277 @@ def _relative(levels: Array) -> float:
     return _estimate(levels) / float(levels[0]) if levels[0] > 0.0 else math.inf
 
 
+#: The most, relative to the sum of a field's states' own propagating integrals, that the pairs of states a normalization leaves
+#: out may add to its integral together (``_propagating_terms``); the integral's error estimate takes it in.
+NORMALIZATION_PAIR_RTOL = 1e-6
+#: A pair of states whose integrands are small beside the field's takes its weights at fewer samples per lattice period
+#: (``_pair_zone``): halved while four times the pair's ``sqrt(P_i P_j)`` stays within this share of the states' summed power,
+#: down to ``NORMALIZATION_ZONE_SAMPLES_MIN``. A pair's error relative to its ``sqrt(P_i P_j)`` grows about fourfold per halving
+#: (at most about 2e-5 at the light's samples for moments to degree 4 at pitches of 2 and 16 wavelengths), so each pair errs by
+#: at most about 2e-7 of the power; the error estimate takes each pair's own change between its sample counts.
+NORMALIZATION_PAIR_ZONE_RTOL = 1e-2
+#: The most samples of normalization weights computed at once (``_pair_sums``: its pairs of envelopes in groups of this many
+#: samples, for memory; each pair's Fourier coefficients are taken from them one pair at a time).
+WEIGHT_GROUP_SAMPLES = 1 << 22
+#: The most bytes of a field's states' transforms held at once (``_Spectra``); past it some are taken again, the pairs taken in
+#: an order that holds the most of their states (``_Spectra.order``).
+SPECTRA_BYTES = 1 << 27
+#: A weight sampling whose own transform holds at least this share of a finer sampling's points takes that one's
+#: (``_transform_sizes``).
+TRANSFORM_SHARE = 0.8
+
+
+@dataclass
+class _Terms:
+    """The propagating pair terms of a field's states (``_propagating_terms``) summed per pair of their groups (a DMD's mirror
+    states, ``_State.group``): ``sums[(g, h)]``, ``g <= h``, is ``sum_{i in g, j in h} T_ij`` at each sample count (for
+    ``g == h`` both orders of each pair of states, so real), and ``omitted[(g, h)]`` the most the pairs left out of it can add
+    to it in modulus."""
+
+    sums: dict[tuple[int, int], CArray] = field(default_factory=dict)
+    omitted: dict[tuple[int, int], float] = field(default_factory=dict)
+
+
+class _Spectra:
+    """The zero-padded transforms of a field's states at one transform size, each taken when first asked for and held, the
+    least recently used dropped past ``SPECTRA_BYTES``; asked at another size, the held ones are dropped (for memory)."""
+
+    def __init__(self, states: list[_State]) -> None:
+        self.states, self.size = states, (0, 0)
+        self._held: OrderedDict[int, CArray] = OrderedDict()
+
+    def capacity(self, size: tuple[int, int]) -> int:
+        """How many transforms of ``size`` are held at once (at least two: a pair's)."""
+
+        return max(2, SPECTRA_BYTES // (16 * size[0] * size[1]))
+
+    def order(self, groups: dict[Any, list[tuple[int, int]]], size: tuple[int, int]) -> list[Any]:
+        """The keys of ``groups`` (each its pairs of states) in an order that takes few transforms again: each next the one
+        whose states are the most of them held, as ``of`` would hold them."""
+
+        held = list(self._held) if size == self.size else []
+        capacity, remaining, out = self.capacity(size), list(groups), []
+        needs = {key: list(dict.fromkeys(n for pair in groups[key] for n in pair)) for key in groups}
+        while remaining:
+            best = min(remaining, key=lambda key: sum(n not in held for n in needs[key]))
+            remaining.remove(best)
+            out.append(best)
+            for n in needs[best]:
+                if n in held:
+                    held.remove(n)
+                held.append(n)
+            del held[:max(0, len(held) - capacity)]
+        return out
+
+    def of(self, index: int, size: tuple[int, int]) -> CArray:
+        if size != self.size:
+            self.size, self._held = size, OrderedDict()
+        if index in self._held:
+            self._held.move_to_end(index)
+            return self._held[index]
+        while len(self._held) >= self.capacity(size):
+            self._held.popitem(last=False)
+        values = self.states[index].values
+        spectrum = np.zeros(size, dtype=np.complex128)
+        spectrum[:values.shape[0]] = sfft.fft(values, n=size[1], axis=1)
+        self._held[index] = sfft.fft(spectrum, axis=0, overwrite_x=True)
+        return self._held[index]
+
+
+def _pair_zone(zone: int, magnitude: float, reference: float) -> int:
+    """The samples per lattice period of the weights of a pair of states whose integrands are at most ``magnitude``
+    (``sqrt(P_i P_j)``) of a field whose states' powers sum to ``reference`` (``NORMALIZATION_PAIR_ZONE_RTOL``), from the
+    light's ``zone``."""
+
+    while zone > NORMALIZATION_ZONE_SAMPLES_MIN and 4.0 * magnitude <= NORMALIZATION_PAIR_ZONE_RTOL * reference:
+        zone //= 2
+        magnitude *= 4.0
+    return zone
+
+
+def _reach(zone: int, shape: tuple[int, int]) -> tuple[int, int]:
+    """The largest lag along each axis that weights of ``zone`` samples resolve for a field of ``shape`` (``_gather``)."""
+
+    return min(zone // 2 - 1, shape[0] - 1), min(zone // 2 - 1, shape[1] - 1)
+
+
+def _transform_size(zone: int, shape: tuple[int, int]) -> tuple[int, int]:
+    """The transform size that holds a field of ``shape``'s correlation exactly at the lags ``_reach``."""
+
+    reach = _reach(zone, shape)
+    return sfft.next_fast_len(shape[0] + reach[0]), sfft.next_fast_len(shape[1] + reach[1])
+
+
+def _transform_sizes(zones: set[int], shape: tuple[int, int]) -> dict[int, tuple[int, int]]:
+    """The transform size each weight sampling of ``zones`` takes: its own (``_transform_size``), or that of a finer one where
+    its own holds at least ``TRANSFORM_SHARE`` of that one's points, so that their pairs share the states' transforms."""
+
+    sizes: dict[int, tuple[int, int]] = {}
+    for zone in sorted(zones, reverse=True):
+        own = _transform_size(zone, shape)
+        sizes[zone] = next((size for size in sizes.values() if own[0] * own[1] >= TRANSFORM_SHARE * size[0] * size[1]), own)
+    return sizes
+
+
+def _low_lags(product: CArray, reach: tuple[int, int]) -> CArray:
+    """The inverse transform of ``product`` at the lags ``-reach .. reach`` along each axis alone, ``[lag_r + reach_r][lag_c +
+    reach_c]``: along the columns over every row, then along the rows over those columns alone."""
+
+    (lr, lc), (pr, pc) = reach, product.shape
+    half = sfft.ifft(product, axis=1, overwrite_x=True)
+    narrow = sfft.ifft(half[:, np.r_[pc - lc:pc, 0:lc + 1]], axis=0, overwrite_x=True)
+    return narrow[np.r_[pr - lr:pr, 0:lr + 1]]
+
+
 def _propagating_terms(states: list[_State], light_dir: tuple[float, float], device: _Device, aperture: tuple[float, float],
-                       wavelength: float) -> dict[tuple[int, int], CArray]:
+                       wavelength: float, omit: bool = False) -> _Terms:
     """``T_ij = integral over alpha^2 + beta^2 < 1 of gamma E_i AF_i conj(E_j AF_j)`` for every pair of ``states`` (their
-    ``scale`` not applied), at each of the sample counts of ``_lag_sums``: ``sum_ij scale_i scale_j T_ij`` is the propagating
-    total of ``gamma |sum_s scale_s E_s AF_s|^2`` and ``T_ii`` that of state ``i`` alone (module docstring, power
-    normalization)."""
+    ``scale`` not applied), at each of the sample counts of ``_lag_sums``, summed per pair of the states' groups (``_Terms``):
+    ``sum_ij scale_i scale_j T_ij`` is the propagating total of ``gamma |sum_s scale_s E_s AF_s|^2`` and ``T_ii`` that of state
+    ``i`` alone (module docstring, power normalization).
 
-    pairs = [(i, j) for i in range(len(states)) for j in range(len(states))]
-    weights = device.weights.of(_lattice_weights, (light_dir, device.pitch_mm, aperture, wavelength), tuple(s.centre for s in states))
+    ``T_ij = sum_lags R_ij w_ij`` over the lags the weights resolve, at most ``zone / 2 - 1`` pixels along each axis
+    (``_gather``), so the correlation ``R_ij`` is taken there alone: a transform of ``N + reach`` points per axis (``N`` the
+    field's pixels) holds those lags of the zero-padded correlation exactly. A pair of small integrands takes fewer samples
+    (``_pair_zone``). Pairs whose real envelope products are equal (``_envelope_pair``) share one inverse transform of their
+    summed cross spectra.
+
+    ``omit``: over all directions the states are orthogonal (distinct moments of one aperture, or the disjoint pixels of two
+    mirror states), so ``T_ij = -D_ij`` for ``i != j``, ``D`` the integral of ``(1 - gamma) |...|^2`` over every direction
+    (``gamma`` zero outside the propagating ones), a positive form: ``|T_ij| <= sqrt(D_ii D_jj)``, ``D_ii`` state ``i``'s power
+    on its apertures less ``T_ii`` (its change between sample counts added). The pairs of the smallest such bounds are left
+    out while their bounds sum to at most ``NORMALIZATION_PAIR_RTOL`` of ``sum_i T_ii``, and those within one group to at most
+    that share of the group's own ``sum_i T_ii`` (its scale, ``_conserve_per_state``); ``_Terms.omitted`` keeps the bounds."""
+
     rows, columns = states[0].values.shape
-    spectra = [np.fft.fft2(s.values, s=(2 * rows, 2 * columns)) for s in states]
-    return {(i, j): _lag_sums(np.fft.ifft2(spectra[i] * np.conj(spectra[j])), weights[(i, j)], (rows, columns)) for i, j in pairs}
+    light = (light_dir, device.pitch_mm, aperture, wavelength)
+    zone = _lattice_plan(light_dir, device.pitch_mm, wavelength)[3]
+    scale = (wavelength / device.pitch_mm[0]) * (wavelength / device.pitch_mm[1]) * (aperture[0] * aperture[1] / wavelength) ** 2
+    powers = [_state_power(s, aperture) / scale for s in states]
+    reference = math.fsum(powers)
+    spectra = _Spectra(states)
+    pairs = [(i, j) if states[i].group <= states[j].group else (j, i) for i in range(len(states)) for j in range(i, len(states))]
+    zones = {(i, j): _pair_zone(zone, math.sqrt(powers[i] * powers[j]), reference) for i, j in pairs}
+    sizes = _transform_sizes(set(zones.values()), (rows, columns))
+    terms = _Terms()
+
+    def add(members: list[tuple[int, int]], levels: CArray) -> None:
+        i, j = members[0]
+        key = (states[i].group, states[j].group)
+        value = levels if i == j or key[0] != key[1] else levels + np.conj(levels)
+        terms.sums[key] = value if key not in terms.sums else terms.sums[key] + value
+
+    if omit and len(states) > 1:
+        # (the bounds from the states' own integrals at the coarsest sampling any pair takes: those whose own sampling it is
+        # enter the terms as they are)
+        coarsest = min(zones.values())
+        # (the weakest first: the strongest, which pair with the most, are held after it)
+        diagonal = [(i, i) for i in reversed(range(len(states)))]
+        own = _pair_sums(diagonal, dict.fromkeys(diagonal, coarsest), sizes, spectra, light, (rows, columns))
+        integrals = {members[0][0]: levels.real for members, levels in own}
+        for members, levels in own:
+            if zones[members[0]] == coarsest:
+                add(members, levels)
+        pairs = [pair for pair in pairs if pair[0] != pair[1] or zones[pair] != coarsest]
+        deficits = [max(powers[i] - float(integrals[i][0]), 0.0) + _estimate(integrals[i]) for i in range(len(states))]
+        # (a group's own pairs against its own integral too, which alone sets its scale: a mirror state of a small share
+        # keeps its pairs)
+        own_integrals: dict[int, list[float]] = {}
+        for i, levels in integrals.items():
+            own_integrals.setdefault(states[i].group, []).append(float(levels[0]))
+        budgets = {group: NORMALIZATION_PAIR_RTOL * math.fsum(values) for group, values in own_integrals.items()}
+        budget = NORMALIZATION_PAIR_RTOL * math.fsum(float(levels[0]) for levels in integrals.values())
+        spent, own_spent, kept = 0.0, dict.fromkeys(budgets, 0.0), []
+        for bound, (i, j) in sorted((2.0 * math.sqrt(deficits[i] * deficits[j]) if i != j else math.inf, (i, j)) for i, j in pairs):
+            key = (states[i].group, states[j].group)
+            if spent + bound <= budget and (key[0] != key[1] or own_spent[key[0]] + bound <= budgets[key[0]]):
+                spent += bound
+                if key[0] == key[1]:
+                    own_spent[key[0]] += bound
+                terms.omitted[key] = terms.omitted.get(key, 0.0) + (bound if key[0] == key[1] else 0.5 * bound)
+            else:
+                kept.append((i, j))
+        pairs = kept
+    for members, levels in _pair_sums(pairs, zones, sizes, spectra, light, (rows, columns)):
+        add(members, levels)
+    return terms
 
 
-def _propagating_total(states: list[_State], terms: dict[tuple[int, int], CArray], device: _Device, aperture: tuple[float, float],
-                       wavelength: float) -> Array:
+def _pair_sums(pairs: list[tuple[int, int]], zones: dict[tuple[int, int], int], sizes: dict[int, tuple[int, int]], spectra: _Spectra,
+               light: tuple[Any, ...], shape: tuple[int, int]) -> list[tuple[list[tuple[int, int]], CArray]]:
+    """``_propagating_terms``' pair terms of ``pairs``, at each sample count (each sampling's transforms of ``sizes``,
+    ``_transform_sizes``): the pairs of one weight sampling (``zones``), one
+    real envelope product and one pair of groups (``_envelope_pair``; a pair of states and its own term apart) together, each
+    with its pairs."""
+
+    states = spectra.states
+    together: dict[int, dict[tuple[Any, ...], list[tuple[int, int]]]] = {}
+    for i, j in pairs:
+        key = (_envelope_pair(states[i], states[j]), states[i].group, states[j].group, i == j)
+        together.setdefault(zones[(i, j)], {}).setdefault(key, []).append((i, j))
+    out = []
+    # (the sampling whose spectra are held first, then the others from the finest)
+    order = sorted(together, key=lambda z: (sizes[z] != spectra.size, -z))
+    for zone in order:
+        reach, size = _reach(zone, shape), sizes[zone]
+        # (by their latest state, then their first: the states that pair with many, the strongest, stay held)
+        keys = spectra.order(together[zone], size)
+        step = max(1, WEIGHT_GROUP_SAMPLES // (zone * zone))
+        for start in range(0, len(keys), step):
+            group = keys[start:start + step]
+            # (each pair of envelopes' coefficients at this field's lags are held across analyses, _SharedWeights; the samples
+            # of those not held are taken at once, and each one's coefficients kept only while a later pair needs them)
+            uses = Counter(key[0] for key in group)
+            held = {pair: _SHARED_WEIGHTS.get(_lattice_coefficients, light, (pair, zone, shape)) for pair in uses}
+            samples = _lattice_weights(*light, tuple(pair for pair, value in held.items() if value is None), zone)
+            for key in group:
+                members = together[zone][key]
+                coefficients = held[key[0]]
+                if coefficients is None:
+                    coefficients = held[key[0]] = _gather(_coefficients(samples.pop(key[0])[0]), shape)
+                    _SHARED_WEIGHTS.put(_lattice_coefficients, light, (key[0], zone, shape), coefficients)
+                uses[key[0]] -= 1
+                if not uses[key[0]]:
+                    held[key[0]] = None
+                product = np.empty(size, dtype=np.complex128)
+                for n, (i, j) in enumerate(members):
+                    phase = _MINUS_I_POWERS[(sum(states[i].order) - sum(states[j].order)) % 4]
+                    cross = np.conjugate(spectra.of(j, size), out=product if n == 0 else None)
+                    cross *= spectra.of(i, size)
+                    if phase != 1.0:
+                        cross *= phase
+                    if n:
+                        product += cross
+                correlation = _low_lags(product, reach)
+                levels = np.empty(3, dtype=np.complex128)
+                for level, gathered in enumerate(coefficients):
+                    r0, c0 = reach[0] + int(gathered.lag_r[0]), reach[1] + int(gathered.lag_c[0])
+                    levels[level] = np.sum(correlation[r0:r0 + gathered.lag_r.size, c0:c0 + gathered.lag_c.size] * gathered.values)
+                out.append((members, levels))
+    return out
+
+
+def _propagating_total(states: list[_State], terms: _Terms, device: _Device, aperture: tuple[float, float], wavelength: float) -> Array:
     """``integral over alpha^2 + beta^2 < 1 of gamma |sum_s scale_s E_s AF_s|^2`` from the pair terms (``_propagating_terms``), at
     each of their sample counts (the first is the integral, ``_estimate`` its error)."""
 
     gx, gy = wavelength / device.pitch_mm[0], wavelength / device.pitch_mm[1]
     prefactor = aperture[0] * aperture[1] / wavelength
+    scales = {s.group: s.scale for s in states}
     total = np.zeros(3, dtype=np.complex128)
-    for (i, j), term in terms.items():
-        total += term if states[i].scale == 1.0 and states[j].scale == 1.0 else states[i].scale * states[j].scale * term
+    for (g, h), term in terms.sums.items():
+        value = term if g == h else term + np.conj(term)
+        total += value if scales[g] == 1.0 and scales[h] == 1.0 else scales[g] * scales[h] * value
     return total.real * (gx * gy * prefactor * prefactor)
+
+
+def _omitted(states: list[_State], terms: _Terms, device: _Device, aperture: tuple[float, float], wavelength: float) -> float:
+    """The most the pairs ``_propagating_terms`` left out can move ``_propagating_total``."""
+
+    gx, gy = wavelength / device.pitch_mm[0], wavelength / device.pitch_mm[1]
+    prefactor = aperture[0] * aperture[1] / wavelength
+    scales = {s.group: s.scale for s in states}
+    return math.fsum(scales[g] * scales[h] * (1.0 if g == h else 2.0) * bound for (g, h), bound in terms.omitted.items()) * (gx * gy * prefactor * prefactor)
 
 
 def _state_power(state: _State, aperture: tuple[float, float]) -> float:
@@ -851,28 +1381,42 @@ def _state_power(state: _State, aperture: tuple[float, float]) -> float:
     return float(np.sum((state.values * np.conj(state.values)).real)) * aperture[0] * aperture[1]
 
 
-def _conserve_per_state(states: list[_State], terms: dict[tuple[int, int], CArray], light_dir: tuple[float, float],
-                        device: _Device, aperture: tuple[float, float], wavelength: float) -> None:
+def _group_integral(terms: _Terms, group: int) -> Array:
+    """The propagating integral, at each sample count, of the states of ``group`` of a field together (their ``scale`` not
+    applied): their moments' pair terms summed (``_Terms``)."""
+
+    return terms.sums.get((group, group), np.zeros(3, dtype=np.complex128)).real
+
+
+def _conserve_per_state(states: list[_State], terms: _Terms, light_dir: tuple[float, float],
+                        device: _Device, aperture: tuple[float, float], wavelength: float) -> float:
     """Scale the states of one coherent field so that each state alone sends into the propagating directions the power on
     its own active apertures (module docstring, power normalization): ``scale_s^2`` proportional to ``P_s / T_ss``, taken
-    relative to the smallest of these (that state keeps ``scale`` 1 exactly; the common factor is the field's ``kappa``)."""
+    relative to the smallest of these (that state keeps ``scale`` 1 exactly; the common factor is the field's ``kappa``). A
+    state is its mirror state's aperture moments together (``_State.group``). Returns the largest relative error estimate of
+    the states' own integrals (``_relative``)."""
 
-    factors = []
-    for i, state in enumerate(states):
-        power = _state_power(state, aperture)
-        integral = float(terms[(i, i)][0].real)
+    groups = list(dict.fromkeys(s.group for s in states))
+    factors, error = {}, 0.0
+    for group in groups:
+        members = [i for i, s in enumerate(states) if s.group == group]
+        power = math.fsum(_state_power(states[i], aperture) for i in members)
+        levels = _group_integral(terms, group)
+        error = max(error, _relative(levels) + (terms.omitted.get((group, group), 0.0) / float(levels[0]) if levels[0] > 0.0 else 0.0))
+        integral = float(levels[0])
         if min(power, integral) < np.finfo(float).tiny:
             # A Gaussian tail can have nonzero amplitude where its square underflows. Both parts of P_s / T_ss
             # are quadratic in amplitude. Rescale only this ratio, keeping the original field for interference.
-            shift = -math.frexp(float(np.max(np.abs(state.values))))[1]
-            values = np.ldexp(state.values.real, shift) + 1j * np.ldexp(state.values.imag, shift)
-            scaled = _State(values, state.centre)
-            power = _state_power(scaled, aperture)
-            integral = _propagating_terms([scaled], light_dir, device, aperture, wavelength)[(0, 0)][0].real
-        factors.append(power / integral)
-    reference = min(factors)
-    for s, factor in zip(states, factors):
-        s.scale = 1.0 if factor == reference else math.sqrt(factor / reference)
+            shift = -math.frexp(max(float(np.max(np.abs(states[i].values))) for i in members))[1]
+            scaled = [_State(np.ldexp(states[i].values.real, shift) + 1j * np.ldexp(states[i].values.imag, shift), states[i].centre,
+                             order=states[i].order) for i in members]
+            power = math.fsum(_state_power(state, aperture) for state in scaled)
+            integral = float(_group_integral(_propagating_terms(scaled, light_dir, device, aperture, wavelength), 0)[0])
+        factors[group] = power / integral
+    reference = min(factors.values())
+    for s in states:
+        s.scale = 1.0 if factors[s.group] == reference else math.sqrt(factors[s.group] / reference)
+    return error
 
 
 def _split(state: _State, sub: _Sub) -> list[_State]:
@@ -880,26 +1424,33 @@ def _split(state: _State, sub: _Sub) -> list[_State]:
     lattice: sample ``(i, j)`` of every pixel is ``values[i::s_y, j::s_x]``."""
 
     sx, sy = sub.oversampling
-    return [_State(np.ascontiguousarray(state.values[i::sy, j::sx]), state.centre, sub_index=(i, j)) for i in range(sy) for j in range(sx)]
+    return [_State(np.ascontiguousarray(state.values[i::sy, j::sx]), state.centre, sub_index=(i, j), order=state.order, group=state.group)
+            for i in range(sy) for j in range(sx)]
 
 
-def _fine_values(states: list[_State], sub: _Sub) -> CArray:
-    """The values over the samples of the states ``_split`` made (a state left out: zeros)."""
+def _fine_values(states: list[_State], sub: _Sub, order: tuple[int, int] | None = None) -> CArray:
+    """The values over the samples of the states ``_split`` made (a state left out: zeros): of the aperture moment ``order``,
+    or (``None``) the field at the sample centres, every moment's share there (``_centre_value``)."""
 
     sx, sy = sub.oversampling
     out = np.zeros((sub.ys.size, sub.xs.size), dtype=np.complex128)
     for s in states:
         i, j = s.sub_index  # type: ignore[misc]
-        out[i::sy, j::sx] = s.values
+        if order is None:
+            out[i::sy, j::sx] += s.values if s.order == (0, 0) else _centre_value(s.order) * s.values
+        elif s.order == order:
+            out[i::sy, j::sx] = s.values
     return out
 
 
 def _subpixel_weights(light_dir: tuple[float, float], pitch: tuple[float, float], aperture: tuple[float, float], wavelength: float,
-                      oversampling: tuple[int, int], k: float) -> tuple[CArray, ...]:
+                      oversampling: tuple[int, int], k: float, orders: tuple[tuple[int, int], tuple[int, int]] = ((0, 0), (0, 0)),
+                      shape: tuple[int, int] | None = None) -> tuple[CArray | _Gathered, ...]:
     """The weights of ``_subpixel_propagating_total`` for each offset ``(d_i, d_j)`` between two samples of a pixel, ``[d_i + s_y -
-    1, d_j + s_x - 1]``: the obliquity-weighted sample envelope ``E_s^2`` times the offset's phase, summed over every lattice
-    replica and sampled at ``_zone_samples`` points per lattice period along each axis, as their Fourier coefficients
-    (``_coefficients``)."""
+    1, d_j + s_x - 1]``: the obliquity-weighted product of the sample envelopes of the aperture moments ``orders``, ``E_i
+    conj(E_j)`` (``E_s^2`` for the zeroth), times the offset's phase, summed over every lattice replica and sampled at
+    ``_zone_samples`` points per lattice period along each axis, as their Fourier coefficients (``_coefficients``); with
+    ``shape``, at the lags of a field of that shape alone (``_gather``)."""
 
     gx, gy = wavelength / pitch[0], wavelength / pitch[1]
     alpha0, beta0 = light_dir
@@ -908,16 +1459,24 @@ def _subpixel_weights(light_dir: tuple[float, float], pitch: tuple[float, float]
     mx, my = _replicas(light_dir, pitch, wavelength)
     columns_apart, rows_apart = np.arange(-(sx - 1), sx), np.arange(-(sy - 1), sy)
     zone = _zone_samples(my.size * columns_apart.size * (mx.size + rows_apart.size))
+    zeroth = orders == ((0, 0), (0, 0))
     alpha = alpha0 + (np.arange(zone) * (gx / zone))[:, None] + gx * mx
     beta = beta0 + (np.arange(zone) * (gy / zone))[:, None] + gy * my
-    along_x = (_envelope(alpha, alpha0, ax, wavelength) ** 2)[:, :, None] * np.exp(-1j * k * ax * (alpha - alpha0)[:, :, None] * columns_apart)
-    along_y = (_envelope(beta, beta0, ay, wavelength) ** 2)[:, None, :] * np.exp(1j * k * ay * (beta - beta0)[:, None, :] * rows_apart[:, None])
+    if zeroth:
+        env_x, env_y = _envelope(alpha, alpha0, ax, wavelength) ** 2, _envelope(beta, beta0, ay, wavelength) ** 2
+    else:
+        (first_x, first_y), (second_x, second_y) = orders
+        env_x = _envelope(alpha, alpha0, ax, wavelength, first_x) * np.conj(_envelope(alpha, alpha0, ax, wavelength, second_x))
+        env_y = _envelope(beta, beta0, ay, wavelength, first_y) * np.conj(_envelope(beta, beta0, ay, wavelength, second_y))
+    along_x = env_x[:, :, None] * np.exp(-1j * k * ax * (alpha - alpha0)[:, :, None] * columns_apart)
+    along_y = env_y[:, None, :] * np.exp(1j * k * ay * (beta - beta0)[:, None, :] * rows_apart[:, None])
     weights = np.empty((rows_apart.size, columns_apart.size, zone, zone), dtype=np.complex128)  # (sample rows run along -y)
     for e in range(zone):
         gamma = np.sqrt(np.maximum(1.0 - (alpha * alpha)[:, None, :] - (beta[e] * beta[e])[:, None], 0.0))  # [xi, m_y, m_x]
         summed = np.matmul(gamma.astype(np.complex128), along_x)  # [xi, m_y, d_j]
         weights[:, :, e, :] = np.tensordot(along_y[e], summed, axes=(1, 1)).transpose(0, 2, 1)
-    return _coefficients(weights)
+    levels = _coefficients(weights)
+    return levels if shape is None else _gather(levels, shape)
 
 
 def _subpixel_propagating_total(states: list[_State], light_dir: tuple[float, float], device: _Device, sub: _Sub, wavelength: float,
@@ -940,19 +1499,25 @@ def _subpixel_propagating_total(states: list[_State], light_dir: tuple[float, fl
     gx, gy = wavelength / device.pitch_mm[0], wavelength / device.pitch_mm[1]
     sx, sy = sub.oversampling
     ax, ay = sub.aperture
-    weights = device.weights.of(_subpixel_weights, (light_dir, device.pitch_mm, sub.aperture, wavelength), sub.oversampling, k)
     rows, columns = states[0].values.shape
     shape = (2 * rows, 2 * columns)
     spectra = [np.fft.fft2(s.values, s=shape) for s in states]
-    cross: dict[tuple[int, int], CArray] = {}
+    # (a pair of moments ``a < b`` stands for both orders of it: the other's term is its conjugate, the same real part)
+    index = {order: n for n, order in enumerate(sorted({s.order for s in states}))}
+    cross: dict[tuple[tuple[int, int], tuple[int, int], int, int], CArray] = {}
     for first, spectrum in zip(states, spectra):
         for second, other in zip(states, spectra):
-            key = (first.sub_index[0] - second.sub_index[0], first.sub_index[1] - second.sub_index[1])  # type: ignore[index]
-            product = spectrum * np.conj(other)
+            if index[first.order] > index[second.order]:
+                continue
+            key = (first.order, second.order, first.sub_index[0] - second.sub_index[0], first.sub_index[1] - second.sub_index[1])  # type: ignore[index]
+            product = spectrum * np.conj(other) if first.order == second.order else 2.0 * (spectrum * np.conj(other))
             cross[key] = product if key not in cross else cross[key] + product
     total = np.zeros(3, dtype=np.complex128)
-    for (di, dj), spectrum in cross.items():
-        total += _lag_sums(np.fft.ifft2(spectrum), [level[di + sy - 1, dj + sx - 1] for level in weights], (rows, columns))
+    for (first_order, second_order, di, dj), spectrum in cross.items():
+        pair = (first_order, second_order)
+        weights = device.weights.of(_subpixel_weights, (light_dir, device.pitch_mm, sub.aperture, wavelength), sub.oversampling, k, pair,
+                                    (rows, columns))
+        total += _lag_sums(np.fft.ifft2(spectrum), [level.at(di + sy - 1, dj + sx - 1) for level in weights], (rows, columns))
     prefactor = ax * ay / wavelength
     return total.real * (gx * gy * prefactor * prefactor)
 
@@ -999,22 +1564,27 @@ def _lights(beams: list[IncidentBeam], device: _Device, pattern: float | NDArray
         matrix = pattern_jones(content, np.asarray(values), response)  # (None: the ideal element)
         axis_a = in_plane_axis(np.array([1.0, 0.0, 0.0]), np.array([0.0, 1.0, 0.0]), device.modulated_angle_deg or 0.0)
     else:
+        matrix = None
         state = np.asarray(values) != 0
         normal = np.array([0.0, 0.0, 1.0])
         on_n, off_n, _axis = dmd_normals(normal, np.array([1.0, 0.0, 0.0]), np.array([0.0, 1.0, 0.0]), device.tilt_axis_angle_deg,  # type: ignore[arg-type]
                                          device.on_tilt_deg, device.off_tilt_deg)  # type: ignore[arg-type]
     lights = []
     for beam, d, a1, a2 in frames:
-        g, samples, radius_pitches = _incident(beam, d, a1, a2, xs, ys, k, sample_pitch)
+        g, orders, at_centres, samples, radius_pitches = _incident(beam, d, a1, a2, xs, ys, k, sample_pitch, aperture)
         if sub is not None:  # (the domain is stated in pixel pitches)
             radius_pitches = (radius_pitches[0] / sub.oversampling[0], radius_pitches[1] / sub.oversampling[1])
-        intensity = (g * np.conj(g)).real
-        power = float(np.sum(intensity)) * area
+        # (g: the field's aperture moments, [moment][rows][columns]; the pixel-sampled power on the array, and each pixel's mean
+        # irradiance over its aperture, which weights its share of the delivered fractions)
+        power = float(np.sum((at_centres * np.conj(at_centres)).real)) * area
+        intensity = np.zeros(g.shape[1:])
+        for moment in g:
+            intensity += (moment * np.conj(moment)).real
         alpha0, beta0 = float(d[0]), float(d[1])
         polarization = "UNKNOWN" if not beam.polarization_known else "UNPOLARIZED" if beam.jones is None else "STATED"
-        light = _Light(beam=beam, direction=d, axes=(a1, a2), incident=g, power_on_array=power,
+        light = _Light(beam=beam, direction=d, axes=(a1, a2), incident=at_centres, power_on_array=power,
                        phase_constant=complex(np.exp(-1j * k * (alpha0 * beam.position_mm[0] + beta0 * beam.position_mm[1]))),
-                       polarization=polarization, samples=samples, radius_pitches=radius_pitches)
+                       polarization=polarization, orders=orders, samples=samples, radius_pitches=radius_pitches)
         light.directions["specular"] = [alpha0, beta0, -float(d[2])]
         if device.mechanism == LCOS:
             # the trace's decomposition (optics.modulator.modulated_basis): a_t, the field direction across the beam nearest
@@ -1036,9 +1606,14 @@ def _lights(beams: list[IncidentBeam], device: _Device, pattern: float | NDArray
             if matrix is not None:
                 _matrix_fields(light, matrix, ja, jb, g, intensity, fill, power)
             else:
-                candidates = [("field_a", ja * transmission * g), ("field_b", jb * g)]
-                for name, c in candidates:
-                    light.fields.append(_Field(name, [_State(c, (alpha0, beta0))]))
+                # (a component the beam does not carry has no light: its field is never built. The modulated one takes the
+                # moments' own memory, which nothing else reads after it)
+                orthogonal = jb * g if jb != 0.0 else None
+                if ja != 0.0:
+                    g *= ja * transmission
+                    light.fields.append(_Field("field_a", _moment_states(g, (alpha0, beta0), orders)))
+                if orthogonal is not None:
+                    light.fields.append(_Field("field_b", _moment_states(orthogonal, (alpha0, beta0), orders)))
                 weighted = float(np.sum(intensity * (amplitude * amplitude))) / float(np.sum(intensity)) if power > 0.0 else 0.0
                 if light.open_split:
                     light.fractions = {"modulated": None, "orthogonal": None}
@@ -1048,26 +1623,37 @@ def _lights(beams: list[IncidentBeam], device: _Device, pattern: float | NDArray
         else:
             outgoing = {"on": _reflect(d, on_n), "off": _reflect(d, off_n)}
             light.directions.update({name: [float(o[0]), float(o[1]), float(o[2])] for name, o in outgoing.items()})
-            states = [_State(g * state, (float(outgoing["on"][0]), float(outgoing["on"][1]))),
-                      _State(g * ~state, (float(outgoing["off"][0]), float(outgoing["off"][1])))]
+            off_values = g * ~state
+            g *= state  # (the on state takes the moments' own memory, which nothing else reads after it)
+            states = (_moment_states(g, (float(outgoing["on"][0]), float(outgoing["on"][1])), orders, 0)
+                      + _moment_states(off_values, (float(outgoing["off"][0]), float(outgoing["off"][1])), orders, 1))
             light.fields.append(_Field("field", states))
             on = float(np.sum(intensity * state)) / float(np.sum(intensity)) if power > 0.0 else 0.0
             light.fractions = {"on": fill * on, "off": fill * (1.0 - on)}
+        # (the moments are kept only where the polarization's forms need them, _ratio: the fields hold their own)
+        moments = g if light.open_split and matrix is not None and matrix.coupled else None
+        del g
         for f in light.fields:
-            f.power = float(np.sum(np.concatenate([(s.values * np.conj(s.values)).real.ravel() for s in f.states]))) * aperture[0] * aperture[1]
+            f.power = math.fsum(float(np.sum((s.values * np.conj(s.values)).real)) for s in f.states) * aperture[0] * aperture[1]
             if f.power <= 0.0:
                 continue
             error = 0.0  # (relative: of the field's integral and, for a DMD, of each state's own)
             if sub is not None:
-                f.states = [s for s in _split(f.states[0], sub) if bool(np.any(s.values != 0.0))]
-                levels = _subpixel_propagating_total(f.states, (alpha0, beta0), device, sub, wavelength, k)
+                f.states = [part for s in f.states for part in _split(s, sub) if bool(np.any(part.values != 0.0))]
             else:
                 f.states = [s for s in f.states if bool(np.any(s.values != 0.0))]
-                terms = _propagating_terms(f.states, (alpha0, beta0), device, aperture, wavelength)
-                if len(f.states) > 1:
-                    _conserve_per_state(f.states, terms, (alpha0, beta0), device, aperture, wavelength)
-                    error = max(_relative(terms[(i, i)].real) for i in range(len(f.states)))
+            if sub is not None and sub.oversampling != (1, 1):
+                levels = _subpixel_propagating_total(f.states, (alpha0, beta0), device, sub, wavelength, k)
+            else:  # (one sample per pixel: the per-pixel arithmetic, the same to the bit)
+                # (through stated reflection matrices every pair is taken: the bounds over the polarizations, _ratio, take them
+                # all, and a stated polarization's values lie inside them to rounding)
+                terms = _propagating_terms(f.states, (alpha0, beta0), device, aperture, wavelength, omit=matrix is None)
+                if len({st.group for st in f.states}) > 1:
+                    error = _conserve_per_state(f.states, terms, (alpha0, beta0), device, aperture, wavelength)
                 levels = _propagating_total(f.states, terms, device, aperture, wavelength)
+                omitted = _omitted(f.states, terms, device, aperture, wavelength)
+                if omitted > 0.0:
+                    error = max(error, _relative(levels) + omitted / float(levels[0]) if levels[0] > 0.0 else math.inf)
             total, error = float(levels[0]), max(error, _relative(levels))
             f.kappa = f.power / total if total != 0.0 else 0.0
             if total <= NORMALIZATION_ROUNDING * f.power:
@@ -1080,7 +1666,8 @@ def _lights(beams: list[IncidentBeam], device: _Device, pattern: float | NDArray
         if light.open_split and matrix is not None and matrix.coupled:
             # (each output's kappa depends on the polarization: its range bounds the summed powers, _maps. The intervals come from
             # these forms, not from the halves' own kappas: they hold whatever those are)
-            light.ratios = {output: _ratio(first * g, second * g, (alpha0, beta0), device, aperture, wavelength, k, sub)
+            assert moments is not None
+            light.ratios = {output: _ratio(first * moments, second * moments, (alpha0, beta0), device, aperture, wavelength, k, sub, orders)
                             for output, first, second in (("a", matrix.aa, matrix.ab), ("b", matrix.ba, matrix.bb))}
             for record in light.unresolved:
                 record["intervals_hold"] = True
@@ -1337,23 +1924,26 @@ def _stokes_of(j: CArray) -> Array:
 
 
 def _field_total(values: CArray, centre: tuple[float, float], device: _Device, aperture: tuple[float, float], wavelength: float,
-                 k: float, sub: _Sub | None) -> Array:
+                 k: float, sub: _Sub | None, orders: tuple[tuple[int, int], ...] = ((0, 0),)) -> Array:
     """A field's propagating integral, at each sample count, exactly as ``_lights`` takes it for its normalization (zero for a
-    field without light)."""
+    field without light): ``values`` its aperture moments ``orders`` (``_aperture_moments``; ``[rows][columns]``: the zeroth
+    alone)."""
 
     if not bool(np.any(values != 0.0)):
         return np.zeros(3)
+    moments = _moment_states(values if values.ndim == 3 else values[None], centre, orders)
     if sub is not None:
-        states = [s for s in _split(_State(values, centre), sub) if bool(np.any(s.values != 0.0))]
+        states = [part for s in moments for part in _split(s, sub) if bool(np.any(part.values != 0.0))]
         return _subpixel_propagating_total(states, centre, device, sub, wavelength, k)
-    states = [_State(values, centre)]
+    states = [s for s in moments if bool(np.any(s.values != 0.0))]
     return _propagating_total(states, _propagating_terms(states, centre, device, aperture, wavelength), device, aperture, wavelength)
 
 
 def _ratio(first: CArray, second: CArray, centre: tuple[float, float], device: _Device, aperture: tuple[float, float],
-           wavelength: float, k: float, sub: _Sub | None) -> _Ratio | None:
+           wavelength: float, k: float, sub: _Sub | None, orders: tuple[tuple[int, int], ...] = ((0, 0),)) -> _Ratio | None:
     """The normalization ``kappa(J) = P(J) / T(J)`` over every unit polarization ``J`` of the output field ``j_1 first + j_2
-    second`` (an LCOS output through a stated matrix, ``first`` / ``second`` its fields from the incident ``a`` / ``b``), as a
+    second`` (an LCOS output through a stated matrix, ``first`` / ``second`` its fields from the incident ``a`` / ``b``, as their
+    aperture moments ``orders``: sums over them are sums over the apertures, ``_aperture_moments``), as a
     stated polarization takes it (``_lights``): its power on the apertures ``P(J) = J^H P J`` and its propagating integral ``T(J)
     = J^H T J`` are both Hermitian forms in ``J`` (``T`` the real part of a sesquilinear quadrature, recovered from four
     integrals by polarization), so ``kappa`` ranges over the generalized eigenvalues of the pair ``(P, T)``. ``None``: the output
@@ -1365,7 +1955,7 @@ def _ratio(first: CArray, second: CArray, centre: tuple[float, float], device: _
     p12 = complex(np.sum(np.conj(first) * second)) * area
 
     def total(values: CArray) -> Array:
-        return _field_total(values, centre, device, aperture, wavelength, k, sub)
+        return _field_total(values, centre, device, aperture, wavelength, k, sub, orders)
 
     t11, t22 = total(first), total(second)
     both = t11 + t22
@@ -1600,7 +2190,7 @@ def _matrix_fields(light: _Light, matrix: JonesLevels, ja: complex, jb: complex,
         if matrix.coupled:
             outputs += [("field_ab", half * matrix.ab * g), ("field_ba", half * matrix.ba * g)]
     for name, values in outputs:
-        light.fields.append(_Field(name, [_State(values, centre)]))
+        light.fields.append(_Field(name, _moment_states(values, centre, light.orders)))
     if power <= 0.0:
         light.fractions = {"modulated": 0.0, "orthogonal": 0.0}
         return
@@ -1759,37 +2349,45 @@ def _maps(lights: list[_Light], alpha: Array, beta: Array, device: _Device, wave
     spreads: list[_Spread] = []
     for index, light in enumerate(lights):
         alpha0, beta0 = float(light.direction[0]), float(light.direction[1])
+        kernels: dict[tuple[int, int], tuple[CArray, CArray]] = {}  # (this beam's array-factor exponentials, _array_factor)
         coupled = light.ratios is not None and any(f.name in ("field_ab", "field_ba") for f in light.fields)
         far: dict[str, CArray] = {}  # (coupled: each half's far field, without its normalization, for the output forms)
         if light.open_split:
             spreads.append(_Spread(mean=np.zeros((beta.size, alpha.size))) if coupled else _Spread(np.zeros((beta.size, alpha.size))))
         for field_index, f in enumerate(light.fields):
             total = np.zeros((beta.size, alpha.size), dtype=np.complex128)
-            if sub is not None and factors is None:  # (every sample shares its envelope: one transform over the sample positions)
+            if sub is not None and factors is None:  # (every sample shares its envelope: one transform over the sample positions per moment)
                 centre = f.states[0].centre
-                envelope = _envelope(beta, centre[1], aperture[1], wavelength)[:, None] * _envelope(alpha, centre[0], aperture[0], wavelength)[None, :]
-                total += envelope * _array_factor(_fine_values(f.states, sub), sub.xs, sub.ys, alpha - alpha0, beta - beta0, k)
+                for order in dict.fromkeys(s.order for s in f.states):
+                    envelope = (_envelope(beta, centre[1], aperture[1], wavelength, order[1])[:, None]
+                                * _envelope(alpha, centre[0], aperture[0], wavelength, order[0])[None, :])
+                    total += envelope * _array_factor(_fine_values(f.states, sub, order), sub.xs, sub.ys, alpha - alpha0, beta - beta0, k, kernels)
             elif sub is not None:
                 centre = f.states[0].centre
-                envelope = _envelope(beta_at, centre[1], aperture[1], wavelength)[:, None] * _envelope(alpha_at, centre[0], aperture[0], wavelength)[None, :]
-                for state_index, s in enumerate(f.states):
-                    i, j = s.sub_index  # type: ignore[misc]
-                    key = (index, field_index, state_index)
-                    if key not in factors:  # type: ignore[operator]
-                        factors[key] = _array_factor(s.values, x, y, alpha - alpha0, beta - beta0, k)  # type: ignore[index]
-                    offset = (np.exp(-1j * k * (beta_at - beta0) * sub.offsets_y[i])[:, None]
-                              * np.exp(-1j * k * (alpha_at - alpha0) * sub.offsets_x[j])[None, :])
-                    total += offset * factors[key]  # type: ignore[index]
-                total *= envelope
+                for order in dict.fromkeys(s.order for s in f.states):
+                    part = np.zeros((beta.size, alpha.size), dtype=np.complex128)
+                    for state_index, s in enumerate(f.states):
+                        if s.order != order:
+                            continue
+                        i, j = s.sub_index  # type: ignore[misc]
+                        key = (index, field_index, state_index)
+                        if key not in factors:  # type: ignore[operator]
+                            factors[key] = _array_factor(s.values, x, y, alpha - alpha0, beta - beta0, k, kernels)  # type: ignore[index]
+                        offset = (np.exp(-1j * k * (beta_at - beta0) * sub.offsets_y[i])[:, None]
+                                  * np.exp(-1j * k * (alpha_at - alpha0) * sub.offsets_x[j])[None, :])
+                        part += offset * factors[key]  # type: ignore[index]
+                    envelope = (_envelope(beta_at, centre[1], aperture[1], wavelength, order[1])[:, None]
+                                * _envelope(alpha_at, centre[0], aperture[0], wavelength, order[0])[None, :])
+                    total += part * envelope
             for state_index, s in enumerate(f.states if sub is None else ()):
-                envelope = (_envelope(beta_at, s.centre[1], aperture[1], wavelength)[:, None]
-                            * _envelope(alpha_at, s.centre[0], aperture[0], wavelength)[None, :])
+                envelope = (_envelope(beta_at, s.centre[1], aperture[1], wavelength, s.order[1])[:, None]
+                            * _envelope(alpha_at, s.centre[0], aperture[0], wavelength, s.order[0])[None, :])
                 if factors is None:
-                    factor = _array_factor(s.values, x, y, alpha - alpha0, beta - beta0, k)
+                    factor = _array_factor(s.values, x, y, alpha - alpha0, beta - beta0, k, kernels)
                 else:
                     key = (index, field_index, state_index)
                     if key not in factors:
-                        factors[key] = _array_factor(s.values, x, y, alpha - alpha0, beta - beta0, k)
+                        factors[key] = _array_factor(s.values, x, y, alpha - alpha0, beta - beta0, k, kernels)
                     factor = factors[key]
                 term = envelope * factor
                 total += term if s.scale == 1.0 else s.scale * term
@@ -2276,19 +2874,20 @@ def _device_plane(lights: list[_Light], ctx: dict[str, Any], arrays: dict[str, N
 
 
 def _sum_states(f: _Field) -> CArray:
-    """A field's pixel values over the region (its states lie on disjoint pixels)."""
+    """A field's values at the pixel centres over the region (its mirror states lie on disjoint pixels): each aperture moment's
+    share there (``_centre_value``)."""
 
     total = np.zeros(f.states[0].values.shape, dtype=np.complex128)
     for s in f.states:
-        total += s.values
+        total += s.values if s.order == (0, 0) else _centre_value(s.order) * s.values
     return total
 
 
 def _state_scales(light: _Light) -> dict[str, float]:
     """A DMD beam's per-state amplitude factors (``_conserve_per_state``): ``on`` and ``off`` where both states are lit."""
 
-    states = light.fields[0].states if light.fields else []
-    return {"on": states[0].scale, "off": states[1].scale} if len(states) == 2 else {}
+    scales = {s.group: s.scale for s in (light.fields[0].states if light.fields else [])}
+    return {"on": scales[0], "off": scales[1]} if len(scales) == 2 else {}
 
 
 def _response_record(response: ModulatorResponseG | None) -> dict[str, Any] | None:

@@ -319,7 +319,9 @@ def test_the_device_plane_reports_the_field_at_the_documented_sample_positions()
     assert arrays["field_a"].shape[1:] == (arrays["y_mm"].size, arrays["x_mm"].size) == (2 * arrays["rows"].size, 4 * arrays["columns"].size)
     sample = 0.002 * 0.8 / 4 * 0.0025 * 0.8 / 2
     delivered = float(np.sum(np.abs(arrays["field_a"]) ** 2 + np.abs(arrays["field_b"]) ** 2)) * sample
-    assert delivered == pytest.approx(result.scalars["delivered_relative_power"], rel=1e-12)
+    # (the field at the sample centres: the delivered fraction is its integral over the samples' apertures, to within the
+    # midpoint rule's error over a sample)
+    assert delivered == pytest.approx(result.scalars["delivered_relative_power"], rel=1e-5)
 
 
 def blazed_orders(fine: np.ndarray | None, period: int, oversampling: int) -> dict[int, float]:

@@ -241,8 +241,10 @@ DESCRIPTORS: tuple[MetricDescriptor, ...] = (
           "the pi of two linear fields pointing in opposite directions).",
           sign="phi_a - phi_b; it equals k0 (OPL_a - OPL_b) wrapped only when the two 3D field vectors are equal up to a positive "
                "factor (overlap phase 0)", operands=TWO_BEAM_ORDER,
-          validity="UNKNOWN (PHASE_UNDEFINED) where a pass one beam makes and the other does not has no stated phase at the "
-                   "wavelength (an element without a thickness, a coating without a stated phase); passes both beams make alike "
+          validity="Where a pass one beam makes and the other does not has no stated phase at the wavelength (an element "
+                   "without a thickness, a coating without a stated phase) an ESTIMATE whose value_basis names the passes "
+                   "(UNSTATED_PHASE_AS_INTERFACE; THIN_ELEMENT_PATH where the element states no optical path), reported and not "
+                   "decided; UNKNOWN (PHASE_UNDEFINED) behind a modulator beam of open phase. Passes both beams make alike "
                    "cancel. Where the two polarizations are orthogonal (polarization_overlap at most energy_conservation_tol) "
                    "their overlap has no phase: the value is k0 (OPL_a - OPL_b) wrapped, an ESTIMATE whose value_basis names "
                    "the overlap below that limit"),

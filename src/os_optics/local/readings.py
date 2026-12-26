@@ -198,8 +198,9 @@ def reading_quantity(reading: ReadingV1, mv: Any, result: Any, configuration_id:
 
 def _outside_model(quantity: Quantity, marks: tuple[tuple[str, tuple[Any, ...]], ...]) -> Quantity:
     """``quantity`` with the model-scope findings ``marks`` that touch its light: a number becomes the model's number outside
-    its validity (``OUT_OF_MODEL_SCOPE``, reason the first finding's code, an ``ESTIMATE`` entry with their checks beside
-    what qualified it); a quantity without a number keeps its state and names the findings in ``depends_on``."""
+    its validity (``OUT_OF_MODEL_SCOPE``, reason the first finding's code, an ``ESTIMATE`` entry with their checks and the
+    stand-ins they state the number was computed with -- ``ScopeChecks.assumed`` -- beside what qualified it); a quantity
+    without a number keeps its state and names the findings in ``depends_on``."""
 
     if not marks:
         return quantity
@@ -207,7 +208,8 @@ def _outside_model(quantity: Quantity, marks: tuple[tuple[str, tuple[Any, ...]],
     depends_on = (*quantity.depends_on, *(code for code in found if code not in quantity.depends_on))
     if quantity.value is None:
         return quantity.model_copy(update={"depends_on": depends_on})
-    scope = ValueBasis(kind=ValueKind.ESTIMATE, validity=tuple(check for _, checks in marks for check in checks))
+    scope = ValueBasis(kind=ValueKind.ESTIMATE, validity=tuple(check for _, checks in marks for check in checks),
+                       assumed=tuple(dict.fromkeys(a for _, checks in marks for a in getattr(checks, "assumed", ()))))
     out_of_scope = quantity.state is QuantityState.OUT_OF_MODEL_SCOPE
     return Quantity.model_validate({**quantity.model_dump(mode="python"), "state": QuantityState.OUT_OF_MODEL_SCOPE,
                                     "reason": quantity.reason if out_of_scope else found[0], "depends_on": depends_on,
