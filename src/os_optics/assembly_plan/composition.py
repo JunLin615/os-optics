@@ -9,9 +9,9 @@ from math import prod
 import re
 
 from ..local import load_public_catalog
-from .component_trials import ComponentTrials, TrialError, encode, parse_object
+from .component_trials import ComponentTrials, TrialError, encode, parse_object, trial_document
 from .composition_layout import Layout
-from .kernel.catalog import KBoard, KernelCatalog
+from .kernel.catalog import KBoard, KernelCatalog, KMount, KPost
 from .mechanical import MechanicalSources
 from .workflow import open_plan
 
@@ -118,11 +118,47 @@ class CompositionPlanner:
             )
         ):
             raise TrialError("INVALID_COMPOSITION_LIBRARY")
+        empty = {}
         for spec in self.recipes.values():
+            if spec["kind"] == "empty" and "identity" not in spec:
+                # An unloaded trial of an existing mount must use its own catalog identity.
+                # A candidate cannot replace the seat, thread, post restrictions or collision profile.
+                mount = self.catalog.member(spec["sku"])
+                post = self.catalog.member(spec["support"]["post_sku"])
+                if (
+                    not isinstance(mount, KMount)
+                    or not isinstance(post, KPost)
+                    or spec["adapter"] is not None
+                    or "PLAIN_STUD" not in mount.fastening_options
+                    or not mount.accepts_post(post)
+                    or mount.centre_height_mm != spec["centre_height_mm"]
+                    or "EMPTY_MOUNT" not in spec["requires"]
+                ):
+                    raise TrialError("INCOMPATIBLE_EMPTY_MOUNT")
+            if "identity" in spec:
+                part = spec["identity"]
+                sku = spec["sku"]
+                if (
+                    spec["kind"] != "empty" or not isinstance(part, dict)
+                    or part.get("opensci_sku") != sku or part.get("kind") != "MOUNT"
+                    or sku in self.identities or (sku in empty and empty[sku] != part)
+                ):
+                    raise TrialError("COMPONENT_IDENTITY_CONFLICT", sku=sku)
+                empty[sku] = part
             if spec["kind"].startswith("reference_"):
                 from .composition_reference import validate
 
                 validate(spec)
+                if spec["kind"] == "reference_screen" and "parameters" in spec:
+                    request, _ = self.component(spec["sku"]).inputs(spec["sku"], spec["case"])
+                    for key in ("beam_mm", "direction", "spot_yz_mm"):
+                        if spec["parameters"].get(key) != request.get(key):
+                            raise TrialError("INCONSISTENT_SCREEN_INPUT", parameter=key)
+        if empty:
+            # Empty mounts have no optical case. Validate their public geometry just as for
+            # components, but never put a preview identity into the ordinary support solver.
+            trial_document(mechanical, list(empty.values()))
+            self.identities.update(empty)
         self.native = None
         self.path = plan
         if plan is not None:
@@ -136,6 +172,20 @@ class CompositionPlanner:
             raise TrialError("INVALID_BASE_PLAN")
         self.native = revision, base.context(revision), checked.findings
         self.pins["base_digest"] = revision.content_digest
+
+    def component_candidates(self, *, kind=None, match=None):
+        """Expose the cases from all synchronized subcatalogs with each one's scope intact."""
+        rows = []
+        for trial in dict.fromkeys(self.trials.values()):
+            result = trial.candidates(kind=kind, match=match)
+            rows.extend(dict(row, scope=result["scope"]) for row in result["candidates"])
+        rows.sort(key=lambda row: row["sku"])
+        return dict(scope="ASSEMBLY_CATALOG", bindings=dict(self.pins), count=len(rows), candidates=rows)
+
+    def component(self, sku):
+        if not isinstance(sku, str) or sku not in self.trials:
+            raise TrialError("COMPONENT_NOT_LISTED", sku=sku, remedy="Check assembly plan compose list --sku SKU.")
+        return self.trials[sku]
 
     def candidates(self, sku=None):
         rows = {}

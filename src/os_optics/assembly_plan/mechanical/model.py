@@ -2036,7 +2036,18 @@ class MechanicalReleaseEntryV1(StrictContractModel):
     status: Literal["CURRENT", "RETAINED"]
 
 
-class MechanicalCatalogManifestV1(StrictContractModel):
+class AssemblyCatalogEntryV1(StrictContractModel):
+    """Optional, content-addressed assembly inputs bound to an exact pair of public releases."""
+
+    schema_version: Literal["1.0"]
+    mechanical_version: OpenSciMechanicalVersion
+    mechanical_sha256: Sha256Digest
+    optical_sha256: Sha256Digest
+    sha256: Sha256Digest
+    size_bytes: Annotated[int, Field(gt=0, le=MAX_DOCUMENT_BYTES, strict=True)]
+
+
+class MechanicalCatalogManifestV1(OmitAbsentFields, StrictContractModel):
     """``GET /api/v1/catalog/mechanical``: the current release and the retained ones (newest first, ``current`` its only
     CURRENT entry), and where a release is fetched (``release_path_template`` names ``{mechanical_version}`` once)."""
 
@@ -2045,6 +2056,8 @@ class MechanicalCatalogManifestV1(StrictContractModel):
     current: MechanicalReleaseEntryV1
     retained: tuple[MechanicalReleaseEntryV1, ...] = Field(min_length=1)
     release_path_template: Annotated[str, StringConstraints(strict=True, min_length=1, max_length=MAX_NAME_CHARS)]
+    assembly_catalog: AssemblyCatalogEntryV1 | None = None
+    _omit_when_none = ("assembly_catalog",)
 
     @field_validator("release_path_template")
     @classmethod
@@ -2055,6 +2068,12 @@ class MechanicalCatalogManifestV1(StrictContractModel):
 
     @model_validator(mode="after")
     def _entries(self) -> MechanicalCatalogManifestV1:
+        if self.assembly_catalog is not None and (
+            self.current.schema_version != "1.3"
+            or self.assembly_catalog.mechanical_version != self.current.mechanical_version
+            or self.assembly_catalog.mechanical_sha256 != self.current.sha256
+        ):
+            raise ValueError("the assembly catalog must bind the current embedded mechanical release")
         if self.current.status != "CURRENT":
             raise ValueError("the current release has status CURRENT")
         if [e for e in self.retained if e.status == "CURRENT"] != [self.current]:

@@ -67,8 +67,13 @@ Check the overall status after every edit. A passing preview alone can miss a cl
 in a detailed support. Use `--require-check` on edits to refuse new errors or unknown results.
 See [static collision checks](docs/en/assembly-plan.md#static-collision-checks) for scope and recovery.
 
-To [share board holes and space](docs/en/assembly-plan.md#compose-a-shared-board), start with
-`os-optics assembly plan compose list` and the operator's pinned inputs. Keep user constraints locked,
+After `os-optics catalog sync`, browse `os-optics catalog mechanical list` and inspect a part with
+`os-optics catalog mechanical show SKU`. An `assembly` entry offers optional preview paths. Discover
+their conditions with `os-optics assembly plan compose list --sku SKU`. The ordinary support solver
+uses the mechanical release alone. An empty mount says nothing about the fit of a given optic.
+
+To [share board holes and space](docs/en/assembly-plan.md#compose-a-shared-board), use the synchronized
+choices with `--plan PLAN` and the listed `bindings.base_digest`. Keep user constraints locked,
 authorize only explicit substitutions and use `require_board` to require a board path. Read the scope
 of each group and the shared screening report. Preserve the original plan and every accepted revision.
 For `ASSUMED_REFERENCE`, show the missing evidence and assumptions before selection. Approve
@@ -77,14 +82,14 @@ Exclude these choices from confirmed-fit requests. Report measurements, assumpti
 separately, including the effect on the proposed position.
 
 For a [reviewed component trial](docs/en/assembly-plan.md#reviewed-component-trials), use
-`os-optics assembly plan component list` with a local library and its independently reviewed digest.
+`os-optics assembly plan component list` with the synchronized catalogs when the service offers cases.
 Choose a SKU and read `component show SKU` before selecting a case. Keep user-locked parts, verify any
 replacement hardware is allowed and check the effective dimensions in the result. If the case conflicts,
 report the reason or select a permitted alternative. `component solve SKU --case ID --out trial.json`
 and `component reopen trial.json` return a preview with a design BOM only. Exit 0 means the trial ran.
 The snapshot remains `INCOMPLETE`. Never submit it for a quote or claim full-system clearance.
 
-For `scope=INTERFACE_ONLY`, use the [separate interface library](docs/en/assembly-plan.md#single-interface-calculations)
+For `scope=INTERFACE_ONLY`, use the [interface case](docs/en/assembly-plan.md#single-interface-calculations)
 without a Project. Report only the local measurements in `result.fit` with the case assumptions and
 exclusions. A hole pattern match leaves the payload side open. A trial disc does not define a range.
 For a conditional pose, add `--place` to `component solve`. Read `result.placement.frame`, `bodies`

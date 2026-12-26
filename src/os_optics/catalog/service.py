@@ -55,10 +55,11 @@ from typing import Any
 
 from .._vendor.shared_contracts.design_catalog import CatalogManifestV1, CatalogReleaseEntryV1
 from . import remote
+from .assembly_catalog import assembly_current, prepare_assembly_catalog, verify_assembly_catalog
 from .errors import CatalogError, CatalogErrorCode
 from .mechanical import SOURCE_IMPORT as MECHANICAL_SOURCE_IMPORT
 from .mechanical import SOURCE_SYNC as MECHANICAL_SOURCE_SYNC
-from .mechanical import MechanicalStore
+from .mechanical import MechanicalStore, with_active_release
 from .store import (
     SOURCE_IMPORT,
     SOURCE_SYNC,
@@ -68,6 +69,7 @@ from .store import (
     StoreState,
     check_compatible,
     is_retired_schema,
+    read_bounded_file,
     sha256_hex,
     utc_text,
     validate_release,
@@ -833,6 +835,7 @@ def mechanical_status(*, environ: Any = None) -> dict[str, Any]:
     return {"schema": MECHANICAL_STATUS_SCHEMA, "schema_version": STATUS_SCHEMA_VERSION, "store": str(store.root),
             "active": _mechanical_record(store, state["active"]),
             "stored": [_mechanical_record(store, version) for version in sorted(state["stored"])],
+            **({"assembly_catalog": state["assembly_catalog"]} if "assembly_catalog" in state else {}),
             "last_check": state["last_check"]}
 
 
@@ -909,6 +912,11 @@ def check_mechanical(*, environ: Any = None, timeout: float = EXPLICIT_TIMEOUT_S
             block.update(offered=True, current=entry.model_dump(mode="json"), up_to_date=False)
             intact = _holds_mechanical_release(store, entry)
             block.update(outcome=MECHANICAL_CHECKED, up_to_date=active == entry.mechanical_version and intact)
+            if manifest.assembly_catalog is not None:
+                block["assembly_catalog"] = manifest.assembly_catalog.model_dump(mode="json")
+                block["up_to_date"] &= assembly_current(store, manifest.assembly_catalog)
+            elif "assembly_catalog" in store.state():
+                block["up_to_date"] = False
     except CatalogError as exc:
         block = _mechanical_failure(block, exc)
     store.record_check({"checked_at": utc_text(time.time()), "outcome": block["outcome"], "manifest_url": block["manifest_url"],
@@ -934,13 +942,17 @@ def sync_mechanical(mechanical_version: str | None = None, *, environ: Any = Non
 
     _require_network()
     store = _mechanical_store(environ)
-    block: dict[str, Any] = {"offered": None, "mechanical_version": mechanical_version, "sha256": None, "active": store.active_version()}
+    previous = store.state()
+    block: dict[str, Any] = {"offered": None, "mechanical_version": mechanical_version, "sha256": None,
+                             "active": previous["active"], "assembly_catalog": {"outcome": "SKIPPED"}}
+    old_assembly = previous.get("assembly_catalog") if mechanical_version is None else None
     try:
         if mechanical_version is not None:
             store.release_file(mechanical_version)  # validate the requested version before making a request
         url, manifest = _mechanical_manifest(environ, timeout)
         if manifest is None:
             block.update(offered=False, outcome=MECHANICAL_NOT_OFFERED)
+            block["assembly_catalog"]["outcome"] = MECHANICAL_NOT_OFFERED
         else:
             block["offered"] = True
             entry = manifest.current
@@ -952,6 +964,10 @@ def sync_mechanical(mechanical_version: str | None = None, *, environ: Any = Non
                                        {"mechanical_version": mechanical_version, "retained": list(retained)})
                 entry = retained[mechanical_version]
             block.update(mechanical_version=entry.mechanical_version, sha256=entry.sha256)
+            # Pin restoration must leave the currently selected release pair and assembly inputs alone.
+            assembly = manifest.assembly_catalog if mechanical_version is None else None
+            if assembly is None and mechanical_version is None:
+                block["assembly_catalog"]["outcome"] = MECHANICAL_NOT_OFFERED
             held = store.state()["stored"].get(entry.mechanical_version)
             cached = None
             if held is not None and held["sha256"] == entry.sha256:
@@ -966,9 +982,6 @@ def sync_mechanical(mechanical_version: str | None = None, *, environ: Any = Non
                                        f"but has {cached.size_bytes} bytes. The manifest lists {entry.size_bytes} bytes",
                                        {"expected_size_bytes": entry.size_bytes, "size_bytes": cached.size_bytes})
                 _check_mechanical_schema(cached.document.schema_version, entry)
-                store.update_state(lambda state: {**state, "active": entry.mechanical_version}
-                                   if mechanical_version is None or state["active"] is None else state)
-                block["outcome"] = MECHANICAL_ALREADY_STORED
             else:
                 location = remote.release_url(url, manifest.release_path(entry.mechanical_version))
                 data = remote.fetch_release(location, entry, timeout=timeout)
@@ -979,9 +992,26 @@ def sync_mechanical(mechanical_version: str | None = None, *, environ: Any = Non
                         header = None  # the store will diagnose an invalid document
                     if isinstance(header, dict):
                         _check_mechanical_schema(header.get("schema_version"), entry)
+            if assembly is not None:
+                block["assembly_catalog"]["outcome"] = MECHANICAL_FAILED
+                if cached is not None:
+                    try:
+                        data = read_bounded_file(store.release_file(entry.mechanical_version), entry.size_bytes)
+                    except (ValueError, OSError):
+                        raise CatalogError(CatalogErrorCode.CATALOG_INTEGRITY_FAILED,
+                                           "could not read the bound mechanical release") from None
+                if len(data) != entry.size_bytes:
+                    raise CatalogError(CatalogErrorCode.CATALOG_INTEGRITY_FAILED,
+                                       "the mechanical catalog size differs from the assembly binding")
+                block["assembly_catalog"] = prepare_assembly_catalog(store, url, assembly, data, timeout)
+            if cached is not None:
+                store.update_state(lambda state: with_active_release(state, entry.mechanical_version,
+                                   activate=mechanical_version is None, assembly_catalog=assembly))
+                block["outcome"] = MECHANICAL_ALREADY_STORED
+            else:
                 _, cached = store.add_release(data, source=MECHANICAL_SOURCE_SYNC, expected_sha256=entry.sha256,
                                               expected_size=entry.size_bytes, expected_version=entry.mechanical_version,
-                                              activate=mechanical_version is None)
+                                              activate=mechanical_version is None, assembly_catalog=assembly)
                 block["outcome"] = MECHANICAL_DOWNLOADED
             block["schema_version"] = entry.schema_version
             if entry.schema_version == "1.3":
@@ -989,8 +1019,21 @@ def sync_mechanical(mechanical_version: str | None = None, *, environ: Any = Non
                 block["collision"] = {mode: counts[mode] for mode in ("solid", "screen", "unverified")}
     except CatalogError as exc:
         block = _mechanical_failure(block, exc)
+        if block["assembly_catalog"]["outcome"] == MECHANICAL_FAILED:
+            block["assembly_catalog"]["outcome"] = block["outcome"]
     except ValueError as exc:  # MechanicalCatalogError: the downloaded document is not a valid mechanical catalog
         block = _mechanical_failure(block, exc)
+    if old_assembly is not None and block["outcome"] in (MECHANICAL_NOT_OFFERED, MECHANICAL_FAILED):
+        # Keep the installed base and immutable files, but do not offer a withdrawn or invalid extension.
+        def withdraw(state: dict[str, Any]) -> dict[str, Any]:
+            if state.get("assembly_catalog") != old_assembly:
+                return state
+            return {k: v for k, v in state.items() if k != "assembly_catalog"}
+
+        try:
+            store.update_state(withdraw)
+        except CatalogError as exc:
+            block = _mechanical_failure(block, exc)
     block["active"] = store.active_version()
     store.record_check({"checked_at": utc_text(time.time()), "outcome": block["outcome"],
                         "mechanical_version": block["mechanical_version"], "sha256": block["sha256"]})
@@ -1045,7 +1088,10 @@ def verify_mechanical(*, environ: Any = None) -> dict[str, Any]:
 
     store = _mechanical_store(environ)
     rows = store.verify()
-    return {"ok": all(row["ok"] for row in rows), "active": store.active_version(), "releases": rows}
+    assembly = verify_assembly_catalog(store)
+    return {"ok": all(row["ok"] for row in rows) and (assembly is None or assembly["ok"]),
+            "active": store.active_version(), "releases": rows,
+            **({"assembly_catalog": assembly} if assembly is not None else {})}
 
 
 def mark_release_validated(release: StoredRelease, *, environ: Any = None) -> None:

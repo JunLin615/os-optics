@@ -115,7 +115,7 @@ def on_post(planner, state, spec, choice):
 
 
 def empty_mount(planner, state, spec, choice):
-    identity = spec["identity"]
+    identity = planner.identities[spec["sku"]]
     stock = planner.identities[spec["support"]["post_sku"]]
     adapter = spec["adapter"]
     if identity["opensci_sku"] != spec["sku"] or identity["centre_height_mm"] != spec["centre_height_mm"]:

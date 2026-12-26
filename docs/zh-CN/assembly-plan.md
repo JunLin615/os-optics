@@ -330,11 +330,11 @@ os-optics assembly plan laser-clamp --mechanical mechanical.json --project proje
 
 ## 已复核的组件试装
 
-可以单独摆放专用镜架、换螺柱核算镜座，或试装光阑、激光夹和套筒。由本机操作者通过
-`OS_OPTICS_COMPONENT_LIBRARY` 和 `OS_OPTICS_COMPONENT_SHA256` 指定已复核的 JSON 文件和独立确认的
-SHA-256。也可在各条命令上加 `--library FILE` 和 `--library-sha256 DIGEST`。使用相匹配的本地光学、
-机械目录，或显式传入 `--catalog FILE` 和 `--mechanical FILE`。组件文件单独提供，目录同步不会下载它，
-普通支撑选型范围保持原样。
+可以单独摆放专用镜架、换螺柱核算镜座，或试装光阑、激光夹和套筒。先运行 `os-optics catalog sync`。
+服务提供匹配的构型时，下面的命令会读取已校验的本地缓存。查看 `os-optics catalog mechanical show SKU`
+返回的 `assembly.component`，部分零件仅支持组合试装。独立复核时，可用 `--library FILE --library-sha256 DIGEST`
+或同时设置 `OS_OPTICS_COMPONENT_LIBRARY` 和 `OS_OPTICS_COMPONENT_SHA256`，并使用复核时的两份目录。
+普通支撑的选型范围保持原样。
 
 ```sh
 os-optics assembly plan component list
@@ -362,7 +362,7 @@ os-optics assembly plan component reopen trial.json
 
 ### 单个接口计算
 
-使用相同命令，切换到单独审核的接口库并独立核对 SHA-256。先检查返回的 `scope`。
+可用相同命令查询已同步的接口，也可指定单独审核的接口库和独立确认的 SHA-256。先检查返回的 `scope`。
 当范围是 `INTERFACE_ONLY`，可以用 `component list --kind stage_pattern` 查台面孔组，或用
 `component list --kind jaw_contact --match '{"request":{"diameter_mm":25}}'` 查指定爪位。
 先读 `component show SKU`，选取符合约束的构型，再按上文求解和重开。此处不绑定外部 Project。
@@ -406,14 +406,15 @@ os-optics assembly plan component reopen trial.json
 ## 在同一块板上组合试装
 
 需要让专用组件与普通支撑共用板孔和空间时，使用 `os-optics assembly plan compose`。组合试装有独立的修订历史，
-原计划只读。操作者提供已复核的构型文件、独立核对的 SHA-256 和审核时使用的机械、光学目录。各组件和接口库独立校验。
+原计划只读。完成 `os-optics catalog sync` 后，用 `list` 查询当前光学、机械目录提供的构型。
+独立复核时可加 `--library FILE --library-sha256 DIGEST` 并使用对应的两份目录。各组件和接口库独立校验。
 
 ```bash
-inputs=(--library reviewed.json --library-sha256 "$REVIEWED_SHA" --mechanical mechanical.json --catalog optical.json)
-os-optics assembly plan compose list "${inputs[@]}"
-os-optics assembly plan compose solve "${inputs[@]}" --request request.json --out first.json --html trial.html
-os-optics assembly plan compose edit first.json "${inputs[@]}" --expected-base "$FIRST_DIGEST" --request next.json --out second.json
-os-optics assembly plan compose reopen second.json "${inputs[@]}"
+os-optics assembly plan compose list
+os-optics assembly plan compose list --sku SKU
+os-optics assembly plan compose solve --request request.json --out first.json --html trial.html
+os-optics assembly plan compose edit first.json --expected-base "$FIRST_DIGEST" --request next.json --out second.json
+os-optics assembly plan compose reopen second.json
 ```
 
 已有装配计划时，每条命令都加 `--plan PLAN`，将查询结果的 `bindings.base_digest` 填到每次请求的 `base_digest`。

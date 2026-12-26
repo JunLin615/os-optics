@@ -27,6 +27,10 @@ Display geometry has its own optional index, bound to the OpenSci mechanical ver
 
 `os-optics catalog sync` downloads the current optical release. When the service offers a mechanical catalog, the same command also downloads its current release, checks its SHA-256, size and content, and activates it. Check `mechanical.outcome` for the result.
 
+When offered, `mechanical.assembly_catalog` describes optional [assembly choices](assembly-plan.md#compose-a-shared-board) bound to the exact optical and mechanical files. Sync checks the download and the embedded component libraries. The same commands work offline after sync. A catalog pair without matching choices still supports ordinary plans.
+
+`os-optics catalog mechanical list --json` joins the part numbers once and maps each optional path in `assembly_catalog.choices`. The compact list and `catalog mechanical show SKU` include an `assembly` field where applicable. `catalog=ASSEMBLY` means that a part is available through the preview commands only. A part from `MECHANICAL` can also have special preview choices. Always check the selected recipe's limits. A preview cannot grant ordinary support compatibility or purchasing rights.
+
 After a successful sync, check `mechanical.schema_version`. For `1.3`, `mechanical.collision` counts parts in each mode. Run `os-optics catalog mechanical list` to see each part's `collision_mode`. The same download supplies both mounting data and collision geometry. The Engine can solve offline without a display download or a CAD reader.
 
 | Outcome | Meaning | Exit code for ordinary sync |

@@ -177,9 +177,15 @@ Neither interface derives a support chain or updates the underlying catalog fact
 
 [CompositionPlanner](../../src/os_optics/assembly_plan/composition.py) reads a local
 `opensci.assembly_plan.composition_inputs` 1.0 document. Its `bindings` contain both catalog file hashes.
-Each `libraries` key is the SHA-256 of its exact UTF-8 component library string. A trusted operator binds
-the entire file outside the request. `recipes` map names to a target SKU, kind, approved case and required
-actions. Private evidence, reference dimensions and installation alternatives belong to those inputs.
+Each `libraries` key is the SHA-256 of its exact UTF-8 component library string.
+[Catalog sync](../../src/os_optics/catalog/assembly_catalog.py) negotiates optional assembly inputs
+on the mechanical manifest. It checks both active release hashes, the size, the file digest and the
+planner's nested bindings before activation. Reads recheck the cached file and the matching release
+pair. A reviewed file and its independent digest can explicitly override the synchronized input.
+The catalog browser joins preview identities by SKU. The support resolver uses the original documents.
+An existing mechanical identity can have an empty-mount recipe without redefining its geometry.
+`recipes` map names to a target SKU, kind, approved case and required actions. The service supplies
+public dimensions and installation alternatives. Private evidence stays with the reviewer.
 The caller selects a recipe and any permitted hole or position variables. Existing component and interface
 snapshots keep their own schemas and cannot be promoted through this command.
 

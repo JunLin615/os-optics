@@ -5,32 +5,31 @@ import os
 from pathlib import Path
 
 
-def _inventory(args):
+def _inventory(args, saved=None):
     from .assembly_plan.component_trials import ComponentTrials, TrialError
-    from .catalog.store import CatalogStore
     from .cli_assembly_plan import _component_document
+    from .cli_composition import optical_bytes, planner_for
 
     library = args.library or os.environ.get("OS_OPTICS_COMPONENT_LIBRARY")
     pin = args.library_sha256 or os.environ.get("OS_OPTICS_COMPONENT_SHA256")
+    if library is None and pin is None:
+        planner = planner_for(_component_document(args.mechanical), optical_bytes(args.catalog))
+        if args.action == "list":
+            return planner
+        return planner.component(saved.get("sku") if saved is not None else args.sku)
     if not library or not pin:
         raise TrialError(
             "COMPONENT_LIBRARY_REQUIRED",
             remedy="Provide the reviewed --library file and its independent --library-sha256.",
         )
     mechanical = _component_document(args.mechanical)
-    if args.catalog:
-        optical = Path(args.catalog).read_bytes()
-    else:
-        store = CatalogStore.from_environment()
-        active = store.read_state().active_release
-        if active is None:
-            raise TrialError("OPTICAL_CATALOG_REQUIRED", remedy="Run catalog sync or pass --catalog FILE.")
-        optical = store.read_release(active)
+    optical = optical_bytes(args.catalog)
     return ComponentTrials(mechanical, optical, Path(library).read_bytes(), trusted_sha256=pin)
 
 
 def command(args):
     from .assembly_plan.component_trials import TrialError, encode, parse_object
+    from .assembly_plan.composition import CompositionPlanner
     from .catalog.errors import CatalogError
     from .cli_assembly_plan import INPUT_REFUSED, _out, _write_iris_files
     from .local import LocalRunError
@@ -39,9 +38,11 @@ def command(args):
         for option, value in vars(args).items():
             if isinstance(value, str) and not value.strip():
                 raise TrialError("EMPTY_COMPONENT_ARGUMENT", field=option)
-        trials = _inventory(args)
+        saved = parse_object(Path(args.snapshot).read_bytes()) if args.action == "reopen" else None
+        trials = _inventory(args, saved)
         if args.action == "list":
-            result = trials.candidates(
+            candidates = trials.component_candidates if isinstance(trials, CompositionPlanner) else trials.candidates
+            result = candidates(
                 kind=args.kind, match=parse_object(args.match) if args.match is not None else None
             )
         elif args.action == "show":
@@ -71,7 +72,6 @@ def command(args):
             if args.out:
                 _write_iris_files({Path(args.out): (json.dumps(result, indent=2, allow_nan=False) + "\n").encode()})
         else:
-            saved = parse_object(Path(args.snapshot).read_bytes())
             project = parse_object(Path(args.project).read_bytes()) if args.project else None
             result = trials.reopen(saved, project=project)
     except TrialError as exc:
@@ -97,7 +97,7 @@ def register(add):
 
     def action(name, help_text):
         p = actions.add_parser(name, help=help_text, description=help_text)
-        p.add_argument("--library", help="reviewed trial inputs (default OS_OPTICS_COMPONENT_LIBRARY)")
+        p.add_argument("--library", help="reviewed trial inputs (default OS_OPTICS_COMPONENT_LIBRARY or catalog sync)")
         p.add_argument("--library-sha256", help="independent review SHA-256 (default OS_OPTICS_COMPONENT_SHA256)")
         p.add_argument("--mechanical", help="local 1.3 base, defaults to the synchronized mechanical catalog")
         p.add_argument("--catalog", help="optical catalog file, defaults to the active local release")

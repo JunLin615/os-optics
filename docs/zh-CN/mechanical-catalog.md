@@ -27,6 +27,10 @@
 
 `os-optics catalog sync` 下载当前的光学目录版本。服务提供机械目录时，命令也下载当前的机械目录版本，校验其 SHA-256、大小和内容后启用。输出中的 `mechanical.outcome` 给出同步结果。
 
+服务提供[组合试装](assembly-plan.md#在同一块板上组合试装)时，`mechanical.assembly_catalog` 会给出与两份目录摘要绑定的可选构型。同步会校验下载文件和内嵌组件库，之后可离线使用。当前两份目录没有匹配构型时，仍可推导普通装配计划。
+
+`os-optics catalog mechanical list --json` 按料号合并展示，在 `assembly_catalog.choices` 中列出可选路径。简表及 `catalog mechanical show SKU` 的 `assembly` 字段也会列出试装入口。`catalog=ASSEMBLY` 的零件仅供试装，`MECHANICAL` 中的零件也可有额外的试装选项。需逐一核对选中构型的适用范围。试装通过不能证明普通支撑适配，也不授予采购权限。
+
 同步成功后，查看 `mechanical.schema_version`。版本为 `1.3` 时，`mechanical.collision` 给出各类零件数量。运行 `os-optics catalog mechanical list` 可查看每个零件的 `collision_mode`。装配参数和碰撞几何随同一份目录下载。离线求解无需下载显示模型或安装 CAD 工具。
 
 | 结果 | 含义 | 普通同步的退出码 |

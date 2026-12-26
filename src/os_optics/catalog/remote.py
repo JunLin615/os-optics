@@ -42,6 +42,7 @@ ENV_API_URL = "OPENSCI_API_URL"
 API_PREFIX = "/api/v1"
 MANIFEST_PATH = API_PREFIX + "/catalog"
 MECHANICAL_MANIFEST_PATH = MANIFEST_PATH + "/mechanical"
+ASSEMBLY_PATH = MECHANICAL_MANIFEST_PATH + "/assembly/"
 DISPLAY_PATH = MANIFEST_PATH + "/display-geometry"
 DISPLAY_TIMEOUT_SECONDS = 10.0
 DISPLAY_BLOCK_BYTES = 64 * 1024
@@ -116,8 +117,10 @@ class ManifestResponse:
 
 
 def _opener(url: str) -> urllib.request.OpenerDirector:
-    host = urllib.parse.urlsplit(url).hostname or ""
-    handlers: list[Any] = [urllib.request.ProxyHandler({})] if _is_loopback(host) else []
+    parts = urllib.parse.urlsplit(url)
+    handlers: list[Any] = [urllib.request.ProxyHandler({})] if _is_loopback(parts.hostname or "") else []
+    if parts.path.startswith(ASSEMBLY_PATH):
+        handlers.append(_NoDisplayRedirect())
     return urllib.request.build_opener(*handlers)
 
 
@@ -135,7 +138,7 @@ def _get(url: str, headers: dict[str, str], timeout: float, limit: int) -> tuple
             body = b""
         exc.close()
         return exc.code, {k.lower(): v for k, v in (exc.headers or {}).items()}, body
-    except (urllib.error.URLError, OSError, ValueError) as exc:
+    except (urllib.error.URLError, OSError, ValueError, HTTPException) as exc:
         reason = type(exc).__name__ + (f": {exc.reason}" if isinstance(exc, urllib.error.URLError) else f": {exc}")
         logger.debug("GET %s -> unreachable", urllib.parse.urlsplit(url).path)
         raise CatalogError(CatalogErrorCode.CATALOG_SERVICE_UNREACHABLE, "the catalog service could not be reached",
@@ -240,9 +243,8 @@ def fetch_mechanical_manifest(url: str, *, timeout: float) -> Any:
 
     from ..assembly_plan.mechanical.model import MechanicalCatalogManifestV1
 
-    # A single capability hint keeps the manifest URL (including static mirrors) unchanged. Older
-    # services ignore it. A service with both representations keeps legacy clients on their schema.
-    headers = {"Accept": "application/json", "X-OpenSci-Mechanical-Schema": "1.3"}
+    # Negotiate each capability independently. Older services ignore the extra headers.
+    headers = {"Accept": "application/json", "X-OpenSci-Mechanical-Schema": "1.3", "X-OpenSci-Assembly-Catalog": "1.0"}
     status, _, body = _get(url, headers, timeout, MAX_MANIFEST_BYTES)
     logger.debug("GET %s -> %s", urllib.parse.urlsplit(url).path, status)
     if status == HTTP_NOT_FOUND:
@@ -262,6 +264,19 @@ def fetch_mechanical_manifest(url: str, *, timeout: float) -> Any:
     if path.startswith("//") or not path.isprintable() or " " in path:
         raise CatalogError(CatalogErrorCode.CATALOG_SERVICE_ERROR, "the mechanical release path is invalid", {"url": url})
     return manifest
+
+
+def fetch_assembly_catalog(manifest_location: str, entry: Any, *, timeout: float) -> bytes:
+    """Only the manifest's origin can serve the reviewed bytes. No supplied paths or redirects."""
+
+    url = origin_of(manifest_location) + ASSEMBLY_PATH + entry.sha256 + ".json"
+    status, headers, data = _get(url, {"Accept": "application/json", "Accept-Encoding": "identity"},
+                                 timeout, entry.size_bytes)
+    if status != HTTP_OK:
+        raise _service_error(url, status, data, release=True)
+    if headers.get("content-encoding", "identity").lower() != "identity":
+        raise CatalogError(CatalogErrorCode.CATALOG_INTEGRITY_FAILED, "unexpected assembly catalog encoding")
+    return data
 
 
 class _NoDisplayRedirect(urllib.request.HTTPRedirectHandler):

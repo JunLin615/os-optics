@@ -3,20 +3,51 @@
 from pathlib import Path
 
 
+def optical_bytes(path=None):
+    """Use the locally active release. Reopening an assembly must not trigger an optical refresh."""
+    from .assembly_plan.component_trials import TrialError
+    from .catalog.store import CatalogStore
+
+    if path is not None:
+        return Path(path).read_bytes()
+    store = CatalogStore.from_environment()
+    active = store.read_state().active_release
+    if active is None:
+        raise TrialError("OPTICAL_CATALOG_REQUIRED", remedy="Run catalog sync or pass --catalog FILE.")
+    return store.read_release(active)
+
+
+def planner_for(mechanical, optical, *, library=None, pin=None, plan=None):
+    from .assembly_plan.component_trials import TrialError
+    from .assembly_plan.composition import CompositionPlanner
+
+    if library is not None or pin is not None:
+        if not library or not pin:
+            raise TrialError("COMPOSITION_LIBRARY_REQUIRED", remedy="Supply both --library and --library-sha256.")
+        raw = Path(library).read_bytes()
+    else:
+        from .catalog.assembly_catalog import load_assembly_catalog
+
+        stored = load_assembly_catalog(mechanical, optical)
+        if stored is None:
+            raise TrialError("ASSEMBLY_CATALOG_NOT_AVAILABLE", remedy="Sync matching catalogs with os-optics catalog sync.")
+        raw, pin = stored
+    return CompositionPlanner(mechanical, optical, raw, trusted_sha256=pin, plan=plan)
+
+
 def command(args):
     from .assembly_plan.component_trials import TrialError, encode, parse_object
-    from .assembly_plan.composition import CompositionPlanner
     from .assembly_plan.contract import AssemblyPlanError
     from .catalog.errors import CatalogError
     from .cli_assembly_plan import INPUT_REFUSED, _component_document, _out, _write_iris_files
     from .local import LocalRunError
 
     try:
-        planner = CompositionPlanner(
+        planner = planner_for(
             _component_document(args.mechanical),
-            Path(args.catalog).read_bytes(),
-            Path(args.library).read_bytes(),
-            trusted_sha256=args.library_sha256,
+            optical_bytes(args.catalog),
+            library=args.library,
+            pin=args.library_sha256,
             plan=args.plan,
         )
         outputs = {}
@@ -68,17 +99,17 @@ def command(args):
 def register(add):
     root = add(
         "compose",
-        "combine reviewed local assemblies on one board",
+        "combine synchronized assembly choices on one board",
         command,
         "Compute an offline trial extension. No purchase or publication output.",
     )
     actions = root.add_subparsers(dest="action", required=True)
     for action in ("list", "solve", "edit", "reopen"):
         p = actions.add_parser(action)
-        p.add_argument("--library", required=True, help="reviewed composition inputs")
-        p.add_argument("--library-sha256", required=True, help="independent digest of the reviewed inputs")
+        p.add_argument("--library", help="override the synchronized choices with a reviewed file")
+        p.add_argument("--library-sha256", help="independent digest required with --library")
         p.add_argument("--mechanical", help="mechanical catalog file (default active)")
-        p.add_argument("--catalog", required=True, help="optical catalog file")
+        p.add_argument("--catalog", help="optical catalog file (default active)")
         p.add_argument("--plan", help="existing ordinary assembly plan directory")
         if action == "list":
             p.add_argument("--sku")

@@ -338,11 +338,12 @@ Add `--html FILE` to either command to create a standalone Viewer preview. Use `
 ## Reviewed component trials
 
 Use a local trial to position a special mount, evaluate a lens seat with a replacement stud, or check
-a diaphragm, laser clamp or tube assembly. The operator supplies a reviewed JSON file and an independent
-SHA-256 through `OS_OPTICS_COMPONENT_LIBRARY` and `OS_OPTICS_COMPONENT_SHA256` or the corresponding
-`--library FILE` and `--library-sha256 DIGEST` options on each command. Use the matching synchronized
-optical and mechanical catalogs or specify `--catalog FILE` and `--mechanical FILE`. The library is
-separate from catalog sync. It never expands ordinary support selection.
+a diaphragm, laser clamp or tube assembly. Run `os-optics catalog sync` first. When the service offers
+assembly choices for this release pair, the commands below read their checked local copies. Look for
+`assembly.component` in `os-optics catalog mechanical show SKU`. Some parts offer only a composition.
+For an independent review, supply `--library FILE --library-sha256 DIGEST` or the pair
+`OS_OPTICS_COMPONENT_LIBRARY` and `OS_OPTICS_COMPONENT_SHA256`. Match the optical and mechanical
+catalogs used to review the file. These trials leave ordinary support selection unchanged.
 
 ```sh
 os-optics assembly plan component list
@@ -375,8 +376,8 @@ and refuses changed inputs or results.
 
 ### Single-interface calculations
 
-Point the same commands at a separate reviewed library of interface cases and verify its SHA-256
-independently. Check the returned `scope` before using a result. For `INTERFACE_ONLY`, choose an
+Use the same commands for synchronized interface cases or a separate reviewed interface file with
+its independent SHA-256. Check the returned `scope` before using a result. For `INTERFACE_ONLY`, choose an
 exact case with `component list --kind stage_pattern` or
 `component list --kind jaw_contact --match '{"request":{"diameter_mm":25}}'`.
 Read `component show SKU`, then use `solve` and `reopen` as above without a Project.
@@ -430,16 +431,17 @@ collision checks, optical clearance, locking and load capacity remain unverified
 ## Compose a shared board
 
 Use `os-optics assembly plan compose` when a reviewed component and an ordinary support layout must share holes and space.
-This local extension has its own revision history. It reads the ordinary plan without writing to it. The operator provides
-a reviewed composition file and a SHA-256 digest obtained independently. Pass the synchronized mechanical and optical
-catalogs that were used in that review. The component and interface libraries retain their separate bindings.
+This local extension has its own revision history. It reads the ordinary plan without writing to it.
+After `os-optics catalog sync`, use `list` to discover choices for the active pair of catalogs.
+For an independent review, provide `--library FILE --library-sha256 DIGEST` with matching catalogs.
+The component and interface libraries retain their separate bindings.
 
 ```bash
-inputs=(--library reviewed.json --library-sha256 "$REVIEWED_SHA" --mechanical mechanical.json --catalog optical.json)
-os-optics assembly plan compose list "${inputs[@]}"
-os-optics assembly plan compose solve "${inputs[@]}" --request request.json --out first.json --html trial.html
-os-optics assembly plan compose edit first.json "${inputs[@]}" --expected-base "$FIRST_DIGEST" --request next.json --out second.json
-os-optics assembly plan compose reopen second.json "${inputs[@]}"
+os-optics assembly plan compose list
+os-optics assembly plan compose list --sku SKU
+os-optics assembly plan compose solve --request request.json --out first.json --html trial.html
+os-optics assembly plan compose edit first.json --expected-base "$FIRST_DIGEST" --request next.json --out second.json
+os-optics assembly plan compose reopen second.json
 ```
 
 For an existing layout, add `--plan PLAN` to every command and copy `bindings.base_digest` from the listing into
@@ -475,7 +477,7 @@ board SKU, recipe name and required actions from your reviewed inputs. Include o
   `design_bom.local_only` holds unconnected parts separately. The Viewer uses nominal geometry, envelopes and
   markers. Read `screening.risks` and `screening.unverified` before interpreting any result.
 
-An operator library may offer an additional `ASSUMED_REFERENCE` choice for a SKU. This is an
+A catalog may offer an additional `ASSUMED_REFERENCE` choice for a SKU. This is an
 opt-in layout study. Read `missing`, `reference.warnings` and each entry in `reference.parameters`
 before selecting it. Each entry carries a value, its basis and its source. Bases distinguish
 documented and measured dimensions, selected parts, inferences, assumptions and calculations.
