@@ -299,15 +299,19 @@ def _axis_extent(surf: SurfaceG, reach: float) -> tuple[Array, Array, float, flo
 def _span(surf: SurfaceG, anchor: Array, axis: Array, cfg: NumericalConfig) -> tuple[float, float]:
     """Bounds on ``(p - anchor) . axis`` (``axis`` a unit vector) over the points ``p`` of the surface's support: they lie in the
     cylinder of the support's reach about the surface's own axis, over its extent along it (``_axis_extent``), and a cylinder of
-    radius ``r`` and half length ``h`` about the unit axis ``w`` spans ``h |w . axis| + r sqrt(1 - (w . axis)^2)`` about its
-    centre. Widened by ``aperture_edge_tol_mm`` and a few units of rounding; unbounded for a face trimmed by a flat ring (its ring
-    is not on the face's shape)."""
+    radius ``r`` and half length ``h`` about the unit axis ``w`` spans ``h |w . axis| + r |w x axis|`` about its centre (the sine
+    taken from the cross product, which keeps it for axes too close to parallel for their cosine to differ from 1). Widened by
+    ``aperture_edge_tol_mm`` and a few units of rounding; unbounded for a face trimmed by a flat ring (its ring is not on the
+    face's shape)."""
     reach = _reach(surf)
     if surf.profile_edge is not None or (surf.geometry != "plane" and not math.isfinite(reach)):
         return -math.inf, math.inf
     own, own_axis, low, high = _axis_extent(surf, reach)
-    cos = float(np.dot(own_axis, axis))
-    sin = math.sqrt(max(0.0, (1.0 - cos) * (1.0 + cos)))
+    (wx, wy, wz), (ax, ay, az) = (float(c) for c in own_axis), (float(c) for c in axis)
+    cos = wx * ax + wy * ay + wz * az
+    # (the sine from the cross product, not from the cosine: between axes within about 1e-8 rad the cosine rounds to 1)
+    cx, cy, cz = wy * az - wz * ay, wz * ax - wx * az, wx * ay - wy * ax
+    sin = math.sqrt(cx * cx + cy * cy + cz * cz)
     if sin > 0.0 and not math.isfinite(reach):
         return -math.inf, math.inf
     middle = float(np.dot(own - anchor, axis)) + cos * 0.5 * (low + high)
