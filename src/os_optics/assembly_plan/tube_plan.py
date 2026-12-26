@@ -59,13 +59,13 @@ def _bom(p: TubePlacement, catalog: KernelCatalog) -> dict:
 class TubePlanner:
     """Bind one local mechanical snapshot and optical catalog. An edit always produces a new plan."""
 
-    def __init__(self, mechanical: bytes, optical: bytes, *, project: bytes | None = None, instance: str | None = None):
+    def __init__(self, mechanical: bytes, optical: bytes | None, *, project: bytes | None = None, instance: str | None = None):
         sources = MechanicalSources.of(mechanical)
         document = sources.documents[0].document
-        if document.schema_version != "1.2":
+        if document.schema_version not in ("1.2", "1.3"):
             raise ValueError("TUBE_SUPPORT_REQUIRES_MECHANICAL_1_2")
         self.digest = document.content_digest
-        self.catalog = KernelCatalog.from_sources(sources)
+        self.catalog = KernelCatalog.for_component_planning(sources)
         if (project is None) != (instance is None):
             raise ValueError("PROJECT_AND_INSTANCE_REQUIRED_TOGETHER")
         self.binding = None

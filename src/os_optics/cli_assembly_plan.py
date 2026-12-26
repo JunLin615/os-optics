@@ -580,6 +580,19 @@ def _write_iris_files(files: dict[Path, bytes]) -> None:
             raise
 
 
+def _component_document(path: str | None) -> bytes:
+    """A component snapshot binds exactly one catalog, never a partial merge."""
+    if path is not None:
+        return Path(path).read_bytes()
+    from .assembly_plan.mechanical import canonical_mechanical_bytes
+    from .catalog.mechanical import resolve_sources
+
+    documents = resolve_sources().require().documents
+    if len(documents) != 1:
+        raise ValueError("a component trial needs one catalog, pass --mechanical FILE")
+    return canonical_mechanical_bytes(documents[0].document)
+
+
 def _translation_stage(args: argparse.Namespace) -> int:
     from .assembly_plan.translation_stage_plan import TranslationStagePlanner, parse_stage_json
     from .local import LocalRunError
@@ -591,7 +604,7 @@ def _translation_stage(args: argparse.Namespace) -> int:
         return USAGE_ERROR
     try:
         planner = TranslationStagePlanner(
-            Path(args.mechanical).read_bytes(), Path(args.project).read_bytes() if args.project else None,
+            _component_document(args.mechanical), Path(args.project).read_bytes() if args.project else None,
             args.observation,
         )
         request = parse_stage_json(Path(args.request).read_bytes())
@@ -628,7 +641,7 @@ def _laser_clamp(args: argparse.Namespace) -> int:
         return USAGE_ERROR
 
     try:
-        planner = LaserClampPlanner(Path(args.mechanical).read_bytes(), Path(args.project).read_bytes(), args.instance)
+        planner = LaserClampPlanner(_component_document(args.mechanical), Path(args.project).read_bytes(), args.instance)
         fields = parse_laser_clamp_json(Path(args.request or args.reopen).read_bytes())
         snapshot = planner.plan(fields) if args.request else planner.reopen(fields)
         files = {}
@@ -662,7 +675,7 @@ def _iris(args: argparse.Namespace) -> int:
         _note("error: use distinct new files in existing directories")
         return USAGE_ERROR
     try:
-        mechanical = Path(args.mechanical).read_bytes()
+        mechanical = _component_document(args.mechanical)
         planner = IrisPlanner(mechanical, Path(args.project).read_bytes(), args.instance)
         if args.request:
             plan = planner.derive(parse_iris_json(Path(args.request).read_bytes()))
@@ -706,7 +719,7 @@ def _tube(args: argparse.Namespace) -> int:
         _note("error: use distinct, new output files")
         return USAGE_ERROR
     try:
-        planner = TubePlanner(Path(args.mechanical).read_bytes(), Path(args.catalog).read_bytes(),
+        planner = TubePlanner(_component_document(args.mechanical), Path(args.catalog).read_bytes() if args.catalog else None,
                               project=Path(args.project).read_bytes() if args.project else None, instance=args.instance)
         if args.reopen:
             saved = json.loads(Path(args.reopen).read_bytes())
@@ -750,7 +763,7 @@ def register(assembly: Any) -> None:
     cli_sequence.register(add, _common)
 
     stage = add("translation-stage", "try a manual stage and a virtual payload on four board holes", _translation_stage)
-    stage.add_argument("--mechanical", required=True, help="explicit local 1.2 mechanical catalog")
+    stage.add_argument("--mechanical", help="local 1.2 or 1.3 catalog (defaults to the synchronized catalog)")
     stage.add_argument("--request", required=True, help="original stage and motion choices JSON, also for reopen")
     stage.add_argument("--reopen", help="saved plan JSON to compare with a fresh solution")
     stage.add_argument("--project", help="reference Project with a sampling plane at the payload anchor")
@@ -762,7 +775,7 @@ def register(assembly: Any) -> None:
     source = laser.add_mutually_exclusive_group(required=True)
     source.add_argument("--request", help="housing and mechanical choices JSON")
     source.add_argument("--reopen", help="saved laser clamp plan JSON to verify")
-    laser.add_argument("--mechanical", required=True, help="local 1.2 mechanical catalog")
+    laser.add_argument("--mechanical", help="local 1.2 or 1.3 catalog (defaults to the synchronized catalog)")
     laser.add_argument("--project", required=True, help="Project containing the light source")
     laser.add_argument("--instance", required=True, help="source instance in the Project")
     laser.add_argument("--out", help="new plan JSON file")
@@ -772,7 +785,7 @@ def register(assembly: Any) -> None:
     source = iris.add_mutually_exclusive_group(required=True)
     source.add_argument("--request", help="mechanical choices JSON, without pose or opening")
     source.add_argument("--reopen", help="saved iris plan JSON to verify against its Project and catalog")
-    iris.add_argument("--mechanical", required=True, help="local 1.2 mechanical catalog")
+    iris.add_argument("--mechanical", help="local 1.2 or 1.3 catalog (defaults to the synchronized catalog)")
     iris.add_argument("--project", required=True, help="Project containing the aperture stop")
     iris.add_argument("--instance", required=True, help="aperture instance in the Project")
     change = iris.add_mutually_exclusive_group()
@@ -786,8 +799,8 @@ def register(assembly: Any) -> None:
     source = tube.add_mutually_exclusive_group(required=True)
     source.add_argument("--request", help="tube request JSON")
     source.add_argument("--reopen", help="saved 1.1 tube plan JSON to verify")
-    tube.add_argument("--mechanical", required=True, help="local 1.2 mechanical catalog")
-    tube.add_argument("--catalog", required=True, help="optical product catalog")
+    tube.add_argument("--mechanical", help="local 1.2 or 1.3 catalog (defaults to the synchronized catalog)")
+    tube.add_argument("--catalog", help="optical product catalog (defaults to the project or active release)")
     tube.add_argument("--project", help="Project containing the lens to hold")
     tube.add_argument("--instance", help="lens instance in --project, providing the frame and product")
     tube.add_argument("--edit", help="request fields to change after verification, as a JSON file")

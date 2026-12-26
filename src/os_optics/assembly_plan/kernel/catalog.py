@@ -475,6 +475,17 @@ def table_board(identity: str, *, size_x_mm: float, size_y_mm: float, pitch_mm: 
                   thread=thread)
 
 
+_SUPPORTS = (KBoard, KMount, KHolder, KClamp, KPost)
+_COMPONENTS = (KGimbal, KClearEdge, KThreePoint, KSelfCentering, KRectangularFilter, KRotationReference,
+               KLensTube, KTubeClamp, KIris, KLaserClamp, KTranslationStage, KThreadAdapter,
+               KObservationScreen, KDetectorAdapter)
+
+
+def _screened_component(member: KMechanical) -> bool:
+    return (isinstance(member, _COMPONENTS) and member.collision is not None
+            and member.collision.mode == "screen")
+
+
 @dataclass(frozen=True)
 class KernelCatalog:
     """The hardware one derivation may select from, and its policy. Every tuple is sorted by identity."""
@@ -499,6 +510,7 @@ class KernelCatalog:
     thread_adapters: tuple[KThreadAdapter, ...] = ()
     observation_screens: tuple[KObservationScreen, ...] = ()
     detector_adapters: tuple[KDetectorAdapter, ...] = ()
+    _component_planning: bool = field(default=False, repr=False, kw_only=True)
     _index: dict[str, KMechanical] = field(default_factory=dict, compare=False, repr=False, hash=False)
 
     def __post_init__(self) -> None:
@@ -513,7 +525,8 @@ class KernelCatalog:
                    *self.detector_adapters]
         index: dict[str, KMechanical] = {}
         for member in members:
-            if member.collision is not None and member.collision.mode != "solid":
+            if (member.collision is not None and member.collision.mode != "solid"
+                    and not (self._component_planning and _screened_component(member))):
                 raise ValueError(f"unverified collision geometry for {member.identity}")
             if member.identity in index:
                 raise ValueError(f"duplicate identity {member.identity} in the kernel catalog")
@@ -524,7 +537,8 @@ class KernelCatalog:
 
     @classmethod
     def from_identities(cls, identities: Iterable[tuple[MechanicalIdentityBaseV1, str]], policy: PublicResolverPolicyV1,
-                        *, boards: Iterable[KBoard] | None = None, collision: CollisionCatalog | None = None) -> KernelCatalog:
+                        *, boards: Iterable[KBoard] | None = None, collision: CollisionCatalog | None = None,
+                        _component_planning: bool = False) -> KernelCatalog:
         """The catalog of ``(identity, publisher)`` pairs; ``boards`` replaces the catalog's boards (a customer table)."""
 
         views = [view_of(identity, publisher) for identity, publisher in identities]
@@ -536,10 +550,11 @@ class KernelCatalog:
             views = [replace(v, collision=collision.profiles.get(v.identity)) for v in views]
         if embedded or collision is not None:
             # Filter before ranking, including single-chain fallback and edits.
-            views = [v for v in views if v.collision is not None and v.collision.mode == "solid"
-                     and isinstance(v, (KBoard, KMount, KHolder, KClamp, KPost))]
+            views = [v for v in views if (v.collision is not None and v.collision.mode == "solid"
+                     and isinstance(v, _SUPPORTS)) or (_component_planning and embedded and _screened_component(v))]
         own_boards = tuple(v for v in views if isinstance(v, KBoard))
-        return cls(policy=policy, posts=tuple(v for v in views if isinstance(v, KPost)),
+        return cls(policy=policy, _component_planning=_component_planning,
+                   posts=tuple(v for v in views if isinstance(v, KPost)),
                    clamps=tuple(v for v in views if isinstance(v, KClamp)),
                    lens_tubes=tuple(v for v in views if isinstance(v, KLensTube)),
                    tube_clamps=tuple(v for v in views if isinstance(v, KTubeClamp)),
@@ -570,12 +585,27 @@ class KernelCatalog:
                 pairs.append((identity, loaded.document.publisher))
         return cls.from_identities(pairs, sources.policy, boards=boards, collision=sources.collision)
 
+    @classmethod
+    def for_component_planning(cls, sources: MechanicalSources) -> KernelCatalog:
+        """Keep screened components in their dedicated nominal planners only.
+
+        Keep the original 1.3 document, geometry and digest. A reference component
+        cannot serve as an ordinary support, even when passed back as a prebuilt catalog.
+        """
+        if not sources.embedded_collision:
+            return cls.from_sources(sources)
+        pairs = ((i, loaded.document.publisher) for loaded in sources.documents
+                 for i in loaded.document.identities)
+        return cls.from_identities(pairs, sources.policy, collision=sources.collision, _component_planning=True)
+
     def member(self, identity: str) -> KMechanical | None:
         return self._index.get(identity)
 
     def matches_collision(self, collision: CollisionCatalog | None) -> bool:
         """A prebuilt catalog may restrict candidates, but must use the selected geometry for every member."""
 
+        if self._component_planning:
+            return False
         if collision is None:
             return all(member.collision is None for member in self._index.values())
         return all(member.collision is not None and member.collision == collision.profiles.get(identity)

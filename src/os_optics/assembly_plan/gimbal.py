@@ -132,7 +132,7 @@ class GimbalPlanner:
 
     def __init__(self, mechanical, project, *, optical_catalog=None):
         sources = MechanicalSources.of(mechanical)
-        self.catalog = KernelCatalog.from_sources(sources)
+        self.catalog = KernelCatalog.for_component_planning(sources)
         self._mechanical_digest = sources.documents[0].document.content_digest
         self._optical_catalog = None if optical_catalog is None else load_public_catalog(optical_catalog)
         self._project = load_project(parse_stage_json(project))

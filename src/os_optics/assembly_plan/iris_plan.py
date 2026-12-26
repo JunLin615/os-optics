@@ -72,11 +72,11 @@ class IrisPlanner:
     def __init__(self, mechanical: bytes, project: bytes, instance: str):
         sources = MechanicalSources.of(mechanical)
         document = sources.documents[0].document
-        if document.schema_version != "1.2":
+        if document.schema_version not in ("1.2", "1.3"):
             raise ValueError("IRIS_REQUIRES_MECHANICAL_1_2")
         self._mechanical = mechanical
         self.digest = document.content_digest
-        self.catalog = KernelCatalog.from_sources(sources)
+        self.catalog = KernelCatalog.for_component_planning(sources)
         design = load_project(parse_iris_json(project))
         if design.configurations:
             raise ValueError("SELECT_A_PROJECT_CONFIGURATION_FIRST")

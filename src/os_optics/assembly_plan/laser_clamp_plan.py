@@ -44,7 +44,7 @@ class LaserClampPlanner:
     def __init__(self, mechanical: bytes, project: bytes, instance: str):
         sources = MechanicalSources.of(mechanical)
         document = sources.documents[0].document
-        if document.schema_version != "1.2":
+        if document.schema_version not in ("1.2", "1.3"):
             raise ValueError("LASER_CLAMP_REQUIRES_MECHANICAL_1_2")
         design = load_project(parse_laser_clamp_json(project))
         if design.configurations:
@@ -57,7 +57,7 @@ class LaserClampPlanner:
         self._axis = rotate(pose.quaternion_wxyz, (0.0, 0.0, 1.0))
         self._project = dict(instance=instance, project_digest=_digest(design.payload()))
         self._mechanical_digest = document.content_digest
-        self.catalog = KernelCatalog.from_sources(sources)
+        self.catalog = KernelCatalog.for_component_planning(sources)
 
     def plan(self, request: dict) -> dict:
         if not isinstance(request, dict) or request.keys() - _CHOICES:

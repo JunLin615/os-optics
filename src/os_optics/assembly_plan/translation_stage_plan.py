@@ -7,6 +7,7 @@ from math import dist
 
 from ..local.catalog import load_project
 from .kernel.catalog import KernelCatalog
+from .kernel.stage_selection import select_translation_stage
 from .kernel.translation_stage import place_translation_stage
 from .mechanical.model import MechanicalSources
 
@@ -53,9 +54,9 @@ class TranslationStagePlanner:
     def __init__(self, mechanical: bytes, project: bytes | None = None, observation: str | None = None):
         sources = MechanicalSources.of(mechanical)
         document = sources.documents[0].document
-        if document.schema_version != "1.2":
+        if document.schema_version not in ("1.2", "1.3"):
             raise ValueError("STAGE_REQUIRES_MECHANICAL_1_2")
-        self.catalog = KernelCatalog.from_sources(sources)
+        self.catalog = KernelCatalog.for_component_planning(sources)
         self._mechanical_digest = document.content_digest
         self._project = None
         self._index = None
@@ -90,7 +91,12 @@ class TranslationStagePlanner:
         if not isinstance(request, dict) or not all(isinstance(key, str) for key in request):
             raise ValueError("INVALID_REQUEST")
         choices = parse_stage_json(_encode(request))
-        placement = place_translation_stage(self.catalog, **deepcopy(choices))
+        if choices.keys() == {"select"}:
+            if not isinstance(choices["select"], dict):
+                raise ValueError("INVALID_REQUEST")
+            placement = select_translation_stage(self.catalog, **deepcopy(choices["select"]))
+        else:
+            placement = place_translation_stage(self.catalog, **deepcopy(choices))
         assumptions = ["VIRTUAL_PLATE_50X50X8", "NOMINAL_FACE_CONTACT", "SIMPLIFIED_STAGE_GEOMETRY"]
         if placement["reference_from_min_mm"]:
             assumptions.append("POSITIVE_BASE_GUIDES_AND_ASSUMED_STROKE_REFERENCE")
@@ -124,6 +130,7 @@ class TranslationStagePlanner:
         from ..viewer.translation_stage import translation_stage_scene
 
         plan = self.reopen(snapshot, request)
+        choices = plan["request"]
         return translation_stage_scene(self.catalog, {
-            **plan["placement"], "obstacles": plan["request"].get("obstacles", []),
+            **plan["placement"], "obstacles": choices.get("select", choices).get("obstacles", []),
         })

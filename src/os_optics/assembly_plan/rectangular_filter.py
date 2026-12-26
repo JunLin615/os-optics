@@ -55,7 +55,7 @@ class RectangularFilterPlanner:
 
     def __init__(self, mechanical, project, evidence, *, trusted_evidence_sha256):
         sources = MechanicalSources.of(mechanical)
-        self.catalog = KernelCatalog.from_sources(sources)
+        self.catalog = KernelCatalog.for_component_planning(sources)
         self._mechanical_digests = {
             item.opensci_sku: loaded.document.content_digest
             for loaded in sources.documents

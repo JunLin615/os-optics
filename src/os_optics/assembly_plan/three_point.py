@@ -65,7 +65,7 @@ class ThreePointPlanner:
 
     def __init__(self, mechanical, project):
         sources = MechanicalSources.of(mechanical)
-        self.catalog = KernelCatalog.from_sources(sources)
+        self.catalog = KernelCatalog.for_component_planning(sources)
         self._mechanical_digests = [loaded.document.content_digest for loaded in sources.documents]
         self._project = load_project(parse_stage_json(project) if isinstance(project, bytes) else project)
         if self._project.configurations:

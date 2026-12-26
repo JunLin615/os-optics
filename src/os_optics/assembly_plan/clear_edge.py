@@ -43,7 +43,7 @@ class ClearEdgePlanner:
 
     def __init__(self, mechanical, project):
         sources = MechanicalSources.of(mechanical)
-        self.catalog = KernelCatalog.from_sources(sources)
+        self.catalog = KernelCatalog.for_component_planning(sources)
         self._mechanical_digest = sources.documents[0].document.content_digest
         self._project = load_project(parse_stage_json(project) if isinstance(project, bytes) else project)
         if self._project.configurations:

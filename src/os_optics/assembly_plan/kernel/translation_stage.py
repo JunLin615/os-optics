@@ -207,11 +207,30 @@ def _preview_risks(stage, board, base, yaw, path, obstacles):
     return sorted(risks)
 
 
+def _screen_stage(bounds, base, yaw, path, board, obstacles):
+    """Conservatively cover each stage layer without assuming body names or a travel datum.
+
+    The reference envelope contains every layer. Translate that entire box by each
+    layer's offsets. Between waypoints only one linear drive moves. A refusal
+    means the envelopes overlap, which can overestimate actual contact.
+    """
+    a, b = _rotate(bounds[:3], yaw), _rotate(bounds[3:], yaw)
+    low, high = _add(base, tuple(map(min, a, b))), _add(base, tuple(map(max, a, b)))
+    for start, end in zip(path, path[1:]):
+        for key, offset in start.items():
+            box = _sweep_box((_add(low, offset), _add(high, offset)),
+                             (_add(low, end[key]), _add(high, end[key])))
+            if _outside_board(box, board):
+                raise ValueError("STAGE_ENVELOPE_BOARD_EDGE")
+            if _overlaps(box, obstacles):
+                raise ValueError("STAGE_ENVELOPE_OBSTACLE")
+
+
 def place_translation_stage(catalog: KernelCatalog, /, **req) -> dict:
     """Place one stage and move its virtual plate by an ordered list of axis moves.
 
-    The plate's exterior box determines collision rejection. Stage envelopes
-    provide advisory risks. The bores are reported as mounting coordinates.
+    Check the plate's exterior box and the embedded stage envelope, when supplied.
+    The legacy illustrative bodies still provide advisory risks.
     """
     stage_sku, board_sku = req.get("stage_sku"), req.get("board_sku")
     yaw = req.get("yaw_deg", 0)
@@ -286,6 +305,8 @@ def place_translation_stage(catalog: KernelCatalog, /, **req) -> dict:
     centers = [_add(reference, pose[axes[-1]]) for pose in path]
     output = centers[-1]
     _check_payload(board, centers, normal, obstacles)
+    if member.collision is not None:
+        _screen_stage(member.collision.bounds_mm, base, yaw, path, board, obstacles)
     risks = _preview_risks(stage, board, base, yaw, path, obstacles)
     body_offsets = {key: list(value) for key, value in path[-1].items()}
 
@@ -306,6 +327,8 @@ def place_translation_stage(catalog: KernelCatalog, /, **req) -> dict:
         payload_holes.append(list(_shift(hole, normal, _PAYLOAD_THICKNESS_MM)))
 
     warnings = ["FULL_BODY_INTERFERENCE_UNVERIFIED", "FASTENERS_UNVERIFIED", "LOCK_AND_LOAD_UNVERIFIED"]
+    if member.collision is not None:
+        warnings.append("STAGE_ENVELOPE_SCREEN")
     if references:
         warnings.append("PREVIEW_ASSUMPTION")
     if stage.thread_scope == "SERIES":
