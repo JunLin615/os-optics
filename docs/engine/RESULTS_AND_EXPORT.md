@@ -714,8 +714,10 @@ number the finding qualifies -- a target's `value`, the plane's `total_power_W`,
 line's power, a reading, an analysis quantity -- then carries, beside the failed check of the value the light met, an
 `assumed` entry `HELD_AT_NEAREST_STATED_POINT` at the check's surface with the published point the coefficients were read
 at (`value`, in the check's `unit`) and the finding's `code`. Light between two of a coating's single design wavelengths
-is not held: the Engine interpolates the coating's values between them, so that finding states no `assumed` and the
-numbers carry its checks only. An interference coating beyond its edge-shift limit, a filter and a published model's
+is not held: the Engine interpolates the coating's values between them, so the numbers of that light carry its checks
+only. One finding can hold both: beams of 450 nm and 800 nm on a coating stated at 532 nm and 1064 nm give one finding
+with `observed` `[450, 800]`, `assumed` and `held_at` `[532, null]`; the 450 nm arrival states the held 532 nm point,
+the 800 nm arrival its check alone, and the plane, which adds both, the held point beside both checks. An interference coating beyond its edge-shift limit, a filter and a published model's
 band (`MODEL_WAVELENGTH_OUTSIDE_BAND`, which touches every kind of quantity) carry their checks only. The plane and the
 target stay `OUT_OF_MODEL_SCOPE` and `INDETERMINATE`.
 
