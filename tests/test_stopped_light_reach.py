@@ -90,8 +90,8 @@ def test_a_plane_light_the_trace_budget_stopped_cannot_reach_keeps_its_known_val
 
 
 def test_light_stopped_before_an_edge_that_cuts_it_may_reach_any_plane_ahead():
-    """A stop just before an iris that cuts the beam's envelope: the edge's diffraction is not followed, so the plane aside
-    ahead is no known zero. Without the iris the stopped beam goes straight on past it."""
+    """A stop just before an iris that cuts the beam's envelope: the edge's diffraction is followed into every direction on
+    either side of the iris, so the plane aside ahead is no known zero. Without the iris the stopped beam goes straight on past it."""
     def scene(*extra):
         window = B.window("W", thickness_mm=5.0, clear_radius_mm=10.0, material="N-BK7", position=(30.0, 0.0, 0.0))
         planes = (_plane("aside", (80.0, 30.0, 0.0), (1.0, 0.0, 0.0), radius=5.0), _plane("ahead", (90.0, 0.0, 0.0), (1.0, 0.0, 0.0), absorbing=True))
@@ -116,3 +116,39 @@ def test_a_plane_turned_light_may_reach_is_still_no_known_zero_when_the_stopped_
     assert result.targets[0].assessment.value == "INDETERMINATE"
     # (the bound holds the turned light alone: the 0.7 mW stopped at the window does not count there)
     assert side.power_upper_bound_W < 1e-5
+
+
+def test_light_stopped_before_a_crystal_that_generates_a_harmonic_may_reach_any_plane(monkeypatch):
+    """A window before a BBO doubler (``test_nonlinear_crystal_project``): light stopped at the window enters the crystal, where
+    part of it becomes the harmonic, which meets every later surface with its own wavelength's reflectances and transmittances.
+    The reach at the fundamental does not bound those, so the stop may reach any plane; without the crystal the same stop has a
+    reach of its own."""
+    from os_optics.local import run_optical_project
+    from os_optics.validation import turned_light
+    from test_nonlinear_crystal_project import _design
+
+    reaches: list = []
+    original = turned_light.TurnedLight.beam_reach
+
+    def recorded(self, *args, **kwargs):
+        reaches.append(out := original(self, *args, **kwargs))
+        return out
+
+    monkeypatch.setattr(turned_light.TurnedLight, "beam_reach", recorded)
+    base = run_optical_project(_design()).request
+    window = B.window("W", thickness_mm=5.0, clear_radius_mm=10.0, material="N-BK7", position=(-50.0, 0.0, 0.0))
+    aside = _plane("aside", (-50.0, 40.0, 0.0), (0.0, 1.0, 0.0), radius=5.0)
+
+    def stops(components):
+        reaches.clear()
+        project = base.project.model_copy(update={"components": components, "observations": (*base.project.observations, aside)})
+        cfg = base.configuration.numerical.model_copy(update={"max_interactions_per_path": 1})
+        request = base.model_copy(update={"project": project, "configuration": base.configuration.model_copy(update={"numerical": cfg})})
+        result = validate(request)
+        assert result.outcome.execution.termination.value == "BUDGET_EXHAUSTED"
+        return list(reaches)
+
+    source, crystal = base.project.components
+    assert stops((source, crystal, window)) == [None]
+    (alone,) = stops((source, window))
+    assert alone is not None and "out" in alone

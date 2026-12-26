@@ -224,7 +224,9 @@ class TurnedLight:
         meet, with what an edge it meets may diffract (``_spread``'s ``edges``). ``floor``: the fraction of its power at or below
         which a piece is not followed; ``None`` (any plane) where more than ``most_dropped`` pieces are not followed so, or more legs
         than are followed. Unlike a turned share it meets no surface first: every surface its cone leads to, the one it is at
-        included, may take it."""
+        included, may take it. ``None`` also where the light may enter a crystal that generates a second harmonic: the harmonic
+        meets the surfaces after it with the reflectances and transmittances of its own wavelength, which the bounds at
+        ``wavelength_nm`` do not hold."""
         if wavelength_nm not in self._scenes:
             self._scenes[wavelength_nm] = _Scene(self.scene, self.library, wavelength_nm, self.faces)
         sc = self._scenes[wavelength_nm]
@@ -233,6 +235,8 @@ class TurnedLight:
         graph = self._follow(sc, None, floor, frozenset(), free)
         if graph is None or graph.dropped > most_dropped:
             return None
+        if any(i >= 0 and self._converts(i) for i in graph.left):
+            return None  # (light that enters a crystal generating a harmonic: the converted light is not followed at its wavelength)
         return frozenset(self.scene.surfaces[i].interaction.observation_id or "" for i in self.planes
                          if any(i in reached for reached in graph.reached))
 
@@ -313,6 +317,7 @@ class TurnedLight:
                 if straight_on and parent == 0:
                     reached -= counted
                 node = graph.add(light, reached)
+                graph.left.add(key[0])
                 same.append(node)
                 for i in self.physical:
                     patch = self._meets(light, i, hidden)
@@ -615,6 +620,11 @@ class TurnedLight:
                 out.append(("reflected", _Light(patch, image, None if self._bends_inside(s, side) else index), min(r * r, 1.0)))
         return out
 
+    def _converts(self, i: int) -> bool:
+        """Whether a crystal that generates a second harmonic (``Scene.nonlinear``) lies on either side of surface ``i``."""
+        s = self.scene.surfaces[i]
+        return s.medium_pos in self.scene.nonlinear or s.medium_neg in self.scene.nonlinear
+
     def _bends_inside(self, s, side: int) -> bool:
         """Whether light does not travel straight in the medium on ``side`` of a surface (a gradient-index rod)."""
         return (s.medium_pos if side == POSITIVE else s.medium_neg) in self.scene.gradients
@@ -650,6 +660,7 @@ class _Graph:
         self.follows: list[list[tuple[int, float, frozenset[int]]]] = [[]]
         self._legs: dict[bool, float] = {}
         self.dropped = 0  # (the pieces not followed: at or below the floor)
+        self.left: set[int] = set()  # (the surfaces some followed light leaves: -1 for the free light's start)
         self._amplitudes: list[list[tuple[int, float]]] | None = None
 
     def add(self, light: _Light, reached: frozenset[int]) -> int:

@@ -28,12 +28,27 @@ Why a plane left alone cannot receive that light (the argument the exclusion res
   modulator, a transmission map, a scattering surface), each piece followed while its bound is above zero; only a surface
   that catches the whole cone hides what lies wholly behind it, and an absorber or a stop's plate ends it. A plane no leg
   of it may cross is left alone; past ``turned_light.MOST_LEGS`` legs the light may reach any plane. Pieces are merged into
-  wider patches and cones, never narrower ones.
+  wider patches and cones, never narrower ones. A surface the light meets other than wholly inside its clear aperture also
+  diffracts it at its edge into every direction on either side (``turned_light``'s ``edges``, the trace's severe-truncation
+  rule): that light is followed at its whole power and never dropped.
+* *Loops.* Light that surfaces send round a loop and that a light already followed holds (``turned_light._holds``: from the
+  same surface by the same event) is merged into it, so a way on from it dropped at the floor is not weighed again, though what
+  is merged may in the end carry more than the floor that way. That is closed by the widening and the edge rule: round a
+  loop the light's patch widens along every leg of non-zero length in a cone of non-zero width, and its cone at every curved
+  surface, so light that comes back is held only by a light widened at least as far; past ``OWN_PATCHES`` patches and
+  ``OWN_CONES`` cones on a surface the lights kept there are widened to its whole clear aperture and to every direction on
+  that side, and light that comes back from such a light no longer lies wholly inside an aperture, so the edge rule sends it
+  from there into every direction on either side: every plane a dropped way on could lead to is reached.
+* *Crystals.* A crystal's face bounds its reflectance and transmittance by 1 and reflects into every direction (and passes
+  into every direction where it is curved), which holds every index and wave the crystal may turn the light into. Light the
+  reach takes into a crystal that generates a second harmonic (``Scene.nonlinear``) may reach any plane
+  (``TurnedLight.beam_reach``): the harmonic meets every later surface with the reflectances and transmittances of its own
+  wavelength, which the bounds at the stop's wavelength do not hold.
 * *What is left out.* The light outside the ``K`` envelope: ``K`` is chosen per stop so that the stops of one source line
   the reach follows leave out together at most an eighth of the line's negligible level (``negligible_power_fraction`` x
-  its input), less than the trace leaves out beside a single beam's envelope. The diffraction of a hard edge the light
-  meets after the stop is not followed, as for the traced beams (a plane their light does not reach is a known zero by the
-  same model).
+  its input), less than the trace leaves out beside a single beam's envelope, and the pieces at or below the floor
+  (``MOST_DROPPED`` of them at most). The diffraction of a hard edge the light meets after the stop is followed as above,
+  not left out.
 
 Arithmetic: that of ``turned_light`` (``+ - x /``, ``sqrt``, the libm-free trigonometry of ``resonance``); ``K`` from
 ``decisions.envelope_sigmas``.

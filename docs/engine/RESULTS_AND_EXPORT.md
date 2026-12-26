@@ -337,7 +337,8 @@ No exported value is NaN or infinite: a quantity the model does not define is em
   the power floor) and
   the power counts the traced light only. A beam the interaction limit or the trace budget stopped (`INTERACTION_LIMIT`,
   `PATH_LIMIT`) counts only on the planes its light may reach (PHYSICS_SCOPE P10, `validation/stopped_light.py`); a branch
-  the path budget refused, a line not launched and every other unknown fate count on every plane. The light the trace does not follow that may reach the plane counts too
+  the path budget refused, a line not launched, a stop whose light may enter a crystal that generates a second harmonic and every
+  other unknown fate count on every plane. The light the trace does not follow that may reach the plane counts too
   (PHYSICS_SCOPE P10: an untraced Fresnel reflection or coating transmission, the
   part of a beam booked `CLIPPED` that may pass the opening or edge, light passing beside an element, a beam's tail on an active
   area it is not counted on), each followed through the optics by a probe trace (with its own ghosts, to every order above

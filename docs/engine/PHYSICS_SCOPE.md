@@ -4543,7 +4543,19 @@ numerical Fourier integral of the relief (2e-9), the matrix and the Abbe number,
   direction from a grating, a diffractive phase, a modulator, a transmission map or a scattering surface, with no surface taken
   to come first; only a surface that catches the whole cone hides what lies wholly behind it. A surface the light meets other
   than wholly inside its clear aperture may also diffract it at its edge, into every direction on either side: the trace's own
-  severe-truncation rule sends such light to any plane ahead. (3) What is left out is stated: `K` is chosen per stop so that the
+  severe-truncation rule sends such light to any plane ahead. Light that surfaces send round a loop and that a light already
+  followed from the same surface by the same event holds is merged into it, so a way on that light dropped at the floor below
+  is not weighed again, though what is merged may in the end carry more than the floor that way. That is closed by the
+  widening and the edge rule: round a loop the light's patch widens along every leg of non-zero length in a cone of non-zero
+  width, and its cone at every curved surface, so light that comes back is held only by a light widened at least as far; past
+  8 patches and 24 cones on a surface the lights kept there are widened to its whole clear aperture and to every direction on
+  that side, and light that comes back from such a light no longer lies wholly inside an aperture, so the edge rule sends it
+  from there into every direction on either side, at its whole power and never dropped: every plane a dropped way on could
+  lead to is reached. A face
+  of a crystal bounds its reflectance and transmittance by 1 and reflects into every direction, which holds every index and
+  wave a crystal may turn the light into; light the reach takes into a crystal that generates a second harmonic keeps the stop
+  on every plane, since the harmonic meets every later surface with the reflectances and transmittances of its own wavelength,
+  which the bounds at the stop's wavelength do not hold. (3) What is left out is stated: `K` is chosen per stop so that the
   stops of one source line together leave out at most an eighth of its negligible level outside their envelopes, and a piece
   whose bound falls to `1 / (8 n 4096)` of that level (`n` stops) is not followed; past 4096 such pieces, or 600 legs, the stop
   may reach any plane. The 32 strongest stops of a run are followed. A medium of the scene that scatters, or whose scattering is
@@ -4553,7 +4565,8 @@ numerical Fourier integral of the relief (2e-9), the matrix and the Abbe number,
   window, where the interaction limit stops it. The dump above reads 0.3 mW known and a plane to the side a known zero, the same
   as with the limit raised; the planes below, ahead and behind, which the window's reflections and the light passing it reach,
   stay undecided. A plane a mirror beside the beam turns light to stays bounded, and a stop before an iris that cuts its envelope
-  leaves a plane aside of the axis ahead undecided.
+  leaves a plane aside of the axis ahead undecided. A stop at a window before a BBO doubler may reach any plane; without the
+  doubler the same stop has a reach of its own.
   The light left out as negligible still bounds a plane's
   power targets, the one case of a plane with no traced arrival graded on a bound (`quantity_state` `BOUNDED`): `power_W` from 0 to its
   power on an absorbing plane, on a transparent one to its power times its open paths' crossings of the plane (at least
