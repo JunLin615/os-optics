@@ -42,6 +42,15 @@
   (``details.motions``). The configuration is simulated as declared; an assembly request of the Project is refused with
   the same code (retain those DOFs, or declare ``design_intent`` ``OPTICAL_SYSTEM``).
 
+* ``SYSTEM_APERTURE_AXIS_MISMATCH`` (location ``system_aperture``): the Project (or the configuration checked) declares a
+  ``system_aperture``, whose entrance pupil is perpendicular to design Z and centered on it, and a Gaussian-beam field
+  source does not propagate towards increasing design Z (its beam axis, local +Z, has a design Z component of at most
+  ``FIELD_AXIS_TOLERANCE``), as after a rigid turn of the design off design Z: no turn moves a system aperture. The pupil
+  analyses (``system_aperture_analysis``, ``trace_system_pupil``, ``os-optics project pupil``) refuse an infinite field
+  that does not, and aim a finite one's rays towards increasing design Z regardless; the cold stop, prescription export
+  and the thermal sweep read the same aperture. ``details``: ``source_ids`` and ``beam_axes`` (design frame) of those sources,
+  ``entrance_pupil_z_mm`` and ``object_conjugate``. The run itself does not read the system aperture.
+
 They never refuse a Project: a Project the check accepts stays accepted. Each warning is ``{code, message, location,
 details}``.
 """
@@ -56,10 +65,14 @@ TARGET_UNIT_MISMATCH = "TARGET_UNIT_MISMATCH"
 SOURCE_WAVELENGTH_OUTSIDE_COMPONENT_BAND = "SOURCE_WAVELENGTH_OUTSIDE_COMPONENT_BAND"
 INPUT_NOT_SIMULATED = "INPUT_NOT_SIMULATED"
 CONFIGURATION_MOVES_FIXED_DOF = "CONFIGURATION_MOVES_FIXED_DOF"
+SYSTEM_APERTURE_AXIS_MISMATCH = "SYSTEM_APERTURE_AXIS_MISMATCH"
+#: The largest design Z component of a field source's beam axis that does not count as propagating towards increasing
+#: design Z (a quarter turn leaves a rounding residue near zero).
+FIELD_AXIS_TOLERANCE = 1e-9
 #: The codes of a requirement that cannot be read as written (``lowering.target_problems``).
 TARGET_PROBLEM_CODES = ("TARGET_INVALID", "TARGET_PARAMETER_INVALID", "UNKNOWN_SOURCE_REFERENCE")
 WARNING_CODES = (*TARGET_PROBLEM_CODES, TARGET_UNIT_MISMATCH, SOURCE_WAVELENGTH_OUTSIDE_COMPONENT_BAND, FRAME_SYMMETRY_DERIVED,
-                 DESIGN_GEOMETRY_EXTENDED, INPUT_NOT_SIMULATED, CONFIGURATION_MOVES_FIXED_DOF)
+                 DESIGN_GEOMETRY_EXTENDED, INPUT_NOT_SIMULATED, CONFIGURATION_MOVES_FIXED_DOF, SYSTEM_APERTURE_AXIS_MISMATCH)
 
 
 def _source_lines(project: Any) -> list[tuple[str, float]]:
@@ -212,12 +225,46 @@ def _model_warnings(lowered: Any) -> list[dict[str, Any]]:
     return out
 
 
+def _aperture_warnings(project: Any) -> list[dict[str, Any]]:
+    """``SYSTEM_APERTURE_AXIS_MISMATCH`` (module docstring)."""
+
+    from ..composition.rotation import rotate
+
+    aperture = getattr(project, "system_aperture", None)
+    if aperture is None:
+        return []
+    off = []
+    for component in project.components:
+        if component.optical_role != "source" or getattr(component.source_model, "model_kind", None) != "GAUSSIAN_BEAM":
+            continue
+        axis = rotate(tuple(float(v) for v in component.nominal_pose.quaternion_wxyz), (0.0, 0.0, 1.0))
+        if axis[2] <= FIELD_AXIS_TOLERANCE:
+            off.append((component.instance_id, [round(float(v), 12) + 0.0 for v in axis]))
+    if not off:
+        return []
+    names = ", ".join(source_id for source_id, _ in off)
+    return [{
+        "code": SYSTEM_APERTURE_AXIS_MISMATCH,
+        "message": (f"the declared system_aperture puts the entrance pupil perpendicular to design Z at z = "
+                    f"{aperture.entrance_pupil_z_mm if aperture.entrance_pupil_z_mm is not None else 'the projected stop'}"
+                    f" mm, but field source(s) {names} do not propagate towards increasing design Z (details.beam_axes), as "
+                    "after the design was turned off design Z: a transform moves no system aperture. The pupil analyses "
+                    "(os-optics project pupil, system_aperture_analysis, trace_system_pupil), the cold stop, prescription "
+                    "export and the thermal sweep do not describe this design. Turn the design back, or remove the system aperture "
+                    "(set_value system_aperture null) or declare one that fits; the run does not read it."),
+        "location": "system_aperture",
+        "details": {"source_ids": [source_id for source_id, _ in off], "beam_axes": [axis for _, axis in off],
+                    "entrance_pupil_z_mm": aperture.entrance_pupil_z_mm, "object_conjugate": aperture.object_conjugate},
+    }]
+
+
 def project_warnings(project: Any, lowered: Any) -> list[dict[str, Any]]:
     """The advisory warnings of an accepted Project (module docstring): targets first, then elements in Project order,
-    then the declared models' replaced facts, then the inputs the simulation does not read."""
+    then the declared models' replaced facts, then the inputs the simulation does not read, then a system aperture its
+    field sources do not propagate along."""
 
     return (_target_warnings(lowered) + _unit_warnings(project) + _band_warnings(project, lowered) + _model_warnings(lowered)
-            + _input_warnings(lowered))
+            + _input_warnings(lowered) + _aperture_warnings(project))
 
 
 def configuration_warnings(project: Any, configuration_id: str) -> list[dict[str, Any]]:
@@ -239,5 +286,5 @@ def configuration_warnings(project: Any, configuration_id: str) -> list[dict[str
     return out
 
 
-__all__ = ["CONFIGURATION_MOVES_FIXED_DOF", "INPUT_NOT_SIMULATED", "SOURCE_WAVELENGTH_OUTSIDE_COMPONENT_BAND",
-           "TARGET_UNIT_MISMATCH", "WARNING_CODES", "configuration_warnings", "project_warnings"]
+__all__ = ["CONFIGURATION_MOVES_FIXED_DOF", "FIELD_AXIS_TOLERANCE", "INPUT_NOT_SIMULATED", "SOURCE_WAVELENGTH_OUTSIDE_COMPONENT_BAND",
+           "SYSTEM_APERTURE_AXIS_MISMATCH", "TARGET_UNIT_MISMATCH", "WARNING_CODES", "configuration_warnings", "project_warnings"]

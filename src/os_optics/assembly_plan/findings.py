@@ -180,6 +180,12 @@ _PLAN_RULES: dict[PlanFindingCodeV1, FindingRule] = {
         "The optical model this Project declares for the component does not say where the beam leaves it (details.reason, "
         "details.fields): the beam path past it is not known, so the checks of the parts it reaches are not verified. "
         "Declare the model's frame, or a unit's ports, in the Project and derive again with --from."),
+    _F.OPTICAL_AXIS_VERTICAL: _rule(
+        _S.INFO, (0,), None, (_C.PLAN_LAYOUT,),
+        "The optical axis of these design items is vertical in the lab (details.items). To lay it horizontal at the beam "
+        "height, turn every component and free observation plane a quarter turn about details.turn_axis around "
+        "details.turn_pivot_mm, move them by details.translation_mm (os-optics project update, op transform), derive with "
+        "--from. No turn moves details.left_behind: remove its system apertures."),
 }
 
 _ISSUE_SEVERITY: dict[LocalValidationStatusV1, FindingSeverityV1] = {

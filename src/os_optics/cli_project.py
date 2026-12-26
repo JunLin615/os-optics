@@ -37,9 +37,12 @@ CHECK_DESCRIPTION = (
     "component some source line fits has no warning, and the run reports the other lines that reach it), "
     "FRAME_SYMMETRY_DERIVED and DESIGN_GEOMETRY_EXTENDED (a declared model's stated frame symmetry, or a stated cylinder or "
     "box design_geometry that does not hold its surfaces: the derived symmetry, or the smallest body of that kind that holds "
-    "both, is used), and INPUT_NOT_SIMULATED (an input "
+    "both, is used), INPUT_NOT_SIMULATED (an input "
     "the simulation does not read: a selected parameter that is not an attenuator position, an entry of the Project's materials "
-    "list; the run's results are those of the Project without it). Warnings never "
+    "list; the run's results are those of the Project without it) and SYSTEM_APERTURE_AXIS_MISMATCH (a declared system "
+    "aperture, whose entrance pupil is perpendicular to design Z, that a Gaussian-beam field source does not propagate "
+    "along, as after the design was turned: the pupil analyses, the cold stop, prescription export and the thermal sweep "
+    "do not describe it; remove it with set_value system_aperture null or declare one that fits). Warnings never "
     "refuse a Project."
 )
 UPDATE_DESCRIPTION = (

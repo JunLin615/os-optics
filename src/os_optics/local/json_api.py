@@ -1065,7 +1065,9 @@ def check_project(document: Any, pattern_files: Any = None, *, catalog: Any = No
     band or, for a tabulated thin lens or a Faraday rotator, its table's domain): every beam that meets it is outside its
     model, which the run reports in ``model_scope_issues`` (for those two also as an Engine issue in ``issues``;
     ``details.reported_in`` is then ``engine_issues``). A body some line fits has no warning: which of the other lines
-    reach it is known after the trace and reported by the run), each
+    reach it is known after the trace and reported by the run; ``SYSTEM_APERTURE_AXIS_MISMATCH``, a declared system
+    aperture that a Gaussian-beam field source does not propagate along, as after a turn of the design: the pupil analyses,
+    the cold stop, prescription export and the thermal sweep do not describe it), each
     ``{code, message, location, details}``; they
     never refuse a Project. A Project the solid check refuses gives ``{"ok": False, "error": ...,
     "optical_solids": <the report>}``, each problem with its ``details``. ``catalog`` (Python hosts): a catalog release

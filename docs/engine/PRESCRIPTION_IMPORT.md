@@ -393,8 +393,12 @@ MY_AR,,900,30,0.022,0.006,0.968,0.993,0.2,0.5
 - **Sequential.** Surfaces stand in row order on one optical axis, unless coordinate break rows move it. Light starts along +Z
   and turns back at each mirror.
 - **Assembly plans.** An assembly plan puts design +Z along lab height, so an imported lens stack stands upright above
-  the board, and a long one is reported by the placement findings. Turn the Project first (`os-optics project update`,
-  op `transform` with a rotation about a horizontal axis) to lay its optical axis along the board. In a plan the
+  the board, and a long one is reported by the placement findings. Every plan of such a stack also states it with the
+  INFO `OPTICAL_AXIS_VERTICAL`, whose details give the turn and the move for the Project. Turn the Project first
+  (`os-optics project update`, op `transform` with a rotation about a horizontal axis) to lay its optical axis along the
+  board. The imported system aperture cannot turn with it (its entrance pupil stays perpendicular to design Z): remove
+  it from the turned copy (`set_value` `system_aperture` `null`; `project check` warns `SYSTEM_APERTURE_AXIS_MISMATCH`
+  while it is there) and keep the upright Project for the pupil analyses and prescription export. In a plan the
   imported elements are your own components placed at their design positions: `assembly plan draw` refuses such a
   plan with `DRAWING_NOTHING_TO_DIMENSION`, and `preview`, `view` and `bom --design` show it.
 - **Radius sign.** A positive radius has its centre of curvature after the surface (on its +Z side); a negative radius
