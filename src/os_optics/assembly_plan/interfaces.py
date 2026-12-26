@@ -67,6 +67,9 @@ CLOSURE_TOLERANCE_MM = 2e-6
 INTRUSION_TOLERANCE_MM = 1e-6
 #: Decimals of the incidence, offset and clearance an oblique-clearance finding states (deg / mm).
 OBLIQUE_DECIMALS = 3
+#: The turn (deg) the ``PROJECT_POSE`` recipe of ``OPTICAL_AXIS_VERTICAL`` states (``project_pose_turn``): a quarter turn,
+#: which lays a design whose optical axis is vertical in the lab horizontal.
+PROJECT_POSE_TURN_DEG = 90.0
 
 _I = PlanFindingCodeV1
 
@@ -611,7 +614,7 @@ def project_pose_turn(project: Any) -> dict[str, Any]:
     posed = [c.configuration_id for c in configurations if c.component_poses or c.observation_poses]
     left = {"system_aperture_addresses": apertures[:LEFT_BEHIND_LIST_MAX], "system_apertures_total": len(apertures),
             "configuration_ids": posed[:LEFT_BEHIND_LIST_MAX], "configurations_total": len(posed)}
-    return {"turn_axis": turn_axis, "turn_angle_deg": 90.0, "turn_pivot_mm": pivot, "translation_mm": [0.0, 0.0, -pivot[2]],
+    return {"turn_axis": turn_axis, "turn_angle_deg": PROJECT_POSE_TURN_DEG, "turn_pivot_mm": pivot, "translation_mm": [0.0, 0.0, -pivot[2]],
             "left_behind": left}
 
 

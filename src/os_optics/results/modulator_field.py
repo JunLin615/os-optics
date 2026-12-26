@@ -2987,7 +2987,7 @@ def _moments_unresolved(lights: list[_Light]) -> list[dict[str, Any]]:
     """One record per beam with light on the array whose aperture moments omit more than ``APERTURE_MOMENT_RTOL`` of its power
     on the apertures at ``APERTURE_MOMENT_MAX_DEGREE`` (``APERTURE_MOMENTS_UNRESOLVED``)."""
 
-    return [{"beam": light.beam.label, "degree": max(sum(order) for order in light.orders), "omitted_share": light.moments_omitted,
+    return [{"beam": light.beam.label, "degree": max(order[0] + order[1] for order in light.orders), "omitted_share": light.moments_omitted,
              "error": _moment_error(light.moments_omitted)}
             for light in lights if light.weight > 0.0 and light.moments_omitted is not None and light.moments_omitted > APERTURE_MOMENT_RTOL]
 
