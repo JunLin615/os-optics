@@ -8,6 +8,10 @@ The plan is checked whenever it changes. Every revision is kept, so you can reop
 
 With a separate fork, the holder and clamp both rest on the board. The clamp (`clp-1`) turns around the tube and owns the fixing hole. Use its ID for `set_fixation`. With an integrated base, use the holder ID (`hld-1`). Both designs can share a board. The design BOM records the included screw (for example M6) on the clamp line. The purchase BOM counts the clamp once. `READY` indicates a checked layout. A quote still needs a confirmed price.
 
+For a rotation mount with an estimated axial stop, the solver and manual checks accept only bare, round, parallel-faced plates. These include waveplates, windows, filters, linear polarizers and plate beamsplitters with suitable dimensions. The plan checks that the rear face rests on the stop and reports `ROTATION_SEAT_PREVIEW_ASSUMPTION`. Confirm retainer travel, thread engagement and locking before assembly.
+
+Some mounts list compatible post SKUs under `compatible_post_skus` in `os-optics catalog mechanical list`. Choose a listed post from that release even if another post has the same thread. The solver and checks also apply this list to pinned posts and manual replacements. Check usable thread depth separately before assembly.
+
 ## Derive a plan
 
 ```bash

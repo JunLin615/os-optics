@@ -127,6 +127,23 @@ the placement, classified optic and hardware ids by role, or `add_anchor` with t
 [The derivation tests](../../tests/test_derive.py) compare rebuilt chains with the original plan for both resolved
 and unresolved hardware.
 
+### Estimated rotation stops
+
+[Rotation seating](../../src/os_optics/assembly_plan/kernel/rotation_seat.py) applies when a `ROTATION` mount
+has a `seat_stop_x_mm` value with basis `PREVIEW_ASSUMPTION`. [Catalog mechanics](../../src/os_optics/assembly_plan/optics.py)
+check effective delivery as a bare optic, a supported flat plate form, dimensions and any modeled faces.
+The kernel requires a single round transmissive disk and places its local origin at mount
+`x = seat_stop_x_mm - axial_max_mm`. Plan checks compare the transformed rear face center and direction
+with the stop after edits. A successful nominal fit keeps an explicit warning about unverified retention.
+
+### Mount-specific post compatibility
+
+Schema `1.3` permits a threaded `SINGLE` mount to restrict post selection via `compatible_post_skus`.
+The optional array must be nonempty, sorted and unique. Each entry references a `SINGLE` post in the
+same release with matching top thread and `solid` collision geometry. The list restricts support
+enumeration, pins and plan checks. Omitting it preserves the existing thread rules. Membership conveys
+no measurement of thread engagement or depth.
+
 ### Static collision profiles
 
 Schema `1.3` embeds `mode`, `quality`, `bounds_mm` and `bodies` under each OPENSCI identity's
