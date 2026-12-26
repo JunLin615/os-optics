@@ -86,6 +86,9 @@ decision; neither has been done.
   an interval (was `UNKNOWN`), and the plane's `power_by_wavelength` row gives the established power with `complete: false`.
 - **Fluorescence and Raman samples** (#346). A lens before a sample no longer fails the Project with
   `SAMPLE_EXCITATION_NOT_KNOWN`: the excitation lies between two ends and every emission reading is a lower bound.
+- **Light a budget stopped** (#56). A beam the interaction limit or the trace budget stops is counted only on the planes
+  its light may reach, so a plane it cannot reach keeps its known value or known zero (was undecided on every plane). A
+  branch the path budget refuses, a line not launched, and every scene with a scattering medium are unchanged.
 - **Two-beam pairs** (#401, #405). Behind ideal or tabulated thin lenses, Faraday rotators and gratings,
   `phase_difference_rad` and `combined_power_collinear_W` are stated on the thin-element path (was `PHASE_UNDEFINED`). Where
   both beams take the same orders of a grating, the estimate adds the groove phase between their hit points (#405), which

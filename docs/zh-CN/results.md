@@ -101,6 +101,7 @@ os-optics results freshness run --project project.json
 中的功率单位为 W。
 
 - `unknown_fate_W` 表示去向尚未确定的光功率，包括追迹预算耗尽时未能继续跟随的探测分支。
+  被单路径相互作用上限或追迹预算截停的光束，只计入其光仍可能到达的观测面；它无法到达的观测面保持原有数值。
 - `followed_crossings_W` 汇总各次交会的功率上界。`followed_by_reach_W` 将同一组记录按到达、
   落在有效区域内的光束尾部、部分穿越分列。单面查询的 `followed_light` 可用于逐项核对光源和路径。
   其中 `kind` 为 `TURNED_LIGHT` 的条目，表示光束旁边的元件（见 `surface_id`）把一部分光转向了该观测面，

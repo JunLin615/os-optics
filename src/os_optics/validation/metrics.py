@@ -176,7 +176,7 @@ from .outcome import quantity_state_of
 from .nonlinear import NONLINEAR_METRICS, nonlinear_value
 from .superposition import received_power_W
 from .untraced import (PARTIAL_CROSSING, PlaneReach, faint_power_sum, faint_root_sum, hazard_root_sum, hazards, irradiance_root_sum,
-                       return_causes, withheld_by_work)
+                       return_causes, stop_charges, withheld_by_work)
 from .polarization_mixture import POLARIZATION_METRICS, component_twins, mixture_metric, route_arrivals
 from .time_delay import GROUP_DELAY_METRICS, PAIR_DELAY_METRICS, PHASE_DELAY_METRICS, group_delay, phase_delay, time_delay
 
@@ -1126,7 +1126,8 @@ def _reach_fate(lines: list, observation_id: str | None, reach: PlaneReach, cfg:
     keys = [(line.source_id, line.spectral_index) for line in lines]
     return line_fate(lines, cfg, hazards(reach, observation_id, keys), hazard_root_sum(reach, observation_id, keys),
                      faint_root_sum(reach, observation_id, keys), faint_power_sum(reach, observation_id, keys),
-                     withheld_by_work(reach, observation_id, keys), return_causes(reach, observation_id, keys))
+                     withheld_by_work(reach, observation_id, keys), return_causes(reach, observation_id, keys),
+                     charged=stop_charges(reach, observation_id, keys))
 
 
 def _dark_fate(t: Target, power_budget: PowerBudget | None, cfg: NumericalConfig, reach: PlaneReach | None,
@@ -2033,9 +2034,10 @@ def _pair_light(t: Target, r: InterferenceResult, value: float, unit: str, statu
     oid = r.observation_id
     if t.metric == "fringe_visibility":
         return _visibility_light(r, value, unit, status, line_fate(
-            lines, cfg, hazards(reach, oid, keys), hazard_root_sum(reach, oid, keys), faint_root_sum(reach, oid, keys)))
+            lines, cfg, hazards(reach, oid, keys), hazard_root_sum(reach, oid, keys), faint_root_sum(reach, oid, keys),
+            charged=stop_charges(reach, oid, keys)))
     fate = line_fate(lines, cfg, hazards(reach, oid, keys), withheld_by_work=withheld_by_work(reach, oid, keys),
-                     returns=return_causes(reach, oid, keys))
+                     returns=return_causes(reach, oid, keys), charged=stop_charges(reach, oid, keys))
     extra = irradiance_root_sum(reach, oid, keys)
     faint = faint_root_sum(reach, oid, keys) > 0.0
     if fate.complete and extra <= 0.0:

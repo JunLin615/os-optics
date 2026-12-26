@@ -114,6 +114,8 @@ Read `untraced_power_parts` in watts.
 
 - `unknown_fate_W` covers light whose destination remains unresolved, including probe
   branches left when a trace budget ran out.
+  A beam that the interaction limit or the trace budget stopped is counted only on the planes
+  its light can still reach. A plane that this light cannot reach keeps its value.
 - `followed_crossings_W` sums the recorded crossing bounds. Its `followed_by_reach_W`
   breakdown separates arrivals, tails on the active area and partial crossings.
   The single-plane query lists their sources and paths in `followed_light` where available.
