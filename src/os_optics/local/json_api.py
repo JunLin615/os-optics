@@ -2299,14 +2299,17 @@ def _plan_record(run: Any) -> Any:
 
 
 def _plan_reply(revision: Any, check: Any) -> dict[str, Any]:
-    return {"findings": [f.model_dump(mode="json", exclude_none=True) for f in revision.findings],
+    configuration_id = revision.bindings.project.configuration_id
+    return {**({} if configuration_id is None else {"configuration_id": configuration_id}),
+            "findings": [f.model_dump(mode="json", exclude_none=True) for f in revision.findings],
             "status": revision.status.model_dump(mode="json", exclude_none=True),
             "layout_validation": None if check is None or check.validation is None else check.validation.payload(),
             **({} if check is None else check.drawability)}
 
 
 @api_method("assembly")
-def derive_assembly_plan(project: Any, mechanical: Any, options: Any = None, run: Any = None, *, catalog: Any = None) -> dict[str, Any]:
+def derive_assembly_plan(project: Any, mechanical: Any, options: Any = None, run: Any = None, configuration_id: str | None = None, *,
+                         catalog: Any = None) -> dict[str, Any]:
     """Derive a local assembly plan of a Project in memory (``os_optics.assembly_plan.derive_plan``): ``mechanical`` is the
     list of public mechanical catalog documents to use (one OPENSCI document, optional USER documents); ``options`` the
     derive options (``max_board_size_mm``, ``beam_height_mm``, ``customer_table``, ``customer_owned``, ``time_limit_s``);
@@ -2314,16 +2317,21 @@ def derive_assembly_plan(project: Any, mechanical: Any, options: Any = None, run
     run of a Project's configurations (its files with ``manifest.json``) is refused with ``RUN_HAS_CONFIGURATIONS``
     (``details.run_configurations``: bind one configuration's run, ``configurations/<id>``, to the plan of that
     configuration's ``project.json``). A Project that declares configurations is planned on its base geometry
-    (finding ``CONFIGURATION_NOT_SELECTED``). A successful reply includes the plan (revision 1), project, findings,
+    (finding ``CONFIGURATION_NOT_SELECTED``) unless ``configuration_id`` selects one of them: the plan is then that
+    configuration's (its ``configured(id)`` Project, ``CONFIGURATION_UNKNOWN`` for an id it does not declare), records it
+    (``plan.bindings.project.configuration_id`` and the reply's ``configuration_id``), and ``run`` may be the whole run of
+    the configurations (its files with ``manifest.json``, or the ``run_project`` reply): its ``configurations/<id>`` run is
+    bound. A successful reply includes the plan (revision 1), project, findings,
     status, layout_validation and drawable. If drawable is false, see drawing_refusal. A scene without dimensions
     also reports drawing_reason and remedy. diagnostic_available is true when a diagnostic sheet is possible."""
 
     from ..assembly_plan import AssemblyPlanError, MechanicalCatalogError
-    from ..assembly_plan.workflow import derive_plan
+    from ..assembly_plan.workflow import configuration_run, derive_plan
 
     try:
+        run = _plan_record(run if configuration_id is None else configuration_run(run, configuration_id))
         result = derive_plan(project, mechanical=_plan_sources(mechanical), catalog=catalog, options=dict(options or {}),
-                             run=_plan_record(run))
+                             run=run, configuration_id=configuration_id)
     except (AssemblyPlanError, MechanicalCatalogError, ValidationError) as exc:
         return _assembly_plan_error(exc)
     except LocalRunError as exc:

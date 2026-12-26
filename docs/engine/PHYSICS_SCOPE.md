@@ -4529,6 +4529,44 @@ numerical Fourier integral of the relief (2e-9), the matrix and the Abbe number,
   crossings do. Reference (`tests/test_probe_turned_light.py`, the Gaussian integrated over the mirror): a mirror of 1 mm radius
   whose centre lies 1.0 / 1.4 mm beside a window's 41 uW ghost turns 4.4 / 0.099 uW of it, and the plane it turns them to reads a
   bound of 10.2 / 0.39 uW. An annulus behind a 0.25 mm obstruction, 1.4 / 1.6 mm from the mirror's centre: 2.2 / 0.14 uW, bound 6.2 / 0.47 uW.
+  Light a budget stopped (`validation/stopped_light.py`). A traced beam the per-path interaction limit stops as it arrives at a
+  surface (`INTERACTION_LIMIT`), or the trace budget stops on its way or leaves queued (`PATH_LIMIT`), is light of unknown fate.
+  Where the beam has a valid Gaussian state, no central obstruction and a known power, outside crystals and gradient-index
+  media, it is charged only to the planes it may reach; the exclusion of a plane is a proof within the trace's model:
+  (1) the paraxial energy flow of a Gaussian beam runs along `x = c w(z)` across each axis, so the power within `K` radii on both
+  axes stays the same along the beam and what lies outside is at most `2 exp(-2 K^2)` of it; the slope of such a line is at most
+  `sqrt(2) K theta` off the chief ray and `w(z) <= w(z0) + theta |z - z0|`, so all of that light beyond the stop lies on straight
+  lines from the ball of `sqrt(2) K w(z0)` about the chief ray's point, in directions within `sqrt(2) K theta` of it. A beam
+  leaving a plane surface at incidence `i` leaves it within `rho (1 + (1 + tan c) sin i / (cos i - sin i tan c))` of that point
+  (`rho`, `c`: that ball's radius and that half angle); one leaving a curved surface anywhere on its clear aperture. (2) From
+  there it is followed like turned light, over every surface the cone leads to, reflected, refracted, straight on, or into every
+  direction from a grating, a diffractive phase, a modulator, a transmission map or a scattering surface, with no surface taken
+  to come first; only a surface that catches the whole cone hides what lies wholly behind it. A surface the light meets other
+  than wholly inside its clear aperture may also diffract it at its edge, into every direction on either side: the trace's own
+  severe-truncation rule sends such light to any plane ahead. Light that surfaces send round a loop and that a light already
+  followed from the same surface by the same event holds is merged into it, so a way on that light dropped at the floor below
+  is not weighed again, though what is merged may in the end carry more than the floor that way. That is closed by the
+  widening and the edge rule: round a loop the light's patch widens along every leg of non-zero length in a cone of non-zero
+  width, and its cone at every curved surface, so light that comes back is held only by a light widened at least as far; past
+  8 patches and 24 cones on a surface the lights kept there are widened to its whole clear aperture and to every direction on
+  that side, and light that comes back from such a light no longer lies wholly inside an aperture, so the edge rule sends it
+  from there into every direction on either side, at its whole power and never dropped: every plane a dropped way on could
+  lead to is reached. A face
+  of a crystal bounds its reflectance and transmittance by 1 and reflects into every direction, which holds every index and
+  wave a crystal may turn the light into; light the reach takes into a crystal that generates a second harmonic keeps the stop
+  on every plane, since the harmonic meets every later surface with the reflectances and transmittances of its own wavelength,
+  which the bounds at the stop's wavelength do not hold. (3) What is left out is stated: `K` is chosen per stop so that the
+  stops of one source line together leave out at most an eighth of its negligible level outside their envelopes, and a piece
+  whose bound falls to `1 / (8 n 4096)` of that level (`n` stops) is not followed; past 4096 such pieces, or 600 legs, the stop
+  may reach any plane. The 32 strongest stops of a run are followed. A medium of the scene that scatters, or whose scattering is
+  not known, keeps every stop on every plane (light scattered in the bulk is not followed), and so do a branch the path budget
+  refuses (its direction is set by the event that makes it, after the refusal), a line not launched, and every other unknown fate.
+  Reference (`tests/test_stopped_light_reach.py`): a 30 / 70 splitter sends 0.3 mW to a dump above and 0.7 mW into an uncoated
+  window, where the interaction limit stops it. The dump above reads 0.3 mW known and a plane to the side a known zero, the same
+  as with the limit raised; the planes below, ahead and behind, which the window's reflections and the light passing it reach,
+  stay undecided. A plane a mirror beside the beam turns light to stays bounded, and a stop before an iris that cuts its envelope
+  leaves a plane aside of the axis ahead undecided. A stop at a window before a BBO doubler may reach any plane; without the
+  doubler the same stop has a reach of its own.
   The light left out as negligible still bounds a plane's
   power targets, the one case of a plane with no traced arrival graded on a bound (`quantity_state` `BOUNDED`): `power_W` from 0 to its
   power on an absorbing plane, on a transparent one to its power times its open paths' crossings of the plane (at least

@@ -88,7 +88,7 @@ from ..polarization.uniaxial import Crystal
 from ..surfaces import Hits, PlaneBatch, RimBatch, SphereBatch, intersect, intersect_candidate
 from ..surfaces.geometry import sag_entry_times
 from .computation import path_lengths_after
-from .decisions import PartialCrossing, SceneIndex, crossing_group
+from .decisions import PartialCrossing, SceneIndex, crossing_group, widest
 from .envelope import PARALLEL_PLATE_TOL, Spread, add_spread, plate_spread
 from .footprint import bounds, clipping, obstruction
 from .footprint.beside import LightBeside
@@ -129,6 +129,7 @@ from .records import (
     SINK_BULK_ABSORPTION,
     SQRT_TWO,
     TRUNCATED_NOT_FOLLOWED,
+    StoppedLight,
 )
 from .records import (
     DETECTED as DETECTED,
@@ -255,6 +256,10 @@ from .scatter import (
 )
 from .scheduler import BRANCH_NOT_TRACED, LINE_NOT_TRACED, TraceScheduler, order_power, order_quantum
 
+
+#: The budget stops whose beam ``Tracer._stopped`` records: the interaction limit, a path the step budget stopped, a queued branch
+#: the step budget left untraced.
+_STOPS = frozenset({MAX_INTERACTIONS, TRACE_BUDGET, BRANCH_NOT_TRACED})
 
 class Tracer:
     #: Whether the scattered light of a scattering surface is recorded to be traced as rays (``ScatterOrigin``): for the
@@ -655,6 +660,27 @@ class Tracer:
             self.out.power_flows.append(PowerFlow(
                 kind, float(power_W), pk.src.source_id, pk.spectral_index, pk.wavelength_nm, pk.path_id,
                 None if surface is None else surface.surface_id, None if surface is None else surface.owner_id, detail))
+            if detail in _STOPS:
+                self._stopped(pk, kind, float(power_W), detail)
+
+    def _stopped(self, pk: _Packet, kind: str, power_W: float, detail: str) -> None:
+        """Record the beam a budget stopped (``StoppedLight``) for the ledger entry just booked: the interaction limit stops it
+        as it arrives at a surface, the trace budget as it leaves the last surface it met (``leaves``), or further on its way
+        (past the planes it crossed: what of it met a surface before there was recorded with that leg), or at its source. Not for a
+        beam without a valid Gaussian state, behind a central obstruction, of no power, or in a crystal or gradient-index
+        medium (its light does not travel along the chief ray's straight line there): that light stays of unknown fate on every plane."""
+        g = pk.gstate
+        if (not g.valid or pk.chief_obstructed or not power_W > 0.0 or pk.medium in self.scene.gradients
+                or pk.medium in self.scene.optic_axes or pk.crystal is not None):
+            return
+        radius, far = widest(g, (0.0,)), bounds._far_field(g)
+        if not (math.isfinite(radius) and math.isfinite(far)):
+            return
+        o, d = pk.o[0], pk.d[0]
+        self.out.stopped_light.append(StoppedLight(
+            len(self.out.power_flows) - 1, kind, pk.src.source_id, pk.spectral_index, pk.wavelength_nm, pk.path_id, power_W,
+            pk.medium, (float(o[0]), float(o[1]), float(o[2])), (float(d[0]), float(d[1]), float(d[2])), radius, far,
+            pk.segment_start if detail != MAX_INTERACTIONS and pk.segment_mm == 0.0 else None))
 
     def _bulk_split(self, pk: _Packet, kind: str, power_W: float) -> tuple[tuple[str, float], ...]:
         """A bulk extinction booked in the packet's medium as its absorbed and scattered parts (``scatter.bulk_shares``); any

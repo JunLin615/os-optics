@@ -82,6 +82,7 @@ from .._vendor.shared_contracts.common.hashes import (HashProfile, HashRef, Sha2
 from .._vendor.shared_contracts.common.identifiers import BuildVersion, ComponentKey, InstanceKey
 from .._vendor.shared_contracts.common.text import check_author_text
 from .._vendor.shared_contracts.design_catalog.optical_catalog import CatalogVersion
+from .._vendor.shared_contracts.optical_design.configuration import ConfigurationId
 from .._vendor.shared_contracts.optical_design.dof import DOF_AXIS_ORDER, DofAxisV1, DofControlIntentV1
 from .._vendor.shared_contracts.optical_design.optical_model import DesignIntentV1
 from .._vendor.shared_contracts.optical_design.workspace import OperationId
@@ -398,6 +399,8 @@ class DofNotDeliveredReasonV1(StrEnum):
     NO_COMPATIBLE_HARDWARE = "NO_COMPATIBLE_HARDWARE"
     HARDWARE_DID_NOT_FIT = "HARDWARE_DID_NOT_FIT"
     SLOT_NOT_ALONG_AXIS = "SLOT_NOT_ALONG_AXIS"
+    #: a compatible mount delivers this DOF, but none delivers it together with the other DOFs the optic retains
+    NOT_COMBINABLE_WITH_OTHER_DOFS = "NOT_COMBINABLE_WITH_OTHER_DOFS"
 
 
 class EnvelopeBasisV1(StrEnum):
@@ -476,6 +479,7 @@ class PlanFindingCodeV1(StrEnum):
     PLACEMENT_BELOW_BOARD = "PLACEMENT_BELOW_BOARD"
     PLACEMENT_OUTSIDE_BOARD = "PLACEMENT_OUTSIDE_BOARD"
     PLACEMENT_ABOVE_HEIGHT_RANGE = "PLACEMENT_ABOVE_HEIGHT_RANGE"
+    DECLARED_OPTIC_BEAM_PATH_UNDEFINED = "DECLARED_OPTIC_BEAM_PATH_UNDEFINED"
     OPTICAL_AXIS_VERTICAL = "OPTICAL_AXIS_VERTICAL"
 
 
@@ -582,6 +586,10 @@ def _sorted_unique(values: tuple[Any, ...]) -> bool:
 class ProjectBindingV1(StrictContractModel):
     project_hash: HashRef = Field(description="osc1 hash of the bound Project (subject 'project').")
     design_intent: DesignIntentV1
+    configuration_id: ConfigurationId | None = Field(
+        default=None, description="The configuration of a Project with configurations this plan mounts: the bound Project is "
+                                  "that configuration's Project (configured(id)). Absent for a Project of its own and for "
+                                  "a plan of a Project's base geometry (CONFIGURATION_NOT_SELECTED).")
 
     @model_validator(mode="after")
     def _ref(self) -> ProjectBindingV1:
@@ -1614,6 +1622,8 @@ class PlanCallSummaryV1(StrictContractModel):
     op_id: OperationId
     ops: tuple[OpResultV1, ...] = ()
     project_hash: Sha256Digest
+    configuration_id: ConfigurationId | None = Field(default=None, description="The configuration the revision mounts "
+                                                     "(bindings.project.configuration_id), when it records one.")
     project_changed: StrictBool = False
     project_written: str | None = None
     run_freshness: dict[str, Any] | None = Field(default=None, description="local run_freshness result when the Project moved.")
@@ -1674,6 +1684,7 @@ class AssemblyPlanErrorCode(StrEnum):
     PROJECT_REJECTED = "PROJECT_REJECTED"
     CONFIGURATION_NOT_SELECTED = "CONFIGURATION_NOT_SELECTED"
     RUN_HAS_CONFIGURATIONS = "RUN_HAS_CONFIGURATIONS"
+    CONFIGURATION_UNKNOWN = "CONFIGURATION_UNKNOWN"
 
 
 class PlanOpErrorCode(StrEnum):

@@ -2211,6 +2211,18 @@ So a `set_hardware` swap to a mount that clips a fold mirror's beam is found at 
 its fixing hole but whose slot does not reach it (`move_optic` with `refix` `KEEP_HOLE`, or `set_fixation` on a hole too
 near or too far) gives `RANGE_EXCEEDED` of the optic with the slot-travel `range_id`, `slot_mm` and `along_mm`, in place
 of `FIXATION_HOLE_INVALID` (which keeps the holes off the grid, off the fork's centreline or shared).
+A retained DOF the hardware does not deliver states the kernel's reason as it is (`DofNotDeliveredReasonV1`, derive's
+`DOF_REASONS`): `NOT_COMBINABLE_WITH_OTHER_DOFS` when a mount ranked after the chosen one delivers it but no compatible
+mount delivers it with the optic's other retained DOFs (was stated as `NO_COMPATIBLE_HARDWARE`, with the kernel's reason
+only in the derive finding's `details.kernel_reason`). A component whose declared optical model does not say where the
+beam leaves it (`declared.declared_optic`: `beam_path_undefined` `FRAME_REQUIRED` or `PORTS_REQUIRED`) is placed as a
+position-only anchor, as before, and the PLAN_OPTICS check now reports it (`_declared_exit_finding` in
+`assembly_plan/interfaces.py`): `DECLARED_OPTIC_BEAM_PATH_UNDEFINED` (UNKNOWN, the component's item, with `instance_id`,
+`reason` and `fields`, the model field to declare), so derive, reopen and check give the same finding and the plan reads
+`INCOMPLETE`. Both values are additive in plan schema `os-optics.assembly_plan` 1.0
+(`tests/test_plan_dof_reason_and_declared_exit.py`): every earlier revision loads unchanged. A revision that holds
+either value does not load in 0.15.0 to 0.19.0: they refuse the plan with `PLAN_DIR_INCONSISTENT` (exit 66), the problem
+naming the revision file and the field.
 
 A plan puts the Project's design +Z axis along lab height. Design items the plan does not mount are checked against the
 board (`_placement_findings` in `assembly_plan/interfaces.py`, `tests/test_plan_placement.py`).
@@ -2239,7 +2251,16 @@ every part is a light source. On the anchor-only path, an explicit `--beam-heigh
 inclusive range is refused before writing a revision (`PROJECT_REJECTED`, with the requested and supported heights).
 The plan of a Project with configurations mounts its base geometry and says so
 (`CONFIGURATION_NOT_SELECTED`); `run-optics` refuses it, and the derive prints the commands that plan one configuration
-from its own run; every printed command comes as `next`, `next_argv` and `next_commands` (per shell), names the
+from its own run. `derive --configuration ID` (`derive_plan(configuration_id=...)`, the `configuration_id` parameter of
+`derive_assembly_plan`) plans configuration `ID` directly: its `configured(ID)` Project, with the whole run of the
+configurations (its `configurations/ID` run is bound) or that configuration's own run; an id the Project does not
+declare, or one for a Project without configurations, is refused with `CONFIGURATION_UNKNOWN`. A plan of one
+configuration records it in its revisions, `bindings.project.configuration_id` (plan schema 1.0, an optional field in
+the plan digest; absent for every other plan, so earlier plans keep their bytes and digests). A derive with
+`--run RUN_DIR/configurations/ID` of that run's own Project records `ID` too; a derive `--from` a plan binding the same
+Project, edits and `run-optics` keep it. The call results and `history.jsonl` lines (`configuration_id`), the CLI
+summaries, `check --json`'s `plan`, the design BOM's `plan` and the purchase BOM report's `source` state it; the purchase
+BOM body does not. Every printed command comes as `next`, `next_argv` and `next_commands` (per shell), names the
 `--catalog` and `--mechanical` files given and repeats the plan's recorded settings. Plan outputs give `next_commands`
 as `{shell: [text, ...]}`, one text per command; `order quote` gives `{shell: text}` for its one command.
 

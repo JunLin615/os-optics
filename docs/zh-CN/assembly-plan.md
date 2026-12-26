@@ -75,6 +75,14 @@ os-optics assembly plan derive RUN_DIR/configurations/config-1/project.json --ru
 
 用 `--from` 推导的方案保留基础方案的 `plan_id` 和条目 ID，其 `content_digest` 不同。配置运行把每个配置的运行放在 `RUN_DIR/configurations/<id>`，旁边是它运行的 `project.json`：把该目录作为 `--run`。整个运行目录作为方案的运行会被拒绝（`RUN_HAS_CONFIGURATIONS`，退出码 65），其 `details.next` 给出每个配置的目录，并重复被拒绝命令的设置、`--plan-id`、`--tolerance`、`--catalog` 和 `--mechanical`。
 
+也可以直接为某一配置推导方案：`derive project.json --configuration config-1` 按该配置的几何（其元件位姿，与 `project run --configuration config-1` 运行的相同）推导方案；此时 `--run` 可以是整个 `RUN_DIR`（绑定其中 `configurations/config-1` 的运行），也可以是该配置自己的运行。Project 未声明的配置 ID，或对不含配置的 Project 使用 `--configuration`，会被拒绝（`CONFIGURATION_UNKNOWN`，退出码 65）；`RUN_DIR` 中没有该配置已完成的运行时，以 `RUN_HAS_CONFIGURATIONS` 拒绝。
+
+```bash
+os-optics assembly plan derive project.json --configuration config-1 --run RUN_DIR --from plan --out plan-config-1
+```
+
+某一配置的方案在每个修订版中记录该配置（`bindings.project.configuration_id`）；用上面打印的命令，从 `RUN_DIR/configurations/<id>/project.json` 加 `--run RUN_DIR/configurations/<id>` 推导的方案也会记录。用 `--from` 从绑定同一 Project 的方案推导时保留其配置，编辑和 `run-optics` 也保留。`derive`、`show`、`check` 和 `edit` 的摘要、`check --json` 的 `plan`、每条 `history` 记录、设计 BOM 的 `plan` 以及采购 BOM 报告的 `source` 都以 `configuration_id` 给出该配置；采购 BOM 本身（`order quote` 发送的请求体）不含它。独立 Project 的方案、基础几何的方案以及在此字段之前写入的方案没有 `configuration_id`，重新打开时不变，digest 也相同。
+
 打印的命令有三种形式：`next`（你的默认 shell 的文本）、`next_argv`（参数列表，供不经 shell 运行的 Agent 使用）和 `next_commands`（每个 shell 一组文本：`posix`，在 Windows 上还有 `powershell`；`next_shells` 说明 `next` 的文本适用于哪些 shell）。只需把 `RUN_DIR`、`NEW_PLAN_DIR_<id>`、`NEW_PLAN_DIR` 和 `DRAWING_DIR` 换成你自己的目录。在 `next` 或 `next_commands` 的文本中，使用不含空格和引号的名称或相对路径，例如 `run1` 或 `runs/zoom`：占位符可能是更长参数的开头（`RUN_DIR/configurations/config-1`），在那里加引号的路径在 Windows PowerShell 中不会保持为一个参数。目录路径含空格时，在 `next_argv` 的参数中替换占位符，并不经 shell 运行该列表；`preview.zip` 和 `BOM.json` 写在当前目录。这些命令带上你给出的 `--catalog` 和 `--mechanical` 文件，并重复方案记录的设置：客户光学平台（尺寸、孔距、边距、螺纹和指定的厚度）、光束高度、面包板尺寸上限、时间限制，以及仍归你所有的光学元件（`--customer-owned`；之后改为 OpenSci 供货的不会重复）。如果记录的设置无效，`next_note` 会指出该设置，并省略依赖它的命令。`os-optics view PLAN --catalog FILE` 只为这次查看读取同一个光学目录文件，不会导入它，也不会改变本设备的当前版本，因此打印的 `view` 带上你给出的 `--catalog`。含 `"` 的参数（JSON `--op`）的 PowerShell 文本按 PowerShell 版本和 `$PSNativeCommandArgumentPassing` 选择引号写法，因此在 Windows PowerShell 5.1 和 PowerShell 7 中都能运行；以 `\` 结尾且含空格的参数也是如此。没有 PowerShell 文本时（这样的参数含换行），所有文本只适用于 `posix`，`next_note` 会说明。
 
 ## 方案目录
@@ -106,7 +114,8 @@ os-optics assembly plan derive RUN_DIR/configurations/config-1/project.json --ru
 - 放置：你自己放置的每个零件：本体（几何未知时为原点）低于面包板顶面（错误）；原点超出面包板（警告；光源可以放在其旁边）或高于硬件能达到的最高光束高度（警告）；
 - 方案预览包的布局与碰撞检查：零件之间的干涉、零件超出面包板、光束轴被硬件遮挡；
 - 供应与目录：无人提供的零件、OpenSci 不带镜架提供的光学元件、当前目录中缺失的标识；
-- 光学：绑定到方案的光学运行对其 Project 是否仍然有效，以及方案是否安装的是包含配置的 Project 的基础几何。
+- 调整：Project 保留而硬件未提供的每个自由度（`DOF_NOT_DELIVERED`，警告），`details.reason` 为 `NO_COMPATIBLE_HARDWARE`、`HARDWARE_DID_NOT_FIT`、`SLOT_NOT_ALONG_AXIS`，或 `NOT_COMBINABLE_WITH_OTHER_DOFS`（有兼容的镜架提供该自由度，但没有镜架能同时提供它和该光学元件保留的其他自由度）；
+- 光学：绑定到方案的光学运行对其 Project 是否仍然有效，方案是否安装的是包含配置的 Project 的基础几何，以及你自己的零件中声明的光学模型（`optical_models`）没有说明光束从何处离开的每一个（`DECLARED_OPTIC_BEAM_PATH_UNDEFINED`，未知；`details.reason` 为 `FRAME_REQUIRED` 或 `PORTS_REQUIRED`，`details.fields` 给出需要声明的模型字段）。方案只保留该零件的位置，不知道光束经过它之后的路径。请声明模型的 `frame`（组合单元则声明 `ports`），再用 `--from` 重新推导。
 
 发现项指明它涉及的零件或零件对、涉及的接口、发现它的检查及其依据。严重程度决定状态：
 
@@ -202,7 +211,7 @@ os-optics order quote bom.json
 | 1 | 完成；方案 `HAS_ERRORS`（修订版或输出已写入；`derive` 仍会写出方案） |
 | 2 | 完成；方案 `INCOMPLETE`（`draw`：诊断图） |
 | 64 | 用法错误，或文件无法读取或写入 |
-| 65 | 命令因无效的 Project 或操作、缺少机械目录、`run-optics` 遇到 `CONFIGURATION_NOT_SELECTED`、`--run` 遇到 `RUN_HAS_CONFIGURATIONS` 或绘图被拒绝而停止。绘图拒绝包括 `PLAN_HAS_FINDINGS`、`DRAWING_NOTHING_TO_DIMENSION`、`PLAN_USER_HARDWARE_NOT_PROJECTABLE` 和未加 `--diagnostic` 时布局检查未通过。不会写入新修订版或图纸。打开方案时可能恢复 `plan.json`。 |
+| 65 | 命令因无效的 Project 或操作、缺少机械目录、`run-optics` 遇到 `CONFIGURATION_NOT_SELECTED`、`--run` 遇到 `RUN_HAS_CONFIGURATIONS`、`derive --configuration` 遇到 `CONFIGURATION_UNKNOWN` 或绘图被拒绝而停止。绘图拒绝包括 `PLAN_HAS_FINDINGS`、`DRAWING_NOTHING_TO_DIMENSION`、`PLAN_USER_HARDWARE_NOT_PROJECTABLE` 和未加 `--diagnostic` 时布局检查未通过。不会写入新修订版或图纸。打开方案时可能恢复 `plan.json`。 |
 | 66 | 方案目录不一致 |
 | 70 | os-optics 内部错误 |
 

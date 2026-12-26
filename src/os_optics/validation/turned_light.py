@@ -217,8 +217,37 @@ class TurnedLight:
                 if any(i in met for met in graph.met)})
         return graph
 
-    def _follow(self, sc: _Scene, share: TurnedShare, floor: float, counted: frozenset[int]) -> _Graph | None:
-        """Every patch and cone the share may leave a surface from, strongest first, with what follows from each."""
+    def beam_reach(self, wavelength_nm: float, centre, radius_mm: float, direction, reach_rad: float, medium: str, floor: float,
+                   most_dropped: int) -> frozenset[str] | None:
+        """The observation planes (ids) light may reach that leaves anywhere in the ball of ``radius_mm`` about ``centre`` in
+        ``medium``, in directions within ``reach_rad`` of ``direction`` (``validation/stopped_light.py``), over every surface it may
+        meet, with what an edge it meets may diffract (``_spread``'s ``edges``). ``floor``: the fraction of its power at or below
+        which a piece is not followed; ``None`` (any plane) where more than ``most_dropped`` pieces are not followed so, or more legs
+        than are followed. Unlike a turned share it meets no surface first: every surface its cone leads to, the one it is at
+        included, may take it. ``None`` also where the light may enter a crystal that generates a second harmonic: the harmonic
+        meets the surfaces after it with the reflectances and transmittances of its own wavelength, which the bounds at
+        ``wavelength_nm`` do not hold."""
+        if wavelength_nm not in self._scenes:
+            self._scenes[wavelength_nm] = _Scene(self.scene, self.library, wavelength_nm, self.faces)
+        sc = self._scenes[wavelength_nm]
+        d = _unit(direction)
+        free = _Light(_point(tuple(float(x) for x in centre), radius_mm, d), _cone(d, reach_rad, EITHER), sc.index(medium))
+        graph = self._follow(sc, None, floor, frozenset(), free)
+        if graph is None or graph.dropped > most_dropped:
+            return None
+        if any(i >= 0 and self._converts(i) for i in graph.left):
+            return None  # (light that enters a crystal generating a harmonic: the converted light is not followed at its wavelength)
+        return frozenset(self.scene.surfaces[i].interaction.observation_id or "" for i in self.planes
+                         if any(i in reached for reached in graph.reached))
+
+    def _follow(self, sc: _Scene, share: TurnedShare | None, floor: float, counted: frozenset[int],
+                free: _Light | None = None) -> _Graph | None:
+        """Every patch and cone the share (or the ``free`` light, ``beam_reach``) may leave a surface from, strongest first,
+        with what follows from each."""
+        if share is None:
+            assert free is not None
+            return self._spread(sc, _Graph(), [(-1.0, 0, 0, (-1, EITHER, "free"), free, 1.0, frozenset())], floor, False, counted,
+                                edges=True)
         first = self.index[share.surface_id]
         face, d = self.faces[first], _unit(share.direction)
         start = tuple(float(x) for x in share.start)
@@ -243,7 +272,6 @@ class TurnedLight:
                     heapq.heappush(waiting, (-power * weight, order, parent, (i, out.cone.side, how), out, weight, crossed))
                     order += 1
 
-        kept: dict[tuple[int, int, str], list[int]] = {}
         if lit is not None:
             leave(0, 1.0, first, beam, lit, frozenset())
         else:
@@ -252,6 +280,25 @@ class TurnedLight:
             passed = replace(beam, patch=patch, cone=replace(beam.cone, side=POSITIVE if along > 0.0 else NEGATIVE))
             waiting.append((-1.0, order, 0, (first, passed.cone.side, "passed"), passed, 1.0, frozenset()))
             order += 1
+        return self._spread(sc, graph, waiting, floor, straight_on, counted, order)
+
+    def _spread(self, sc: _Scene, graph: _Graph, waiting: list, floor: float, straight_on: bool, counted: frozenset[int],
+                order: int = 1, *, edges: bool = False) -> _Graph | None:
+        """``_follow`` from the lights ``waiting`` (heap entries: minus the power, order, parent node, (surface, side, event), the light,
+        the share of the parent's power, the planes crossed on the way). ``edges``: light a surface meets other than wholly inside its
+        clear aperture (``_within``) may also be diffracted by the aperture's edge, into every direction on either side (a hard edge
+        that truncates a beam severely sends its light to any plane ahead, ``decisions.leg_partial_crossings``)."""
+
+        def leave(parent: int, power: float, i: int, light: _Light, patch: _Face, crossed: frozenset[int]) -> None:
+            nonlocal order
+            for how, out, weight in self._exits(sc, light, i, patch):
+                if power * weight > floor:
+                    heapq.heappush(waiting, (-power * weight, order, parent, (i, out.cone.side, how), out, weight, crossed))
+                    order += 1
+                elif weight > 0.0:
+                    graph.dropped += 1
+
+        kept: dict[tuple[int, int, str], list[int]] = {}
         while waiting:
             negative, _, parent, key, light, weight, crossed = heapq.heappop(waiting)
             same = kept.setdefault(key, [])
@@ -270,15 +317,49 @@ class TurnedLight:
                 if straight_on and parent == 0:
                     reached -= counted
                 node = graph.add(light, reached)
+                graph.left.add(key[0])
                 same.append(node)
                 for i in self.physical:
                     patch = self._meets(light, i, hidden)
                     if patch is not None:
                         if i in self.rated and self._arrives(sc, light, i, patch):
                             graph.met[node][i] = math.sqrt(_focus(light.patch, patch))
-                        leave(node, -negative, i, light, patch, frozenset(k for k in reached if self._between(light.patch, k, patch)))
+                        crossing = frozenset(k for k in reached if self._between(light.patch, k, patch))
+                        leave(node, -negative, i, light, patch, crossing)
+                        if edges and not self._within(light, i):
+                            for side in (POSITIVE, NEGATIVE):
+                                heapq.heappush(waiting, (negative, order, node, (i, side, "edge"), _Light(patch, _any(patch, side), None), 1.0,
+                                                         crossing))
+                                order += 1
             graph.follows[parent].append((node, weight, crossed))
         return graph
+
+    def _within(self, light: _Light, i: int) -> bool:
+        """Whether every line of the light that meets surface ``i`` does so inside its clear aperture (an observation plane's active
+        area), away from every edge: it crosses both planes across the surface's axis that its profile lies between within the
+        aperture (as ``_catches``)."""
+        face, s = self.faces[i], self.scene.surfaces[i]
+        if light.cone.wide or not math.isfinite(light.patch.radius) or not math.isfinite(face.high - face.low):
+            return False
+        base = _dot(face.centre, face.axis)
+        region = s.interaction.active_aperture if s.interaction.kind == "observe" else s.aperture
+        for level in dict.fromkeys((base + face.low, base + face.high)):
+            crossing = _footprint(light, face.axis, level)
+            if crossing is None:
+                return False
+            foot, radius = crossing
+            if s.geometry == "sphere":
+                w = tuple(foot[k] - face.centre[k] for k in range(3))
+                across = _dot(w, face.axis)
+                room = s.aperture_radius - math.sqrt(max(_dot(w, w) - across * across, 0.0))
+            elif region is None or region.shape == "none":
+                room = math.inf
+            else:
+                w = tuple(foot[k] - float(s.origin[k]) for k in range(3))
+                room = apertures.room(region, _dot(w, s.u_axis), _dot(w, s.v_axis))
+            if room < radius:
+                return False
+        return True
 
     def _span(self, i: int, k: int) -> tuple[float, float]:
         """``_extent`` of the whole surface ``i`` along the axis of surface ``k``, kept (every leg asks for it)."""
@@ -539,6 +620,11 @@ class TurnedLight:
                 out.append(("reflected", _Light(patch, image, None if self._bends_inside(s, side) else index), min(r * r, 1.0)))
         return out
 
+    def _converts(self, i: int) -> bool:
+        """Whether a crystal that generates a second harmonic (``Scene.nonlinear``) lies on either side of surface ``i``."""
+        s = self.scene.surfaces[i]
+        return s.medium_pos in self.scene.nonlinear or s.medium_neg in self.scene.nonlinear
+
     def _bends_inside(self, s, side: int) -> bool:
         """Whether light does not travel straight in the medium on ``side`` of a surface (a gradient-index rod)."""
         return (s.medium_pos if side == POSITIVE else s.medium_neg) in self.scene.gradients
@@ -573,6 +659,8 @@ class _Graph:
         self.met: list[dict[int, float]] = [{}]
         self.follows: list[list[tuple[int, float, frozenset[int]]]] = [[]]
         self._legs: dict[bool, float] = {}
+        self.dropped = 0  # (the pieces not followed: at or below the floor)
+        self.left: set[int] = set()  # (the surfaces some followed light leaves: -1 for the free light's start)
         self._amplitudes: list[list[tuple[int, float]]] | None = None
 
     def add(self, light: _Light, reached: frozenset[int]) -> int:

@@ -12,7 +12,9 @@ with spares (the sum of the spare units), PLAN lines first, each group by SKU, `
 version ``1`` (for a service that reads only version 1): spares merged into the quantities and
 ``mechanical_supply: "NONE"``. The report beside it states the plan revision it came from, its status
 (``plan_status``) and its ERROR and UNKNOWN findings (``findings``), and every item it leaves out (``CUSTOMER_OWNED``,
-``UNRESOLVED`` or ``NOT_SELECTED``). The purchase BOM is an aid, not a gate: it is written whatever the plan's status, and
+``UNRESOLVED`` or ``NOT_SELECTED``). The design BOM's ``plan`` and the report's ``source`` state the configuration a
+plan of one configuration of a Project mounts (``configuration_id``); the purchase BOM itself is the service's request
+body and does not. The purchase BOM is an aid, not a gate: it is written whatever the plan's status, and
 the caller -- a person or the client's agent -- decides from the report whether to use it (#152). A plan that selects
 nothing has no purchase BOM (``PURCHASE_BOM_EMPTY``).
 """
@@ -75,9 +77,18 @@ def design_bom(revision: AssemblyPlanRevisionV1) -> dict[str, Any]:
                          "spare_units": sum(m.purchase.spare_units for m in members)},
         })
     body = {"schema": DESIGN_BOM_SCHEMA, "schema_version": DESIGN_BOM_SCHEMA_VERSION,
-            "plan": {"plan_id": revision.plan_id, "revision": revision.revision, "content_digest": revision.content_digest},
+            "plan": {"plan_id": revision.plan_id, "revision": revision.revision, "content_digest": revision.content_digest,
+                     **_configuration(revision)},
             "project_hash": revision.bindings.project.project_hash.digest, "lines": lines}
     return {**body, "bom_digest": osc1_digest(body)}
+
+
+def _configuration(revision: AssemblyPlanRevisionV1) -> dict[str, Any]:
+    """``{"configuration_id": ID}`` of a revision that mounts one configuration of a Project, else nothing (so the BOMs of
+    every other plan keep their bytes and digests)."""
+
+    configuration_id = revision.bindings.project.configuration_id
+    return {} if configuration_id is None else {"configuration_id": configuration_id}
 
 
 def _excluded(revision: AssemblyPlanRevisionV1) -> list[dict[str, Any]]:
@@ -140,7 +151,7 @@ def purchase_bom(revision: AssemblyPlanRevisionV1, *, schema_version: str = "2")
         warnings.append(f"the plan revision has {len(errors)} ERROR finding(s) ({', '.join(sorted({f['code'] for f in errors}))}): "
                         "the hardware this BOM lists may not build the design as planned")
     report = {"source": {"plan_id": revision.plan_id, "revision": revision.revision, "content_digest": revision.content_digest,
-                         "design_bom_digest": design["bom_digest"]},
+                         **_configuration(revision), "design_bom_digest": design["bom_digest"]},
               "plan_status": revision.status.state.value, "findings": open_findings,
               "schema_version": schema_version, "lines": len(lines), "units": sum(line["quantity"] for line in lines),
               "excluded": _excluded(revision), "warnings": warnings}
