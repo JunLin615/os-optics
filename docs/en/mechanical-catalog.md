@@ -19,6 +19,8 @@ Version `1.2` extends the engineering fields while keeping `1.0` and `1.1` reada
 
 Version `1.3` adds a `collision` profile to every OpenSci part. Each profile gives the quality of the evidence, the bounds in millimetres and the simplified bodies available for checking. Only `solid` parts qualify for ordinary static support selection. The Engine excludes `screen` (screening only) and `unverified` parts from that selection. A trial catalog can include restricted previews. See [assembly plans](assembly-plan.md) for the scope of the check.
 
+If one breadboard number covers several thicknesses, `thickness_mm` gives the thickest board. The Engine uses `collision.min_thickness_mm` to check clearance beside the board, where the thinnest variant leaves the least room above the supporting surface. The top face remains at Z = 0 for every variant.
+
 Display geometry has its own optional index, bound to the OpenSci mechanical version and SHA-256 of the exact document bytes. The mechanical catalog provides engineering facts and simple preview shapes. A translation stage's ordered axis keys define the moving bodies after `base`. The Viewer requires one complete display representation for that chain and falls back to the native preview for the entire stage if none is available. See [local assembly plans](assembly-plan.md) for Viewer behavior.
 
 ## Get the catalog

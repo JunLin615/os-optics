@@ -136,6 +136,8 @@ A plan using this schema reopens against that same document, with no separate co
 The kernel restricts static support choices to `solid` profiles. Checks and previews reject
 a mismatched binding. See [embedded geometry tests](../../tests/test_plan_embedded_collision.py).
 
+For boards with `thickness_mm` listed in `profile.conservative_parameters`, the envelope uses the maximum thickness. Only these boards require `collision.min_thickness_mm`, strictly between zero and that maximum. The top is at Z = 0. Side clearance uses the highest possible supporting surface at minus the minimum thickness.
+
 #### Separate files for schemas 1.0 through 1.2
 
 [The loader](../../src/os_optics/assembly_plan/collision.py) accepts bounded UTF-8 JSON with
