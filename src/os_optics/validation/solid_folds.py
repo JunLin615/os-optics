@@ -12,19 +12,21 @@ the body's medium on both sides. The body is convex (every aperture lies on the 
 aperture -- a mesh solid's planar patch -- by its corners, exactly; any other by its extent) and its medium has one known index
 (no crystal), and no source lies inside it. A polygon's cells are those of its bounding box that meet it (``_meets_outline``).
 
-Solids it does not take. An element of two or more media whose surfaces fall outside that (two or more body media -- a cemented
+Solids it does not take. A plane-faced element of two or more media outside that (two or more body media -- a cemented
 compound prism, a Glan prism's two bodies --, a crystal body, a non-convex body, a body side no face middle decides, a source
-inside, a grating face, a curved face) and whose surfaces may close a walk through three or more of them (``_may_fold``) has no
-certified sum: a ``SolidFold`` of no bound whose ``uncertified`` says why (``SEVERAL_BODY_MEDIA``, ``CRYSTAL_BODY``,
-``NON_CONVEX_BODY``, ``BODY_SIDE_UNDETERMINED``, ``SOURCE_INSIDE_BODY``, ``GRATING_FACE``, ``CURVED_FACE``), a closed return
-like a fold solid without a certificate. The open paths and the pairs count no such walk, and nothing here bounds it: no path
-is shown to exceed the counts there, but no bound may rest on a walk no count holds. Every other element keeps the pair and
-open-path treatment unchanged: one of two faces (a waveplate, a crystal plate: its walks alternate, the pairs' returns), a row
-of planes (``_row``: in an order in which each plane has every plane before it on one side and every plane after it on the
-other -- a cemented stack, a Wollaston or a Rochon prism; light a plane reflects stays on the side it came from, so between two
-reflections it crosses the planes between them and its reflections run along the row as in a stack of plates, which the open
-paths and the pairs count), and a body whose faces are all about one axis (a coaxial lens body, a cemented doublet: their
-normals' axes parallel and their aperture centres on one line; the light its lens body holds is ``validation/lens_bodies.py``'s).
+inside, a grating face) whose planes may close a walk through three or more of them (``_may_fold``: three or more planes that
+do not stand in a row) has no certified sum: a ``SolidFold`` of no bound whose ``uncertified`` says why
+(``SEVERAL_BODY_MEDIA``, ``CRYSTAL_BODY``, ``NON_CONVEX_BODY``, ``BODY_SIDE_UNDETERMINED``, ``SOURCE_INSIDE_BODY``,
+``GRATING_FACE``), a closed return like a fold solid without a certificate. The open paths and the pairs count no such walk,
+the closed-return screen searches none inside one element (``validation/closed_returns.py``), and nothing here bounds it: no
+path is shown to exceed the counts there, but no bound may rest on a walk nothing counts. Every other plane-faced element keeps
+the pair and open-path treatment unchanged: one of two faces (a waveplate, a crystal plate: its walks alternate, the pairs'
+returns) and a row of planes (``_row``: in an order in which each plane has every plane before it on one side and every plane
+after it on the other -- a cemented stack, a Wollaston or a Rochon prism; light a plane reflects stays on the side it came
+from, so between two reflections it crosses the planes between them and its reflections run along the row as in a stack of
+plates, which the open paths and the pairs count). An element with a curved face is not a solid here: the closed-return screen
+searches the trails through its curved faces (``closed_returns.curved_returns``) and ``validation/lens_bodies.py`` the light its
+lens bodies hold; walks among its plane faces alone are searched by neither (a prism with one curved face).
 
 Directions. Inside a homogeneous body light goes straight between two reflections, and a reflection at a plane maps its
 direction by the face's mirror image. Light gets into the body only through a face, refracted: its direction lies within the
@@ -223,8 +225,8 @@ def _spender(counter: WorkCounter | None) -> Spend:
 
 def solid_folds(sc: _Scene, paired: frozenset[frozenset[str]] = frozenset()) -> tuple[SolidFold, ...]:
     """The internal returns of every plane-faced solid of the scene that has a fold (module docstring), in the order of its
-    first surface, and of every solid this analysis does not take whose faces may close a fold (``_not_analysed``: no
-    certified sum). ``paired``: the pairs of surface ids whose returns the pair bounds count (finite). Its work counts against
+    first surface, and of every plane-faced solid this analysis does not take whose faces may close a fold (no certified sum:
+    module docstring, "Solids it does not take"). ``paired``: the pairs of surface ids whose returns the pair bounds count (finite). Its work counts against
     ``sc.work`` (``OutOfReturnWork`` at the limit)."""
     found = []
     solids, refused = _classified(sc)
@@ -248,33 +250,12 @@ NON_CONVEX_BODY = "NON_CONVEX_BODY"
 BODY_SIDE_UNDETERMINED = "BODY_SIDE_UNDETERMINED"
 SOURCE_INSIDE_BODY = "SOURCE_INSIDE_BODY"
 GRATING_FACE = "GRATING_FACE"
-CURVED_FACE = "CURVED_FACE"
-#: The relative allowance within which two faces' normal axes count as parallel and a face's centre as on a common axis
-#: (``_may_fold``).
-PARALLEL_TOL = 1e-9
 
 
 def _may_fold(sc: _Scene, members: list[int]) -> bool:
-    """Whether the surfaces ``members`` of one element may close a walk through three or more of them that is no row: three
-    or more of them, not a row of planes (``_row``) and not all about one axis (a coaxial lens body, a cemented doublet: their
-    normals' axes parallel and their aperture centres on one line along them)."""
-    if len(members) < 3:
-        return False
-    from .resonance import _dot
-
-    if all(sc.faces[i].plane for i in members):
-        return not _row(sc, members)
-    first = sc.faces[members[0]]
-    a, c = first.axis, first.centre
-    for i in members[1:]:
-        f = sc.faces[i]
-        if abs(abs(_dot(f.axis, a)) - 1.0) > PARALLEL_TOL:
-            return True
-        w = (f.centre[0] - c[0], f.centre[1] - c[1], f.centre[2] - c[2])
-        along = _dot(w, a)
-        if _dot(w, w) - along * along > (PARALLEL_TOL * (1.0 + f.radius + first.radius + abs(along))) ** 2:
-            return True
-    return False
+    """Whether the planes ``members`` of one element may close a walk through three or more of them: three or more planes that
+    do not stand in a row (``_row``)."""
+    return len(members) >= 3 and not _row(sc, members)
 
 
 def _row(sc: _Scene, members: list[int]) -> bool:
@@ -339,8 +320,8 @@ def _solids(sc: _Scene) -> list[_Solid]:
 
 
 def _classified(sc: _Scene) -> tuple[list[_Solid], list[tuple[_Solid, str]]]:
-    """The plane-faced solids this analysis takes (module docstring, "The solid"), and the elements it does not take whose
-    surfaces may close a fold (``_may_fold``), each with why (``_not_analysed``)."""
+    """The plane-faced solids this analysis takes (module docstring, "The solid"), and the plane-faced elements it does not take
+    whose faces may close a fold (``_may_fold``), each with why (module docstring, "Solids it does not take")."""
     from .resonance import NEGATIVE, POSITIVE, REFLECTING, _dot, _extent, _side_resolution
 
     def _inside(at: float, base: float, side: int) -> bool:
@@ -359,7 +340,6 @@ def _classified(sc: _Scene) -> tuple[list[_Solid], list[tuple[_Solid, str]]]:
         media = {m for i in members for m in (sc.surfaces[i].medium_pos, sc.surfaces[i].medium_neg)}
         refuse = _refusal(sc, owner, members, media, refused)
         if any(sc.surfaces[i].geometry != "plane" for i in members):
-            refuse(CURVED_FACE)
             continue
         if any(sc.kinds[i] == "diffraction_grating" for i in members):
             refuse(GRATING_FACE)

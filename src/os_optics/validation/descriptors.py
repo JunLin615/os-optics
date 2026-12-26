@@ -120,8 +120,8 @@ PLANE_POWER_VALIDITY = ("a plane with no traced arrival reads 0 W only where it 
 #: What the exposure bounds count inside solids and lenses, withhold and do not count (``EXPOSURE_MODEL``, ``power_rating_utilization``).
 EXPOSURE_NOT_COUNTED = ("the internal folds of a plane-faced solid (a cube's diagonal and faces, a penta prism's mirrors, total internal "
                         "reflection there) counted: its certified closed walks add to the open paths' count, and a solid without a certified "
-                        "sum of them is a closed return, as is a solid the fold analysis does not take (two or more media, a crystal, a non-convex body, a curved "
-                        "face off one axis) whose faces may close a fold; no bound on the faces of a curved lens body in which left-out light, followed as "
+                        "sum of them is a closed return, as is a plane-faced solid the fold analysis does not take (two or more media, a crystal, a non-convex "
+                        "body) whose faces may close a fold; no bound on the faces of a curved lens body in which left-out light, followed as "
                         "sampled rays through at most two reflections at lens faces, meets a face beyond its critical angle or passes a face "
                         "twice before its next reflection (EXPOSURE_BOUND_WITHHELD); not counted: such light reflected more often, and the parts "
                         "below 1 % of a branch's power that mirrors, splitters and plane faces turn")

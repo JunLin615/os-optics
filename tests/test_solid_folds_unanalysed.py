@@ -1,10 +1,10 @@
 """Solids the fold analysis does not take: their internal folds have no bound (issue #31).
 
 The open paths' and the pairs' counts leave out every walk that closes through three or more faces of one solid, and the fold
-analysis (``validation/solid_folds.py``) bounds those walks only in a convex plane-faced solid of one isotropic glass. A solid of
-two glasses or more, of a crystal, of a non-convex body or with a curved face that is no longer about one axis, whose faces may
-close such a walk, is a closed return without a series: no surface the left-out light reaches has an upper bound, and the run
-names the solid and why. Rows of planes and bodies about one axis close no such walk and keep their counts.
+analysis (``validation/solid_folds.py``) bounds those walks only in a convex plane-faced solid of one isotropic glass. A
+plane-faced solid of two glasses or more, of a crystal or of a non-convex body whose faces may close such a walk is a closed
+return without a series: no surface the left-out light reaches has an upper bound, and the run names the solid and why. Rows of
+planes close no such walk and keep their counts; so does a lens body, which is no plane-faced solid.
 
 Every power rating is fixture data declared in the test project.
 """
@@ -111,28 +111,21 @@ def test_a_solid_the_fold_analysis_does_not_take_has_no_bound(name, monkeypatch)
     assert all(before.crossing_field(sid) < math.inf for sid in fold.surfaces)
 
 
-def _doublet(tilted: bool = False) -> EngineeringComponentSnapshot:
-    """A cemented doublet of GLASS and SECOND (radii 60, -40 and -200 mm, clear to 10 mm); with ``tilted`` a plane face cut across
-    its edge at 45 deg, so that its faces are no longer about one axis."""
+def _doublet() -> EngineeringComponentSnapshot:
+    """A cemented doublet of GLASS and SECOND (radii 60, -40 and -200 mm, clear to 10 mm)."""
     first = B.singlet_lens("L", r1_mm=60.0, r2_mm=-40.0, thickness_mm=5.0, clear_radius_mm=10.0, material="GLASS", position=(0.0, 0.0, 0.0))
     second = B.singlet_lens("L", r1_mm=-40.0, r2_mm=-200.0, thickness_mm=3.0, clear_radius_mm=10.0, material="SECOND", position=(4.0, 0.0, 0.0))
     coated = RefractInteraction(coating=_constant(0.0025))
-    surfaces = [first.surfaces[0].model_copy(update={"surface_id": "front", "interaction": coated}),
+    surfaces = (first.surfaces[0].model_copy(update={"surface_id": "front", "interaction": coated}),
                 first.surfaces[1].model_copy(update={"surface_id": "cement", "medium_positive": "SECOND", "interaction": RefractInteraction()}),
-                second.surfaces[1].model_copy(update={"surface_id": "back", "interaction": coated})]
-    if tilted:
-        half = math.sqrt(0.5)
-        surfaces.append(PlaneSurface(surface_id="cut", origin_mm=(2.0, 8.0, 0.0), normal=(half, half, 0.0),
-                                     aperture=RectangularAperture(half_width_mm=3.0, half_height_mm=3.0), aperture_u_axis=(-half, half, 0.0),
-                                     medium_positive="air", medium_negative="GLASS", interaction=coated))
-    return first.model_copy(update={"surfaces": tuple(surfaces)})
+                second.surfaces[1].model_copy(update={"surface_id": "back", "interaction": coated}))
+    return first.model_copy(update={"surfaces": surfaces})
 
 
-def test_rows_and_bodies_about_one_axis_keep_the_counts_of_a_row():
-    """A solid whose planes stand in a row (a cemented stack of two glasses; a Wollaston and a Rochon prism of two crystals) and a
-    lens body about one axis (a cemented doublet) close no fold: light a plane reflects stays on its side, so their reflections
-    run along the row as in a stack of plates, which the pairs and the open paths count. A plane cut across the doublet's edge
-    leaves it no longer about one axis: a closed return, named as a curved face."""
+def test_rows_of_planes_and_lens_bodies_keep_their_counts():
+    """A solid whose planes stand in a row (a cemented stack of two glasses; a Wollaston and a Rochon prism of two crystals) closes
+    no fold: light a plane reflects stays on its side, so its reflections run along the row as in a stack of plates, which the
+    pairs and the open paths count. A cemented doublet is a lens body, not a plane-faced solid: its counts stand."""
     def face(sid, x, normal, positive, negative):
         return PlaneSurface(surface_id=sid, origin_mm=(x, 0.0, 0.0), normal=normal, aperture=CircularAperture(radius_mm=12.0),
                             medium_positive=positive, medium_negative=negative, interaction=RefractInteraction(coating=_constant(0.0025)))
@@ -152,9 +145,6 @@ def test_rows_and_bodies_about_one_axis_keep_the_counts_of_a_row():
         scene, library = _scene(lower_project(doc, catalog=prisms()).request.project)
         gains = resonance.return_gains(scene, library, [633.0])[633.0]
         assert not gains.solid_folds and gains.closed_return_screen == "COMPLETED_NO_RETURN", form
-    cut = _gains(ProjectSnapshot(components=(feed, _doublet(tilted=True)), materials=(GLASS, SECOND)))
-    (fold,) = cut.solid_folds
-    assert fold.uncertified == "CURVED_FACE" and cut.closed_return_screen == "POTENTIAL_RETURN"
 
 
 def test_a_glan_prism_whose_bodies_may_fold_has_no_bound():

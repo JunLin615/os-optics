@@ -145,8 +145,8 @@ notice gives the lens faces and the angles. Reduce the beam or its angle at that
 obtain a bound. `CLOSED_RETURN_NOT_BOUNDED` names the surfaces the light can circulate through.
 A solid whose internal folds the engine cannot bound is named there too, with the reason in
 `solid_fold_reasons`: for example `SEVERAL_BODY_MEDIA` (a cemented compound prism or a Glan prism),
-`CRYSTAL_BODY`, `NON_CONVEX_BODY` or `CURVED_FACE`. Solids whose faces stand in a row (a cemented
-stack, a Wollaston or Rochon prism) and lenses about one axis (a cemented doublet) keep their bounds.
+`CRYSTAL_BODY` or `NON_CONVEX_BODY`. Solids whose faces stand in a row (a cemented stack, a
+Wollaston or Rochon prism) keep their bounds.
 
 An element beside a beam can turn part of it onto a rated surface. That surface's exposure lists the light
 in `turned_light`, with the surfaces that turn it (`turned_at`) and the most irradiance it can bring there. The
