@@ -67,6 +67,11 @@ Check the overall status after every edit. A passing preview alone can miss a cl
 in a detailed support. Use `--require-check` on edits to refuse new errors or unknown results.
 See [static collision checks](docs/en/assembly-plan.md#static-collision-checks) for scope and recovery.
 
+To [share board holes and space](docs/en/assembly-plan.md#compose-a-shared-board), start with
+`os-optics assembly plan compose list` and the operator's pinned inputs. Keep user constraints locked,
+authorize only explicit substitutions and use `require_board` for actual support requests. Read the scope
+of each group and the shared screening report. Preserve the original plan and every accepted revision.
+
 For a [reviewed component trial](docs/en/assembly-plan.md#reviewed-component-trials), use
 `os-optics assembly plan component list` with a local library and its independently reviewed digest.
 Choose a SKU and read `component show SKU` before selecting a case. Keep user-locked parts, verify any

@@ -403,6 +403,46 @@ os-optics assembly plan component reopen trial.json
 检查 `result.placement.warnings` 和 `case.exclusions`。摆位只覆盖局部尺寸。整机碰撞、通光、锁紧和承载
 仍待验证。状态保留 `INCOMPLETE`，采购清单为空。
 
+## 在同一块板上组合试装
+
+需要让专用组件与普通支撑共用板孔和空间时，使用 `os-optics assembly plan compose`。组合试装有独立的修订历史，
+原计划只读。操作者提供已复核的构型文件、独立核对的 SHA-256 和审核时使用的机械、光学目录。各组件和接口库独立校验。
+
+```bash
+inputs=(--library reviewed.json --library-sha256 "$REVIEWED_SHA" --mechanical mechanical.json --catalog optical.json)
+os-optics assembly plan compose list "${inputs[@]}"
+os-optics assembly plan compose solve "${inputs[@]}" --request request.json --out first.json --html trial.html
+os-optics assembly plan compose edit first.json "${inputs[@]}" --expected-base "$FIRST_DIGEST" --request next.json --out second.json
+os-optics assembly plan compose reopen second.json "${inputs[@]}"
+```
+
+已有装配计划时，每条命令都加 `--plan PLAN`，将查询结果的 `bindings.base_digest` 填到每次请求的 `base_digest`。
+也可以只选一块目录板。下面的板号、构型名和操作名需换成审核库给出的实际值。只列入用户允许的操作。
+
+```json
+{
+  "board_sku": "BOARD-SKU",
+  "occupied": [[2, 4]],
+  "groups": [{
+    "id": "source",
+    "locked": true,
+    "require_board": true,
+    "choices": [{"recipe": "clamped-source", "approve": ["TEST_HOUSING", "SUPPORT_SPACER"]}]
+  }]
+}
+```
+
+- 用 `list --sku SKU` 查配件变更、尺寸和限制。夹具绑定指定的 `instance` 或构型自带的光源。可用 `holes` 锁住两根隔柱的孔，出光口位置固定。
+- 每组给出一个或多个准许的选择。`occupied` 是从零开始的板孔下标。支撑杆和参考底座可用 `grid` 指定固定孔或中心。
+  位移台可指定四孔 `holes`、轴位 `positions_mm` 或锚点 `target_anchor_mm`。在有审核依据的选择坐标系内可用
+  `auto_holes` 授权自动选孔。台面另用 `occupied_output_uv_mm` 占孔。实际转接板会替换示意板。
+- `obstacles_mm` 每个禁区给六个数，依次为最小和最大 XYZ。`budget` 限制尝试的组合数。先排锁定组，重试前释放上次的孔和空间。预算耗尽时仍有未试的选择。
+- 修改时提交完整新请求。锁定组保留已选构型、选项、板及摆位。撤销时重开上一份文件。重开逐次重算历史。失败不会覆盖旧文件。
+- 按组读取 `scope`。设 `require_board` 为真时，仅对中、虚拟诊断或仅局部配合会返回缺少的连接输入。空架与参考底座仍有各自限制。
+  `design_bom.local_only` 单列未上板件。Viewer 使用名义模型、包络和基准标记。判断前先读 `screening.risks` 和 `screening.unverified`。
+
+退出码 0 只说明完成试算，状态仍为 `INCOMPLETE`，禁止导出采购清单。静态碰撞、光学性能、螺纹啮合、承载与实物安装分别核实。
+
 ## 手动位移台试摆
 
 执行 `os-optics catalog sync` 后，`translation-stage`、`iris`、`laser-clamp` 和 `tube` 可直接使用当前唯一的机械目录。配置了多个来源时，用 `--mechanical FILE` 指定其中一份。`tube` 还可按 Project 或当前版本查找光学目录。重开快照时需要同一份目录。

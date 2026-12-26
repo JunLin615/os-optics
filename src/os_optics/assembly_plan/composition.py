@@ -1,0 +1,299 @@
+"""Offline assembly overlays. The ordinary plan, component trials and local evidence stay independently bound."""
+
+from __future__ import annotations
+
+from copy import deepcopy
+from hashlib import sha256
+from itertools import product
+from math import prod
+import re
+
+from ..local import load_public_catalog
+from .component_trials import ComponentTrials, TrialError, encode, parse_object
+from .composition_layout import Layout
+from .kernel.catalog import KBoard, KernelCatalog
+from .mechanical import MechanicalSources
+from .workflow import open_plan
+
+LIBRARY = "opensci.assembly_plan.composition_inputs"
+SCHEMA = "opensci.assembly_plan.composition"
+
+
+def digest(value):
+    return sha256(encode(value)).hexdigest()
+
+
+def _validate(request):
+    if not isinstance(request, dict) or request.keys() - {
+        "board_sku",
+        "groups",
+        "occupied",
+        "obstacles_mm",
+        "budget",
+        "base_digest",
+    }:
+        raise TrialError("INVALID_COMPOSITION_REQUEST")
+    groups = request.get("groups")
+    if not isinstance(groups, list) or not isinstance(request.get("board_sku"), str):
+        raise TrialError("BOARD_AND_GROUPS_REQUIRED")
+    if type(request.get("budget", 1)) is not int or request.get("budget", 1) < 1:
+        raise TrialError("INVALID_SEARCH_BUDGET")
+    if any(not isinstance(request.get(key, []), list) for key in ("occupied", "obstacles_mm")):
+        raise TrialError("INVALID_RESERVATIONS")
+    for box in request.get("obstacles_mm", []):
+        if (
+            not isinstance(box, list)
+            or len(box) != 6
+            or not all(type(x) in (int, float) for x in box)
+            or not all(lo < hi for lo, hi in zip(box[:3], box[3:]))
+        ):
+            raise TrialError("INVALID_KEEPOUT")
+    names = set()
+    for group in groups:
+        if (
+            not isinstance(group, dict)
+            or group.keys() - {"id", "choices", "locked", "require_board"}
+            or not isinstance(group.get("id"), str)
+            or not re.fullmatch(r"[a-zA-Z0-9_-]+", group["id"])
+            or group["id"] in names
+            or type(group.get("locked", False)) is not bool
+            or type(group.get("require_board", False)) is not bool
+            or not isinstance(group.get("choices"), list)
+            or not group["choices"]
+        ):
+            raise TrialError("INVALID_GROUP")
+        names.add(group["id"])
+        for c in group["choices"]:
+            if (
+                not isinstance(c, dict)
+                or not isinstance(c.get("recipe"), str)
+                or not isinstance(c.get("approve", []), list)
+                or any(not isinstance(a, str) for a in c.get("approve", []))
+            ):
+                raise TrialError("INVALID_CHOICE")
+    return sorted(groups, key=lambda g: (not g.get("locked"), len(g["choices"])))
+
+
+class CompositionPlanner:
+    """Only reviewed recipes can contribute facts. Each trial starts with a fresh resource ledger."""
+
+    def __init__(self, mechanical: bytes, optical: bytes, library: bytes, *, trusted_sha256: str, plan=None):
+        if sha256(library).hexdigest() != trusted_sha256:
+            raise TrialError("COMPOSITION_LIBRARY_DIGEST_MISMATCH")
+        doc = parse_object(library)
+        if doc.get("schema") != LIBRARY or doc.get("schema_version") != "1.0":
+            raise TrialError("INVALID_COMPOSITION_LIBRARY")
+        self.pins = dict(mechanical_sha256=sha256(mechanical).hexdigest(), optical_sha256=sha256(optical).hexdigest())
+        if doc.get("bindings") != self.pins:
+            raise TrialError("STALE_COMPOSITION_INPUTS")
+        self.pins["library_sha256"] = trusted_sha256
+        self.mechanical = mechanical
+        self.optical = optical
+        self.sources = MechanicalSources.of(mechanical)
+        if self.sources.documents[0].document.schema_version != "1.3":
+            raise TrialError("EMBEDDED_COMPONENT_INPUT_REQUIRED")
+        self.catalog = KernelCatalog.from_sources(self.sources)
+        self.identities = {r["opensci_sku"]: r for r in parse_object(mechanical)["identities"]}
+        self.trials = {}
+        if not isinstance(doc.get("libraries", {}), dict):
+            raise TrialError("INVALID_COMPOSITION_LIBRARY")
+        for pin, subdoc in doc.get("libraries", {}).items():
+            if not isinstance(subdoc, str):
+                raise TrialError("INVALID_COMPOSITION_LIBRARY")
+            # Validate each file on its own. Never turn interface-only entries into release candidates.
+            engine = ComponentTrials(mechanical, optical, subdoc.encode(), trusted_sha256=pin)
+            for row in engine.candidates()["candidates"]:
+                sku = row["sku"]
+                if sku in self.identities:
+                    raise TrialError("COMPONENT_IDENTITY_CONFLICT", sku=sku)
+                self.trials[sku] = engine
+                self.identities[sku] = engine.inspect(sku)["identity"]
+        self.recipes = doc.get("recipes")
+        if (
+            not isinstance(self.recipes, dict)
+            or not self.recipes
+            or any(
+                not isinstance(s, dict) or not isinstance(s.get("sku"), str) or not isinstance(s.get("kind"), str)
+                for s in self.recipes.values()
+            )
+        ):
+            raise TrialError("INVALID_COMPOSITION_LIBRARY")
+        self.native = None
+        self.path = plan
+        if plan is not None:
+            self._bind()
+
+    def _bind(self):
+        base = open_plan(self.path, catalog=load_public_catalog(self.optical), mechanical=self.sources)
+        revision = base.head
+        checked = base.check(revision.revision)
+        if base.verify() or checked.validation.status.value != "PASS" or revision.status.counts.error:
+            raise TrialError("INVALID_BASE_PLAN")
+        self.native = revision, base.context(revision), checked.findings
+        self.pins["base_digest"] = revision.content_digest
+
+    def candidates(self, sku=None):
+        rows = {}
+        for name, spec in self.recipes.items():
+            if sku is not None and sku not in (spec["sku"], spec.get("payload")):
+                continue
+            rows[name] = {
+                k: deepcopy(spec[k])
+                for k in (
+                    "sku",
+                    "kind",
+                    "case",
+                    "requires",
+                    "limits",
+                    "payload",
+                    "stage",
+                    "missing",
+                    "support",
+                    "conditions",
+                    "parameters",
+                    "collision",
+                    "mounting",
+                    "grid",
+                )
+                if k in spec
+            }
+        return dict(bindings=dict(self.pins), recipes=rows)
+
+    def _place(self, state, choice):
+        from .composition_parts import place
+
+        name = choice["recipe"]
+        spec = self.recipes.get(name)
+        if not spec:
+            raise TrialError("UNKNOWN_RECIPE", recipe=name)
+        missing = sorted(set(spec.get("requires", [])) - set(choice.get("approve", [])))
+        if missing:
+            raise TrialError("APPROVAL_REQUIRED", actions=missing)
+        try:
+            result = place(self, state, deepcopy(spec), choice)
+        except (TypeError, KeyError, AttributeError, StopIteration) as exc:
+            raise TrialError("INVALID_RECIPE_INPUT", recipe=name) from exc
+        state.results[state.group] = dict(
+            choice=choice,
+            sku=spec["sku"],
+            limits=spec.get("limits", []),
+            conditions=spec.get("conditions", []),
+            **result,
+        )
+
+    def _solve(self, request, locks):
+        request = parse_object(encode(request))
+        groups = _validate(request)
+        if request.get("base_digest") != self.pins.get("base_digest"):
+            raise TrialError("STALE_BASE_PLAN")
+        board = self.catalog.member(request["board_sku"])
+        if not isinstance(board, KBoard):
+            raise TrialError("UNKNOWN_BOARD")
+        if not groups and not locks and not self.native:
+            raise TrialError("BOARD_AND_GROUPS_REQUIRED")
+        if not locks.keys() <= {g["id"] for g in groups}:
+            raise TrialError("LOCKED_GROUP_REMOVED")
+        options = []
+        for g in groups:
+            choices = g["choices"]
+            if g["id"] in locks:
+                if not g.get("locked"):
+                    raise TrialError("LOCKED_GROUP_CHANGED", group=g["id"])
+                choices = [c for c in choices if encode(c) == encode(locks[g["id"]]["choice"])]
+                if not choices:
+                    raise TrialError("LOCKED_GROUP_CHANGED", group=g["id"])
+            options.append(choices)
+        total = prod(map(len, options))
+        best = None
+        failures = []
+        tried = 0
+        for sequence in product(*options):
+            if tried == request.get("budget", total):
+                break
+            tried += 1
+            state = Layout(self, board, request)
+            try:
+                for g, c in zip(groups, sequence, strict=True):
+                    state.group = g["id"]
+                    self._place(state, c)
+                    solved = state.results[state.group]
+                    if g.get("require_board") and solved["scope"] in {"LOCAL_ONLY", "ALIGN_ONLY", "VIRTUAL_ONLY"}:
+                        raise TrialError("MISSING_CONNECTION_INPUT", scope=solved["scope"], missing=solved["missing"])
+                    if state.group in locks and digest(state.results[state.group]) != digest(locks[state.group]):
+                        raise TrialError("LOCKED_PLACEMENT_CHANGED")
+            except (TrialError, ValueError) as error:
+                failures.append(
+                    dict(
+                        group=state.group, recipe=c["recipe"], reason=str(error), details=getattr(error, "details", {})
+                    )
+                )
+                continue
+            if best is None or len(state.risks) < len(best.risks):
+                best = state
+            if not state.risks:
+                break
+        if not best:
+            reason = (
+                "SEARCH_BUDGET_EXHAUSTED"
+                if tried < total
+                else ("FIXED_LAYOUT_REJECTED" if total == 1 else "NO_ALLOWED_LAYOUT")
+            )
+            raise TrialError(reason, attempts=tried, failures=failures)
+        return dict(
+            request=request,
+            search=dict(
+                attempts=tried, allowed=total, failures=failures, budget_exhausted=bool(best.risks and tried < total)
+            ),
+            **best.export(),
+        )
+
+    def _replay(self, requests):
+        if self.path is not None:
+            self._bind()
+        history, locks = [], {}
+        for index, request in enumerate(requests, 1):
+            if not isinstance(request, dict):
+                raise TrialError("INVALID_COMPOSITION_REQUEST")
+            if locks and history and request.get("board_sku") != history[-1]["request"]["board_sku"]:
+                raise TrialError("BOARD_LOCKED")
+            result = self._solve(request, locks)
+            locks = {g["id"]: result["groups"][g["id"]] for g in request["groups"] if g.get("locked")}
+            snapshot = dict(
+                schema=SCHEMA,
+                schema_version="1.0",
+                status="INCOMPLETE",
+                physical_fit="UNVERIFIED",
+                bindings=dict(self.pins),
+                revision=index,
+                history=list(history),
+                **result,
+            )
+            snapshot["digest"] = digest(snapshot)
+            history.append(dict(request=result["request"], digest=snapshot["digest"]))
+        return parse_object(encode(snapshot))
+
+    def solve(self, request):
+        return self._replay([request])
+
+    def reopen(self, snapshot):
+        try:
+            sources = [row["request"] for row in snapshot["history"]] + [snapshot["request"]]
+            checked = self._replay(sources)
+            if encode(checked) == encode(snapshot):
+                return checked
+        except (ValueError, TypeError, KeyError):
+            pass
+        raise TrialError("STALE_OR_INCONSISTENT_COMPOSITION")
+
+    def edit(self, snapshot, request, *, expected_base):
+        if self.reopen(snapshot)["digest"] != expected_base:
+            raise TrialError("STALE_COMPOSITION_REVISION")
+        return self._replay([row["request"] for row in snapshot["history"]] + [snapshot["request"], request])
+
+    def scene(self, snapshot):
+        from ..viewer.composition import composition_scene
+
+        return composition_scene(self, self.reopen(snapshot))
+
+    def purchase_bom(self, snapshot):
+        raise TrialError("COMPOSITION_PURCHASE_FORBIDDEN")

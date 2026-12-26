@@ -770,7 +770,8 @@ def register(assembly: Any) -> None:
         parser.set_defaults(handler=_guard(work))
         return parser
 
-    from . import cli_component, cli_sequence
+    from . import cli_component, cli_composition, cli_sequence
+    cli_composition.register(add)
     cli_component.register(add)
     cli_sequence.register(add, _common)
 

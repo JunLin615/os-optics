@@ -173,6 +173,37 @@ edge margin or nonpositive distance margin to any projected box prevents placeme
 a conservative screen. Reopening uses the effective request and the original projections.
 Neither interface derives a support chain or updates the underlying catalog facts.
 
+### Shared-board composition
+
+[CompositionPlanner](../../src/os_optics/assembly_plan/composition.py) reads a local
+`opensci.assembly_plan.composition_inputs` 1.0 document. Its `bindings` contain both catalog file hashes.
+Each `libraries` key is the SHA-256 of its exact UTF-8 component library string. A trusted operator binds
+the entire file outside the request. `recipes` map names to a target SKU, kind, approved case and required
+actions. Private evidence, reference dimensions and installation alternatives belong to those inputs.
+The caller selects a recipe and any permitted hole or position variables. Existing component and interface
+snapshots keep their own schemas and cannot be promoted through this command.
+
+The separate `opensci.assembly_plan.composition` 1.0 snapshot records its request and prior requests with
+their digests. An optional ordinary base must open and pass validation with the bound documents. Recompute
+the base context, project transform and every overlay revision before accepting a saved result. The original
+1.0 support contract and its embedded collision checks stay in force. Replaying against a changed base fails.
+
+[Layout](../../src/os_optics/assembly_plan/composition_layout.py) owns instance IDs, support parents, other
+contacts, reservations and design quantities for one attempt. The board top is at world Z=0 in millimetres.
+A fresh ledger per choice combination prevents partial reservations on retry. The engine preserves original
+instances, including the source, and checks nominal beam segments against added bodies. Native planners
+handle internal fits. Cross-group checks use solid primitives where supported, conservative envelopes for
+screening or tilt, and explicit unknowns for absent geometry. A screen overlap is a risk. Keepouts and
+the dedicated stage envelope checks can reject a placement. A local datum cannot create a board pose.
+
+[StagePayload](../../src/os_optics/assembly_plan/kernel/translation_stage.py) supplies thickness, taps and
+bounds to both selection and placement. The ordinary observation planner retains its virtual payload.
+The [stage adapter](../../src/os_optics/assembly_plan/stage_payload.py) accepts a separately bound identity
+or an empty face. A stage reference already includes its output offset. Apply only the final layer's
+accumulated translation when carrying a reviewed receiver pose into the board frame. A post replacement
+removes the stock projection before screening. Trial snapshots always prohibit purchase export.
+
+
 ### Native display adapters
 
 The command line supplies an authorized reader to the [display resolver](../../src/os_optics/viewer/display_geometry.py).

@@ -427,6 +427,57 @@ Read `result.placement.warnings` and `case.exclusions`. The pose covers local di
 collision checks, optical clearance, locking and load capacity remain unverified. The trial stays
 `INCOMPLETE`, with an empty purchase BOM.
 
+## Compose a shared board
+
+Use `os-optics assembly plan compose` when a reviewed component and an ordinary support layout must share holes and space.
+This local extension has its own revision history. It reads the ordinary plan without writing to it. The operator provides
+a reviewed composition file and a SHA-256 digest obtained independently. Pass the synchronized mechanical and optical
+catalogs that were used in that review. The component and interface libraries retain their separate bindings.
+
+```bash
+inputs=(--library reviewed.json --library-sha256 "$REVIEWED_SHA" --mechanical mechanical.json --catalog optical.json)
+os-optics assembly plan compose list "${inputs[@]}"
+os-optics assembly plan compose solve "${inputs[@]}" --request request.json --out first.json --html trial.html
+os-optics assembly plan compose edit first.json "${inputs[@]}" --expected-base "$FIRST_DIGEST" --request next.json --out second.json
+os-optics assembly plan compose reopen second.json "${inputs[@]}"
+```
+
+For an existing layout, add `--plan PLAN` to every command and copy `bindings.base_digest` from the listing into
+`base_digest` in each request. Otherwise start from a catalog board. Replace the example identifiers with the exact
+board SKU, recipe name and required actions from your reviewed inputs. Include only changes the user allows.
+
+```json
+{
+  "board_sku": "BOARD-SKU",
+  "occupied": [[2, 4]],
+  "groups": [{
+    "id": "source",
+    "locked": true,
+    "require_board": true,
+    "choices": [{"recipe": "clamped-source", "approve": ["TEST_HOUSING", "SUPPORT_SPACER"]}]
+  }]
+}
+```
+
+- Use `list --sku SKU` to inspect required actions, dimensions and limitations. A clamp binds to an existing
+  `instance` or the reviewed source. An optional pair of `holes` pins its spacers. The original emission point stays fixed.
+- Choose one or more allowed alternatives per group. `occupied` uses zero-based board indices. A supported post or
+  reference base can take `grid`. A stage takes four `holes`, a reviewed axis position in `positions_mm` or a target
+  `target_anchor_mm`. Set `auto_holes` to true for an authorized hole search in a reviewed selection frame.
+  Use `occupied_output_uv_mm` for taps on that stage. A real adapter replaces the illustrative plate.
+- `obstacles_mm` lists forbidden boxes as six numbers, minimum XYZ followed by maximum XYZ. Set `budget` to limit
+  the number of choice combinations attempted. The solver tries locked groups first and rebuilds reservations for
+  each attempt. An exhausted budget leaves alternatives unexplored.
+- An edit supplies the whole replacement request. A lock preserves the selected recipe, choices, board and placement.
+  Retain the original file for undo. Reopening rechecks every revision. Failed edits leave the prior file intact.
+- Check each group's `scope`. With `require_board` set to true, an alignment, virtual diagnostic or local-only fit
+  fails with the missing connection inputs. Empty mounts and reference bases retain their specific limits.
+  `design_bom.local_only` holds unconnected parts separately. The Viewer uses nominal geometry, envelopes and
+  markers. Read `screening.risks` and `screening.unverified` before interpreting any result.
+
+Exit 0 means the preview ran. The status remains `INCOMPLETE`, with no purchase export. Static clearance, optical
+performance, thread engagement, load capacity and actual installation require their own evidence.
+
 ## Manual translation stage trial
 
 After `os-optics catalog sync`, the `translation-stage`, `iris`, `laser-clamp` and `tube` commands can use a single active mechanical catalog. An explicit `--mechanical FILE` selects that file. When multiple sources are configured, choose one file. The tube command can also resolve its optical catalog from the Project or active release. Keep the same catalog for replay.
