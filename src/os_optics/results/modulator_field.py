@@ -512,7 +512,10 @@ class _SharedWeights:
 
     def put(self, compute: Callable[..., Any], light: tuple[Any, ...], key: tuple[Any, ...], value: Any) -> None:
         index = (compute, light, key, _WEIGHT_SETTINGS)
-        size = sum(level.nbytes for levels in (value.values() if isinstance(value, dict) else (value,)) for level in levels)
+        size = 0
+        for levels in value.values() if isinstance(value, dict) else (value,):
+            for level in levels:
+                size += level.nbytes
         with self._lock:
             if index not in self._held and size <= SHARED_WEIGHTS_BYTES:
                 self._held[index] = (value, size)
@@ -1144,7 +1147,7 @@ class _Spectra:
     def capacity(self, size: tuple[int, int]) -> int:
         """How many transforms of ``size`` are held at once (at least two: a pair's)."""
 
-        return max(2, SPECTRA_BYTES // (16 * size[0] * size[1]))
+        return max(2, SPECTRA_BYTES // (np.dtype(np.complex128).itemsize * size[0] * size[1]))
 
     def order(self, groups: dict[Any, list[tuple[int, int]]], size: tuple[int, int]) -> list[Any]:
         """The keys of ``groups`` (each its pairs of states) in an order that takes few transforms again: each next the one
@@ -1154,7 +1157,7 @@ class _Spectra:
         capacity, remaining, out = self.capacity(size), list(groups), []
         needs = {key: list(dict.fromkeys(n for pair in groups[key] for n in pair)) for key in groups}
         while remaining:
-            best = min(remaining, key=lambda key: sum(n not in held for n in needs[key]))
+            best = min(remaining, key=lambda key: len([n for n in needs[key] if n not in held]))
             remaining.remove(best)
             out.append(best)
             for n in needs[best]:
@@ -1336,7 +1339,7 @@ def _pair_sums(pairs: list[tuple[int, int]], zones: dict[tuple[int, int], int], 
                     held[key[0]] = None
                 product = np.empty(size, dtype=np.complex128)
                 for n, (i, j) in enumerate(members):
-                    phase = _MINUS_I_POWERS[(sum(states[i].order) - sum(states[j].order)) % 4]
+                    phase = _MINUS_I_POWERS[(states[i].order[0] + states[i].order[1] - states[j].order[0] - states[j].order[1]) % 4]
                     cross = np.conjugate(spectra.of(j, size), out=product if n == 0 else None)
                     cross *= spectra.of(i, size)
                     if phase != 1.0:
