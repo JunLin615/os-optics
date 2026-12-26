@@ -59,6 +59,10 @@ A plan can also use hardware you own, described in a USER document. In a USER do
 - there is no `policy`;
 - `content_digest` is the document's own digest.
 
+`os-optics catalog mechanical seal FILE --out FILE` fills in `content_digest` and checks the document as `--mechanical FILE` does. It writes the document as its osc1 canonical bytes (compact JSON with sorted keys). Without `--out`, it only prints the report. It exits with 65 for an OPENSCI document or a document that is not valid once sealed, and with 64 for a file it cannot read or write. Seal the document again after each change.
+
+A plan binds each USER document by the SHA-256 of its exact bytes. A host of the JSON API should therefore pass a USER document as its text or bytes. A document passed as a JSON object is identified by its canonical bytes, which are the bytes `seal` writes. If a plan binds other bytes of a USER document with the same `mechanical_version`, `check_assembly_plan`, `apply_assembly_plan_ops`, `assembly_plan_preview` and `assembly_plan_drawing` refuse the object with `MECHANICAL_CATALOG_INVALID` (`details.reason` `USER_DOCUMENT_BYTES_REQUIRED`) and do not rebind the plan.
+
 Pass it with `--mechanical FILE`. The option can be repeated: at most one OPENSCI document and eight USER documents can be used, and they must not describe the same part number twice. You can also name the files in `OS_OPTICS_MECHANICAL_CATALOG`, separated by the system path separator (`;` on Windows, `:` elsewhere).
 
 A command uses the documents in this order:
@@ -67,6 +71,8 @@ A command uses the documents in this order:
 2. otherwise, the documents named by `OS_OPTICS_MECHANICAL_CATALOG`;
 3. for a plan, the OPENSCI release the plan was derived with, together with the plan's own copies of its USER documents;
 4. otherwise, the active stored release.
+
+Documents you name replace only those of the same publisher. If you name only USER documents, a plan command, including `assembly plan derive --from PLAN`, keeps the OPENSCI release the plan binds. If you name only an OPENSCI document, the plan keeps its own copies of its USER documents.
 
 A plan therefore reopens offline.
 

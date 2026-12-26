@@ -1493,15 +1493,22 @@ This example gives no general bound on a device's order powers.
 
 **Document.** An analysis document (`os-optics schema analysis-result`): `identity` (Engine build, the run's `engine_input_hash` and
 `run_result_hash`, `settings_hash`), `models` (basis `scalar_fraunhofer_pixelated_modulator` with its validity checks: `pitch_over_wavelength_x/y`,
-`beam_radius_pitches` (at least 4), `polarization_unknown_beams` for an LCOS, `normalization_unresolved_outputs` only where a normalization
-is not resolved (below), `medium_index`, `marginal_ray_sine` for a focal plane and
+`beam_radius_pitches` (at least 4), `polarization_unknown_beams` for an LCOS, `aperture_moment_omitted_share` only where a beam's
+aperture moments miss their tolerance (below), `normalization_unresolved_outputs` only where a normalization is not resolved (below), `medium_index`, `marginal_ray_sine` for a focal plane and
 `collection_far_field_error` for a collection), `settings` (`device_id`, `surface_id`, the `configuration_id` of a configuration run, `method`,
 `pattern` with its content and SHA-256 or uniform value, `response_digest` of the phase response used, `wavelength_nm`, `power_normalization`, the
 parsed `request`), `quantities` and `arrays` (the output's arrays, `conventions`, and `summary`: the kernel's scalars, including the region of pixels
 and the beams). A focal plane past the scalar model's sine limit (0.2) keeps its maps as an estimate and states its quantities `OUT_OF_MODEL_SCOPE`.
 A beam narrower than four pitches along a pixel axis (a beam focused on the device) states every quantity but the incident power on the array
 `OUT_OF_MODEL_SCOPE` (`BEAM_BELOW_PIXEL_SCALE`), an estimate: the field varies within a pixel. Below two pitches it is integrated over each pixel,
-so the incident power on the array stays its true value, never above the beam's power. A `COLLECTION` plane in the near field of a beam on
+so the incident power on the array stays its true value, never above the beam's power. A beam whose wavefront is so curved that its
+aperture moments (P10n) omit more than `1e-10` of its power on the apertures at degree 4 (its phase changing by more than about 0.7 rad
+across a pixel at its radius) has `summary.validity` state `aperture_moments_resolved` false, `aperture_moments_reason`
+`MODULATOR_APERTURE_MOMENTS_UNRESOLVED`, `aperture_moment_rtol`, the largest `aperture_moment_omitted_share` `e`, `aperture_moment_error`
+(`2 sqrt(e) + e`, the most it may move a relative power), `aperture_moment_max_error` (0.01), `aperture_moments_in_domain` and the records
+`aperture_moments_unresolved` (beam, degree, `omitted_share`, `error`), present only then; the check `aperture_moment_omitted_share` fails.
+While the bound is within 0.01 the quantities keep their states; above it every quantity but the incident power on the array is
+`OUT_OF_MODEL_SCOPE` (`MODULATOR_APERTURE_MOMENTS_UNRESOLVED`), an estimate. A `COLLECTION` plane in the near field of a beam on
 the device states `collected_relative_power` and `collected_power_W` `OUT_OF_MODEL_SCOPE` (`COLLECTION_NOT_FAR_FIELD`), an estimate, never
 `KNOWN`: the projection of directions is the light's far field, and `arrays.collection.far_field` states how far it may be off there
 (`error_bound`, a fraction of the delivered light, at most 0.01 in the model's domain; per beam the plane's distances, the outgoing cosines,
@@ -1571,9 +1578,25 @@ nothing cuts it the field is analysed on a disc of 2 beam radii and each number 
 and what the analysis computes: `convergence` (default `true`: the analysis is done again with twice the rays per axis and every value is that finer grid's, with
 its difference from the `launch_grid` value as its convergence; `false`: once, on `launch_grid` rays, the values that grid's and each value's `convergence.method`
 `NONE`; on that coarser pupil a diffraction quantity can be `OUT_OF_MODEL_SCOPE` (`PUPIL_UNDERSAMPLED`) where the default computes it: raise `launch_grid` for a finer pupil) and `diffraction` (default `true`; `false`: the point spread function is not computed and the diffraction quantities -- `strehl_ratio`,
-the MTF curves and the encircled-energy radii -- are `NOT_COMPUTED` with reason `NOT_REQUESTED`; `include_psf_map` needs it; a field without a wavefront or without its geometric quantities states them as the full analysis does). The doubled grid traces four times the
+the MTF curves and the encircled-energy radii -- are `NOT_COMPUTED` with reason `NOT_REQUESTED`; `include_psf_map` needs it; a field without a wavefront or without its geometric quantities states them as the full analysis does) and `mtf_only` (default `false`; `true`: of the
+diffraction quantities only the MTF and the diffraction-limited MTF, from pairs of pupil points with no point spread function map; `strehl_ratio` and the
+encircled-energy radii are `NOT_COMPUTED` with reason `NOT_REQUESTED`; not with `include_psf_map` or `polychromatic_psf`). The doubled grid traces four times the
 rays of `launch_grid`, and the point spread function with its peak search and encircled energy is most of the rest of the time (`benchmarks/bench_evaluation.py`, section
 `analyses`). The settings name them only when they narrow the analysis.
+
+With `mtf_only` the MTF curves are the numbers the full analysis gives for the same request wherever it gives them: both read the
+same pupil pairs. What changes is what reads the map. No window holds the light, so `window_light_share` is not a check of the
+diffraction model and `PSF_WINDOW_TOO_SMALL` does not occur. No window repeats with the rays' spacing either, so
+`window_half_width_over_ray_period` is not checked; the pupil's own check, `neighbour_phase_step_rad`, stays. And no map pitch limits
+the frequencies: a frequency past the map's Nyquist rate, null in the full analysis, is stated (past the cut-off it is 0). A field
+that the full analysis refuses as `PUPIL_UNDERSAMPLED` only because its window is wide against the rays' period then has its MTF:
+the double Gauss of the tests at 10 degrees and `launch_grid` 64 gives it within 0.0006 of the full analysis at `launch_grid` 128,
+which it needs to pass that check. The `psf` record then holds only the cut-off, the kernel and `transfer` (`PUPIL_PAIRS`), and a
+polychromatic line's `sampling` entry has no `samples` or `mtf_nyquist_cyc_per_mm`. Where a pupil has no smooth map to its rays
+(`transfer` `POINT_IMAGE_MAP`) the MTF still comes from the map, with every check of the full analysis, without the peak search
+and encircled energy. On that double Gauss at 0 and 5 degrees, three frequencies and the default grids the analysis took 3.7 to
+3.9 s with `mtf_only` against 6.6 to 7.9 s without; the traces are most of what is left. At 10 degrees, 2.3 s at `launch_grid` 64
+against 9.3 s for the full analysis at the 96 it needs.
 
 The reply is an analysis document (`os-optics schema analysis-result`) bound to the run (`identity.physical`: the run's input and result hashes). Per field (quantity ids
 `<source>#<spectral index>.<quantity>`, the line as in the run's path ids; its wavelength is in the quantity's `scope`): `image_space_na`, `geometric_spot_rms_radius`, `opd_rms_waves`, `opd_pv_waves`, `strehl_ratio`, `mtf_tangential` / `mtf_sagittal` and

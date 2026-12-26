@@ -38,7 +38,10 @@ Even a `KNOWN` order power depends on that assumption.
 
 Each pixel integrates the incident beam over its active aperture, so the weak diffraction orders near a zero of the pixel's
 envelope under a narrow or curved beam come much closer to their exact values. A strongly curved beam, whose phase changes by
-more than about 0.7 rad across a pixel, is not resolved to the stated tolerance, and no field reports that yet (issue #397).
+more than about 0.7 rad across a pixel, is not resolved to the stated tolerance. Then
+`arrays.summary.validity.aperture_moments_unresolved` names the beam and the share of its power left out, the check
+`aperture_moment_omitted_share` fails, and `aperture_moment_error` bounds how far a relative power may move. Above 0.01 the
+values are `OUT_OF_MODEL_SCOPE` estimates (`MODULATOR_APERTURE_MOMENTS_UNRESOLVED`).
 
 For LCOS, `arrays.summary.reflection_matrix` indicates a full per-level polarization response.
 `arrays.summary.subpixel_field` describes the field sampled within each pixel. Check
@@ -334,6 +337,14 @@ By default the MTF and the point spread function lie on a plane across the light
 at an angle, add `"image_plane": "OBSERVATION"`. Frequencies and lengths are then those on the detector, for single lines and for
 the combination. `rays.plane` gives the angle of incidence and the image's axes in the detector's own axes.
 This also works behind mirrors and for the beams of a run, which [sensor imaging](sensor-imaging.md) does not cover.
+
+For a field scan that needs only the MTF at a few frequencies, add `"mtf_only": true`, for example
+`{"mtf_only": true, "frequencies_cyc_per_mm": [10, 30, 50]}`. The analysis then makes no point spread function map:
+the MTF comes from pairs of pupil points, as it does in the full analysis, so the curves are the same numbers.
+The Strehl ratio and the encircled-energy radii are `NOT_COMPUTED`. It works for single lines and with
+`"polychromatic": true`, but not with `include_psf_map` or `polychromatic_psf`. Without a map, a frequency above the
+map's Nyquist rate is no longer `null`, and a field that the full analysis refuses as `PUPIL_UNDERSAMPLED` only because
+its map is wide against the rays' spacing gets its MTF.
 
 To weigh each line by the light that also passes the system, add `"spectral_normalization": "TRANSMITTED_FLUX"`.
 The weights are then incident power per unit area. Each is multiplied by the line's transmitted DC, which includes the

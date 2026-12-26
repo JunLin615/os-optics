@@ -278,8 +278,11 @@ behind it. Section letters are kept so that references to them stay valid.
   such waves that later meet a surface passing their polarizations by different powers -- a polarizer or analyzer, a coated interface,
   mirror or beam splitter whose s and p values differ, an interface met at an angle, a diffraction grating -- above the line's
   negligible level put the power behind that surface out of model scope too (a crystal half-wave plate before a polarizer had read
-  3.62e-4 W where about 8e-7 W arrives, the same at every thickness). Whether the two waves still overlap there is not tested: the
-  separated beams of a displacer crossing one polarizer are out of model scope as well. A surface at normal incidence without a
+  3.62e-4 W where about 8e-7 W arrives, the same at every thickness). Two waves the first face after their split meets apart -- a
+  displacer's beams walked off by more than about 6.5 footprint radii (at the default negligible level), the waves an inclined prism
+  face meets with tangential wave vectors far apart against the beam's spectrum -- are two beams from there on; the overlap is tested at
+  that face only (two waves that separate later, the beams of a crystal wedge of a few mrad diverging behind it, still count as
+  overlapping at the next polarizing surface), and only for beams of M² 1 with a valid Gaussian state or spectrum. A surface at normal incidence without a
   polarizing coating, a retarder and a plane only add their powers, which is exact for two orthogonally polarized waves. An extraordinary Gaussian beam is carried with
   one diffraction index within a stated error. A Project declares a crystal as a material with `birefringence` and the optic axis on each model
   made of it (`optic_axes`); a cemented crystal pair (Wollaston, Rochon, Glan-Thompson) is a `COMPOUND` unit of two prisms joined face to face
