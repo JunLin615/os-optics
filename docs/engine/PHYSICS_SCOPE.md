@@ -4032,9 +4032,18 @@ rather than raise.
 **What the normalization resolves.** Light at the horizon sets the error: the obliquity `gamma` ends there as a square root, so the
 Fourier coefficients of the weights fall slowly with the lag. The weights take 64 to 1024 samples per lattice period and axis, as many as
 `NORMALIZATION_ZONE_BUDGET` allows (512 at a pitch of 2 wavelengths, 128 at 16), and every lag that the field and the samples both have
-enters. Each pair of states (a DMD's mirror states, the aperture moments) takes the weights of its pair of envelopes at the same samples,
-`T_ji = conj(T_ij)`: up to 120 pairs for moments to degree 4. The weights keep only the lags a field of the region's shape has, and the
-latest of them (64 MB at most) are kept across analyses, so a pattern or polarization changed under the same light reuses them. Once the samples are twice the field's pixels the sum is the mean of `|AF|^2` times weights that are not negative, so no field's
+enters. Each pair of states (a DMD's mirror states, the aperture moments) takes the weights of its pair of envelopes,
+`T_ji = conj(T_ij)`: up to 120 pairs for moments to degree 4, most of them small. Each pair's correlation is taken at the lags its
+weights resolve alone (a transform of the region's pixels plus the largest lag per axis, not twice the pixels), and pairs of one real
+envelope product share one transform. A pair whose `sqrt(P_i P_j)` is a small share of the field's power takes its weights at fewer
+samples, halved while four times that share stays within `1e-3` (at least 64), and the change between its own sample counts enters the
+error estimate. Over all directions the states are orthogonal (distinct moments of one aperture, or a DMD state's disjoint mirrors), so
+`T_ij = -D_ij` with `D` the positive integral of `(1 - gamma) |F|^2` over every direction (`gamma` zero where evanescent): `|T_ij| <=
+sqrt(D_ii D_jj)`. The pairs of the smallest such bounds are left out while the bounds sum to at most `1e-6` of the integral, and the error
+estimate takes that sum in (not through stated reflection matrices: the bounds over the polarizations take every pair, and a stated
+polarization's values stay inside them to rounding). At most 128 MB of the states' transforms are held at once (past it some are taken again). The weights keep
+only the lags a field of the region's shape has, and the latest of them (64 MB at most) are kept across analyses, so a pattern or
+polarization changed under the same light reuses them. Once the samples are twice the field's pixels the sum is the mean of `|AF|^2` times weights that are not negative, so no field's
 integral can be. The integral is taken from all samples, every second and every fourth; the change at the last doubling, or half of the
 change before it where that is larger, estimates its error. `tests/test_modulator_normalization.py` compares it with an independent
 quadrature of the hemisphere (Gauss-Legendre along alpha, Gauss-Chebyshev of the second kind along beta, whose weight is `gamma`
