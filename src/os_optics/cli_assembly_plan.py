@@ -4,7 +4,8 @@ revision, ``edit`` applies plan ops as one new revision, ``preview`` writes the 
 ``draw`` the assembly drawing of your design, ``bom`` the design BOM or the purchase BOM (the body ``os-optics order
 quote`` sends), ``run-optics`` runs the plan's Project and binds the run. A plan puts the Project's design +Z axis
 along lab height. The plan of a Project with configurations mounts its base geometry (``CONFIGURATION_NOT_SELECTED``);
-``derive`` prints the commands that plan one configuration from its own run. Every printed command (``next``,
+``derive`` prints the commands that plan one configuration from its own run, and ``derive --configuration ID`` plans one
+directly. A plan of one configuration records it (``bindings.project.configuration_id``), and the summaries state it. Every printed command (``next``,
 ``next_argv``, ``next_commands``) comes from the recovery operation, ``cli_plan_recovery``.
 
 Every command prints one JSON document. Exit codes: 0 = done, plan READY or READY_WITH_WARNINGS; 1 = done, plan
@@ -45,7 +46,8 @@ PLAN_DESCRIPTION = (
     "hardware, set supply and purchase) -> check -> preview / draw -> bom --purchase -> 'os-optics order quote BOM.json'. "
     "The plan puts the Project's design +Z axis along lab height; parts you place yourself are checked against the board "
     "(PLACEMENT_* findings). A Project with configurations: the plan mounts its base geometry (finding "
-    "CONFIGURATION_NOT_SELECTED) and run-optics refuses it; see run-optics --help. Why draw refuses a plan: see draw --help. "
+    "CONFIGURATION_NOT_SELECTED) and run-optics refuses it; see run-optics --help. derive --configuration ID plans one "
+    "configuration, and the plan records it (configuration_id). Why draw refuses a plan: see draw --help. "
     "The commands an output prints to run next (next) come as argument lists too (next_argv) and as the text for each shell "
     "(next_commands, next_shells); they name the --catalog and --mechanical files you gave and the settings the plan "
     "records (customer table, beam height, board-size limit), and next_note says what they cannot do."
@@ -109,7 +111,15 @@ def _summary(revision: Any, plan_dir: Any, *, extra: dict[str, Any] | None = Non
             "optics_results": revision.status.optics_results.value,
             "layout_validation": None if revision.status.layout_validation is None else revision.status.layout_validation.status.value,
             "counts": revision.status.counts.model_dump(mode="json"), "findings": _findings_summary(revision.findings),
-            "items": len(revision.items), "board": board.identity.opensci_sku if board is not None else None, **(extra or {})}
+            "items": len(revision.items), "board": board.identity.opensci_sku if board is not None else None,
+            **_configuration(revision), **(extra or {})}
+
+
+def _configuration(revision: Any) -> dict[str, Any]:
+    """``{"configuration_id": ID}`` of a revision that mounts one configuration of a Project, else nothing."""
+
+    configuration_id = revision.bindings.project.configuration_id
+    return {} if configuration_id is None else {"configuration_id": configuration_id}
 
 
 def _guard(work):
@@ -237,7 +247,8 @@ def _derive(args: argparse.Namespace) -> int:
     inputs = inputs_of(args)
     try:
         result = derive_plan(data, out_dir=out, run=args.run, from_plan=args.from_plan, mechanical=args.mechanical or None,
-                             catalog=_catalog(args), options=options, plan_id=args.plan_id, on_recovery=report_plan_recovery)
+                             catalog=_catalog(args), options=options, plan_id=args.plan_id, on_recovery=report_plan_recovery,
+                             configuration_id=args.configuration_id)
     except AssemblyPlanError as exc:
         if (exc.details or {}).get("location") == "customer_table.thread":
             _note(f"error: --table-thread {options['customer_table'].get('thread')!r}: {exc.message}")
@@ -321,7 +332,7 @@ def _check(args: argparse.Namespace) -> int:
     revision = outcome.revision(target)
     drawing = outcome.drawability
     document = {"plan": {"plan_dir": str(plan.path), "plan_id": revision.plan_id, "revision": revision.revision,
-                         "content_digest": revision.content_digest},
+                         "content_digest": revision.content_digest, **_configuration(revision)},
                 "status": revision.status.model_dump(mode="json", exclude_none=True),
                 "findings": [f.model_dump(mode="json", exclude_none=True) for f in revision.findings],
                 "layout_validation": None if outcome.validation is None else outcome.validation.payload(),
@@ -547,7 +558,11 @@ def register(assembly: Any) -> None:
     derive.add_argument("--run", metavar="RUN_DIR", help="bind this optics run (a 'project run --out-dir' directory); a run of "
                                                          "a Project's configurations holds one run per configuration in "
                                                          "RUN_DIR/configurations/ID: give that directory, with its project.json "
-                                                         "as the Project")
+                                                         "as the Project (the plan records ID), or RUN_DIR with --configuration ID")
+    derive.add_argument("--configuration", dest="configuration_id", metavar="ID",
+                        help="plan this configuration of a Project that declares configurations (its component poses): the "
+                             "plan records it; --run may then be the whole 'project run' directory (its "
+                             "configurations/ID is bound) or that configuration's own run")
     derive.add_argument("--customer-owned", action="append", metavar="INSTANCE_ID", help="a design instance you supply (repeatable)")
     derive.add_argument("--max-board-size-mm", nargs=2, type=float, metavar=("X", "Y"),
                         help="the largest board the derive may choose")

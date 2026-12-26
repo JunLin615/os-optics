@@ -111,32 +111,108 @@ def _require(sources: MechanicalSources) -> MechanicalSources:
     return sources
 
 
+def _completed_configurations(read: Callable[[str], bytes]) -> list[str]:
+    """The configurations a run of a Project's configurations completed (its ``manifest.json``), in its order."""
+
+    from ..local.configurations import MANIFEST_FILE
+
+    try:
+        entries = json.loads(read(MANIFEST_FILE)).get("configurations")
+    except (OSError, ValueError, TypeError, AttributeError):
+        entries = None
+    return [str(e.get("configuration_id")) for e in (entries if isinstance(entries, list) else ())
+            if isinstance(e, dict) and e.get("manifest_sha256") is not None]
+
+
+def _configurations_run_refusal(run: Any, completed: list[str], message: str, **extra: Any) -> AssemblyPlanError:
+    from ..local.configurations import CONFIGURATIONS_DIRECTORY
+    from .interfaces import CONFIGURATION_LIST_MAX
+
+    details: dict[str, Any] = {"run": str(run)} if isinstance(run, (str, Path)) else {}
+    details.update(run_configurations=completed[:CONFIGURATION_LIST_MAX], run_configurations_total=len(completed),
+                   layout=f"{CONFIGURATIONS_DIRECTORY}/<id>", **extra)
+    return AssemblyPlanError(AssemblyPlanErrorCode.RUN_HAS_CONFIGURATIONS, message, details)
+
+
 def refuse_configurations_run(run: Any) -> Any:
     """``run`` unchanged, unless it is a run of a Project's configurations (a ``project run`` directory with
     ``manifest.json``, its files or a ``run_project`` reply): that run holds one run per configuration, none of them the
     run of one plan, so it is refused (``RUN_HAS_CONFIGURATIONS``, with the configurations it completed)."""
 
-    from ..local.configurations import CONFIGURATIONS_DIRECTORY, MANIFEST_FILE, run_reader
-    from .interfaces import CONFIGURATION_LIST_MAX
+    from ..local.configurations import CONFIGURATIONS_DIRECTORY, run_reader
 
     if run is None or isinstance(run, LocalValidationRecordV1):
         return run
     read = run_reader(run)
     if read is None:
         return run
+    raise _configurations_run_refusal(run, _completed_configurations(read),
+                                      "This run holds the runs of a Project's configurations: each configuration's run is in "
+                                      f"{CONFIGURATIONS_DIRECTORY}/<id>, beside the project.json it ran. Plan one configuration "
+                                      "from that project.json, with that configuration's directory as the run.")
+
+
+def configuration_project(document: ProjectDocumentV2, configuration_id: str) -> ProjectDocumentV2:
+    """The Project of configuration ``configuration_id`` of ``document`` (``configured(id)``): ``CONFIGURATION_UNKNOWN``
+    for an id the Project does not declare, or for a Project without configurations."""
+
+    from ..local.configurations import configured_project
+    from ..local.errors import LocalRunError
+    from .interfaces import CONFIGURATION_LIST_MAX
+
     try:
-        entries = json.loads(read(MANIFEST_FILE)).get("configurations")
-    except (OSError, ValueError, TypeError, AttributeError):
-        entries = None
-    completed = [str(e.get("configuration_id")) for e in (entries if isinstance(entries, list) else ())
-                 if isinstance(e, dict) and e.get("manifest_sha256") is not None]
-    details: dict[str, Any] = {"run": str(run)} if isinstance(run, (str, Path)) else {}
-    details.update(run_configurations=completed[:CONFIGURATION_LIST_MAX], run_configurations_total=len(completed),
-                   layout=f"{CONFIGURATIONS_DIRECTORY}/<id>")
-    raise AssemblyPlanError(AssemblyPlanErrorCode.RUN_HAS_CONFIGURATIONS,
-                            "This run holds the runs of a Project's configurations: each configuration's run is in "
-                            f"{CONFIGURATIONS_DIRECTORY}/<id>, beside the project.json it ran. Plan one configuration from "
-                            "that project.json, with that configuration's directory as the run.", details)
+        return configured_project(document, configuration_id)
+    except LocalRunError as exc:
+        declared = [c.configuration_id for c in document.configurations or ()]
+        message = (exc.problems[0].message if declared else
+                   "the Project declares no configurations: plan it as one Project, without a configuration")
+        raise AssemblyPlanError(AssemblyPlanErrorCode.CONFIGURATION_UNKNOWN, message[:MAX_TEXT],
+                                {"configuration_id": configuration_id, "configurations": declared[:CONFIGURATION_LIST_MAX],
+                                 "configurations_total": len(declared)}) from None
+
+
+def configuration_run(run: Any, configuration_id: str) -> Any:
+    """The run of configuration ``configuration_id`` in ``run``: for a run of a Project's configurations (a ``project run``
+    directory with ``manifest.json``, its files or a ``run_project`` reply) the run of that configuration
+    (``configurations/<id>``; ``RUN_HAS_CONFIGURATIONS`` when the run holds no completed run of it); any other run as it is."""
+
+    from ..local.configurations import CONFIGURATIONS_DIRECTORY, configuration_directory, run_reader
+
+    if run is None or isinstance(run, LocalValidationRecordV1):
+        return run
+    read = run_reader(run)
+    if read is None:
+        return run
+    completed = _completed_configurations(read)
+    if configuration_id not in completed:
+        raise _configurations_run_refusal(run, completed, f"This run of a Project's configurations holds no completed run of "
+                                          f"configuration {configuration_id} (each configuration's run is in "
+                                          f"{CONFIGURATIONS_DIRECTORY}/<id>): run it, or give the run that holds it.",
+                                          configuration_id=configuration_id)
+    if isinstance(run, (str, Path)):
+        return Path(run) / configuration_directory(configuration_id)
+    try:
+        return LocalValidationRecordV1.model_validate(json.loads(read(f"{configuration_directory(configuration_id)}/{RUN_RECORD_FILE}")))
+    except (OSError, ValueError, ValidationError) as exc:
+        raise AssemblyPlanError(AssemblyPlanErrorCode.PROJECT_REJECTED,
+                                f"the run of configuration {configuration_id} holds no readable {RUN_RECORD_FILE}",
+                                {"configuration_id": configuration_id, "reason": type(exc).__name__}) from None
+
+
+def run_configuration_id(run: Any) -> str | None:
+    """The configuration a run directory is the run of: ``RUN_DIR/configurations/<id>`` (or its record file) of a run of a
+    Project's configurations that completed configuration ``<id>``; None for any other run."""
+
+    from ..local.configurations import CONFIGURATIONS_DIRECTORY, run_reader
+
+    if not isinstance(run, (str, Path)):
+        return None
+    path = Path(run)
+    directory = path.parent if path.name == RUN_RECORD_FILE and path.is_file() else path
+    if directory.parent.name != CONFIGURATIONS_DIRECTORY or not directory.is_dir():
+        return None
+    read = run_reader(directory.parent.parent)
+    return directory.name if read is not None and directory.name in _completed_configurations(read) else None
 
 
 def read_run_record(run: Any) -> LocalValidationRecordV1 | None:
@@ -223,7 +299,7 @@ def _call_result(plan_dir: Path, revision: AssemblyPlanRevisionV1, *, op_id: str
     return PlanCallResultV1(ok=True, plan_dir=str(plan_dir), plan_id=revision.plan_id, revision=revision.revision,
                             content_digest=revision.content_digest, base_digest=None if base is None else base.content_digest,
                             replayed=replayed, op_id=op_id, ops=tuple(ops), project_hash=revision.bindings.project.project_hash.digest,
-                            project_changed=project_changed, run_freshness=run_freshness, findings_added=added,
+                            configuration_id=revision.bindings.project.configuration_id, project_changed=project_changed, run_freshness=run_freshness, findings_added=added,
                             findings_resolved=resolved, status=revision.status, findings=revision.findings)
 
 
@@ -243,15 +319,25 @@ def _line(lines: list[HistoryLineV1], kind: PlanOriginV1, op_id: str, request_di
 
 def derive_plan(project: Any, *, out_dir: str | Path | None = None, run: Any = None, from_plan: str | Path | None = None,
                 mechanical: Any = None, catalog: Any = None, options: DeriveOptionsV1 | Mapping[str, Any] | None = None,
-                plan_id: str | None = None, op_id: str | None = None, on_recovery: Callable[[int], None] | None = None) -> PlanResult:
+                plan_id: str | None = None, op_id: str | None = None, on_recovery: Callable[[int], None] | None = None,
+                configuration_id: str | None = None) -> PlanResult:
     """Derive a plan of ``project`` (DESIGN 2.3) and write it: revision 1 of a new plan directory ``out_dir`` (absent or
     empty, else ``PLAN_DIR_NOT_EMPTY``), or with ``from_plan`` a REDERIVE revision of that plan (ids, supply, purchase and
     pins kept; into ``from_plan`` itself when ``out_dir`` is None or the same directory). Without a directory the plan is
-    derived and checked in memory only (``plan_dir`` None)."""
+    derived and checked in memory only (``plan_dir`` None).
+
+    The configuration a plan mounts (``bindings.project.configuration_id``): ``configuration_id`` selects one of the
+    Project's configurations (its ``configured(id)`` Project is planned; ``CONFIGURATION_UNKNOWN`` for an id it does not
+    declare) and takes a run of the Project's configurations as that configuration's run (``configurations/<id>``).
+    Without it, a run directory ``RUN_DIR/configurations/<id>`` of the derived Project's own run names the configuration;
+    else a ``from_plan`` whose head binds the same Project keeps its configuration."""
 
     from .derive import derive_plan_content
 
     document = _load_project(project)
+    if configuration_id is not None:
+        document = configuration_project(document, configuration_id)
+        run = configuration_run(run, configuration_id)
     base_dir = None if from_plan is None else open_plan(from_plan, on_recovery=on_recovery)
     base = None if base_dir is None else base_dir.head
     target = Path(out_dir) if out_dir is not None else (None if base_dir is None else base_dir.path)
@@ -279,12 +365,13 @@ def derive_plan(project: Any, *, out_dir: str | Path | None = None, run: Any = N
                                     f"invalid derive option {location}: {first['msg']}"[:MAX_TEXT],
                                     {"location": location}) from None
     record = read_run_record(run)
+    configuration_id = _recorded_configuration(document, configuration_id, run, record, base)
     revision_number = 1 if not rederive else base.revision + 1  # type: ignore[union-attr]
     parent = None if not rederive else base.content_digest  # type: ignore[union-attr]
     try:
         outcome = derive_plan_content(document, optical, sources, derive_options, from_revision=base,
                                       run=None if record is None else run_binding(record), plan_id=plan_id,
-                                      revision=revision_number, parent_digest=parent)
+                                      revision=revision_number, parent_digest=parent, configuration_id=configuration_id)
     except (KeyError, ValueError) as exc:
         raise AssemblyPlanError(AssemblyPlanErrorCode.PROJECT_REJECTED, f"the Project cannot be planned: {exc}"[:MAX_TEXT]) from None
     content = outcome.content
@@ -310,7 +397,8 @@ def derive_plan(project: Any, *, out_dir: str | Path | None = None, run: Any = N
                                     "into it while the plan was derived; give a new directory", {"plan_dir": str(target)})
         lines = directory.history() if rederive else []
         request = osc1_digest({"project_hash": document.content_hash(), "options": derive_options.model_dump(mode="json"),
-                               "mechanical": [r.model_dump(mode="json") for r in sources.binding()]})
+                               "mechanical": [r.model_dump(mode="json") for r in sources.binding()],
+                               **({} if configuration_id is None else {"configuration_id": configuration_id})})
         call_id = op_id or _generated_op_id(lines, request, None if not rederive else parent)
         kind = revision.origin
         result = _call_result(target, revision, op_id=call_id, base=base if rederive else None, ops=[], project_changed=False,
@@ -318,6 +406,25 @@ def derive_plan(project: Any, *, out_dir: str | Path | None = None, run: Any = N
         line = _line(lines, kind, call_id, request, base if rederive else None, revision, result)
         directory.commit(revision, document, line, user_documents=user_document_bytes(sources), run_record=record)
     return PlanResult(revision=revision, project=document, result=result, plan_dir=target, check=check)
+
+
+def _recorded_configuration(document: ProjectDocumentV2, selected: str | None, run: Any, record: LocalValidationRecordV1 | None,
+                            base: AssemblyPlanRevisionV1 | None) -> str | None:
+    """The configuration a derived plan records (``derive_plan``): the one selected; else the configuration whose run
+    directory is the run, when that run ran the derived Project; else, for a Project of its own, the ``--from`` head's
+    when it binds the same Project. A Project that declares configurations (its base geometry) records none."""
+
+    if selected is not None:
+        return selected
+    if document.configurations:
+        return None
+    project_hash = document.content_hash()
+    found = run_configuration_id(run)
+    if found is not None and record is not None and record.project.project_hash.digest == project_hash:
+        return found
+    if base is not None and base.bindings.project.project_hash.digest == project_hash:
+        return base.bindings.project.configuration_id
+    return None
 
 
 # ------------------------------------------------------------------------------------------------ an open plan
