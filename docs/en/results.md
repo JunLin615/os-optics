@@ -252,7 +252,7 @@ os-optics results ghosts run-focus --monitor focal_plane
 at an image plane. `results ghosts` lists the ghost images formed by reflections at lens and
 window faces, with a bound on the light of the ghosts not listed. That bound is a worst case: in
 a system of many fast faces it can lie far above the light really there. `completeness.proven`
-says whether it is proven. Both trace the run's beam sources only: a sample's emission or another extended
+says whether it is proven. Both trace the run's beam sources only, named in `fields` by their `source.source_id`: a sample's emission or another extended
 emitter named in `fields` gets a `NOT_APPLICABLE` quantity with reason `FIELD_NOT_A_BEAM_SOURCE`. Both commands default to an
 `opensci.analysis_result` JSON document with each quantity's state, interval and convergence
 evidence, model validity checks and a completeness statement.

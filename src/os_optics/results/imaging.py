@@ -857,11 +857,13 @@ def _selection_notes(results: Any, observation: ObservationResult, request: Imag
 
 
 def beam_source_ids(results: Any) -> set[str]:
-    """The run's beam sources: the components with a ``source``, the ones the analysis traces again (``imaging_trace.trace_fields``
-    keeps the scene's sources and no emitter). An extended emitter, a sample's emission among them, is not one, although its
-    sampled rays are among the run's paths."""
+    """The run's beam sources: the ``source.source_id`` of each component with a ``source``, the ids that its paths, the lowered
+    scene's sources and ``imaging_trace.trace_fields`` carry (``scene.lower._lower_source``), which may differ from the component's
+    instance id. These are the sources the analysis traces again (``trace_fields`` keeps the scene's sources and no emitter).
+    An extended emitter, a sample's emission among them, is not one, although its sampled rays are among the run's paths."""
 
-    return {component["instance_id"] for component in results.request["project"]["components"] if component.get("source") is not None}
+    return {component["source"]["source_id"] for component in results.request["project"]["components"]
+            if component.get("source") is not None}
 
 
 def _fields(results: Any, monitor: str, request: ImagingRequestV1) -> tuple[list[_Line], dict[tuple[str, float], str], list[str], dict[str, Any]]:

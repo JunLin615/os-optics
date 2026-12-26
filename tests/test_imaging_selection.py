@@ -190,3 +190,28 @@ def test_a_sample_s_emission_is_not_an_imaging_field(monkeypatch):
     assert set(probed) == {"SRC"}
     for position in default["positions"]:
         assert {q["scope"]["source_id"] for q in position["analysis"]["quantities"]} == {"SRC"}
+
+
+def test_a_beam_source_is_named_by_its_source_id_not_its_instance_id():
+    """A beam source's paths, the lowered scene's sources and the dense trace carry ``source.source_id``
+    (``scene.lower._lower_source``), which may differ from the component's instance id (``builders.laser(..., source_id=...)``).
+    The imaging analysis keys its beam sources on that id: the component SRC whose source is ``beam`` is the field ``beam``,
+    analysed as it is when the two ids agree."""
+
+    from test_imaging_throughput import _project, _variant
+
+    from local_helpers import run as run_project
+
+    plain = load_run(run_project(_project()))
+    renamed = _variant(plain, source={"source_id": "beam"})
+    assert renamed.request["project"]["components"][0]["instance_id"] == "SRC"
+    assert {path.source_id for path in renamed.result.paths} == {"beam"}
+    for fields in (None, ["beam"]):
+        # before: keyed on the instance id, the default and the named field were one ``beam.field`` NOT_APPLICABLE row
+        doc = renamed.imaging("image", {**GRID, "fields": fields})
+        same = plain.imaging("image", {**GRID, "fields": None if fields is None else ["SRC"]})
+        shown = [(q.quantity_id, q.state.value, q.value) for q in doc.quantities]
+        assert shown == [(q.quantity_id.replace("SRC#", "beam#"), q.state.value, q.value) for q in same.quantities]
+        assert any(state == "KNOWN" for _, state, _ in shown)
+    (refused,) = renamed.imaging("image", {**GRID, "fields": ["SRC"]}).quantities
+    assert (refused.quantity_id, refused.state.value, refused.reason) == ("SRC.field", "NOT_APPLICABLE", "FIELD_NOT_A_BEAM_SOURCE")

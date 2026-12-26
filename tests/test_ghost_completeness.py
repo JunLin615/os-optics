@@ -136,6 +136,33 @@ def test_a_sample_s_emission_is_not_a_ghost_field(sample_behind_a_plate):
     assert default.quantities and {q.scope.source_id for q in default.quantities} == {"SRC"}
 
 
+def test_a_beam_source_is_named_by_its_source_id_not_its_instance_id(sample_behind_a_plate):
+    """The ghost trace follows the lowered scene's sources by ``source.source_id`` (``_trace``; ``scene.lower._lower_source``),
+    which may differ from the component's instance id (``builders.laser(..., source_id=...)``): the component SRC whose source
+    is ``beam`` is the field ``beam``, traced as SRC's is when the two ids agree, and the sample S is still no beam source."""
+
+    import copy
+
+    from os_optics.results.ghosts import _beam_sources
+
+    base = copy.deepcopy(sample_behind_a_plate.request)
+    (component,) = [c for c in base["project"]["components"] if c["instance_id"] == "SRC"]
+    component["source"]["source_id"] = "beam"
+    request = ValidationRequest.model_validate(base)
+    renamed = RunResults(result=validate(request), request=request.model_dump(mode="json"))
+    assert {path.source_id for path in renamed.result.paths} == {"beam", "S"}
+    assert set(_beam_sources(renamed)) == {"beam"}
+    same = sample_behind_a_plate.ghosts("sample_plane")
+    expected = [(q.quantity_id.replace("SRC#", "beam#"), q.state, q.value) for q in same.quantities]
+    assert any(state is QuantityState.KNOWN for _, state, _ in expected)
+    for fields in (None, ["beam"]):
+        # before: keyed on the instance id, the default traced no line at all and ``beam`` was a field that is not a beam source
+        doc = renamed.ghosts("sample_plane", {"fields": fields})
+        assert [(q.quantity_id, q.state, q.value) for q in doc.quantities] == expected
+        assert doc.completeness.enumerated == same.completeness.enumerated > 0
+    (refused,) = renamed.ghosts("sample_plane", {"fields": ["SRC"]}).quantities
+    assert (refused.quantity_id, refused.state, refused.reason) == ("SRC.field", QuantityState.NOT_APPLICABLE, "FIELD_NOT_A_BEAM_SOURCE")
+
 # ------------------------------------------------------------------------------------------------- scattered light
 
 
