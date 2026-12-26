@@ -1,0 +1,85 @@
+{
+  "task": "two-lens ideal thin-lens laser beam expander",
+  "requirements": {
+    "target_beam_magnification": 2.0,
+    "target_divergence_ratio": 0.5,
+    "input_waist_mm": 0.8,
+    "wavelength_nm": 632.8,
+    "observation_distance_after_L2_mm": 500.0
+  },
+  "model": {
+    "type": "conditional forward MLP + surrogate-driven inverse search + exact local refinement",
+    "inputs": [
+      "f1_mm",
+      "f2_mm",
+      "spacing_mm",
+      "input_waist_mm",
+      "wavelength_nm"
+    ],
+    "expanded_feature_count": 8,
+    "outputs_log_space": [
+      "beam_magnification",
+      "divergence_ratio"
+    ],
+    "hidden_layers": [
+      96,
+      96,
+      64
+    ],
+    "activations": "tanh",
+    "parameter_count": 16514,
+    "epochs": 1000,
+    "train_samples": 2016,
+    "validation_samples": 384
+  },
+  "surrogate_validation": {
+    "normalized_mse_log_space": 0.004324471448129915,
+    "beam_ratio_median_relative_error": 0.008694550545741926,
+    "beam_ratio_p95_relative_error": 0.06613680701432902,
+    "divergence_ratio_median_relative_error": 0.014986942483436747,
+    "divergence_ratio_p95_relative_error": 0.0866445270764142,
+    "prediction_log_for_first_val_output": [
+      2.3237939138498613,
+      5.788483435028875
+    ]
+  },
+  "inverse_search": {
+    "surrogate_proposal_design": [
+      52.4796735356738,
+      106.25583813475451,
+      158.84632914483896
+    ],
+    "surrogate_prediction": [
+      2.0000071370507726,
+      0.5000013847823952
+    ],
+    "top_candidate_count": 3,
+    "engine_check_before_refinement": {
+      "beam_magnification": 2.0189483208005057,
+      "divergence_ratio": 0.49698244031524813,
+      "beam_target_relative_error": 0.00947416040025284,
+      "divergence_target_relative_error": 0.006035119369503739,
+      "spacing_mm": 158.84632914483896,
+      "valid": true
+    }
+  },
+  "final_design": {
+    "f1_mm": 53.173124396641754,
+    "f2_mm": 106.34168192082728,
+    "spacing_mm": 159.54025461185708,
+    "engine_metrics": {
+      "beam_magnification": 2.000231722423489,
+      "divergence_ratio": 0.5000152436809726,
+      "beam_target_relative_error": 0.00011586121174445019,
+      "divergence_target_relative_error": 3.0487361945219504e-05,
+      "spacing_mm": 159.54025461185708,
+      "valid": true
+    },
+    "refinement": {
+      "engine_calls": 85,
+      "success": true,
+      "message": "Optimization terminated successfully."
+    }
+  },
+  "elapsed_seconds": 33.613142100000005
+}
