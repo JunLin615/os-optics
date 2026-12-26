@@ -3015,7 +3015,7 @@ resonance (`local/cavity_build_up.py`):
   takes alone in place and `P0` the source's power. With `Tj = 1 - Bj` the screens' transmissions, `T2 T1 - 1 = -T2 B1 - B2` (and so
   on): each screen subtracts from the unscreened field the part it takes of it, of power at most `sj P0`, and every element after it
   is passive, so the field on `M1` is lowered by at most the sum of those norms (`KNOWN` where the two ends are a negligible share
-  apart). Each share is taken against the unscreened trace, not the beam the trace carries behind an earlier screen: past a screen
+  apart: the value is the trace's power with every screen in place, the interval beside it keeps both ends). Each share is taken against the unscreened trace, not the beam the trace carries behind an earlier screen: past a screen
   that takes more than `gaussian_clip_scope_fraction` the trace carries only the sample rays that pass it, which a later screen may
   clear although it cuts the unscreened beam. Where the trace without the screens does not deliver the light, the bound is the
   source's power. Where the trace reaches `M1` but does not compute the power there (the pupil rays behind a screen do not follow the
@@ -3411,7 +3411,7 @@ ghost budget (`PARTIAL`, `PATH_BUDGET`, its bound covering every ghost it did no
 focus, order and relative power (the strongest about 0.3 % of the primary), the ghosts whose Gaussian state the steep inner faces invalidate keeping their ray focus. The bound of fast light (`tests/test_ghost_cells.py`): an uncoated f/1.5 biconvex singlet whose Gaussian beam no face keeps valid,
 against an independent ray count (40000 rays of the Gaussian beam through two spheres, each with its own polarization and Fresnel coefficients, the light beside the lens included) at
 bounce orders 1 to 4, and against its own wider enumerations; rays drawn at random inside each cell stay inside it through spheres and aspheres; points of spheres, aspheres and
-planes out to their mount rings lie within each one's span along axes turned up to 90 deg from its own; two lenses 0.25 mm apart (a plano-convex lens, rear radius -20 mm, before a
+planes out to their mount rings lie within each one's span along axes turned up to 90 deg from its own, and along axes only 1e-10 to 1e-5 rad from it (where the cosine rounds to 1, the sine is taken from the cross product of the axes); a cell inside a lens some rays of which pass beyond the mount ring of the face ahead is not cleared by that face's span; two lenses 0.25 mm apart (a plano-convex lens, rear radius -20 mm, before a
 convex-plano one, front radius 60 mm, a 2.5 mm collimated beam): the bound lies above the light an independent ray count (40000 rays, every reflection history face by face, each ray
 with its own polarization and Fresnel coefficients) finds born at the third reflection and within 1.3 times of it, where it was 2.1 times while the light starting on a face was said
 to be able to meet the face behind it. The double-Gauss fixture's bound is 0.20 of the line's input on axis and 0.21 at 5 deg (0.25 and 0.39 before), against about 0.015 from the

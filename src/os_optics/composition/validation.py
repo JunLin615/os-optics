@@ -8,11 +8,18 @@ exactly while the Project hash and the Engine input hash are the ones it ran on;
 reasons (``PHYSICS_CHANGED``, ``TARGETS_CHANGED``, ``CATALOG_CHANGED``, ``ENGINE_CHANGED``). Moving an element, changing a
 fixture binding or a target makes earlier validations historical; regrouping does not (groups are not part of the
 Project). A module's own validations travel with its instance and are never current for the system (``MODULE_SCOPE``).
+
+A Project with configurations (``ProjectDocumentV2.configurations``) is validated configuration by configuration: a run
+of one of them (``configurations/<id>/`` of ``run_configured_project``) ran on the ordinary Project ``configured(id)``,
+and ``record_validation`` records it like any run, with that Project's hash, Engine input hash and targets digest.
+Its freshness is that configuration's: ``CURRENT`` while some configuration's ``configured(id)`` has the Project hash
+and Engine input hash it ran on; after an edit, compared with the configuration that still has the physics it ran
+on (so a target edit alone says ``TARGETS_CHANGED``), and ``PHYSICS_CHANGED`` when no configuration has it any more.
 """
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -60,10 +67,22 @@ def current_identity(workspace: OpticalWorkspaceV1, *, catalog: Any = None) -> d
     the Project does not lower); ``check``: whether the Project lowers (``problems`` when it does not, and then the Engine
     input hash is ``None``) and the advisory ``warnings`` of an accepted Project (``os_optics.local.advisories``)."""
 
+    return _project_identity(workspace.project, catalog=catalog)
+
+
+def configuration_identities(workspace: OpticalWorkspaceV1, *, catalog: Any = None) -> list[dict[str, Any]]:
+    """The identity (``current_identity``) of each configuration's Project ``configured(id)``, in the Project's order;
+    empty for a Project without configurations."""
+
+    project = workspace.project
+    return [_project_identity(project.configured(c.configuration_id), catalog=catalog)
+            for c in getattr(project, "configurations", None) or ()]
+
+
+def _project_identity(project: Any, *, catalog: Any = None) -> dict[str, Any]:
     from ..local.advisories import project_warnings
     from ..local.lowering import lower_project
 
-    project = workspace.project
     identity: dict[str, Any] = {"project_hash": project.content_hash(), "engine_input_hash": None, "design_projection_hash": None,
                                 "physics_input_hash": None,
                                 "targets_digest": project_targets_digest(project), "engine_build_id": engine_build_id()}
@@ -157,8 +176,9 @@ def workspace_target_rows(summary_targets: Any) -> list[dict[str, Any]]:
 def record_validation(workspace: Any, request: Any, *, catalog: Any = None) -> tuple[OpticalWorkspaceV1, dict[str, Any]]:
     """Append the ``SYSTEM`` validation of a run made elsewhere: ``request["local_validation"]`` is its Local Validation
     record (``local_validation.json``); ``request["design_projection_hash"]`` (optional) the run manifest's. The record
-    must have run on this workspace's Project (``VALIDATION_PROJECT_MISMATCH`` otherwise). An identical entry is not
-    added twice."""
+    must have run on this workspace's Project, or on one of its configurations' Projects ``configured(id)`` (a run's
+    ``configurations/<id>/local_validation.json``; module docstring) -- ``VALIDATION_PROJECT_MISMATCH`` otherwise. An
+    identical entry is not added twice."""
 
     ws = load_workspace(workspace)
     try:
@@ -170,17 +190,18 @@ def record_validation(workspace: Any, request: Any, *, catalog: Any = None) -> t
             raise refuse(_E.REQUEST_INVALID, f"local_validation is not a Local Validation record: {_validation_message(exc)}",
                          "local_validation") from None
         project_hash = ws.project.content_hash()
-        if record.project.project_hash.digest != project_hash:
+        validated = ws.project if record.project.project_hash.digest == project_hash else _validated_configuration(ws.project, record)
+        if validated is None:
             raise refuse(_E.VALIDATION_PROJECT_MISMATCH, "the record validated another Project (its project_hash differs from the workspace's)",
                          "local_validation", record_project_hash=record.project.project_hash.digest, project_hash=project_hash)
         projection = request.get("design_projection_hash")
         if projection is not None and not (isinstance(projection, str) and len(projection) == DIGEST_LENGTH):
             raise refuse(_E.REQUEST_INVALID, "design_projection_hash is a 64-character digest", "design_projection_hash")
         if projection is None:
-            identity = current_identity(ws, catalog=catalog)
+            identity = _project_identity(validated, catalog=catalog)
             if identity["engine_input_hash"] == record.input_hash.digest:
                 projection = identity["design_projection_hash"]
-        entry = _entry(record, projection, project_targets_digest(ws.project))
+        entry = _entry(record, projection, project_targets_digest(validated))
         new_ws, _added = _append(ws, entry)
         return new_ws, entry
     except CompositionError as exc:
@@ -188,18 +209,56 @@ def record_validation(workspace: Any, request: Any, *, catalog: Any = None) -> t
         raise
 
 
-def freshness_rows(workspace: OpticalWorkspaceV1, identity: Mapping[str, Any]) -> list[dict[str, Any]]:
+def _validated_configuration(project: Any, record: LocalValidationRecordV1) -> Any:
+    """The Project ``configured(id)`` of the configuration ``record`` ran on, or ``None``."""
+
+    for configuration in getattr(project, "configurations", None) or ():
+        configured = project.configured(configuration.configuration_id)
+        if configured.content_hash() == record.project.project_hash.digest:
+            return configured
+    return None
+
+
+def _configuration_identity(entry: Any, configurations: Sequence[Mapping[str, Any]]) -> Mapping[str, Any] | None:
+    """The identity of the configuration a ``SYSTEM`` entry is compared with: the one with its Project hash, else the
+    one with the physics it ran on (its design projection; the one with its targets too first), else ``None``."""
+
+    for candidate in configurations:
+        if candidate["project_hash"] == entry.project_hash:
+            return candidate
+    if entry.design_projection_hash is None:
+        return None
+    same_physics = [c for c in configurations if c["design_projection_hash"] == entry.design_projection_hash]
+    return next((c for c in same_physics if c["targets_digest"] == entry.targets_digest), same_physics[0] if same_physics else None)
+
+
+def _freshness(entry: Any, identity: Mapping[str, Any]) -> tuple[str, list[str]]:
+    unchecked = identity["engine_input_hash"] is None
+    if unchecked and entry.scope == "SYSTEM" and entry.project_hash == identity["project_hash"]:
+        return "UNDETERMINED", ["PROJECT_NOT_CHECKED"]  # the same Project, but its Engine input is unknown now
+    fresh, why = validation_freshness(entry, project_hash=identity["project_hash"],
+                                      engine_input_hash=entry.engine_input_hash if unchecked else identity["engine_input_hash"],
+                                      design_projection_hash=identity["design_projection_hash"], targets_digest=identity["targets_digest"],
+                                      engine_build_id=identity["engine_build_id"])
+    return fresh.value, [r.value for r in why]
+
+
+def freshness_rows(workspace: OpticalWorkspaceV1, identity: Mapping[str, Any],
+                   configurations: Sequence[Mapping[str, Any]] = ()) -> list[dict[str, Any]]:
+    """Each validation with its freshness against ``identity`` (``current_identity``). ``configurations``
+    (``configuration_identities``): a ``SYSTEM`` validation of another Project is compared with the configuration it
+    validated (``_configuration_identity``); one no configuration has the physics of any more is ``HISTORICAL``
+    (``PHYSICS_CHANGED``)."""
+
     rows = []
     for index, entry in enumerate(workspace.validations):
-        unchecked = identity["engine_input_hash"] is None
-        if unchecked and entry.scope == "SYSTEM" and entry.project_hash == identity["project_hash"]:
-            state, reasons = "UNDETERMINED", ["PROJECT_NOT_CHECKED"]  # the same Project, but its Engine input is unknown now
+        if entry.scope == "SYSTEM" and configurations and entry.project_hash != identity["project_hash"]:
+            matched = _configuration_identity(entry, configurations)
+            # no configuration has the physics it ran on: compared with neither a projection nor targets (PHYSICS_CHANGED)
+            state, reasons = _freshness(entry, matched if matched is not None else
+                                        {**identity, "design_projection_hash": None, "targets_digest": None})
         else:
-            fresh, why = validation_freshness(entry, project_hash=identity["project_hash"],
-                                              engine_input_hash=entry.engine_input_hash if unchecked else identity["engine_input_hash"],
-                                              design_projection_hash=identity["design_projection_hash"], targets_digest=identity["targets_digest"],
-                                              engine_build_id=identity["engine_build_id"])
-            state, reasons = fresh.value, [r.value for r in why]
+            state, reasons = _freshness(entry, identity)
         rows.append({"index": index, "scope": entry.scope, "validation_status": entry.validation_status.value, "freshness": state,
                      "reasons": reasons, "project_hash": entry.project_hash, "engine_input_hash": entry.engine_input_hash,
                      "engine_build_id": entry.engine_build_id, "runtime_kind": entry.runtime_kind.value,
@@ -209,6 +268,15 @@ def freshness_rows(workspace: OpticalWorkspaceV1, identity: Mapping[str, Any]) -
                      "observation_quantities": None if entry.observation_quantities is None else
                          [q.model_dump(mode="json") for q in entry.observation_quantities]})
     return rows
+
+
+def compared_configurations(workspace: OpticalWorkspaceV1, identity: Mapping[str, Any], *, catalog: Any = None) -> list[dict[str, Any]]:
+    """``configuration_identities`` when a ``SYSTEM`` validation ran on another Project than the workspace's (else no
+    configuration is lowered)."""
+
+    if any(e.scope == "SYSTEM" and e.project_hash != identity["project_hash"] for e in workspace.validations):
+        return configuration_identities(workspace, catalog=catalog)
+    return []
 
 
 def workspace_status(workspace: Any, *, catalog: Any = None) -> dict[str, Any]:
@@ -222,7 +290,7 @@ def workspace_status(workspace: Any, *, catalog: Any = None) -> dict[str, Any]:
 
     ws = load_workspace(workspace)
     identity = current_identity(ws, catalog=catalog)
-    rows = freshness_rows(ws, identity)
+    rows = freshness_rows(ws, identity, compared_configurations(ws, identity, catalog=catalog))
     current = [r["index"] for r in rows if r["freshness"] == "CURRENT"]
     instances = []
     targets = {t.target_id for t in ws.project.targets}
@@ -259,5 +327,5 @@ def workspace_status(workspace: Any, *, catalog: Any = None) -> dict[str, Any]:
     }
 
 
-__all__ = ["current_identity", "design_projection_hash", "physics_input_hash", "record_validation", "run_workspace", "workspace_status",
+__all__ = ["compared_configurations", "configuration_identities", "current_identity", "design_projection_hash", "physics_input_hash", "record_validation", "run_workspace", "workspace_status",
            "workspace_target_rows"]

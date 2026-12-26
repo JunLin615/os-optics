@@ -457,6 +457,26 @@ def test_a_stop_whose_traced_power_is_not_computed_at_the_mirror_still_bounds_th
         assert run.quantity("circulating_power_W").state.value == "BOUNDED"
 
 
+def test_two_rims_known_within_the_negligible_level_keep_the_first_rim_alone_as_the_upper_end():
+    """Review of #363: two 0.6 mm rims, 870 and 869 mm before the mirror, each take about 8e-6 of the beam the lens formed. With a
+    negligible level of 2e-2 the injected power is KNOWN, its value the trace with both rims in place; the interval beside it runs from
+    ``(sqrt(A0) - sqrt(s_1 P0) - sqrt(s_2 P0))^2`` to the proven most that arrives, the trace with the first rim alone (not the trace
+    with both, which the light the first rim's edge diffracts may exceed)."""
+
+    full = _beside_a_lens("").quantity("injected_power_W").value
+    first = _beside_a_lens("0.6").quantity("injected_power_W").interval.upper
+    second = _beside_a_lens("", further=(("0.6", -869.0),)).quantity("injected_power_W").interval.upper
+    both = _beside_a_lens("0.6", further=(("0.6", -869.0),), level=2e-2)
+    injected = both.quantity("injected_power_W")
+    traced = both.arrays["injection"]["traced_arrival"]["arriving_W"]
+    assert injected.state.value == "KNOWN" and injected.value == traced < first
+    least = (math.sqrt(full) - math.sqrt((1.0 - first / full) * POWER) - math.sqrt((1.0 - second / full) * POWER)) ** 2
+    assert injected.interval.kind.value == "PROVEN" and injected.interval.upper == first
+    assert injected.interval.lower == pytest.approx(least, rel=1e-12) and injected.interval.lower < traced
+    assert injected.convergence.resolution == first - injected.interval.lower
+    assert injected.value_basis.omitted[0].part.value == "BELOW_NEGLIGIBLE_LEVEL"
+
+
 def test_a_tilted_stop_does_not_state_the_traced_power_as_arriving():
     """A stop tilted by 10 degrees is left to the trace, which takes its share of the beam: the light its edge diffracts may miss the
     mirror, so the injected power is bounded; tilted, but clear of the beam, it leaves the source's power KNOWN."""
