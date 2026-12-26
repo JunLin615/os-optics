@@ -153,3 +153,18 @@ and the presets for beams along many axes. `tests/test_viewer.py` checks the pac
 window sizes and pixel ratios; `tests/test_viewer_browser_theme.py` checks the rendered pixels of both themes (panels, stage, beam
 hue and contrast, glass outlines, legend) on a six-wavelength lens system in English and Chinese, the in-place switch, and that
 Save PNG writes identical pixels in both themes. `scripts/viewer-bundle/package-lock.json` pins the standalone page's vendored three.js build input.
+
+## Interactive assembly finishes
+
+The experimental lab assembly opens in **Engineering** mode. **Realistic** changes only the interactive WebGL
+materials, studio reflections, shadows and initial outline preference. Exact and spaced placement are independent.
+Any accent on a nominal design axis is a visibility aid, not the simulated wavelength. The optical simulation
+view, software snapshots, optical properties, project, collision checks and BOM do not consume these finishes.
+
+For an authorized loopback CAD trial, the optional local environment variable `OPENSCI_CAD_APPEARANCE` names
+a JSON file (up to 4 MiB) containing `version` 1 and `assets` keyed by lowercase source SHA-256. Each entry binds
+`mesh_sha256` (the SHA-256 of contiguous part-local XYZ float32 bytes followed by triangle uint32 bytes, both
+little-endian) to `ranges`. Each range is an exclusive triangle end, sRGB hex color, metalness and roughness,
+in that order. Ranges start at triangle zero, partition the whole mesh and number at most 4096 per mesh.
+The interactive page receives ranges only for matching assets. Missing or stale hints keep the neutral CAD
+appearance. The default view document and standalone exports omit private ranges. All finishes are previews.

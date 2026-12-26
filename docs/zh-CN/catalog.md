@@ -73,6 +73,12 @@ def open_design(design_path, agf_path, trusted_sha256):
 核查处方和工程哈希时，也要查看导出状态。参见
 [AGF 读取说明](../engine/PRESCRIPTION_IMPORT.md#pinned-agf-materials)和[处方身份说明](../engine/PRESCRIPTION_EXPORT.md#prescription-identity)。
 
+## 显示几何索引
+
+机械目录同步成功后，`catalog sync` 会刷新与该机械发布版本精确绑定的可选显示索引。`display_geometry` 单独报告索引结果。同步只请求索引，Viewer 默认读取与计划绑定匹配的缓存。单个方案目录可通过 `os-optics view PLAN --fetch-display` 按需联网获取资产，位移台方案还须显式提供本地机械文件。光学目录的自动更新检查不会获取显示几何。
+
+默认同步客户版索引。设置 `OPENSCI_DISPLAY_TRIAL_TOKEN` 时选择内部试验索引，仅通过配置的回环服务验证，并将试验索引保留在内存中。普通光学和机械发布文件仍按常规同步规则存储。正式客户缓存索引要求 `DOWNLOADABLE` 或更高权限，导出索引要求 `EXPORTABLE` 权限。仅有缓存许可无法授权 HTML 导出。
+
 ## 更新已保存的项目
 
 项目会固定各元件使用的目录版本。同步新目录不会直接改写已有项目。

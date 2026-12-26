@@ -94,12 +94,28 @@ MECHANICAL_DESCRIPTION = (
     "active release 'catalog sync' or 'catalog import' stored. No token and no network are used. Exit codes: 0, 64 = an "
     "unreadable file, 65 = no usable mechanical catalog (or an invalid document), 1 = 'show' of an unknown identity."
 )
-MECHANICAL_KINDS = ("POST", "POST_HOLDER", "MOUNT", "BREADBOARD")
+MECHANICAL_KINDS = ("POST", "POST_HOLDER", "FORK_CLAMP", "MOUNT", "BREADBOARD", "LENS_TUBE", "TUBE_CLAMP",
+                    "IRIS_DIAPHRAGM", "LASER_CLAMP", "TRANSLATION_STAGE", "THREAD_ADAPTER", "OBSERVATION_SCREEN",
+                    "DETECTOR_ADAPTER")
 #: The engineering facts a one-line listing shows for each kind (``catalog mechanical list``).
 MECHANICAL_KEY_FACTS = {
     "POST": ("diameter_mm", "length_mm", "top_thread"),
     "POST_HOLDER": ("post_diameter_mm", "height_mm", "insertion_min_mm", "insertion_max_mm"),
+    "FORK_CLAMP": ("compatible_tube_diameter_mm", "slot_start_mm", "slot_end_mm", "thread", "included"),
     "MOUNT": ("mount_kind", "centre_height_mm", "post_thread"),
+    "LENS_TUBE": ("length_mm", "outer_diameter_mm", "bore", "ring_thread"),
+    "TUBE_CLAMP": ("clamp_inner_diameter_mm", "centre_height_mm", "body_thickness_mm", "mounting_holes"),
+    "IRIS_DIAPHRAGM": ("aperture_range_mm", "centre_height_mm", "bottom_thread"),
+    "TRANSLATION_STAGE": ("axis_keys", "guide_axes", "total_travel_mm", "output_normal", "output_size_mm"),
+    "DETECTOR_ADAPTER": ("overall_size_mm", "mounting_pitch_mm", "stage_clearance_diameter_mm",
+        "stage_counterbore_diameter_mm", "stage_counterbore_depth_mm"),
+    "OBSERVATION_SCREEN": ("screen_size_mm", "screen_thickness_mm", "screen_material",
+                           "clamp_included", "post_included", "post_holder_included",
+                           "included_post_diameter_mm", "included_post_length_mm"),
+    "THREAD_ADAPTER": ("optic_diameter_mm", "internal_thread", "external_thread",
+                       "body_thickness_mm", "spanner_hole_pitch_mm", "retaining_ring_count"),
+    "LASER_CLAMP": ("clamp_diameter_range_mm", "base_tilt_range_deg", "ring_centres_x_mm",
+                    "ring_axis_height_mm", "contact_points_per_ring", "support_thread"),
     "BREADBOARD": ("size_x_mm", "size_y_mm", "pitch_mm", "thread"),
 }
 #: How close a mount's held optic size must be to ``--holds-size`` (mm).
@@ -323,7 +339,8 @@ def _check(args: argparse.Namespace) -> int:
 
 def _sync(args: argparse.Namespace) -> int:
     from .catalog import CatalogError, CatalogStore, status, sync
-    from .catalog.service import MECHANICAL_ALREADY_STORED, MECHANICAL_DOWNLOADED, MECHANICAL_FAILED, sync_mechanical
+    from .catalog.service import (MECHANICAL_ALREADY_STORED, MECHANICAL_DOWNLOADED, MECHANICAL_FAILED,
+                                  sync_display_geometry, sync_mechanical)
 
     try:
         # Keep a prepared device on its optical release. Only contact its service if a file needs repair.
@@ -340,6 +357,7 @@ def _sync(args: argparse.Namespace) -> int:
     document = report.as_dict()
     if args.release is None or args.mechanical_release is not None:
         document["mechanical"] = sync_mechanical(args.mechanical_release)
+        document["display_geometry"] = sync_display_geometry(document["mechanical"])
     _out(document)
     if not report.state.usable_active:
         return NOT_READY  # never a success that leaves no usable catalog
@@ -425,8 +443,25 @@ def _documents_in_effect(sources) -> list[dict]:
 def _key_facts(identity) -> dict:
     payload = identity.payload()
     facts = {name: payload.get(name) for name in MECHANICAL_KEY_FACTS.get(payload["kind"], ())}
+    if payload["kind"] == "POST_HOLDER" and payload["base"]["kind"] == "STEPPED_ROUND":
+        return {name: payload[name] for name in ("post_diameter_mm", "height_mm", "contact_coverage_mm", "through_depth_mm")}
+    if payload["kind"] == "POST":
+        facts.update({name: payload[name] for name in (
+            "top_stud_removable", "upper_tapped_thread",
+            "upper_thread_marked_depth_mm", "upper_effective_thread_depth_mm",
+        ) if name in payload})
     if payload["kind"] == "MOUNT":
-        facts["holds"] = f"{payload['holds']['shape']} {payload['holds']['size_mm']:g} mm"
+        if "rotation_reference" in payload:
+            return {key: payload[key] for key in ("mount_kind", "centre_height_mm", "envelope", "rotation_reference")}
+        holds = payload.get("holds")
+        if holds is not None:
+            facts["holds"] = f"{holds['shape']} {holds['size_mm']:g} mm"
+        if "self_centering" in payload:
+            reference = payload["self_centering"]
+            facts["nominal_diameter_range_mm"] = [reference["diameter_min_mm"], reference["diameter_max_mm"]]
+        if "rectangular_filter" in payload:
+            facts.pop("centre_height_mm", None)
+            facts["rectangular_filter"] = payload["rectangular_filter"]
         facts["mechanisms"] = [m["kind"] for m in payload.get("mechanisms", ())]
     return facts
 
@@ -440,8 +475,10 @@ def _mechanical_list(args: argparse.Namespace) -> int:
         payload = identity.payload()
         if args.kind and payload["kind"] != args.kind:
             continue
-        if args.holds_size is not None and (payload["kind"] != "MOUNT"
-                                            or abs(payload["holds"]["size_mm"] - args.holds_size) > HOLDS_SIZE_MATCH_MM):
+        holds = payload.get("holds")
+        if args.holds_size is not None and (
+            holds is None or abs(holds["size_mm"] - args.holds_size) > HOLDS_SIZE_MATCH_MM
+        ):
             continue
         rows.append(payload if args.json else {
             "opensci_sku": payload["opensci_sku"], "kind": payload["kind"], "display_name": payload["display_name"],

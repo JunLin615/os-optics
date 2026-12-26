@@ -76,9 +76,19 @@ from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, field, replace
 from typing import Any
 
-from ..designations import board_designation, format_number as _fmt, interface_thread as _metric
+from ..designations import board_designation, format_number as _fmt, interface_thread as _metric, same_board_thread
 from .beam import AXIAL_COSINE, PLATE_CATEGORIES, PORTED_CATEGORIES, trace_beam_paths
 from .catalog import (
+    CLEAR_EDGE_SUPPORT_UNSUPPORTED,
+    THREE_POINT_SUPPORT_UNSUPPORTED,
+    SELF_CENTERING_SUPPORT_UNSUPPORTED,
+    KSelfCentering,
+    KRectangularFilter,
+    KRotationReference,
+    ROTATION_REFERENCE_SUPPORT_UNSUPPORTED,
+    RECTANGULAR_FILTER_SUPPORT_UNSUPPORTED,
+    KThreePoint,
+    KClearEdge,
     FACT_BASES,
     KBoard,
     KernelCatalog,
@@ -88,10 +98,14 @@ from .catalog import (
     KPost,
     MechanismKindV1,
     MountKindV1,
+    OpticMechanicsV1,
     OpticShapeV1,
     PublicBasisV1,
     ResolverPolicyV1,
 )
+from .assemble import optic_origin_in_mount
+from .lens_seat import WARNING_CODE, WARNING_MESSAGE, lens_seat_details
+from .cube_seat import cube_contact_datums, cube_seat_details
 from .geometry import (
     IDENTITY,
     Pose,
@@ -492,21 +506,18 @@ def _incidences(optics: Sequence[OpticRequest], paths: Sequence[BeamPathV2]) -> 
     return worst
 
 
-def oblique_basis(optic: OpticRequest, mount: KMount) -> tuple[str, ...]:
-    """The bore facts of ``mount`` the oblique-clearance check of ``optic`` reads but the mount does not record, so it
-    uses a stand-in: ``clear_aperture_mm`` (``policy.fallback_clear_aperture_ratio`` of the held size),
-    ``retainer_depth_mm`` and ``rear_depth_mm`` (the mount envelope; the rear wall is read for a transmissive optic
-    only). Empty: the judgment rests on recorded bore data."""
+def oblique_basis(optic: OpticRequest, mount: KMount, incidence: Incidence | None = None) -> tuple[str, ...]:
+    """List the missing or assumed bore facts used at this incidence. Wall depth drops out on axis."""
 
-    holds = mount.holds
-    assumed = []
-    if holds.clear_aperture_mm is None:
-        assumed.append("clear_aperture_mm")
-    if holds.retainer_depth_mm is None:
-        assumed.append("retainer_depth_mm")
-    if optic.mechanics.transmissive and holds.rear_depth_mm is None:
-        assumed.append("rear_depth_mm")
-    return tuple(assumed)
+    if mount.lens_seat is not None:
+        return ("lens_seat",)
+    fields = ["clear_aperture_mm"]
+    if incidence is None or incidence.cos_theta < 1.0:
+        fields.append("retainer_depth_mm")
+        if optic.mechanics.transmissive:
+            fields.append("rear_depth_mm")
+    return tuple(field for field in fields if getattr(mount.holds, field) is None
+                 or mount.basis_of(f"holds.{field}") == PublicBasisV1.PREVIEW_ASSUMPTION)
 
 
 def _aperture_depths(optic: OpticRequest, mount: KMount) -> tuple[tuple[float, float], tuple[float, float]]:
@@ -517,7 +528,7 @@ def _aperture_depths(optic: OpticRequest, mount: KMount) -> tuple[tuple[float, f
 
     mech = optic.mechanics
     holds = mount.holds
-    origin_x = _optic_origin_in_mount(optic, mount)[0]
+    origin_x = optic_origin_in_mount(optic.mechanics, mount, optic.lens_profile)[0]
     front_face = origin_x + mech.axial_max_mm
     rear_face = origin_x + mech.axial_min_mm
     seat_x = mount.seat_stop_x_mm if mount.seat_stop_x_mm is not None else 0.0
@@ -527,7 +538,7 @@ def _aperture_depths(optic: OpticRequest, mount: KMount) -> tuple[tuple[float, f
 
 
 def oblique_clearance(optic: OpticRequest, mount: KMount, incidence: Incidence, policy: ResolverPolicyV1, *,
-                      cos_theta: float | None = None, lenient: bool = False) -> float:
+                      cos_theta: float | None = None, lenient: bool = False, flipped: bool = False) -> float:
     """The worst lateral clearance (mm; negative: clipped) between the beam and the mount's bore at the actual
     incidence.
 
@@ -556,31 +567,47 @@ def oblique_clearance(optic: OpticRequest, mount: KMount, incidence: Incidence, 
         half_footprint = policy.oblique_beam_footprint_mm / (2.0 * c)
     sin_in = s / policy.oblique_glass_index
     tan_in = sin_in / math.sqrt(1.0 - sin_in * sin_in)
+    if mount.lens_seat is not None:
+        _, details = lens_seat_details(mount.lens_seat, optic.mechanics, optic.lens_profile, flipped=flipped)
+        if not details:
+            return -math.inf
+        seat = mount.lens_seat
+        origin = details["origin_x_mm"]
+        # The two limiting bores have distinct radii and occupy different signed X intervals.
+        ring_end = details["ring_contact_x_mm"] - seat.ring_thickness_mm
+        walls = ((seat.ring_bore_mm, ring_end, details["ring_contact_x_mm"]),
+                 (seat.shoulder_bore_mm, seat.shoulder_x_mm, mount.envelope.max_mm[0]))
+        wall_clearance = min(bore / 2 - max(abs(lo - origin), abs(hi - origin)) * s / c
+                             for bore, lo, hi in walls)
+        return min(wall_clearance, optic.lens_profile.clear_aperture_mm / 2) - incidence.offset_mm - half_footprint
     front, rear = _aperture_depths(optic, mount)
     sides = (front, rear) if optic.mechanics.transmissive else (front,)
     return min(clear_radius - (incidence.offset_mm + glass * tan_in + air * s / c + half_footprint) for glass, air in sides)
 
 
-def oblique_status(optic: OpticRequest, mount: KMount, incidence: Incidence, policy: ResolverPolicyV1) -> str:
-    """``CLEAR`` (the strict check passes), ``UNVERIFIED`` (only the lenient check passes and the mount's aperture is
-    not recorded: usable, ranked after clear mounts, disclosed as an assumption) or ``CLIPPED`` (incompatible)."""
+def oblique_status(optic: OpticRequest, mount: KMount, incidence: Incidence, policy: ResolverPolicyV1, *,
+                   lens_flipped: bool = False) -> str:
+    """Screen the footprint. An assumed rotation bore cannot establish clearance, even on axis."""
 
-    if oblique_clearance(optic, mount, incidence, policy) >= 0:
+    if oblique_clearance(optic, mount, incidence, policy, flipped=lens_flipped) >= 0:
+        if mount.mount_kind is MountKindV1.ROTATION and oblique_basis(optic, mount, incidence):
+            return "UNVERIFIED"
         return "CLEAR"
     if mount.holds.clear_aperture_mm is None and oblique_clearance(optic, mount, incidence, policy, lenient=True) >= 0:
         return "UNVERIFIED"
     return "CLIPPED"
 
 
-def _largest_clear_incidence(optic: OpticRequest, mount: KMount, incidence: Incidence, policy: ResolverPolicyV1) -> float:
+def _largest_clear_incidence(optic: OpticRequest, mount: KMount, incidence: Incidence, policy: ResolverPolicyV1, *,
+                             lens_flipped: bool = False) -> float:
     """The largest incidence (deg, rounded down to 0.1 deg) at which ``mount`` still passes the beam footprint."""
 
-    if oblique_clearance(optic, mount, incidence, policy, cos_theta=1.0) < 0:
+    if oblique_clearance(optic, mount, incidence, policy, cos_theta=1.0, flipped=lens_flipped) < 0:
         return 0.0
     lo, hi = 0.0, _MAX_SEARCHED_INCIDENCE_DEG
     for _ in range(_BISECTION_STEPS):
         mid = (lo + hi) / 2.0
-        if oblique_clearance(optic, mount, incidence, policy, cos_theta=math.cos(math.radians(mid))) >= 0:
+        if oblique_clearance(optic, mount, incidence, policy, cos_theta=math.cos(math.radians(mid)), flipped=lens_flipped) >= 0:
             lo = mid
         else:
             hi = mid
@@ -592,7 +619,8 @@ OBLIQUE_CLEARANCE_UNVERIFIED = "OBLIQUE_CLEARANCE_UNVERIFIED"
 
 
 def mount_incompatibility(optic: OpticRequest, mount: KMount, posts: Sequence[KPost], *, incidence: Incidence | None = None,
-                          policy: ResolverPolicyV1 | None = None) -> str | None:
+                          policy: ResolverPolicyV1 | None = None, cube_rotation: Quat | None = None,
+                          lens_flipped: bool = False) -> str | None:
     """Why ``mount`` cannot hold ``optic`` (a stable reason code), or None if it can. Given the beam's ``incidence`` on
     the optic (and the policy), a mount whose bore or retainer would clip the beam footprint is incompatible
     (``BEAM_CLIPPED_AT_INCIDENCE``)."""
@@ -601,9 +629,10 @@ def mount_incompatibility(optic: OpticRequest, mount: KMount, posts: Sequence[KP
     holds = mount.holds
     if holds.shape is not mech.shape:
         return "SHAPE_MISMATCH"
-    if abs(holds.size_mm - mech.size_mm) > holds.size_tolerance_mm + SIZE_TOL:
+    if mount.lens_seat is None and abs(holds.size_mm - mech.size_mm) > holds.size_tolerance_mm + SIZE_TOL:
         return "SIZE_MISMATCH"
-    if holds.thickness_min_mm is None and holds.thickness_max_mm is None and mech.shape is not OpticShapeV1.CUBE:
+    if (mount.lens_seat is None and holds.thickness_min_mm is None and holds.thickness_max_mm is None
+            and mech.shape is not OpticShapeV1.CUBE):
         return "MOUNT_THICKNESS_RANGE_UNKNOWN"
     if holds.thickness_min_mm is not None and mech.thickness_mm < holds.thickness_min_mm - SIZE_TOL:
         return "OPTIC_TOO_THIN"
@@ -611,16 +640,25 @@ def mount_incompatibility(optic: OpticRequest, mount: KMount, posts: Sequence[KP
         return "OPTIC_TOO_THICK"
     if mech.transmissive and not holds.transmissive:
         return "NO_CLEAR_APERTURE"
+    if mount.lens_seat is not None:
+        reason, _ = lens_seat_details(mount.lens_seat, mech, optic.lens_profile, flipped=lens_flipped)
+        if reason:
+            return reason
+    if mount.cube_seat is not None:
+        reason, _ = cube_seat_details(mount, mech, cube_rotation or optic.rotation_design, optic.ports)
+        if reason:
+            return reason
     if not any(p.top_thread == mount.post_thread for p in posts):
         return "NO_POST_FOR_INTERFACE"
     if (incidence is not None and policy is not None and mech.shape is not OpticShapeV1.CUBE
-            and oblique_status(optic, mount, incidence, policy) == "CLIPPED"):
+            and oblique_status(optic, mount, incidence, policy, lens_flipped=lens_flipped) == "CLIPPED"):
         return "BEAM_CLIPPED_AT_INCIDENCE"
     return None
 
 
 def rank_mounts(optic: _Optic, catalog: KernelCatalog,
-                incidence: Incidence | None = None) -> tuple[list[tuple[tuple, KMount, list[str]]], list[dict[str, Any]]]:
+                incidence: Incidence | None = None, *, cube_rotation: Quat | None = None, lens_flipped: bool = False
+                ) -> tuple[list[tuple[tuple, KMount, list[str]]], list[dict[str, Any]]]:
     """Compatible mounts, best first: most requested retained DOFs delivered (mount adjusters + the generic post/slot
     mechanisms), fewest unrequested adjusters (for a reflector, a tip/tilt mount's unneeded clear aperture counts too),
     evidence, identity. Also the near-miss rejections (with reasons)."""
@@ -632,27 +670,41 @@ def rank_mounts(optic: _Optic, catalog: KernelCatalog,
     tol = catalog.policy.parallel_tolerance
     rotation = _mount_rotation(optic.axis_lab)
     pinned = optic.request.pins.mount if optic.request.pins is not None else None
+    if pinned is not None and isinstance(catalog.member(pinned), KRotationReference):
+        return ranked, [{"mount": pinned, "reason": ROTATION_REFERENCE_SUPPORT_UNSUPPORTED}]
+    if pinned is not None and isinstance(catalog.member(pinned), KRectangularFilter):
+        return ranked, [{"mount": pinned, "reason": RECTANGULAR_FILTER_SUPPORT_UNSUPPORTED}]
+    if pinned is not None and isinstance(catalog.member(pinned), KSelfCentering):
+        return ranked, [{"mount": pinned, "reason": SELF_CENTERING_SUPPORT_UNSUPPORTED}]
+    if pinned is not None and isinstance(catalog.member(pinned), KThreePoint):
+        return ranked, [{"mount": pinned, "reason": THREE_POINT_SUPPORT_UNSUPPORTED}]
+    if pinned is not None and isinstance(catalog.member(pinned), KClearEdge):
+        return ranked, [{"mount": pinned, "reason": CLEAR_EDGE_SUPPORT_UNSUPPORTED}]
+    if pinned is not None and any(m.identity == pinned for m in catalog.gimbals):
+        return ranked, [{"mount": pinned, "reason": "GIMBAL_SUPPORT_CHAIN_UNSUPPORTED"}]
     for mount in sorted(catalog.mounts, key=lambda m: m.identity):
         if pinned is not None and mount.identity != pinned:
             continue
-        reason = mount_incompatibility(optic.request, mount, catalog.posts, incidence=incidence, policy=catalog.policy)
+        reason = mount_incompatibility(optic.request, mount, catalog.posts, incidence=incidence, policy=catalog.policy,
+                                       cube_rotation=cube_rotation, lens_flipped=lens_flipped)
         if reason is not None:
             if reason not in ("SHAPE_MISMATCH", "SIZE_MISMATCH"):  # only near misses are worth recording
                 entry: dict[str, Any] = {"mount": mount.identity, "reason": reason}
                 if reason == "BEAM_CLIPPED_AT_INCIDENCE" and incidence is not None:
-                    entry["max_incidence_deg"] = _largest_clear_incidence(optic.request, mount, incidence, catalog.policy)
+                    entry["max_incidence_deg"] = _largest_clear_incidence(optic.request, mount, incidence, catalog.policy,
+                                                                         lens_flipped=lens_flipped)
                     # the basis of the judgment: the computed clearance and the bore facts that were stand-ins
-                    clearance = oblique_clearance(optic.request, mount, incidence, catalog.policy)
+                    clearance = oblique_clearance(optic.request, mount, incidence, catalog.policy, flipped=lens_flipped)
                     if math.isfinite(clearance):
                         entry["clearance_mm"] = round(clearance, 3)
-                    entry["assumed_mount_facts"] = list(oblique_basis(optic.request, mount))
+                    entry["assumed_mount_facts"] = list(oblique_basis(optic.request, mount, incidence))
                 rejected.append(entry)
             continue
         mechanisms = _mount_mechanisms(mount, rotation) + _generic_stack_mechanisms(optic.axis_lab)
         delivered = _delivered_by(requested, optic.rotation_lab, mechanisms, tol)
         key = (-len(delivered), _surplus(mount, optic.request), _evidence_rank(mount), mount.identity)
         if (incidence is not None and optic.request.mechanics.shape is not OpticShapeV1.CUBE
-                and oblique_status(optic.request, mount, incidence, catalog.policy) == "UNVERIFIED"):
+                and oblique_status(optic.request, mount, incidence, catalog.policy, lens_flipped=lens_flipped) == "UNVERIFIED"):
             unverified.add(mount.identity)
             rejected.append({"mount": mount.identity, "reason": OBLIQUE_CLEARANCE_UNVERIFIED})
         ranked.append((key, mount, delivered))
@@ -683,8 +735,27 @@ def _stack_pairs(mount: KMount, catalog: KernelCatalog, pins: ChainPins | None =
     posts = [p for p in catalog.posts if p.top_thread == mount.post_thread
              and (pins is None or pins.post is None or p.identity == pins.post)]
     holders = [h for h in catalog.holders if pins is None or pins.holder is None or h.identity == pins.holder]
-    return [(p, h) for p in sorted(posts, key=lambda p: p.identity) for h in sorted(holders, key=lambda h: h.identity)
-            if abs(p.diameter_mm - h.post_diameter_mm) <= SIZE_TOL]
+    candidates = []
+    # A single-chain fallback can still report the precise BOARD_THREAD mismatch for
+    # an integrated holder. Full assembly must also pass _fixation_candidates.
+    incompatible = []
+    threads = {board.thread for board in catalog.boards}
+    for post in posts:
+        for holder in holders:
+            if abs(post.diameter_mm - holder.post_diameter_mm) > SIZE_TOL:
+                continue
+            if holder.base.kind == "INTEGRATED_FORK":
+                if not (pins and pins.clamp):
+                    compatible = any(same_board_thread(holder.base.thread, thread) for thread in threads)
+                    (candidates if compatible else incompatible).append((post, holder))
+                continue
+            for clamp in catalog.clamps:
+                if pins and pins.clamp and pins.clamp != clamp.identity:
+                    continue
+                pair = holder.paired(post, clamp)
+                if pair is not None and any(same_board_thread(pair.base.thread, thread) for thread in threads):
+                    candidates.append((post, pair))
+    return candidates or incompatible
 
 
 def _height_intervals(mount: KMount, catalog: KernelCatalog, pins: ChainPins | None = None) -> list[tuple[float, float]]:
@@ -716,6 +787,7 @@ def _choose_stack(mount: KMount, axis_height: float, catalog: KernelCatalog,
         options.append((key, _Stack(post, holder, depth, hi_depth)))
     options.sort(key=lambda item: item[0])
     trace = [{"post": s.post.identity, "holder": s.holder.identity, "insertion_depth_mm": s.depth,
+              **({"clamp": s.holder.clamp.identity} if s.holder.clamp else {}),
               "insertion_interval_mm": [s.holder.insertion_min_mm, s.depth_max]} for _, s in options[:8]]
     return (options[0][1] if options else None), trace
 
@@ -814,22 +886,15 @@ class _ChainPlan:
         return (self.mount_position_rel[0], self.mount_position_rel[1])
 
 
-def _optic_origin_in_mount(optic: OpticRequest, mount: KMount) -> Vec3:
-    mech = optic.mechanics
-    if mount.seat_stop_x_mm is not None:
-        x = mount.seat_stop_x_mm - mech.axial_max_mm
-    else:
-        x = -(mech.axial_min_mm + mech.axial_max_mm) / 2.0
-    return (round(x, _SNAP_DIGITS) + 0.0, 0.0, mount.centre_height_mm)
-
-
-def _plan_chain(optic: _Optic, mount: KMount, lift: float, catalog: KernelCatalog) -> _ChainPlan:
+def _plan_chain(optic: _Optic, mount: KMount, lift: float, catalog: KernelCatalog, *,
+                lens_flipped: bool = False) -> _ChainPlan:
     z = round(optic.position_rel[2] + lift, _SNAP_DIGITS) + 0.0
     stack, _ = _choose_stack(mount, z, catalog, optic.request.pins)
     if stack is None:
         raise _ChainFailure(optic.chain_key, "NO_STACK_AT_BEAM_HEIGHT")
-    rotation = _mount_rotation(optic.axis_lab)
-    origin = _optic_origin_in_mount(optic.request, mount)
+    flipped = mount.lens_seat is not None and lens_flipped
+    rotation = _mount_rotation(scale(optic.axis_lab, -1.0) if flipped else optic.axis_lab)
+    origin = optic_origin_in_mount(optic.request.mechanics, mount, optic.request.lens_profile, flipped=flipped)
     lab = (optic.position_rel[0], optic.position_rel[1], z)
     mount_position = snap_vec(sub(lab, rotate(rotation, origin)))
     return _ChainPlan(optic, mount, stack, rotation, origin, lab, mount_position)
@@ -967,6 +1032,8 @@ def _fixation_candidates(plan: _ChainPlan, axis_xy: tuple[float, float], board: 
     the hole lattice continued beyond the board (diagnosis only). Each hole examined is ``charge``-d first."""
 
     base = plan.stack.holder.base
+    if not same_board_thread(base.thread, board.thread):
+        return [], False
     nx, ny = board.hole_count
     reach = base.slot_end_mm + _EPS
     i0u = int(math.floor((axis_xy[0] - reach - board.edge_offset_mm) / board.pitch_mm))
@@ -1743,7 +1810,8 @@ def _implement_dofs(plan: _ChainPlan, layout: _Layout, policy: ResolverPolicyV1,
         axis_offset = round(offset, 6) + 0.0 if mech.code == "POST_ROTATION_CLAMP" else None
         out.append(DofResultV2(
             plan.optic.request.instance_id, dof.axis, dof.control, "MANUAL", status, u, design_dir, mech.code,
-            provider_key[mech.provider], provider_key[mech.provider], travel, mech.unit, mech.basis, mech.adjustment,
+            provider_key[mech.provider], pk(key, "optic") if mech.code == "ROTATION_MOUNT" else provider_key[mech.provider],
+            travel, mech.unit, mech.basis, mech.adjustment,
             axis_offset_mm=axis_offset, description=mech.description,
         ))
     return out
@@ -1756,7 +1824,7 @@ def _mount_geometry_sig(mount: KMount) -> tuple:
     """Every mount fact the layout depends on: two mounts equal here realize identically (only their adjusters and
     identity differ), so a layout failure of one is a layout failure of the other."""
 
-    return (mount.envelope.min_mm, mount.envelope.max_mm, mount.centre_height_mm, mount.seat_stop_x_mm, mount.post_thread)
+    return (mount.envelope.min_mm, mount.envelope.max_mm, mount.centre_height_mm, mount.seat_stop_x_mm, mount.post_thread, mount.cube_seat, mount.lens_seat)
 
 
 def _plate_tilt_cosine(policy: ResolverPolicyV1) -> float:
@@ -3976,6 +4044,26 @@ def _no_mount_refusal(optic: _Optic, rejected: list[dict[str, Any]], incidence: 
                    "mount data on record")
         return AssemblyResolutionRefusal("NO_COMPATIBLE_MOUNT", message, details=details, internal={"rejected": rejected})
     kinds = sorted({r["reason"] for r in rejected})
+    if ROTATION_REFERENCE_SUPPORT_UNSUPPORTED in kinds:
+        details["reason"] = ROTATION_REFERENCE_SUPPORT_UNSUPPORTED
+        return AssemblyResolutionRefusal("NO_COMPATIBLE_MOUNT", "rotation reference mount has no verified support chain",
+                                         details=details, internal={"rejected": rejected})
+    if RECTANGULAR_FILTER_SUPPORT_UNSUPPORTED in kinds:
+        details["reason"] = RECTANGULAR_FILTER_SUPPORT_UNSUPPORTED
+        return AssemblyResolutionRefusal("NO_COMPATIBLE_MOUNT", "rectangular filter support needs a verified chain",
+                                         details=details, internal={"rejected": rejected})
+    if SELF_CENTERING_SUPPORT_UNSUPPORTED in kinds:
+        details["reason"] = SELF_CENTERING_SUPPORT_UNSUPPORTED
+        return AssemblyResolutionRefusal("NO_COMPATIBLE_MOUNT", "self-centering mount support needs a verified chain",
+                                         details=details, internal={"rejected": rejected})
+    if THREE_POINT_SUPPORT_UNSUPPORTED in kinds:
+        details["reason"] = THREE_POINT_SUPPORT_UNSUPPORTED
+        return AssemblyResolutionRefusal("NO_COMPATIBLE_MOUNT", "three-point mount support needs a verified chain",
+                                         details=details, internal={"rejected": rejected})
+    if "GIMBAL_SUPPORT_CHAIN_UNSUPPORTED" in kinds:
+        details["reason"] = "GIMBAL_SUPPORT_CHAIN_UNSUPPORTED"
+        return AssemblyResolutionRefusal("NO_COMPATIBLE_MOUNT", "slotted mount support needs a verified chain",
+                                         details=details, internal={"rejected": rejected})
     details["reason"] = "OPTIC_NOT_HELD"
     details["suggestion"] = {"action": CHANGE_COMPONENT,
                              "near_misses": [k for k in kinds if k in ("OPTIC_TOO_THIN", "OPTIC_TOO_THICK", "NO_CLEAR_APERTURE")]}
@@ -4177,6 +4265,21 @@ def _pose_in(parent: Pose, child_world: Pose) -> Pose:
     return Pose(snap_vec(rotate(inv, sub(child_world.position, parent.position))), snap_quat(q_mul(inv, child_world.rotation)))
 
 
+def optic_seat_designation(optic: OpticMechanicsV1, mount: KMount) -> str:
+    prefix = "CUBE" if mount.cube_seat is not None else "OD"
+    return f"{prefix}{_fmt(optic.size_mm, 3)}-SEAT"
+
+
+def mount_post_designation(mount: KMount) -> str:
+    return mount.post_thread if mount.cube_seat is not None else _metric(mount.post_thread)
+
+
+def _cube_envelope_check() -> CheckV2:
+    return CheckV2("INTRA_CHAIN_ENVELOPE", "NOT_RUN",
+                   "Support envelopes were screened. The cube-to-seat contact remains a nominal trial.",
+                   {"reason": "CUBE_SEAT_STATIC_UNVERIFIED"})
+
+
 def _assemble(
     request: AssemblyResolutionRequestV2,
     catalog: KernelCatalog,
@@ -4210,6 +4313,8 @@ def _assemble(
     traces: list[ChainTraceV2] = []
     optic_poses: dict[str, Pose] = {}
     assumptions: set[str] = set()
+    cube_checks: list[CheckV2] = []
+    lens_checks: list[CheckV2] = []
     order = 2
     board_top_world = board_pose.compose(Pose((0.0, 0.0, board.thickness_mm)))
     for index, plan in enumerate(plans):
@@ -4225,13 +4330,48 @@ def _assemble(
         optic_poses[req.instance_id] = optic_pose
         mech = req.mechanics
         seat_optic = Pose((0.0, 0.0, mech.axial_max_mm), IDENTITY)
-        seat_world = optic_pose.compose(seat_optic)
-        seat_mount = _pose_in(mount_pose, seat_world)
+        if mount.cube_seat is not None:
+            seat_optic, seat_mount = cube_contact_datums(mount, mech.size_mm)
+            assumptions.add(f"{key}.mount.cube_seat")
+            _, details = cube_seat_details(mount, mech, optic_pose.rotation, req.ports)
+            cube_checks.append(CheckV2("CUBE_SEAT_NOMINAL", "PASS", "nominal upright cube seating",
+                                       {"instance_id": req.instance_id, **details}))
+        else:
+            if mount.lens_seat is not None:
+                _, details = lens_seat_details(mount.lens_seat, mech, req.lens_profile)
+                seat_optic = Pose((0.0, 0.0, details["shoulder_contact_z_mm"]))
+                assumptions.add(f"{key}.mount.lens_seat")
+                lens_checks.append(CheckV2(WARNING_CODE, "NOT_RUN", WARNING_MESSAGE,
+                                           {"instance_id": req.instance_id, **details}))
+            seat_mount = _pose_in(mount_pose, optic_pose.compose(seat_optic))
         holder_depth = stack.depth
         bodies = layout.bodies
+        fork_pose = holder_pose
+        owner = pk(key, "holder")
+        holder_datums = {"bottom": Pose((0., 0., 0.)), "bore_top": Pose((0., 0., stack.holder.height_mm))}
+        holder_boxes = tuple(bodies[owner])
+        if stack.holder.clamp:
+            clamp = stack.holder.clamp
+            owner = pk(key, "clamp")
+            holder_datums["shoulder"] = Pose((0., 0., clamp.fork.shoulder_height_mm))
+            holder_pose = Pose(fork_pose.position, IDENTITY)
+            arm = clamp.fork.body
+            parts.append(RealizedPartV2(
+                owner, "FORK_CLAMP", key, req.instance_id, clamp, None, fork_pose,
+                (YawBox(owner, arm.min_mm, arm.max_mm, fork_pose),),
+                {"bottom": Pose((0., 0., 0.)), "fork": holder_datums["shoulder"]},
+                BOARD_KEY, "FASTENED_TO", order, clamp.visual, clamp.color_rgb, True))
+            order += 1
+            tube = holder_boxes[0]
+            holder_boxes = (YawBox(tube.owner, tube.lo, tube.hi, holder_pose),)
+            mates.append(RealizedMateV2(pk(key, "holder"), "bottom", BOARD_KEY, "board_top",
+                                        _pose_in(holder_pose, board_top_world), "FLAT-BASE"))
+            mates.append(RealizedMateV2(pk(key, "holder"), "shoulder", owner, "fork",
+                                        _pose_in(holder_pose, fork_pose), "STEPPED-ROUND"))
+            assumptions.add(f"{key}.clamp.envelope")
         parts.append(RealizedPartV2(
-            pk(key, "holder"), "POST_HOLDER", key, req.instance_id, stack.holder, None, holder_pose, tuple(bodies[pk(key, "holder")]),
-            {"bottom": Pose((0.0, 0.0, 0.0)), "bore_top": Pose((0.0, 0.0, stack.holder.height_mm))}, BOARD_KEY, "STANDS_ON", order,
+            pk(key, "holder"), "POST_HOLDER", key, req.instance_id, stack.holder, None, holder_pose, holder_boxes,
+            holder_datums, BOARD_KEY, "STANDS_ON", order,
             stack.holder.visual, stack.holder.color_rgb, not _is_fact(stack.holder, "envelope")))
         parts.append(RealizedPartV2(
             pk(key, "post"), "POST", key, req.instance_id, stack.post, None, post_pose, tuple(bodies[pk(key, "post")]),
@@ -4245,14 +4385,14 @@ def _assemble(
             pk(key, "optic"), "OPTIC", key, req.instance_id, None, mech, optic_pose, (), {"seat": seat_optic}, pk(key, "mount"), "SEATED_IN",
             order + 3, mech.visual, mech.color_rgb, False))
         order += 4
-        designation = f"OD{_fmt(mech.size_mm, 3)}-SEAT"
+        designation = optic_seat_designation(mech, mount)
         mates.append(RealizedMateV2(pk(key, "optic"), "seat", pk(key, "mount"), "seat", Pose((0.0, 0.0, 0.0)), designation))
-        mates.append(RealizedMateV2(pk(key, "mount"), "support", pk(key, "post"), "top", Pose((0.0, 0.0, 0.0)), _metric(mount.post_thread),
+        mates.append(RealizedMateV2(pk(key, "mount"), "support", pk(key, "post"), "top", Pose((0.0, 0.0, 0.0)), mount_post_designation(mount),
                                     (mount.post_fastening, _metric(mount.post_thread)) if mount.post_fastening else None))
         bore_top_world = holder_pose.compose(Pose((0.0, 0.0, stack.holder.height_mm)))
         mates.append(RealizedMateV2(pk(key, "post"), "bottom", pk(key, "holder"), "bore_top", _pose_in(post_pose, bore_top_world),
                                     f"OD{_fmt(stack.post.diameter_mm, 3)}-POST"))
-        mates.append(RealizedMateV2(pk(key, "holder"), "bottom", BOARD_KEY, "board_top", _pose_in(holder_pose, board_top_world),
+        mates.append(RealizedMateV2(owner, "bottom", BOARD_KEY, "board_top", _pose_in(fork_pose, board_top_world),
                                     board_designation(board.thread, board.pitch_mm)))
         engagement_assumed = not _is_fact(stack.holder, "insertion_min_mm", "insertion_max_mm")
         if engagement_assumed:
@@ -4264,15 +4404,16 @@ def _assemble(
         settings.append(RealizedSettingV2(pk(key, "mount"), "MOUNT_ORIENTATION_YAW", _fmt(_deg(yaw_direction(mount_pose.rotation)), 6), "deg", "RESOLVED"))
         settings.append(RealizedSettingV2(pk(key, "post"), "INSERTION_DEPTH", _fmt(holder_depth, 6), "mm",
                                           "PREVIEW_ASSUMPTION" if engagement_assumed else "RESOLVED"))
-        settings.append(RealizedSettingV2(pk(key, "holder"), "BASE_YAW", _fmt(_deg(fixation.direction), 6), "deg", "RESOLVED"))
-        settings.append(RealizedSettingV2(pk(key, "holder"), "FIXATION_THREAD", _metric(stack.holder.base.thread), "NONE", "RESOLVED"))
-        fixations.append(RealizedFixationV2(pk(key, "holder"), "SLOT", fixation.hole, _metric(stack.holder.base.thread)))
+        settings.append(RealizedSettingV2(owner, "BASE_YAW", _fmt(_deg(fixation.direction), 6), "deg", "RESOLVED"))
+        settings.append(RealizedSettingV2(owner, "FIXATION_THREAD", _metric(stack.holder.base.thread), "NONE", "RESOLVED"))
+        fixations.append(RealizedFixationV2(owner, "SLOT", fixation.hole, _metric(stack.holder.base.thread)))
         ranked, rejected = rankings[index]
         dofs.extend(_implement_dofs(plan, layout, policy, yaw, ranked))
         _, stack_trace = _choose_stack(mount, plan.optic_position_lab_rel[2], catalog, req.pins)
         traces.append(ChainTraceV2(
             chain_key=key, instance_id=req.instance_id, optical_sku=req.optical_sku, mount=mount.identity, post=stack.post.identity,
-            holder=stack.holder.identity, beam_height_mm=round(plan.optic_position_lab_rel[2], _SNAP_DIGITS) + 0.0, insertion_depth_mm=holder_depth,
+            holder=stack.holder.identity, clamp=stack.holder.clamp.identity if stack.holder.clamp else None,
+            beam_height_mm=round(plan.optic_position_lab_rel[2], _SNAP_DIGITS) + 0.0, insertion_depth_mm=holder_depth,
             hole=fixation.hole, fork_yaw_deg=_deg(fixation.direction),
             requested_dofs=tuple(f"{d.axis}:{d.control}" for d in req.retained_dofs),
             mount_ranking=tuple({"mount": m.identity, "delivers": delivered, "rank": [float(x) if isinstance(x, (int, float)) else x for x in k[:3]],
@@ -4304,6 +4445,7 @@ def _assemble(
         CheckV2("INTERFACE_FIT", "PASS", "post diameter equals the holder clamp diameter; post stud equals the mount's post interface"
                 + ("" if not any(m.fastener and m.fastener[0] == "CAP_SCREW_THROUGH_BASE" for m in mates) else
                    " (or, where the mount is fastened by the cap screw supplied with it, the screw's thread equals the post's top thread)")),
+        _cube_envelope_check() if cube_checks else
         CheckV2("INTRA_CHAIN_ENVELOPE", "PASS", "no two bodies of one chain intersect outside their support contacts"),
         CheckV2("INTER_CHAIN_CLEARANCE", "PASS", clearance),
         CheckV2("BEAM_PATH_CLEARANCE", "PASS" if paths else "NOT_RUN", "the nominal beam path passes through no hardware except its own optics' mounts")
@@ -4318,6 +4460,11 @@ def _assemble(
                 else "some part envelopes are approximate proxies"),
         CheckV2("ASSEMBLED_LAYOUT", "NOT_RUN", "the assembled optical scene is not re-simulated by the kernel"),
     )
+    if cube_checks:
+        checks += (*cube_checks,
+                   CheckV2("CUBE_SEAT_PHYSICAL_FIT", "NOT_RUN", "physical contact, alignment and locking are unverified"),
+                   CheckV2("MOUNT_BEAM_CLEARANCE", "NOT_RUN", "clearance through the cube mounts is unverified"))
+    checks += tuple(lens_checks)
     externals_out = tuple({"instance_id": e.instance_id, "position_mm": list(external_poses[e.instance_id].position)} for e in request.externals
                           if e.role == "source")
     decision = BoardDecisionV2(board, (0.0, 0.0), (board.size_x_mm, board.size_y_mm), (round(fx0, 6), round(fy0, 6)), (round(fx1, 6), round(fy1, 6)),
@@ -4414,7 +4561,8 @@ def _chain_dofs(optic: _Optic, mount: KMount, stack: _Stack, mount_rotation: Qua
         travel = (round(lo, 6) + 0.0, round(hi, 6) + 0.0) if sign > 0 else (round(-hi, 6) + 0.0, round(-lo, 6) + 0.0)
         status = "DELIVERED_AS_MANUAL_FALLBACK" if dof.control == "NUMERICAL" else "DELIVERED"
         out.append(DofResultV2(optic.request.instance_id, dof.axis, dof.control, "MANUAL", status, u, design_dir, mech.code,
-                               mech.provider, mech.provider, travel, mech.unit, mech.basis, mech.adjustment,
+                               mech.provider, "optic" if mech.code == "ROTATION_MOUNT" else mech.provider,
+                               travel, mech.unit, mech.basis, mech.adjustment,
                                description=mech.description))
     return out
 
@@ -4430,7 +4578,8 @@ def optic_incidences(request: AssemblyResolutionRequestV2, policy: ResolverPolic
 
 
 def resolve_optic_chain(optic: OpticRequest, catalog: KernelCatalog, *, beam_height_mm: float | None = None,
-                        incidence_deg: float = 0.0, incidence_offset_mm: float = 0.0) -> OpticChainV1:
+                        incidence_deg: float = 0.0, incidence_offset_mm: float = 0.0,
+                        cube_rotation: Quat | None = None, lens_flipped: bool = False) -> OpticChainV1:
     """The support chain (mount, post, post holder) of ONE optic at a beam height, without a layout or a board, or
     ``AssemblyResolutionRefusal``.
 
@@ -4450,7 +4599,10 @@ def resolve_optic_chain(optic: OpticRequest, catalog: KernelCatalog, *, beam_hei
     Refusals (``details``; ``internal`` names the mounts considered): ``NO_COMPATIBLE_MOUNT`` (no mount holds the
     optic -- ``details.reason`` ``OPTIC_NOT_HELD`` or ``MOUNT_CLIPS_OBLIQUE_BEAM`` -- or every chain's parts collide,
     ``SUPPORTS_COLLIDE``) and ``REQUESTED_BEAM_HEIGHT_UNREACHABLE`` (outside the policy bounds or no compatible mount
-    reaches it; ``details.reachable_axis_height_mm`` when some height is reachable). Deterministic and pure."""
+    reaches it; ``details.reachable_axis_height_mm`` when some height is reachable). ``cube_rotation``, when supplied,
+    checks the actual lab rotation for cube seats. Otherwise the chain uses its nominal upright orientation.
+    ``lens_flipped`` checks a round lens reversed relative to the entrance of a fixed seat.
+    Deterministic and pure."""
 
     policy = catalog.policy
     request = replace(optic, position_design=(0.0, 0.0, 0.0), rotation_design=OPTIC_CHAIN_ROTATION)
@@ -4461,7 +4613,7 @@ def resolve_optic_chain(optic: OpticRequest, catalog: KernelCatalog, *, beam_hei
     if not math.isfinite(incidence_offset_mm) or incidence_offset_mm < 0.0:
         raise ValueError("incidence_offset_mm must be finite and not negative")
     incidence = Incidence(math.cos(math.radians(incidence_deg)), float(incidence_offset_mm))
-    ranked, rejected = rank_mounts(chain, catalog, incidence)
+    ranked, rejected = rank_mounts(chain, catalog, incidence, cube_rotation=cube_rotation, lens_flipped=lens_flipped)
     base = {"instance_id": request.instance_id, "optical_sku": request.optical_sku}
     if not ranked:
         raise _no_mount_refusal(chain, rejected, incidence)
@@ -4489,7 +4641,7 @@ def resolve_optic_chain(optic: OpticRequest, catalog: KernelCatalog, *, beam_hei
         if stack is None:
             skipped.append({"mount": mount.identity, "why": "NO_STACK_AT_BEAM_HEIGHT", "reachable": _height_span(mount, catalog, optic.pins)})
             continue
-        plan = _plan_chain(chain, mount, height, catalog)
+        plan = _plan_chain(chain, mount, height, catalog, lens_flipped=lens_flipped)
         conflicts = _intra_chain_conflicts(_chain_bodies(plan, (0.0, 0.0), None))
         if conflicts:
             collided = True
@@ -4506,20 +4658,40 @@ def resolve_optic_chain(optic: OpticRequest, catalog: KernelCatalog, *, beam_hei
         envelopes_fact = _is_fact(stack.holder, "envelope") and _is_fact(mount, "envelope", "centre_height_mm")
         mech = request.mechanics
         joints = (
-            ChainJointV1("OPTIC_IN_MOUNT", f"OD{_fmt(mech.size_mm, 3)}-SEAT"),
-            ChainJointV1("MOUNT_ON_POST", _metric(mount.post_thread),
+            ChainJointV1("OPTIC_IN_MOUNT", optic_seat_designation(mech, mount)),
+            ChainJointV1("MOUNT_ON_POST", mount_post_designation(mount),
                          (mount.post_fastening, _metric(mount.post_thread)) if mount.post_fastening else None),
             ChainJointV1("POST_IN_HOLDER", f"OD{_fmt(stack.post.diameter_mm, 3)}-POST"),
-            ChainJointV1("HOLDER_ON_SURFACE", _metric(stack.holder.base.thread)),
         )
-        checks = (
-            CheckV2("MOUNT_HOLDS_OPTIC", "PASS", "the mount holds the optic's shape, size and thickness, leaves its clear "
-                    "aperture open where light passes through it and does not clip the beam at the stated incidence"),
+        if stack.holder.clamp:
+            thread = _metric(stack.holder.base.thread)
+            joints += (ChainJointV1("HOLDER_IN_CLAMP", "STEPPED-ROUND"),
+                       ChainJointV1("CLAMP_ON_SURFACE", thread, ("INCLUDED", thread)))
+        else:
+            joints += (ChainJointV1("HOLDER_ON_SURFACE", _metric(stack.holder.base.thread)),)
+        if mount.cube_seat is not None:
+            assumptions.append("mount.cube_seat")
+            _, details = cube_seat_details(mount, mech, cube_rotation or request.rotation_design, request.ports)
+            checks = (CheckV2("CUBE_SEAT_NOMINAL", "PASS", "the nominal upright cube closes onto the support datum", details),
+                      CheckV2("CUBE_SEAT_PHYSICAL_FIT", "NOT_RUN", "physical contact, alignment and locking are unverified"),
+                      CheckV2("MOUNT_BEAM_CLEARANCE", "NOT_RUN", "clearance through the mount is unverified"))
+        elif mount.lens_seat is not None:
+            assumptions.append("mount.lens_seat")
+            _, details = lens_seat_details(mount.lens_seat, mech, request.lens_profile, flipped=lens_flipped)
+            checks = (CheckV2(WARNING_CODE, "NOT_RUN", WARNING_MESSAGE, details),)
+        elif "mount.oblique_beam_clearance" in assumptions:
+            checks = (CheckV2("MOUNT_OPTIC_FIT", "PASS", "the optic meets the recorded shape, size and thickness constraints"),
+                      CheckV2("MOUNT_BEAM_CLEARANCE", "NOT_RUN", "clearance relies on estimated bore dimensions",
+                              {"assumed_mount_facts": list(oblique_basis(optic, mount, incidence))}))
+        else:
+            checks = (CheckV2("MOUNT_HOLDS_OPTIC", "PASS", "the optic meets the recorded mount constraints"),)
+        checks += (
             CheckV2("HEIGHT_CLOSURE", "PASS", "the optical axis height is closed by the holder height, post length, mount "
                     "axis height and insertion depth"),
             CheckV2("INTERFACE_FIT", "PASS", "post diameter equals the holder clamp diameter; post stud equals the mount's "
                     "post interface" + ("" if mount.post_fastening != "CAP_SCREW_THROUGH_BASE" else
                                         " (the mount is fastened by the cap screw supplied with it, of the post's top thread)")),
+            _cube_envelope_check() if mount.cube_seat is not None else
             CheckV2("INTRA_CHAIN_ENVELOPE", "PASS", "no two parts of the chain intersect outside their support contacts"),
             CheckV2("ENGAGEMENT_RANGE", "PASS" if engagement_fact else "NOT_RUN",
                     "post insertion within the holder's insertion interval" + ("" if engagement_fact else " (the interval is an assumption)")),

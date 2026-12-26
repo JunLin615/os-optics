@@ -221,6 +221,7 @@ def _mountable(item: Any, context: Any, revision: AssemblyPlanRevisionV1) -> dic
     # An edit or customer ownership can hide OPENSCI_SUPPLIED_UNMOUNTED. Use the same product rule as classify
     # when the context resolves products. Plain projection inputs carry mechanics only.
     product_of = getattr(context, "product", None)
+    product = None
     if product_of is not None:
         from .optics import mounted_by_opensci
 
@@ -237,12 +238,12 @@ def _mountable(item: Any, context: Any, revision: AssemblyPlanRevisionV1) -> dic
         ops = []
     else:
         return None
-    if _demoted_again(item, mechanics, context, revision):
+    if _demoted_again(item, mechanics, context, revision, product):
         return None
     return {"item_id": item.item_id, "ops": ops}
 
 
-def _demoted_again(item: Any, mechanics: Any, context: Any, revision: AssemblyPlanRevisionV1) -> bool:
+def _demoted_again(item: Any, mechanics: Any, context: Any, revision: AssemblyPlanRevisionV1, product: Any) -> bool:
     """True when a re-derive would place ``item`` as an anchor again: ``derive.chain_demotion`` of its Project component
     against the context's kernel catalog (its orientation is not supported, or no mount of the catalog holds it). A
     context without a kernel catalog or the kernel's mechanics of the optic falls back to the revision's own
@@ -255,7 +256,7 @@ def _demoted_again(item: Any, mechanics: Any, context: Any, revision: AssemblyPl
     project = getattr(context, "project", None)
     component = next((c for c in getattr(project, "components", ()) if c.instance_id == item.design_instance_id), None)
     if kcatalog is not None and component is not None and isinstance(mechanics, OpticMechanicsV1):
-        return chain_demotion(component, item.identity.opensci_sku, mechanics, kcatalog) is not None
+        return chain_demotion(component, item.identity.opensci_sku, mechanics, kcatalog, product=product) is not None
     return any(f.code.value in DEMOTION_CODES and item.item_id in f.item_ids for f in revision.findings)
 
 

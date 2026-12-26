@@ -4,7 +4,7 @@
 Project it binds and the public catalogs, the way OpenSci's server-side projector builds a delivered package from a
 resolution -- with no private input, so nothing needs redacting:
 
-1. refuse what the scene contract cannot carry: an item of the user's own hardware (``USER_MECH``,
+1. refuse what the scene contract cannot carry: a translation stage or an item of the user's own hardware (``USER_MECH``,
    ``PLAN_USER_HARDWARE_NOT_PROJECTABLE``; the plan-level checks still run on such a plan);
 2. parts: every item of a complete support chain (optic -> mount -> post -> holder -> board) and the board, with
    ``part_ref`` = the plan's ``item_id``, its identity, its design BOM line as ``commercial_line_ref`` (the customer's
@@ -98,7 +98,9 @@ from .contract import (AssemblyPlanError, AssemblyPlanErrorCode, AssemblyPlanRev
                        DofResultV1, ItemIdentityKindV1, ItemRoleV1, MountingV1, PlanFactBasisV1, PlanItemV1,
                        ReservedEnvelopeV1 as PlanEnvelopeV1, SupplyReasonV1, SupplyV1)
 from .designations import interface_thread, metric_designation
-from .glb import Primitive, board_hole_markers, part_glb_bytes, tessellate
+from .kernel.cube_seat import cube_contact_datums
+from .kernel.lens_seat import lens_profile_of, lens_seat_details
+from .glb import Primitive, board_hole_markers, part_glb_bytes, tessellate, tessellate_revolved
 
 PROJECTOR_ID = "os-optics.assembly_plan.projection"
 PROJECTOR_VERSION = "1.1.0"
@@ -123,7 +125,7 @@ DECLARED_ENVELOPE_ROLE = "other_optical"
 #: Scene category of each part role (a post holder with its integrated fork is a BASE, as in OpenSci's packages).
 CATEGORY = {ItemRoleV1.OPTIC: PartCategoryV1.OPTICAL_ELEMENT, ItemRoleV1.MOUNT: PartCategoryV1.OPTIC_MOUNT,
             ItemRoleV1.POST: PartCategoryV1.POST, ItemRoleV1.POST_HOLDER: PartCategoryV1.BASE,
-            ItemRoleV1.BREADBOARD: PartCategoryV1.BREADBOARD}
+            ItemRoleV1.FORK_CLAMP: PartCategoryV1.OTHER_SUPPORT, ItemRoleV1.BREADBOARD: PartCategoryV1.BREADBOARD}
 SETTING_BASIS = {PlanFactBasisV1.RESOLVED: SettingBasisV1.RESOLVED, PlanFactBasisV1.PREVIEW_ASSUMPTION: SettingBasisV1.NOMINAL}
 TRAVEL_BASIS = {PlanFactBasisV1.RESOLVED: TravelBasisV1.RESOLVED, PlanFactBasisV1.PREVIEW_ASSUMPTION: TravelBasisV1.NOMINAL}
 #: The scene reason of a customer-supplied anchor, by (role, supply, plan supply reason). An ANCHOR optic OpenSci
@@ -171,6 +173,7 @@ class OpticMechanicsLike(Protocol):
     """What the projection reads of an optic's mechanics (``optics.mechanics_of``): neutral primitives in the optic's
     own frame (local +Z its axis) and a colour."""
 
+    size_mm: float
     visual: tuple[Any, ...]
     color_rgb: tuple[float, float, float]
 
@@ -363,6 +366,13 @@ def project_plan_package(revision: AssemblyPlanRevisionV1, context: ProjectionCo
 def project_plan(revision: AssemblyPlanRevisionV1, context: ProjectionContext) -> PlanProjection:
     """Project one plan revision into its Assembly Preview Package (see the module docstring)."""
 
+    stage_ids = sorted(item.item_id for item in revision.items if item.role is ItemRoleV1.TRANSLATION_STAGE)
+    if stage_ids:
+        raise _fail(
+            AssemblyPlanErrorCode.PLAN_CHECK_REFUSED,
+            "the Assembly Preview Package protocol cannot represent a translation stage; use the native stage view",
+            reason="TRANSLATION_STAGE_NOT_PROJECTABLE", item_ids=stage_ids,
+        )
     return _Projection(revision, context).run()
 
 
@@ -384,7 +394,7 @@ class _Projection:
         self.components = {c.instance_id: c for c in project.components}
         self.frame = design_frame_pose(revision)
         self.line_of, self.supply_of, self.bom_digest = design_bom_lines(context.design_bom)
-        self.links_by_a = {link.a_item_id: link for link in revision.links}
+        self.links_by_a = {link.a_item_id: link for link in revision.links if link.kind is not ChainLinkKindV1.HOLDER_ON_BOARD}
         self.board = self.items[revision.board_item_id]
         self.omitted: list[OmittedItem] = []
         self.chain_ok = self._resolved_chains()
@@ -417,7 +427,7 @@ class _Projection:
             return True
         if item.role is ItemRoleV1.OPTIC:
             return item.mounting is MountingV1.CHAIN and self.chain_ok[item.item_id]
-        if item.role in (ItemRoleV1.MOUNT, ItemRoleV1.POST, ItemRoleV1.POST_HOLDER):
+        if item.role in (ItemRoleV1.MOUNT, ItemRoleV1.POST, ItemRoleV1.POST_HOLDER, ItemRoleV1.FORK_CLAMP):
             if item.placement is None:
                 return False
             optic = next((o for o, ok in self.chain_ok.items() if item.item_id in self._chain_of(o)), None)
@@ -503,14 +513,28 @@ class _Projection:
         doc = self._identity_doc(board)
         return doc.size_x_mm, doc.size_y_mm, doc.thickness_mm
 
+    def _lens_contact(self, optic: PlanItemV1, mount: PlanItemV1) -> tuple[Any, dict[str, Any], str | None]:
+        product_of = getattr(self.c, "product", None)
+        profile = lens_profile_of(product_of(optic.identity.opensci_sku)) if product_of is not None else None
+        doc = self._identity_doc(mount)
+        relative = _relative(mount.placement.pose_in_lab, optic.placement.pose_in_lab)
+        axis = _rotate(relative.quaternion_wxyz, (0., 0., 1.))
+        reason, details = lens_seat_details(doc.lens_seat, self._optic(optic), profile, flipped=axis[0] < 0)
+        return profile, details, reason
+
     def _datums(self, item: PlanItemV1) -> dict[str, PoseV1]:
         zero = (1.0, 0.0, 0.0, 0.0)
         role = item.role
         if role is ItemRoleV1.BREADBOARD:
             return {"board_top": _pose_of((0.0, 0.0, self._board_size()[2]), zero)}
         doc = None if role is ItemRoleV1.OPTIC else self._identity_doc(item)
+        if role is ItemRoleV1.FORK_CLAMP:
+            return {"bottom": _pose_of((0., 0., 0.), zero), "fork": _pose_of((0., 0., doc.shoulder_height_mm), zero)}
         if role is ItemRoleV1.POST_HOLDER:
-            return {"bottom": _pose_of((0.0, 0.0, 0.0), zero), "bore_top": _pose_of((0.0, 0.0, doc.height_mm), zero)}
+            frames = {"bottom": _pose_of((0., 0., 0.), zero), "bore_top": _pose_of((0., 0., doc.height_mm), zero)}
+            if getattr(getattr(doc, "base", None), "kind", None) == "STEPPED_ROUND":
+                frames["shoulder"] = _pose_of((0., 0., doc.base.thickness_mm), zero)
+            return frames
         if role is ItemRoleV1.POST:
             return {"bottom": _pose_of((0.0, 0.0, 0.0), zero), "top": _pose_of((0.0, 0.0, doc.length_mm), zero)}
         if role is ItemRoleV1.OPTIC:
@@ -521,16 +545,44 @@ class _Projection:
             if component is not None and component.optical_role.value in TRANSMISSIVE_ROLES:
                 low = min(_bottom_z(p) for p in mechanics.visual)
                 centre = _clean((low + seat_z) / 2.0, POSITION_DECIMALS)
-            return {"seat": _pose_of((0.0, 0.0, seat_z), zero), OPTICAL_CENTRE_DATUM: _pose_of((0.0, 0.0, centre), zero)}
+            link = self.links_by_a.get(item.item_id)
+            mount = self._identity_doc(self.items[link.b_item_id]) if link and link.kind is ChainLinkKindV1.OPTIC_IN_MOUNT else None
+            if getattr(mount, "lens_seat", None) is not None:
+                _, details, _ = self._lens_contact(item, self.items[link.b_item_id])
+                seat_z = details.get("shoulder_contact_z_mm", seat_z)
+            seat = _pose_of((0.0, 0.0, seat_z), zero)
+            if getattr(mount, "cube_seat", None) is not None:
+                optic_seat, _ = cube_contact_datums(mount, mechanics.size_mm)
+                seat = _pose_of(optic_seat.position, optic_seat.rotation)
+            return {"seat": seat, OPTICAL_CENTRE_DATUM: _pose_of((0.0, 0.0, centre), zero)}
         # MOUNT: the post interface at its origin; the seat where its optic's seat datum is
         optic_link = next(link for link in self.r.links if link.b_item_id == item.item_id
                           and link.kind is ChainLinkKindV1.OPTIC_IN_MOUNT)
         optic = self.items[optic_link.a_item_id]
+        if doc.cube_seat is not None:
+            _, mount_seat = cube_contact_datums(doc, self._optic(optic).size_mm)
+            return {"support": _pose_of((0.0, 0.0, 0.0), zero), "seat": _pose_of(mount_seat.position, mount_seat.rotation)}
         seat_world = _compose(optic.placement.pose_in_lab, self._datums(optic)["seat"])  # type: ignore[union-attr]
-        return {"support": _pose_of((0.0, 0.0, 0.0), zero), "seat": _relative(item.placement.pose_in_lab, seat_world)}  # type: ignore[union-attr]
+        relative = _relative(item.placement.pose_in_lab, seat_world)
+        if doc.lens_seat is not None:
+            relative = _pose_of((doc.lens_seat.shoulder_x_mm, 0., doc.centre_height_mm), relative.quaternion_wxyz)
+        return {"support": _pose_of((0.0, 0.0, 0.0), zero), "seat": relative}  # type: ignore[union-attr]
 
     def _mesh(self, item: PlanItemV1) -> Any:
         if item.role is ItemRoleV1.OPTIC:
+            link = self.links_by_a.get(item.item_id)
+            if link and link.kind is ChainLinkKindV1.OPTIC_IN_MOUNT:
+                mount = self.items[link.b_item_id]
+                seat = getattr(self._identity_doc(mount), "lens_seat", None)
+                if seat is not None:
+                    profile, _, _ = self._lens_contact(item, mount)
+                    if profile is not None:
+                        edge = profile.diameter_mm / 2
+                        radii = sorted({*(edge * i / 16 for i in range(17)),
+                                        *(bore / 2 for bore in (seat.ring_bore_mm, seat.shoulder_bore_mm) if bore / 2 < edge)})
+                        contour = tuple((r, profile.front.z_at(r)) for r in radii) + tuple(
+                            (r, profile.rear.z_at(r)) for r in reversed(radii))
+                        return tessellate_revolved((contour,), axis="z", finish=FinishV1.GLASS)
             return tessellate(tuple(self._optic(item).visual))
         if item.role is ItemRoleV1.BREADBOARD:
             size_x, size_y, thickness = self._board_size()
@@ -548,7 +600,32 @@ class _Projection:
             markers = board_hole_markers((origin[0], origin[1]), grid.pitch_mm, grid.count, origin[2], BOARD_HOLE_MARKER_RADIUS_MM,
                                          slab_thickness_mm=slab, holes=holes)
             return tessellate(primitives + markers, marker_primitives=len(markers))
-        return tessellate(tuple(self._identity_doc(item).visual))
+        doc = self._identity_doc(item)
+        seat = getattr(doc, "lens_seat", None)
+        if seat is None:
+            return tessellate(tuple(doc.visual))
+        optic = next(self.items[link.a_item_id] for link in self.r.links
+                     if link.b_item_id == item.item_id and link.kind is ChainLinkKindV1.OPTIC_IN_MOUNT)
+        _, details, reason = self._lens_contact(optic, item)
+        x0, x1 = seat.shoulder_x_mm - seat.span_mm, doc.envelope.max_mm[0]
+        middle = seat.shoulder_x_mm
+        trial, shoulder = seat.trial_diameter_mm / 2, seat.shoulder_bore_mm / 2
+        lo, hi = doc.envelope.min_mm, doc.envelope.max_mm
+        centre = doc.centre_height_mm
+        outer = min(-lo[1], hi[1], hi[2] - centre, centre - lo[2])
+        contours = [((trial, x0), (outer, x0), (outer, x1), (shoulder, x1), (shoulder, middle), (trial, middle))]
+        if reason is None:
+            face = details["ring_contact_x_mm"]
+            bore = seat.ring_bore_mm / 2
+            # Separate the preview ring from the outer wall by a sub-pixel radial clearance.
+            rim = trial - min(0.02, (trial - bore) / 2)
+            back = face - seat.ring_thickness_mm
+            contours.append(((bore, back), (rim, back), (rim, face), (bore, face)))
+        base = None
+        if centre - outer > lo[2]:
+            base = Primitive(kind="BOX", finish="BODY", min_mm=(x0, lo[1], lo[2]),
+                             max_mm=(x1, hi[1], centre - outer))
+        return tessellate_revolved(tuple(contours), axis="x", centre=centre, finish=FinishV1.BODY, base=base)
 
     def _table_marker_holes(self, grid: BoardHoleGridV1) -> list[tuple[int, int]] | None:
         """The holes a customer table marks: every hole (None) up to ``MAX_TABLE_MARKERS``, else those near the plan's parts."""
@@ -616,7 +693,8 @@ class _Projection:
         table = item.identity.kind is ItemIdentityKindV1.CUSTOMER_TABLE
         return PreviewPartV1(
             part_ref=item.item_id,
-            category=CATEGORY[item.role],
+            category=(PartCategoryV1.POST_HOLDER if item.role is ItemRoleV1.POST_HOLDER and "shoulder" in datums
+                      else CATEGORY[item.role]),
             identity=self._scene_identity(item),
             design_binding=binding,
             commercial_line_ref=None if table else self._line(item),
@@ -802,8 +880,7 @@ class _Projection:
                                      results.get(dof.axis), ranges))
         return tuple(sorted(out, key=lambda d: (d.design_instance_id, _DOF_ORDER.index(d.axis.value))))
 
-    @staticmethod
-    def _dof(instance: str, optic_ref: str | None, axis: Any, requested: DofControlIntentV1, direction: Vec3,
+    def _dof(self, instance: str, optic_ref: str | None, axis: Any, requested: DofControlIntentV1, direction: Vec3,
              result: DofResultV1 | None, ranges: Mapping[str, Any]) -> DofImplementationV1:
         undelivered = DofImplementationV1(design_instance_id=instance, optic_part_ref=optic_ref, axis=axis,
                                           requested_control=requested, delivered_control=DeliveredControlV1.NONE,
@@ -819,11 +896,17 @@ class _Projection:
         elif cosine <= -PARALLEL_COSINE:
             travel = (_clean(-declared.max, POSITION_DECIMALS), _clean(-declared.min, POSITION_DECIMALS))
         manual = requested is DofControlIntentV1.NUMERICAL
+        moved = declared.provided_by
+        if result.mechanism == DofMechanismV1.ROTATION_MOUNT and optic_ref in declared.moves:
+            moved = optic_ref
+        elif self.items[moved].role is ItemRoleV1.FORK_CLAMP:
+            # The fork provides the adjustment, but the holder carries the optic.
+            moved = next(ref for ref in declared.moves if self.items[ref].role is ItemRoleV1.POST_HOLDER)
         return DofImplementationV1(
             design_instance_id=instance, optic_part_ref=optic_ref, axis=axis, requested_control=requested,
             delivered_control=DeliveredControlV1.MANUAL,
             status=DofDeliveryStatusV1.DELIVERED_AS_MANUAL if manual else DofDeliveryStatusV1.DELIVERED,
-            mechanism=result.mechanism, implemented_by_part_ref=declared.provided_by, moved_part_ref=declared.provided_by,
+            mechanism=result.mechanism, implemented_by_part_ref=declared.provided_by, moved_part_ref=moved,
             world_direction=direction, travel_min=travel[0] if travel else None, travel_max=travel[1] if travel else None,
             travel_basis=TRAVEL_BASIS[declared.basis] if travel else None,
             adjustment=AdjustmentCharacterV1(declared.adjustment.value))

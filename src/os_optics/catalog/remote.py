@@ -17,9 +17,11 @@ device (loopback) only. These requests carry no credential.
 
 from __future__ import annotations
 
+import http.client
 import ipaddress
 import json
 import logging
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -40,6 +42,9 @@ ENV_API_URL = "OPENSCI_API_URL"
 API_PREFIX = "/api/v1"
 MANIFEST_PATH = API_PREFIX + "/catalog"
 MECHANICAL_MANIFEST_PATH = MANIFEST_PATH + "/mechanical"
+DISPLAY_PATH = MANIFEST_PATH + "/display-geometry"
+DISPLAY_TIMEOUT_SECONDS = 10.0
+DISPLAY_BLOCK_BYTES = 64 * 1024
 USER_AGENT = f"{DISTRIBUTION_NAME}/{__version__}"
 LOOPBACK_NAMES = frozenset({"localhost"})
 HTTP_OK = 200
@@ -249,3 +254,64 @@ def fetch_mechanical_manifest(url: str, *, timeout: float) -> Any:
     if path.startswith("//") or not path.isprintable() or " " in path:
         raise CatalogError(CatalogErrorCode.CATALOG_SERVICE_ERROR, "the mechanical release path is invalid", {"url": url})
     return manifest
+
+
+class _NoDisplayRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+def _display_headers(headers: Any) -> dict[str, str]:
+    normalized: dict[str, str] = {}
+    for name, value in (headers or {}).items():
+        key = name.lower()
+        if key == "cache-control" and key in normalized:
+            normalized[key] += ", " + value
+        else:
+            normalized[key] = value
+    return normalized
+
+
+def fetch_display(url: str, *, accept: str, limit: int, etag: str | None = None,
+                  trial_token: str | None = None) -> tuple[int, dict[str, str], bytes]:
+    """One bounded request. Error bodies, URLs and HTTP exception details stay out of diagnostics."""
+
+    loopback = _is_loopback(urllib.parse.urlsplit(url).hostname or "")
+    headers = {"User-Agent": USER_AGENT, "Accept": accept, "Accept-Encoding": "identity"}
+    if trial_token is not None:
+        if not loopback:
+            raise ValueError("display trial requires a loopback service")
+        headers["X-OpenSci-Trial"] = trial_token
+    if etag is not None:
+        headers["If-None-Match"] = etag
+    handlers: list[Any] = [_NoDisplayRedirect()]
+    if loopback:
+        handlers.append(urllib.request.ProxyHandler({}))
+    request = urllib.request.Request(url, method="GET", headers=headers)
+    deadline = time.monotonic() + DISPLAY_TIMEOUT_SECONDS
+    try:
+        with urllib.request.build_opener(*handlers).open(request, timeout=DISPLAY_TIMEOUT_SECONDS) as response:
+            received = _display_headers(response.headers)
+            if received.get("content-encoding", "identity").lower() != "identity":
+                raise ValueError("unsupported display response encoding")
+            length = received.get("content-length")
+            if length is not None and (not length.isascii() or not length.isdecimal() or int(length) > limit):
+                raise ValueError("invalid display response length")
+            body = bytearray()
+            while len(body) <= limit:
+                if time.monotonic() >= deadline:
+                    raise TimeoutError
+                block = response.read1(min(DISPLAY_BLOCK_BYTES, limit + 1 - len(body)))
+                if not block:
+                    break
+                body.extend(block)
+            if len(body) > limit:
+                raise ValueError("display response exceeds its byte limit")
+            if length is not None and len(body) != int(length):
+                raise OSError("incomplete display response")
+            return response.status, received, bytes(body)
+    except urllib.error.HTTPError as exc:
+        with exc:
+            return exc.code, _display_headers(exc.headers), b""
+    except (OSError, http.client.HTTPException):
+        raise OSError("display service temporarily unreachable") from None

@@ -876,6 +876,20 @@ def _announce_mechanical_unavailable(block: dict[str, Any]) -> None:
         pass
 
 
+def _holds_mechanical_release(store: MechanicalStore, entry: Any) -> bool:
+    held = store.state()["stored"].get(entry.mechanical_version)
+    if held is None or held["sha256"] != entry.sha256:
+        return False
+    try:
+        loaded = store.release(entry.mechanical_version, expected_sha256=entry.sha256)
+    except ValueError:  # An unreadable or damaged file can be repaired by sync.
+        return False
+    if loaded is None:
+        return False
+    _check_mechanical_schema(loaded.document.schema_version, entry)
+    return held["size_bytes"] == loaded.size_bytes == entry.size_bytes
+
+
 def check_mechanical(*, environ: Any = None, timeout: float = EXPLICIT_TIMEOUT_SECONDS) -> dict[str, Any]:
     """Ask the service for its mechanical manifest (nothing downloaded): ``outcome`` ``CHECKED`` (``current``,
     ``up_to_date``), ``NOT_OFFERED``, ``UNAVAILABLE`` or ``FAILED`` (``error``). Never raises for the service's answer."""
@@ -886,23 +900,27 @@ def check_mechanical(*, environ: Any = None, timeout: float = EXPLICIT_TIMEOUT_S
     block: dict[str, Any] = {"offered": None, "manifest_url": None, "active": active, "current": None, "up_to_date": None}
     try:
         url, manifest = _mechanical_manifest(environ, timeout)
-    except CatalogError as exc:
-        block = _mechanical_failure(block, exc)
-    else:
         block["manifest_url"] = url
         if manifest is None:
             block.update(offered=False, outcome=MECHANICAL_NOT_OFFERED)
         else:
-            current = manifest.current.model_dump(mode="json")
-            held = store.state()["stored"].get(active) if active else None
-            block.update(offered=True, outcome=MECHANICAL_CHECKED, current=current,
-                         up_to_date=active == current["mechanical_version"] and held is not None
-                         and held["sha256"] == current["sha256"] and held["size_bytes"] == current["size_bytes"])
+            entry = manifest.current
+            block.update(offered=True, current=entry.model_dump(mode="json"), up_to_date=False)
+            intact = _holds_mechanical_release(store, entry)
+            block.update(outcome=MECHANICAL_CHECKED, up_to_date=active == entry.mechanical_version and intact)
+    except CatalogError as exc:
+        block = _mechanical_failure(block, exc)
     store.record_check({"checked_at": utc_text(time.time()), "outcome": block["outcome"], "manifest_url": block["manifest_url"],
                         "current": block["current"]})
     if block["outcome"] == MECHANICAL_UNAVAILABLE:
         _announce_mechanical_unavailable(block)
     return block
+
+
+def _check_mechanical_schema(actual: Any, entry: Any) -> None:
+    if actual != entry.schema_version:
+        raise CatalogError(CatalogErrorCode.CATALOG_INTEGRITY_FAILED,
+                           "the mechanical document schema version differs from its manifest entry")
 
 
 def sync_mechanical(mechanical_version: str | None = None, *, environ: Any = None,
@@ -946,12 +964,20 @@ def sync_mechanical(mechanical_version: str | None = None, *, environ: Any = Non
                                        f"mechanical catalog {entry.mechanical_version} matches the published SHA-256 "
                                        f"but has {cached.size_bytes} bytes. The manifest lists {entry.size_bytes} bytes",
                                        {"expected_size_bytes": entry.size_bytes, "size_bytes": cached.size_bytes})
+                _check_mechanical_schema(cached.document.schema_version, entry)
                 store.update_state(lambda state: {**state, "active": entry.mechanical_version}
                                    if mechanical_version is None or state["active"] is None else state)
                 block["outcome"] = MECHANICAL_ALREADY_STORED
             else:
                 location = remote.release_url(url, manifest.release_path(entry.mechanical_version))
                 data = remote.fetch_release(location, entry, timeout=timeout)
+                if len(data) == entry.size_bytes and sha256_hex(data) == entry.sha256:
+                    try:
+                        header = json.loads(data)
+                    except (ValueError, RecursionError):
+                        header = None  # the store will diagnose an invalid document
+                    if isinstance(header, dict):
+                        _check_mechanical_schema(header.get("schema_version"), entry)
                 store.add_release(data, source=MECHANICAL_SOURCE_SYNC, expected_sha256=entry.sha256,
                                   expected_size=entry.size_bytes, expected_version=entry.mechanical_version,
                                   activate=mechanical_version is None)
@@ -966,6 +992,23 @@ def sync_mechanical(mechanical_version: str | None = None, *, environ: Any = Non
     if block["outcome"] == MECHANICAL_UNAVAILABLE:
         _announce_mechanical_unavailable(block)
     return block
+
+
+def sync_display_geometry(mechanical: dict[str, Any], *, environ: Any = None) -> dict[str, Any]:
+    """Refresh only the display index for a successfully synchronized mechanical release."""
+
+    if mechanical["outcome"] not in (MECHANICAL_DOWNLOADED, MECHANICAL_ALREADY_STORED):
+        return {"outcome": "SKIPPED", "reason": "mechanical catalog was not synchronized"}
+
+    from .display_geometry import ENV_DISPLAY_TRIAL_TOKEN, open_display_catalog
+
+    env = _environ(environ)
+    usage = "internal_trial" if env.get(ENV_DISPLAY_TRIAL_TOKEN) else "customer_cache"
+    display = open_display_catalog(mechanical_version=mechanical["mechanical_version"],
+                                   mechanical_sha256=mechanical["sha256"], fetch=True, usage=usage, environ=env)
+    return {"outcome": "AVAILABLE" if display.catalog is not None else "UNAVAILABLE",
+            "reason": display.reason, "mechanical_version": display.mechanical_version,
+            "mechanical_sha256": display.mechanical_sha256, "index_sha256": display.index_sha256}
 
 
 def is_mechanical_document(data: bytes) -> bool:

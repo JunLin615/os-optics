@@ -200,6 +200,22 @@ def store_directory(environ: Any = None) -> Path:
         return Path.cwd() / DEFAULT_STORE_DIR
 
 
+def display_store(*, origin: str, usage: str, mechanical_version: str, mechanical_sha256: str,
+                  environ: Any = None) -> CatalogStore:
+    """A lock and atomic writes scoped to one display catalog binding."""
+
+    identity = sha256_hex(json.dumps([origin, usage, mechanical_version, mechanical_sha256]).encode("utf-8"))
+    return CatalogStore(store_directory(environ) / "display-geometry-v2" / identity)
+
+
+def read_bounded_file(path: Path, limit: int) -> bytes:
+    with path.open("rb") as file:
+        data = file.read(limit + 1)
+    if len(data) > limit:
+        raise ValueError("cached display file exceeds its byte limit")
+    return data
+
+
 def release_header(data: bytes) -> dict[str, Any]:
     """The parsed JSON document of a release; ``CATALOG_INVALID`` when it is not a JSON object of the public catalog."""
 

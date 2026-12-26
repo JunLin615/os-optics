@@ -13,8 +13,11 @@ from __future__ import annotations
 import argparse
 import json
 import math
+import os
 import sys
 from pathlib import Path
+
+from ._cad_format import local_cad_format
 
 USAGE_ERROR = 64
 VIEW_INPUT_ERROR = 65
@@ -22,6 +25,7 @@ PLAN_DIR_ERROR = 66
 #: What ``view TARGET`` opens: a run directory, an Assembly Preview Package (a ``.zip`` archive or a directory with
 #: ``manifest.json`` and ``scene.json``) or a local assembly plan directory (``plan.json`` and ``history.jsonl``).
 TARGET_RUN, TARGET_PACKAGE, TARGET_PLAN = "RUN", "PACKAGE", "PLAN"
+TARGET_CAD = "CAD"
 PACKAGE_SUFFIX = ".zip"
 PACKAGE_FILES = ("manifest.json", "scene.json")
 PLAN_FILES = ("plan.json", "history.jsonl")
@@ -39,7 +43,8 @@ HEX_BASE = 16
 CHANNEL_MAX = 255.0
 SHOT_FIELDS = ("name", "view", "angle_to_axis_deg", "elevation_deg", "roll_deg", "distance", "focus", "frame")
 VIEW_DESCRIPTION = (
-    "Look at a result in 3D on this computer. RUN_DIR is a directory written by 'os-optics project run --out-dir': its "
+    "Look at a result in 3D on this computer. A local STEP or IGES file opens in millimetres using the optional "
+    "CAD worker (OPENSCI_CAD_PYTHON). RUN_DIR is a directory written by 'os-optics project run --out-dir': its "
     "Optical Simulation View (optical_scene.json + optical_scene.glb) opens in your browser as a local page (127.0.0.1, a "
     "free port, a random path; Ctrl+C stops it). Parts are drawn exactly where the design puts them (millimetres, "
     "+Z up) and coloured by class, main beams thick and weak branches (leaks, ghosts) thin and dashed. Controls: camera "
@@ -79,11 +84,14 @@ def register(subparsers: argparse._SubParsersAction) -> argparse.ArgumentParser:
     parser.add_argument("run_dir", nargs="*", metavar="TARGET",
                         help="a run directory written by 'os-optics project run --out-dir' (several with --snapshot DIR: one "
                              "subdirectory of DIR per run, named after the run directory), an Assembly Preview Package (.zip or "
-                             "directory) or a local assembly plan directory")
+                             "directory), a local assembly plan directory, or a STEP/STP/IGS/IGES file")
+    parser.add_argument("--fetch-display", action="store_true",
+                        help="plan: fetch the bound display index and needed assets from the configured "
+                             "catalog service (default: use eligible offline assets only)")
     parser.add_argument("--revision", type=int, metavar="N", help="plan directory: show revision N (default: the head revision)")
     parser.add_argument("--mechanical", action="append", metavar="FILE",
                         help="plan directory: a mechanical catalog document the plan binds (repeatable; default: the local store "
-                             "and the plan's own copies)")
+                             "and the plan's own copies; required explicitly for a translation-stage plan)")
     parser.add_argument("--catalog", metavar="FILE",
                         help="plan directory: the optical catalog file the plan was derived with ('assembly plan ... --catalog'), "
                              "read for this view only (default: the release the Project pins, from the local catalog store)")
@@ -436,9 +444,11 @@ def _write_sections(scene, element_ids: list[str], plane: str, out_dir: str, *, 
 
 def target_kind(target: str) -> str:
     """What ``target`` is: ``TARGET_PACKAGE`` (a ``.zip`` file, or a directory with a package's manifest and scene),
-    ``TARGET_PLAN`` (a plan journal with its head copy or revisions) or ``TARGET_RUN`` (anything else)."""
+    ``TARGET_PLAN`` (a plan journal with its head copy or revisions), a local ``TARGET_CAD`` file or ``TARGET_RUN`` (anything else)."""
 
     path = Path(target)
+    if not path.is_dir() and local_cad_format(path) is not None:
+        return TARGET_CAD
     if path.is_file() and path.suffix.lower() == PACKAGE_SUFFIX:
         return TARGET_PACKAGE
     if path.is_dir():
@@ -458,12 +468,19 @@ def _assembly_scene(target: str, kind: str, args: argparse.Namespace):
 
     from .viewer import AssemblyViewError, ViewerInputError, package_view_scene
 
-    if kind == TARGET_PACKAGE:
+    if kind in (TARGET_PACKAGE, TARGET_CAD):
         for name, flag in PLAN_ONLY:
             if getattr(args, name, None) is not None:
                 print(f"error: {flag} applies to a plan directory", file=sys.stderr)
                 return USAGE_ERROR
         try:
+            if kind == TARGET_CAD:
+                from .viewer.model_loader import cad_view_scene
+
+                if args.no_checks:
+                    print("error: --no-checks applies to an assembly preview package", file=sys.stderr)
+                    return USAGE_ERROR
+                return cad_view_scene(Path(target))
             return package_view_scene(target, checks=not args.no_checks)
         except (ViewerInputError, AssemblyViewError) as exc:
             _json_out({"status": "ERROR", "error": {"code": "VIEW_INPUT_INVALID", "message": str(exc)}})
@@ -474,12 +491,27 @@ def _assembly_scene(target: str, kind: str, args: argparse.Namespace):
     return _plan_scene(target, args)
 
 
+def _display_source(revision, context, args: argparse.Namespace):
+    """Resolve only the verified revision's OpenSci binding. HTML embeds the mesh and requires export rights."""
+    from .catalog.display_geometry import ENV_DISPLAY_TRIAL_TOKEN, open_display_catalog
+    from .viewer.display_geometry import plan_display_binding
+
+    binding, _ = plan_display_binding(revision, context)
+    if binding is None:
+        return None
+    usage = "export" if args.write_html else (
+        "internal_trial" if os.environ.get(ENV_DISPLAY_TRIAL_TOKEN) else "customer_cache"
+    )
+    return open_display_catalog(mechanical_version=binding[0], mechanical_sha256=binding[1],
+                                fetch=args.fetch_display, usage=usage)
+
+
 def _plan_scene(plan_dir: str, args: argparse.Namespace):
     """A plan directory's view: ``os_optics.assembly_plan.open_plan_view(plan_dir, revision=, mechanical=)`` gives the
     revision, its projection context and its findings."""
 
     from . import assembly_plan
-    from .assembly_plan.contract import AssemblyPlanError, AssemblyPlanErrorCode
+    from .assembly_plan.contract import AssemblyPlanError, AssemblyPlanErrorCode, ItemRoleV1
     from .assembly_plan.mechanical import MechanicalCatalogError
     from .cli_assembly_plan import report_plan_recovery
     from .viewer import AssemblyViewError, ViewerInputError, plan_view_scene
@@ -498,11 +530,23 @@ def _plan_scene(plan_dir: str, args: argparse.Namespace):
         print(f"error: --catalog: {exc}", file=sys.stderr)
         return USAGE_ERROR
     try:
+        mechanical = tuple(args.mechanical or ())
         # (the catalog only when given: an opener of the plan API before --catalog takes none)
         given = {} if catalog is None else {"catalog": catalog}
-        revision, context, findings = opener(plan_dir, revision=args.revision, mechanical=tuple(args.mechanical or ()),
+        revision, context, findings = opener(plan_dir, revision=args.revision, mechanical=mechanical,
                                             on_recovery=report_plan_recovery, **given)
-        return plan_view_scene(revision, context, findings=findings, finding_id=args.finding)
+        native_stage = any(item.role is ItemRoleV1.TRANSLATION_STAGE for item in revision.items)
+        if native_stage and not mechanical:
+            raise ViewerInputError("viewing a translation-stage plan requires an explicit local --mechanical FILE")
+        display = _display_source(revision, context, args)
+        scene = plan_view_scene(revision, context, findings=findings, finding_id=args.finding, display=display)
+        if native_stage:
+            from .viewer.translation_stage import STAGE_ONLY_NOTE
+
+            for note in scene.notes:
+                if note["code"] == STAGE_ONLY_NOTE:
+                    print(f"warning: {note['text']}", file=sys.stderr)
+        return scene
     except AssemblyPlanError as exc:
         _json_out({"status": "ERROR", "error": exc.as_dict()})
         return PLAN_DIR_ERROR if exc.code is AssemblyPlanErrorCode.PLAN_DIR_INCONSISTENT else VIEW_INPUT_ERROR
@@ -519,13 +563,16 @@ def command(args: argparse.Namespace) -> int:
 
     run_dirs = list(args.run_dir or ())
     if not run_dirs:
-        print("error: give a run directory (written by 'os-optics project run --out-dir'), an assembly preview package or a "
+        print("error: give a CAD file, a run directory (written by 'os-optics project run --out-dir'), an assembly preview package or a "
               "plan directory", file=sys.stderr)
         return USAGE_ERROR
     kinds = [target_kind(t) for t in run_dirs]
+    if args.fetch_display and kinds != [TARGET_PLAN]:
+        print("error: --fetch-display requires one assembly plan directory", file=sys.stderr)
+        return USAGE_ERROR
     if any(k != TARGET_RUN for k in kinds):
         if len(run_dirs) > 1:
-            print("error: give one assembly preview package or plan directory at a time", file=sys.stderr)
+            print("error: give one CAD file, assembly preview package or plan directory at a time", file=sys.stderr)
             return USAGE_ERROR
         scene = _assembly_scene(run_dirs[0], kinds[0], args)
         if isinstance(scene, int):

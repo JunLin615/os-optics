@@ -252,7 +252,7 @@ def derive_plan(project: Any, *, out_dir: str | Path | None = None, run: Any = N
     from .derive import derive_plan_content
 
     document = _load_project(project)
-    base_dir = None if from_plan is None else open_plan(from_plan, on_recovery=on_recovery)
+    base_dir = None if from_plan is None else open_plan(from_plan, catalog=catalog, mechanical=mechanical, on_recovery=on_recovery)
     base = None if base_dir is None else base_dir.head
     target = Path(out_dir) if out_dir is not None else (None if base_dir is None else base_dir.path)
     rederive = base_dir is not None and target is not None and target.resolve() == base_dir.path.resolve()
@@ -276,6 +276,11 @@ def derive_plan(project: Any, *, out_dir: str | Path | None = None, run: Any = N
             raise AssemblyPlanError(AssemblyPlanErrorCode.PROJECT_REJECTED,
                                     f"invalid derive option {location}: {first['msg']}"[:MAX_TEXT],
                                     {"location": location}) from None
+    if base is not None and base.derive_options.translation_stage and derive_options.translation_stage is None:
+        inherited = {"translation_stage": base.derive_options.translation_stage}
+        if options is None or (isinstance(options, Mapping) and "beam_height_mm" not in options):
+            inherited["beam_height_mm"] = base.derive_options.beam_height_mm
+        derive_options = derive_options.model_copy(update=inherited)
     record = read_run_record(run)
     revision_number = 1 if not rederive else base.revision + 1  # type: ignore[union-attr]
     parent = None if not rederive else base.content_digest  # type: ignore[union-attr]
@@ -436,6 +441,8 @@ class OpenPlan:
             result = _call_result(self.path, revision, op_id=call_id, base=head, ops=outcome.results,
                                   project_changed=outcome.project_changed, run_freshness=check.freshness if outcome.project_changed else None)
             line = _line(lines, outcome.origin, call_id, digest, head, revision, result)
+            if revision.derive_options.translation_stage:
+                line = line.model_copy(update={"stage_plan_ops": request.ops})
             self.directory.commit(revision, outcome.project, line, user_documents=user_document_bytes(edited.mechanical))
         return PlanResult(revision=revision, project=outcome.project, result=result, plan_dir=self.path, check=check)
 
@@ -482,7 +489,15 @@ def open_plan(plan_dir: str | Path, *, catalog: Any = None, mechanical: Any = No
     recovered = directory.require_consistent() if verify else None
     if recovered is not None and on_recovery is not None:
         on_recovery(recovered)
-    return OpenPlan(directory=directory, catalog=catalog, mechanical=mechanical, recovered_revision=recovered)
+    plan = OpenPlan(directory=directory, catalog=catalog, mechanical=mechanical, recovered_revision=recovered)
+    if verify and plan.head.derive_options.translation_stage:
+        from .stage_binding import verify_stage_history
+
+        try:
+            verify_stage_history(plan)
+        except ValueError as exc:
+            raise AssemblyPlanError(AssemblyPlanErrorCode.PLAN_DIR_INCONSISTENT, f"stage replay failed: {exc}") from None
+    return plan
 
 
 def op_validation_error(exc: ValidationError) -> AssemblyPlanError:
@@ -529,7 +544,7 @@ def open_plan_view(plan_dir: str | Path, *, revision: int | None = None, mechani
     catalog the plan was derived with, as ``open_plan`` takes it (default: the release the Project pins, from the local
     store)."""
 
-    plan = open_plan(plan_dir, catalog=catalog, on_recovery=on_recovery)
+    plan = open_plan(plan_dir, catalog=catalog, mechanical=mechanical, on_recovery=on_recovery)
     target = plan.revision(revision)
     context = plan.context(target, mechanical=mechanical or None)
     carried = [f for f in target.findings if f.source.value == "DERIVE"]
@@ -538,8 +553,8 @@ def open_plan_view(plan_dir: str | Path, *, revision: int | None = None, mechani
 
 
 def _target(plan_or_dir: Any, revision: int | None,
-            on_recovery: Callable[[int], None] | None) -> tuple[OpenPlan, AssemblyPlanRevisionV1]:
-    plan = plan_or_dir if isinstance(plan_or_dir, OpenPlan) else open_plan(plan_or_dir, on_recovery=on_recovery)
+            on_recovery: Callable[[int], None] | None, mechanical: Any = None) -> tuple[OpenPlan, AssemblyPlanRevisionV1]:
+    plan = plan_or_dir if isinstance(plan_or_dir, OpenPlan) else open_plan(plan_or_dir, mechanical=mechanical, on_recovery=on_recovery)
     return plan, plan.revision(revision)
 
 
@@ -548,7 +563,7 @@ def check_plan(plan_or_dir: Any, *, revision: int | None = None, mechanical: Any
     """Check a revision (default the head) without changing history. Opening a path may restore the head copy
     and report its revision to ``on_recovery``."""
 
-    plan, target = _target(plan_or_dir, revision, on_recovery)
+    plan, target = _target(plan_or_dir, revision, on_recovery, mechanical)
     return plan.check(target.revision, mechanical=mechanical, run=run, tolerances=tolerances)
 
 
@@ -560,7 +575,7 @@ def plan_preview(plan_or_dir: Any, *, revision: int | None = None, out: str | Pa
     from ..output_files import replace_files
     from .projection import project_plan_package
 
-    plan, target = _target(plan_or_dir, revision, on_recovery)
+    plan, target = _target(plan_or_dir, revision, on_recovery, mechanical)
     package = project_plan_package(target, plan.context(target, mechanical=mechanical))
     if out is not None:
         if as_directory:
@@ -578,7 +593,7 @@ def plan_drawing(plan_or_dir: Any, out_dir: str | Path | None = None, *, locale:
 
     from .drawing import plan_drawing as draw
 
-    plan, target = _target(plan_or_dir, revision, on_recovery)
+    plan, target = _target(plan_or_dir, revision, on_recovery, mechanical)
     context = plan.context(target, mechanical=mechanical)
     carried = [f for f in target.findings if f.source.value == "DERIVE"]
     check = check_content(target, context, derive_findings=carried)

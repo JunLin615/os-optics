@@ -111,12 +111,21 @@ def conservative_items(content: AssemblyPlanContentV1, context: Any) -> list[str
     return sorted(out)
 
 
-def _assumption_items(content: AssemblyPlanContentV1) -> list[str]:
+def _assumption_items(content: AssemblyPlanContentV1, context: Any) -> list[str]:
     out = []
     for item in content.items:
         placement = item.placement
         if placement is None:
             continue
+        if item.stage is not None:
+            out.append(item.item_id)
+            continue
+        if item.role.value in ("FORK_CLAMP", "POST_HOLDER", "MOUNT"):
+            profile = context.mechanical.identity(item.identity.opensci_sku)
+            if profile and (getattr(profile, "cube_seat", None) is not None or getattr(profile, "lens_seat", None) is not None
+                            or (item.role.value != "MOUNT" and "PREVIEW_ASSUMPTION" in profile.basis.values())):
+                out.append(item.item_id)
+                continue
         if (any(s.basis is PlanFactBasisV1.PREVIEW_ASSUMPTION for s in placement.settings)
                 or any(r.basis is PlanFactBasisV1.PREVIEW_ASSUMPTION for r in placement.ranges)):
             out.append(item.item_id)
@@ -206,6 +215,10 @@ def check_content(content: Any, context: Any, *, derive_findings: Iterable[Findi
     """The check of one revision's decisions (module docstring)."""
 
     revision = unchecked_revision(content)
+    if revision.derive_options.translation_stage:
+        from .stage_binding import verify_stage
+
+        verify_stage(revision, context)
     found = plan_findings(revision, context)
     layout, projection, validation = layout_findings(revision, context, tolerances)
     found += layout
@@ -223,7 +236,7 @@ def check_content(content: Any, context: Any, *, derive_findings: Iterable[Findi
     status = PlanStatusV1(
         state=plan_state(counts), counts=counts, optics_results=state, layout_validation=layout_ref,
         evidence=EvidenceSummaryV1(conservative_profile_items=tuple(conservative_items(revision, context)),
-                                   preview_assumption_items=tuple(_assumption_items(revision))),
+                                   preview_assumption_items=tuple(_assumption_items(revision, context))),
         purchase=PurchaseSummaryV1(selected_lines=purchase_line_count(items),
                                    excluded_items=sum(1 for i in items if not i.purchase.selected),
                                    unresolved_items=sum(1 for i in items if i.supply is SupplyV1.UNRESOLVED)))

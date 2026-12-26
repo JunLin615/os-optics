@@ -6,6 +6,8 @@
 
 方案每次改变都会重新检查。每个修订版都会保留，因此你可以重新打开、比较并回到任何一个修订版。方案就绪后，它写出的采购 BOM 正是 `os-optics order quote` 发送的文件（见[继续到硬件](hardware.md)）。
 
+分体固定时，杆座和压板分别落在面包板上。压板（`clp-1`）绕筒旋转并占用固定孔。用 `set_fixation` 换孔时填写压板 ID。一体叉座则填写杆座 ID（`hld-1`）。两种结构可在同一块板上混用。设计 BOM 在压板行记录随附螺钉（如 M6），采购 BOM 只计一次压板。`READY` 表示方案通过检查，报价还需确认价格。
+
 ## 推导方案
 
 ```bash
@@ -14,7 +16,7 @@ os-optics project example --kind focus > project.json
 os-optics assembly plan derive project.json --out plan
 ```
 
-`derive` 在设计高度为每个目录光学元件选择镜架、立杆和杆座，并把杆座转向能容纳整个布局的最小面包板上最近的空闲孔。你自备的部件保留设计位置。对于已知外形的光学元件，方案会预留空间。没有合适的硬件时仍会写出方案，并在发现项中说明原因。
+`derive` 在设计高度为每个目录光学元件选择镜架、立杆和杆座，并把一体叉座或独立压板转向能容纳整个布局的最小面包板上最近的空闲孔。你自备的部件保留设计位置。对于已知外形的光学元件，方案会预留空间。没有合适的硬件时仍会写出方案，并在发现项中说明原因。
 
 如果已装架的光学元件或自备部件的原点落在板外，`derive` 会沿用同一套支架，把光源以外所有元件的原点都计入占地范围，重新尝试选孔和选板。它可以改用其他固定孔或更大的允许面包板。光源可以留在板外。若在你的约束和搜索预算内仍无法放下这些部件，方案会保留原布局，并对每个仍在板外的自备光学元件报告 `PLACEMENT_OUTSIDE_BOARD` 警告。
 
@@ -94,14 +96,14 @@ os-optics assembly plan derive RUN_DIR/configurations/config-1/project.json --ru
 若副本无法写入，命令以 66 退出并给出恢复说明。确认所有写入进程均已停止后，将日志最后一条记录指定的修订文件（例如 `revisions/r0002.json`）复制到 `plan.json`。
 若日志、修订文件或绑定的 Project 校验失败，命令以 66 退出，不会尝试上述修复。
 
-每个条目都有稳定的 ID（`opt-1`、`mnt-1`、`pst-1`、`hld-1`、`brd-1`、`cmp-1`、`env-1`）。ID 不会被重复使用：替换零件的编辑保留其 ID，移除的零件的 ID 被注销。
+每个条目都有稳定的 ID（`opt-1`、`mnt-1`、`pst-1`、`hld-1`、`clp-1`、`brd-1`、`cmp-1`、`env-1`）。ID 不会被重复使用：替换零件的编辑保留其 ID，移除的零件的 ID 被注销。
 
 ## 检查方案
 
 每个修订版都记录写入时所做的检查。`os-optics assembly plan check PLAN` 用当前的 Engine 和你现有的目录重新检查，保持各修订版不变。用 `--out FILE` 保存检查结果。检查包括：
 
-- 每条链的接口：光学元件在镜架中（形状、尺寸、厚度范围、透射元件的通光孔径）、镜架螺纹与立杆、立杆直径与杆座、插入深度及其闭合的高度、杆座螺纹与面包板；
-- 布局：每个杆座位于其叉槽范围内的面包板孔上，孔不共用，声明的包络内没有任何零件；
+- 每条链的接口：光学元件在镜架中（形状、尺寸、厚度范围、透射元件的通光孔径）、镜架螺纹与立杆、立杆直径与杆座、插入深度及其闭合的高度、固定螺钉与面包板螺纹；
+- 布局：每个固定孔都在对应的叉槽范围内，孔不共用，声明的包络内没有任何零件；
 - 放置：你自己放置的每个零件：本体（几何未知时为原点）低于面包板顶面（错误）；原点超出面包板（警告；光源可以放在其旁边）或高于硬件能达到的最高光束高度（警告）；
 - 方案预览包的布局与碰撞检查：零件之间的干涉、零件超出面包板、光束轴被硬件遮挡；
 - 供应与目录：无人提供的零件、OpenSci 不带镜架提供的光学元件、当前目录中缺失的标识；
@@ -126,8 +128,8 @@ os-optics assembly plan derive RUN_DIR/configurations/config-1/project.json --ru
 | --- | --- |
 | `move_optic` | 在 Project 中移动光学元件（`delta_design_mm` 或 `position_design_mm`，可选 `quaternion_wxyz`）；其链随之移动，叉槽够不到原孔时杆座重新固定（`refix`） |
 | `adjust` | 在声明的某个范围内移动光学元件（`range_id`、`delta`） |
-| `set_hardware` | 替换镜架、立杆或杆座（`opensci_sku`，OS-MECH 或 USER-MECH） |
-| `set_fixation` | 把杆座固定到另一个面包板孔（`hole: [i, j]`） |
+| `set_hardware` | 替换镜架、立杆、杆座或压板（`opensci_sku`，OS-MECH 或 USER-MECH） |
+| `set_fixation` | 将一体叉座或独立压板固定到另一个面包板孔（`hole: [i, j]`） |
 | `set_board` | 替换面包板（`opensci_sku` 或 `customer_table`），`recentre` 使布局居中 |
 | `set_supply` | 条目的供应方：`OPENSCI` 或 `CUSTOMER_OWNED` |
 | `set_purchase` | 是否购买条目、数量及备件数 |
@@ -183,6 +185,36 @@ os-optics assembly plan draw plan --out drawing             # 你的设计的装
 
 如果无法应用编辑，输出的命令会用原有设置把所绘的 Project 推导到单独的方案 `NEW_PLAN_DIR`，保留原方案。绘制较早的修订版（`--revision N`）时，只打印针对修订版 N 的只读命令和绘制最新修订版的命令。找不到匹配的安装座（`MOUNT_NOT_FOUND`）或朝向不受支持的光学元件不会得到安装命令。`preview`、`view` 和 `bom --design` 仍然可以展示该方案。图纸从不上传。`--locale zh-CN` 以简体中文绘图。
 
+### 可选显示几何
+
+```bash
+os-optics view preview.zip
+os-optics view plan --fetch-display
+os-optics view stage-plan --mechanical mechanical.json --catalog optical.json --fetch-display
+os-optics view plan --fetch-display --write-html assembly.html
+```
+
+在装配页面的「渲染」菜单中选择「工程」或「写实」。默认工程模式保留检查配色。写实模式使用环境反射与接触阴影，外观仅为预览估计。两种模式分别保留描边开关。单色且未指定波长的设计光轴可在光束区高亮，颜色仅用于辨认。以上设置不参与光学追迹、安装定位或干涉检查。
+
+内部试验可用 `OPENSCI_CAD_APPEARANCE` 指定本机外观映射文件。仅在原件与网格摘要匹配时应用。缺少有效映射时，直接加载的 CAD 使用中性外观。默认导出不包含私有分段映射。
+
+装配预览包使用包内网格离线打开。Viewer 打开已校验的方案目录时，默认离线读取符合权限且与 OpenSci 机械版本及文档 SHA-256 精确匹配的缓存。传入 `--fetch-display` 后，Python 客户端可向配置的目录服务按需获取绑定的索引和资产。该选项接受一个方案目录，位移台方案也适用，并须显式传入本地 `--mechanical` 文件。
+
+普通查看使用客户缓存权限。只有符合缓存许可及服务缓存策略的 GLB 才可写盘。磁盘缓存按服务来源、用途、机械版本和文档摘要隔离。`--write-html` 会将网格嵌入 HTML，因此使用导出权限。获授权的内部试验需要 `OPENSCI_DISPLAY_TRIAL_TOKEN`、`--fetch-display` 和配置的回环服务。试验索引用于交互查看或 `--snapshot` 截图，客户端将试验索引、资产字节和 CAD 网格留在内存中。GLB 单文件上限为 32 MiB，内部试验的目录 CAD 单文件上限为 256 MiB，支持由可选 worker 读取的 STEP 或 IGS。
+
+位移台需要覆盖完整的有序体链，即 `base` 加机械目录中的各轴键。Viewer 优先尝试获准且分组匹配的内部试验 CAD，再尝试同一 LOD、同一保真级别的整套 GLB。两种方式都无法通过授权、完整性或几何校验时，整台回退为原生简模并报告原因。各体网格共用台件参考系。Viewer 先应用保存的底座位姿，再对各体施加一次累计世界坐标偏移，其中已包含父层位移和底座转角的影响。虚拟载荷板和观察标记直接使用已解算的位置。场景注记和点选详情将随动标为预览估计。保持架、弹簧和测微头沿指定刚体移动，独立运动及变形未经实测。
+
+原生位移台视图仅展示台组件，包括面包板、虚拟载荷、观察点和已指定的障碍。点选某层会高亮该体，详情中可看到所属位移台实例及可用的设计 BOM 行。静态件换用显示网格后仍对应原装配实例。点击空白处可清除选中。台件视图继续显示放置告警及预览假设，包括虚拟载荷、假设的行程参考点和移动正向。资产几何仅用于查看。计划状态、光学结果、布局及干涉检查、BOM、预览包生成和采购资格均按原有工程输入和规则处理。
+
+### 打开本地 CAD 文件
+
+```bash
+os-optics view model.step
+os-optics view model.igs --write-html model.html
+```
+
+Viewer 支持本地 STEP/STP 和 IGS/IGES 文件。将 `OPENSCI_CAD_PYTHON` 设为独立环境中的 Python 可执行文件，并在该环境安装 `opensci-display-geometry-tool`。worker 依赖 Python 3.12 或 3.13、`cadquery-ocp==7.9.3.1.1`、NumPy 和 Pydantic。worker 还需能导入同版本的 `opensci_data.geometry.body_bindings` 和 `shared_contracts.display_geometry`。开发环境可将这两个包的源码目录加入 worker 的 Python 搜索路径。它在源坐标系内对模型三角剖分，返回以毫米为单位、采用中性外观的网格。设置 `OPENSCI_CAD_CACHE_DIR` 可启用本地文件的私有网格缓存。目录 CAD 走独立的内存读取流程，其中目录 IGES 在 macOS 上使用匿名管道，在支持 memfd 的 Linux 上使用内存文件。本地 IGES 文件使用 worker 的文件读取器。
+
 ## 物料清单
 
 ```bash
@@ -217,3 +249,98 @@ body, report = ap.purchase_bom(plan)
 ```
 
 `ap.check_plan`、`ap.plan_preview`、`ap.plan_drawing` 和 `ap.design_bom` 接受方案目录或已打开的方案；`ap.apply_plan_ops` 在内存中编辑修订版。非 Python 程序的宿主使用 JSON API 方法 `derive_assembly_plan`、`check_assembly_plan`、`apply_assembly_plan_ops`、`assembly_plan_preview`、`assembly_plan_drawing`、`assembly_plan_bom` 和 `mechanical_catalog`。`os-optics schema assembly-plan`（以及 `assembly-plan-ops`、`design-bom`、`purchase-bom`、`bom-review`、`public-mechanical-catalog`）打印每种文档的 JSON Schema。
+
+## 水平透镜套筒试装
+
+`assembly plan tube` 用于一片镜片、一支套筒和一个安装夹，通过拆柱支杆、台阶接杆筒和独立压板支撑。显式选择此路径后输出一个 1.1 版 JSON 文件。原有计划目录、自动镜架选型和采购流程保持原样。
+
+```sh
+os-optics assembly plan tube --catalog optics.json --mechanical mechanical.json --project project.json --instance L --request support.json --out trial.json --viewer trial.html
+os-optics assembly plan tube --catalog optics.json --mechanical mechanical.json --project project.json --instance L --reopen trial.json --edit changes.json --out revised.json --viewer section.html --section
+```
+
+请使用实际的实例 ID 和目录编号。在 `support.json` 中填写 `tube_sku`、`clamp_sku`、`fork_sku` 和 `board_sku`。Project 提供镜片型号和姿态。独立试摆时可省略两个项目参数，直接给 `optical_sku`、`origin_mm` 和水平单位向量 `axis`。先绕 +Z 旋转 `rotation_deg`，再按 `translation_mm` 整体移到板坐标。可选定 `post_sku`、`holder_sku`、`post_xy_mm`、`center_mm` 和从 0 起算的板孔 `hole`。压圈接触面 `a_mm` 和夹位 `center_mm` 均从筒负端量起。编辑文件只写要替换的输入字段。重开时重新校验目录、处方、姿态、配合和 BOM。
+
+默认假设已拆下杆顶螺柱，M4 穿钉头径 7 mm、头高 4 mm、头下长 8 mm，两只压圈可移动。第二只压圈可能需要增配。查看 `assumptions` 和 `unverified` 了解试装条件。实际啮合、工具可达性、夹紧力和整机干涉待核。本试装不生成采购行。
+
+## 双环激光头夹试装
+
+显式指定本地 1.2 机械目录、已有的 Project 光源实例及外壳请求。
+
+```sh
+os-optics assembly plan laser-clamp --mechanical mechanical.json --project project.json --instance SRC --request housing.json --out trial.json
+os-optics assembly plan laser-clamp --mechanical mechanical.json --project project.json --instance SRC --reopen trial.json
+```
+
+请求填写 `clamp_sku`、`board_sku` 和 `sections`。每段包含 `start_mm`、`end_mm`、`diameter_mm` 和布尔值 `grippable`，从前端零深度向后连续覆盖整个外壳。出光点和水平出光方向取自 Project 光源的标称位置和局部 +Z。正的 `emission_depth_mm` 表示壳体前端在出光点前方。
+
+可选参数包括 `emission_depth_mm`（0）、`spacer_height_mm`（25）、`spacer_diameter_mm`（16）、`holes`（两个有序零基板孔，省略或为 null 时自动选择）、`occupied`（默认空）、`insertion_end`（`FRONT` 或 `REAR`，默认 `FRONT`）、`tilt_deg`（0）和 `ring_spacing_mm`（117）。试装采用水平同轴外壳和固定零俯仰夹具。评估穿入时须注意 Ø60 的零净空警示。
+
+命令打印快照，可选写入新文件。重开时按绑定的 Project、实例和目录复算，拒绝改动过的快照。设计 BOM 引用一次自备光源并记录标称支承需求，采购 BOM 为空。
+
+两个命令都可加 `--html FILE` 生成独立 Viewer 预览。用 `--html FILE --section` 沿光轴和两根隔柱轴剖开。快照和 HTML 分别写入不同的新文件。预览使用复算后的摆位，显示接触简模和隔柱外廓。
+
+## 手动位移台试摆
+
+纯 Z 升降台用 `local_axes: ["Z"]` 与朝上的工作面选型。通用计划请求显式设置
+`assume_reference_at_min: true` 时，参考位作为预览行程下界，正向可移至标称总行程，
+并在计划中记录 `PREVIEW_ASSUMPTION`。省略该字段时仅可定位到参考位，计划没有
+可调范围。中位工况选项适用于原有位移台。
+
+虚拟载荷板的四个孔都必须在对孔容差内匹配 M6 螺孔。缺孔或对应螺纹不匹配时，
+放置返回 `PAYLOAD_PATTERN_MISMATCH`，该工况无法生成 BOM。
+
+显式指定包含位移台和面包板的本地 1.2 机械目录。将下列请求保存为 `stage.json`。四个零基板孔组成边长 50 mm 的方阵。虚拟载荷板尺寸为 50 × 50 × 8 mm，四个 Ø6.6 mm 通孔组成边长 25 mm 的方阵。
+
+```json
+{
+  "stage_sku": "STAGE_SKU",
+  "board_sku": "BOARD_SKU",
+  "holes": [[6,4],[6,6],[8,4],[8,6]],
+  "payload": "VIRTUAL_PLATE_50X50X8",
+  "reference_from_min_mm": {"lower": 12.5, "upper": 12.5},
+  "positions_mm": {"lower": 10, "upper": 10},
+  "order": ["upper", "lower"],
+  "obstacles": [{"min_mm": [216,112,40], "max_mm": [223,119,59]}]
+}
+```
+
+```sh
+os-optics assembly plan translation-stage --mechanical mechanical.json --request stage.json --out plan.json --html stage.html
+os-optics assembly plan translation-stage --mechanical mechanical.json --request stage.json --reopen plan.json
+```
+
+`start_positions_mm` 和 `positions_mm` 分别指定起点和目标，单位为 mm，均从 CAD 参考姿态量起。两张表各自省略的轴取零。非零轴位需要显式给出参考姿态距下限的假设值 `reference_from_min_mm`。每轴总行程 25 mm。示例采用中位假设和底座坐标正向。XY 使用下层和上层两个键。`order` 必须列出全部轴且不重复，默认从下层向上层调节。
+
+`yaw_deg` 支持绕板面 +Z 旋转 0、90、180、270 度。`occupied` 列出已占板孔。`required_axes` 按世界轴筛选，`required_normal` 指定带正负号的世界面法向。仅支持手动调节、从上方装入底座螺钉。要求确认锁紧或使用辅助孔时拒绝。
+
+示例先动上层可绕开红色障碍。调换顺序会返回 `PATH_COLLISION`。逐段检查虚拟载荷实心外包框和世界坐标下的固定障碍。`preview_risks` 提示位移台简模可能与邻件干涉或超出板边。紧固、工具空间、承载和整机净空均待核。设计 BOM 只计一台，采购 BOM 为空。
+
+可另加 `--project reference.json --observation P --project-out trial.json`。观察面原点须与 CAD 参考姿态下的载荷外表面中心重合。只平移所选观察面，保持其方向和未绑定对象不变。对新副本重新运行光学计算。重开时仍需提供原始请求、目录及原来绑定的 Project 和观察面编号。输出路径须互异且不存在。
+
+## 在通用计划中选择手动位移台
+
+准备一份本地 1.2 机械目录和一个独立观察面。将以下需求存为 `request.json`。示例 Project 中观察面 P 位于 (187.48799, 137.5, 46) mm，四元数为 (0.5, 0.5, 0.5, 0.5)。局部 X、Z 分别沿世界 Y、X，载荷面法向要求为世界 +Z。
+
+```json
+{
+  "observation_id": "P", "board_sku": "BOARD_SKU",
+  "payload": "VIRTUAL_PLATE_50X50X8", "local_axes": ["X", "Z"],
+  "required_normal": "+Z", "assume_midstroke": true
+}
+```
+
+
+```sh
+os-optics assembly plan derive reference.json --out stage-plan --translation-stage request.json --mechanical mechanical.json --catalog optical.json
+os-optics assembly plan show stage-plan --items --mechanical mechanical.json --catalog optical.json
+os-optics assembly plan edit stage-plan --op '{"op":"adjust","item_id":"stg-1","range_id":"rng-stg-1-upper","delta":2}' --mechanical mechanical.json --catalog optical.json --write-project moved.json
+os-optics assembly plan check stage-plan --mechanical mechanical.json --catalog optical.json
+os-optics view stage-plan --mechanical mechanical.json --catalog optical.json --write-html stage.html
+```
+
+以上计划命令在写入或查看 `INCOMPLETE` 计划时返回 2。旧版预览包无法表达各层运动，整机布局校验仍为未知。原生视图仅展示台组件，无法通过 `--finding` 定位整机检查项。设计 BOM 包含位移台，采购导出禁用。
+
+显式请求表示接受虚拟载荷板。没有光学支撑链时，设计坐标采用板上坐标，可另加光束高度。已有链时沿用原装配坐标、占孔和链包络。不填 `stage_sku`、`holes` 和 `yaw_deg` 即可搜索。优先选择轴数较少、所需位移较小、底座较靠近板中心的组合。接受中位假设后可按名义 ±12.5 mm 试摆，否则仅支持 CAD 参考位。
+
+按返回的行程编号调节。`adjust` 固定底座，Project 里只移动绑定观察面，光学结果需重算。`set_hardware` 按当前锚点重新匹配新型号。`set_fixation` 指定四孔中索引最小的角孔，可另给整 90° 的转角。重开会回放编辑并复核行程与碰撞，编辑失败时保留上一版。

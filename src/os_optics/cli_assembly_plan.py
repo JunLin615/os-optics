@@ -149,7 +149,8 @@ def report_plan_recovery(number: int) -> None:
 def _open(args: argparse.Namespace) -> Any:
     from .assembly_plan import open_plan
 
-    return open_plan(args.plan_dir, catalog=_catalog(args), on_recovery=report_plan_recovery)
+    return open_plan(args.plan_dir, catalog=_catalog(args), mechanical=getattr(args, "mechanical", None),
+                     on_recovery=report_plan_recovery)
 
 
 # ------------------------------------------------------------------------------------------------ commands
@@ -166,7 +167,7 @@ def _recorded_options(args: argparse.Namespace) -> tuple[dict[str, Any] | None, 
     from .assembly_plan.contract import AssemblyPlanError
 
     try:
-        head = open_plan(args.from_plan, on_recovery=report_plan_recovery).head
+        head = open_plan(args.from_plan, mechanical=args.mechanical or None, on_recovery=report_plan_recovery).head
     except (AssemblyPlanError, OSError, ValueError):
         return None, [], None
     recorded = head.derive_options.model_dump(mode="json")
@@ -219,6 +220,16 @@ def _derive(args: argparse.Namespace) -> int:
     elif args.table_thickness_mm is not None:
         _note("error: --table-thickness-mm requires --customer-table X Y")
         return USAGE_ERROR
+    if args.translation_stage:
+        from .assembly_plan.contract import StageRequestV1
+        from .assembly_plan.translation_stage_plan import parse_stage_json
+
+        try:
+            options["translation_stage"] = StageRequestV1.model_validate(
+                parse_stage_json(Path(args.translation_stage).read_bytes())).model_dump(mode="json", exclude_none=True)
+        except (OSError, ValueError) as exc:
+            _note(f"error: invalid --translation-stage: {exc}")
+            return USAGE_ERROR
     if args.customer_owned:
         options["customer_owned"] = sorted(set(args.customer_owned))
     elif recorded is not None and recorded.get("customer_owned"):
@@ -277,6 +288,9 @@ def _items(revision: Any) -> list[dict[str, Any]]:
                 row["chain"] = [chain[r].item_id for r in sorted(chain, key=lambda r: ("MOUNT", "POST", "POST_HOLDER").index(r.value))]
             if item.placement is not None and item.placement.ranges:
                 row["ranges"] = [{"range_id": r.range_id, "min": r.min, "max": r.max, "unit": r.unit.value} for r in item.placement.ranges]
+        if item.stage is not None:
+            row["stage"] = item.stage.model_dump(mode="json")
+            row["ranges"] = [r.model_dump(mode="json", exclude_none=True) for r in item.placement.ranges]
         if item.placement is not None and item.placement.fixation is not None:
             row["hole"] = list(item.placement.fixation.board_holes[0])
         rows.append(row)
@@ -524,6 +538,184 @@ def _common(parser: argparse.ArgumentParser, *, revision: bool = True) -> None:
         parser.add_argument("--revision", type=int, metavar="N", help="the revision to use (default: the head)")
 
 
+def _write_iris_files(files: dict[Path, bytes]) -> None:
+    """Stage each output beside its destination. Never replace a concurrent writer's file."""
+    import os
+    from contextlib import ExitStack
+    from tempfile import NamedTemporaryFile
+
+    with ExitStack() as cleanup:
+        staged = {}
+        for path, data in files.items():
+            with NamedTemporaryFile(dir=path.parent, delete=False) as output:
+                temp = Path(output.name)
+                cleanup.callback(temp.unlink, missing_ok=True)
+                output.write(data)
+                staged[path] = temp
+        created = []
+        try:
+            for path, temp in staged.items():
+                os.link(temp, path)
+                created.append(path)
+        except BaseException:
+            for path in created:
+                if path.exists() and path.samefile(staged[path]):
+                    path.unlink()
+            raise
+
+
+def _translation_stage(args: argparse.Namespace) -> int:
+    from .assembly_plan.translation_stage_plan import TranslationStagePlanner, parse_stage_json
+    from .local import LocalRunError
+
+    paths = [Path(p) for p in (args.out, args.html, args.project_out) if p]
+    if (len({p.resolve() for p in paths}) != len(paths)
+            or any(p.exists() or p.is_symlink() or not p.parent.is_dir() for p in paths)):
+        _note("error: use distinct new files for stage outputs")
+        return USAGE_ERROR
+    try:
+        planner = TranslationStagePlanner(
+            Path(args.mechanical).read_bytes(), Path(args.project).read_bytes() if args.project else None,
+            args.observation,
+        )
+        request = parse_stage_json(Path(args.request).read_bytes())
+        snapshot = (planner.reopen(parse_stage_json(Path(args.reopen).read_bytes()), request)
+                    if args.reopen else planner.plan(request))
+        files = {}
+        if args.out:
+            files[Path(args.out)] = (json.dumps(snapshot, indent=2, allow_nan=False) + "\n").encode()
+        if args.project_out:
+            trial = planner.optical_project(snapshot, request)
+            files[Path(args.project_out)] = (json.dumps(trial, indent=2, allow_nan=False) + "\n").encode()
+        if args.html:
+            from .viewer.model import view_document
+            from .viewer.page import standalone_html
+
+            files[Path(args.html)] = standalone_html(view_document(planner.scene(snapshot, request)))
+        _write_iris_files(files)
+    except (ValueError, LocalRunError, OverflowError) as error:
+        _out({"status": "ERROR", "error": str(error)})
+        return INPUT_REFUSED
+    _out(snapshot)
+    return 0
+
+
+def _laser_clamp(args: argparse.Namespace) -> int:
+    from .assembly_plan.laser_clamp_plan import LaserClampPlanner, parse_laser_clamp_json
+    from .local import LocalRunError
+
+    if args.section and not args.html:
+        _note("error: --section requires --html")
+        return USAGE_ERROR
+    if args.out and args.html and Path(args.out).resolve() == Path(args.html).resolve():
+        _note("error: --out and --html require distinct new files")
+        return USAGE_ERROR
+
+    try:
+        planner = LaserClampPlanner(Path(args.mechanical).read_bytes(), Path(args.project).read_bytes(), args.instance)
+        fields = parse_laser_clamp_json(Path(args.request or args.reopen).read_bytes())
+        snapshot = planner.plan(fields) if args.request else planner.reopen(fields)
+        files = {}
+        if args.out:
+            files[Path(args.out)] = (json.dumps(snapshot, indent=2, allow_nan=False) + "\n").encode()
+        if args.html:
+            from .viewer.model import view_document
+            from .viewer.page import standalone_html
+
+            files[Path(args.html)] = standalone_html(view_document(planner.scene(snapshot, section=args.section)))
+        _write_iris_files(files)
+    except (ValueError, LocalRunError) as error:
+        _out({"status": "ERROR", "error": str(error)})
+        return INPUT_REFUSED
+    _out(snapshot)
+    return 0
+
+
+def _iris(args: argparse.Namespace) -> int:
+    from .assembly_plan.iris_plan import IrisPlanner, parse_iris_json
+    from .local import LocalRunError
+
+    resize = args.diameter_mm is not None
+    if ((args.edit or resize) and not args.reopen or resize != bool(args.project_out)
+            or args.section and not args.viewer):
+        _note("error: edit or resize a reopened plan, pair --diameter-mm with --project-out, use --section with --viewer")
+        return USAGE_ERROR
+    outputs = [Path(p) for p in (args.out, args.project_out, args.viewer) if p]
+    if (len({p.resolve() for p in outputs}) != len(outputs)
+            or any(p.exists() or p.is_symlink() or not p.parent.is_dir() for p in outputs)):
+        _note("error: use distinct new files in existing directories")
+        return USAGE_ERROR
+    try:
+        mechanical = Path(args.mechanical).read_bytes()
+        planner = IrisPlanner(mechanical, Path(args.project).read_bytes(), args.instance)
+        if args.request:
+            plan = planner.derive(parse_iris_json(Path(args.request).read_bytes()))
+        else:
+            saved = parse_iris_json(Path(args.reopen).read_bytes())
+            if resize:
+                project, plan = planner.resize(saved, args.diameter_mm)
+                planner = IrisPlanner(mechanical, project, args.instance)
+            elif args.edit:
+                plan = planner.edit(saved, parse_iris_json(Path(args.edit).read_bytes()))
+            else:
+                plan = planner.reopen(saved)
+        if args.viewer:
+            from .viewer.model import view_document
+            from .viewer.page import standalone_html
+
+            html = standalone_html(view_document(planner.scene(plan, section=args.section)))
+        files = {}
+        if resize:
+            files[Path(args.project_out)] = project + b"\n"
+        if args.out:
+            files[Path(args.out)] = (json.dumps(plan, indent=2, allow_nan=False) + "\n").encode()
+        if args.viewer:
+            files[Path(args.viewer)] = html
+        _write_iris_files(files)
+    except (ValueError, LocalRunError) as error:
+        _out({"status": "ERROR", "error": str(error)})
+        return INPUT_REFUSED
+    _out(plan)
+    return 0
+
+
+def _tube(args: argparse.Namespace) -> int:
+    from .assembly_plan.tube_plan import TubePlanner
+
+    if (args.edit and not args.reopen) or (args.section and not args.viewer):
+        _note("error: --edit requires --reopen and --section requires --viewer")
+        return USAGE_ERROR
+    outputs = [Path(p) for p in (args.out, args.viewer) if p]
+    if len({p.resolve() for p in outputs}) != len(outputs) or any(p.exists() for p in outputs):
+        _note("error: use distinct, new output files")
+        return USAGE_ERROR
+    try:
+        planner = TubePlanner(Path(args.mechanical).read_bytes(), Path(args.catalog).read_bytes(),
+                              project=Path(args.project).read_bytes() if args.project else None, instance=args.instance)
+        if args.reopen:
+            saved = json.loads(Path(args.reopen).read_bytes())
+            plan = planner.edit(saved, json.loads(Path(args.edit).read_bytes())) if args.edit else planner.reopen(saved)
+        else:
+            plan = planner.derive(planner.request(json.loads(Path(args.request).read_bytes())))
+        if args.viewer:
+            from .viewer.model import view_document
+            from .viewer.page import standalone_html
+
+            html = standalone_html(view_document(planner.scene(plan, section=args.section)))
+        if args.out:
+            with Path(args.out).open("x", encoding="utf-8") as target:
+                json.dump(plan, target, indent=2, allow_nan=False)
+                target.write("\n")
+        if args.viewer:
+            with Path(args.viewer).open("xb") as page:
+                page.write(html)
+    except ValueError as error:
+        _out({"status": "ERROR", "error": str(error)})
+        return INPUT_REFUSED
+    _out(plan)
+    return 0
+
+
 def register(assembly: Any) -> None:
     """Add ``assembly plan ...`` to the ``assembly`` subcommands."""
 
@@ -538,6 +730,51 @@ def register(assembly: Any) -> None:
         parser.set_defaults(handler=_guard(work))
         return parser
 
+    stage = add("translation-stage", "try a manual stage and a virtual payload on four board holes", _translation_stage)
+    stage.add_argument("--mechanical", required=True, help="explicit local 1.2 mechanical catalog")
+    stage.add_argument("--request", required=True, help="original stage and motion choices JSON, also for reopen")
+    stage.add_argument("--reopen", help="saved plan JSON to compare with a fresh solution")
+    stage.add_argument("--project", help="reference Project with a sampling plane at the payload anchor")
+    stage.add_argument("--observation", help="observation ID to move with the payload")
+    stage.add_argument("--project-out", help="new trial Project JSON with the translated observation")
+    stage.add_argument("--out", help="new plan JSON")
+    stage.add_argument("--html", help="new standalone Viewer HTML")
+    laser = add("laser-clamp", "bind one Project light source to a local dual-ring clamp (nominal trial only)", _laser_clamp)
+    source = laser.add_mutually_exclusive_group(required=True)
+    source.add_argument("--request", help="housing and mechanical choices JSON")
+    source.add_argument("--reopen", help="saved laser clamp plan JSON to verify")
+    laser.add_argument("--mechanical", required=True, help="local 1.2 mechanical catalog")
+    laser.add_argument("--project", required=True, help="Project containing the light source")
+    laser.add_argument("--instance", required=True, help="source instance in the Project")
+    laser.add_argument("--out", help="new plan JSON file")
+    laser.add_argument("--html", help="new standalone Viewer HTML file")
+    laser.add_argument("--section", action="store_true", help="section the clamp assembly along the optical axis")
+    iris = add("iris", "bind one circular Project aperture to a local iris support (nominal trial only)", _iris)
+    source = iris.add_mutually_exclusive_group(required=True)
+    source.add_argument("--request", help="mechanical choices JSON, without pose or opening")
+    source.add_argument("--reopen", help="saved iris plan JSON to verify against its Project and catalog")
+    iris.add_argument("--mechanical", required=True, help="local 1.2 mechanical catalog")
+    iris.add_argument("--project", required=True, help="Project containing the aperture stop")
+    iris.add_argument("--instance", required=True, help="aperture instance in the Project")
+    change = iris.add_mutually_exclusive_group()
+    change.add_argument("--edit", help="mechanical patch JSON applied to a verified plan")
+    change.add_argument("--diameter-mm", help="resize the bound aperture in a new Project")
+    iris.add_argument("--project-out", help="new Project file for --diameter-mm")
+    iris.add_argument("--out", help="new plan JSON file")
+    iris.add_argument("--viewer", help="new standalone Viewer HTML file")
+    iris.add_argument("--section", action="store_true", help="section the iris, stud and support")
+    tube = add("tube", "derive or recheck a local single-tube support plan (nominal trial only)", _tube)
+    source = tube.add_mutually_exclusive_group(required=True)
+    source.add_argument("--request", help="tube request JSON")
+    source.add_argument("--reopen", help="saved 1.1 tube plan JSON to verify")
+    tube.add_argument("--mechanical", required=True, help="local 1.2 mechanical catalog")
+    tube.add_argument("--catalog", required=True, help="optical product catalog")
+    tube.add_argument("--project", help="Project containing the lens to hold")
+    tube.add_argument("--instance", help="lens instance in --project, providing the frame and product")
+    tube.add_argument("--edit", help="request fields to change after verification, as a JSON file")
+    tube.add_argument("--out", help="new plan JSON file")
+    tube.add_argument("--viewer", help="new standalone Viewer HTML file")
+    tube.add_argument("--section", action="store_true", help="cut the tube and jaw open in the viewer")
     derive = add("derive", "derive a plan of a Project into a new plan directory (or again into --from PLAN_DIR)", _derive)
     derive.add_argument("project", help="the Project JSON file")
     derive.add_argument("--out", help="the plan directory to write (absent or empty)")
@@ -551,6 +788,7 @@ def register(assembly: Any) -> None:
     derive.add_argument("--customer-owned", action="append", metavar="INSTANCE_ID", help="a design instance you supply (repeatable)")
     derive.add_argument("--max-board-size-mm", nargs=2, type=float, metavar=("X", "Y"),
                         help="the largest board the derive may choose")
+    derive.add_argument("--translation-stage", metavar="FILE", help="local manual-stage request for a free observation")
     derive.add_argument("--beam-height-mm", type=float,
                         help="the lab height of design z = 0 above the board (the Project's design +Z is lab height); "
                              "change it when a placement finding lists BEAM_HEIGHT in details.changes")

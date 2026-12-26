@@ -14,7 +14,7 @@ version ``1`` (for a service that reads only version 1): spares merged into the 
 (``plan_status``) and its ERROR and UNKNOWN findings (``findings``), and every item it leaves out (``CUSTOMER_OWNED``,
 ``UNRESOLVED`` or ``NOT_SELECTED``). The purchase BOM is an aid, not a gate: it is written whatever the plan's status, and
 the caller -- a person or the client's agent -- decides from the report whether to use it (#152). A plan that selects
-nothing has no purchase BOM (``PURCHASE_BOM_EMPTY``).
+nothing has no purchase BOM (``PURCHASE_BOM_EMPTY``). Plans with a local translation stage cannot produce a purchase BOM.
 """
 
 from __future__ import annotations
@@ -40,7 +40,8 @@ EXCLUDED_NOT_SELECTED = "NOT_SELECTED"
 #: Line order of the design BOM: identity kinds, and OS-MECH roles within their kind.
 _KIND_ORDER = {ItemIdentityKindV1.OS_OPT: 0, ItemIdentityKindV1.OS_MECH: 1, ItemIdentityKindV1.USER_MECH: 2,
                ItemIdentityKindV1.CUSTOMER_TABLE: 3, ItemIdentityKindV1.CUSTOMER_PART: 4, ItemIdentityKindV1.NONE: 5}
-_ROLE_ORDER = {ItemRoleV1.MOUNT: 0, ItemRoleV1.POST: 1, ItemRoleV1.POST_HOLDER: 2, ItemRoleV1.BREADBOARD: 3}
+_ROLE_ORDER = {ItemRoleV1.MOUNT: 0, ItemRoleV1.POST: 1, ItemRoleV1.POST_HOLDER: 2, ItemRoleV1.FORK_CLAMP: 3, ItemRoleV1.BREADBOARD: 4,
+               ItemRoleV1.TRANSLATION_STAGE: 5}
 _SUPPLY_ORDER = {SupplyV1.OPENSCI: 0, SupplyV1.CUSTOMER_OWNED: 1, SupplyV1.UNRESOLVED: 2}
 
 
@@ -65,7 +66,13 @@ def design_bom(revision: AssemblyPlanRevisionV1) -> dict[str, Any]:
     lines = []
     for n, members in enumerate(groups.values(), start=1):
         first = members[0]
+        included = []
+        if first.role is ItemRoleV1.FORK_CLAMP:
+            for item in members:
+                thread = next(s.value for s in item.placement.settings if s.kind.value == "FIXATION_THREAD")
+                included.append({"item_id": item.item_id, "thread": thread, "quantity": item.quantity})
         lines.append({
+            **({"included_fasteners": included} if included else {}),
             "line_id": f"{DESIGN_LINE_PREFIX}{n}", "role": first.role.value, "identity_kind": first.identity.kind.value,
             "opensci_sku": first.identity.opensci_sku, "display_name": first.identity.display_name,
             "display_name_zh_cn": first.identity.display_name_zh_cn, "item_ids": sorted(m.item_id for m in members),
@@ -110,6 +117,13 @@ def purchase_bom(revision: AssemblyPlanRevisionV1, *, schema_version: str = "2")
     """``(body, report)``: the purchase BOM of ``revision`` (module docstring) and the report of what it holds and
     leaves out. ``PURCHASE_BOM_EMPTY`` when no unit is bought."""
 
+    stage_ids = sorted(item.item_id for item in revision.items if item.role is ItemRoleV1.TRANSLATION_STAGE)
+    if stage_ids:
+        raise AssemblyPlanError(
+            AssemblyPlanErrorCode.PLAN_CHECK_REFUSED,
+            "a local plan with a translation stage cannot produce a purchase BOM",
+            {"reason": "TRANSLATION_STAGE_NOT_PURCHASABLE", "item_ids": stage_ids},
+        )
     if schema_version not in PURCHASE_BOM_SCHEMA_VERSIONS:
         raise ValueError(f"schema_version is one of {', '.join(PURCHASE_BOM_SCHEMA_VERSIONS)}")
     plan, spare = _bought(revision.items)

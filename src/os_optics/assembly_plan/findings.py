@@ -23,6 +23,8 @@ finding share an id, the CHECK one is kept (``merge_findings``).
 
 from __future__ import annotations
 
+from .kernel.lens_seat import LENS_SEAT_RULES, WARNING_MESSAGE
+
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from typing import Any
@@ -54,7 +56,8 @@ class FindingRule:
 
 #: The ``rule`` values of an INTERFACE_MISMATCH finding (``details.rule``).
 INTERFACE_RULES = ("SHAPE", "SIZE", "THICKNESS_RANGE", "THICKNESS_RANGE_UNKNOWN", "TRANSMISSIVE", "CLEAR_APERTURE", "THREAD",
-                   "POST_DIAMETER", "BOARD_THREAD")
+                   "POST_DIAMETER", "BOARD_THREAD", "CUBE_SEAT_GEOMETRY", "CUBE_SEAT_GROOVE_WIDTH",
+                   "CUBE_SEAT_ORIENTATION", "CUBE_SEAT_PORT_DIRECTION", "CUBE_SEAT_PORT_BLOCKED", "CUBE_SEAT_CONTACT", *LENS_SEAT_RULES)
 #: The one INTERFACE_MISMATCH rule that is UNKNOWN rather than ERROR.
 UNKNOWN_INTERFACE_RULE = "THICKNESS_RANGE_UNKNOWN"
 
@@ -95,6 +98,11 @@ _PLAN_RULES: dict[PlanFindingCodeV1, FindingRule] = {
     _F.BEAM_CLIPPED_AT_INCIDENCE: _rule(
         _S.ERROR, (1, 2), _L.OPTIC_IN_MOUNT, (_C.DERIVE, _C.PLAN_INTERFACES),
         "The mount's bore clips the beam footprint at this optic's angle of incidence."),
+    _F.LENS_SEAT_PREVIEW_ASSUMPTION: _rule(
+        _S.WARNING, (2,), _L.OPTIC_IN_MOUNT, (_C.PLAN_INTERFACES,), WARNING_MESSAGE),
+    _F.CUBE_SEAT_PREVIEW_ASSUMPTION: _rule(
+        _S.WARNING, (2,), _L.OPTIC_IN_MOUNT, (_C.PLAN_INTERFACES,),
+        "Nominal upright cube seating uses assumed alignment. Physical fit, locking and beam clearance are unverified."),
     _F.OBLIQUE_CLEARANCE_UNVERIFIED: _rule(
         _S.UNKNOWN, (1, 2), _L.OPTIC_IN_MOUNT, (_C.PLAN_INTERFACES,),
         "The beam clearance through this mount rests on assumed bore facts and is not verified."),

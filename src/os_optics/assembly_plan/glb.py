@@ -19,6 +19,7 @@ CYLINDER): the public mechanical catalog's ``VisualPrimitiveV1`` or ``Primitive`
 from __future__ import annotations
 
 import json
+import math
 import struct
 from collections.abc import Iterable
 from dataclasses import dataclass, field
@@ -221,6 +222,37 @@ def tessellate(primitives: tuple[Any, ...], *, marker_primitives: int = 0) -> Pa
     hi = tuple(max(p[i] for p in points) for i in range(3))
     ordered = {finish: groups[finish] for finish in FINISH_ORDER if finish in groups}
     return PartMesh(groups=ordered, bounds_min_mm=lo, bounds_max_mm=hi)  # type: ignore[arg-type]
+
+
+def tessellate_revolved(contours: tuple[tuple[tuple[float, float], ...], ...], *, axis: str, centre: float = 0.0,
+                       finish: FinishV1, base: Primitive | None = None) -> PartMesh:
+    """Revolve outward-oriented closed (radius, axial position) contours around a part axis."""
+
+    frame = _FRAMES[axis]
+    group = _Group()
+    for contour in contours:
+        for (r0, z0), (r1, z1) in zip(contour, (*contour[1:], contour[0])):
+            if (r0, z0) == (r1, z1) or r0 == r1 == 0:
+                continue
+            dr, dz = r1 - r0, z1 - z0
+            length = math.hypot(dr, dz)
+            offset = centre if axis == "x" else 0.0
+            if r0 == 0 or r1 == 0:
+                radius, z = (r1, z1) if r0 == 0 else (r0, z0)
+                rim = [_point(frame, radius * c, offset + radius * s, z) for c, s in UNIT_CIRCLE]
+                group.fan(_point(frame, 0., offset, z0 if r0 == 0 else z1), rim,
+                          _point(frame, 0., 0., -dr / length), reverse=r0 == 0)
+                continue
+            for k, (c0, s0) in enumerate(UNIT_CIRCLE):
+                c1, s1 = UNIT_CIRCLE[(k + 1) % SEGMENTS]
+                points = [_point(frame, r0 * c0, offset + r0 * s0, z0), _point(frame, r0 * c1, offset + r0 * s1, z0),
+                          _point(frame, r1 * c1, offset + r1 * s1, z1), _point(frame, r1 * c0, offset + r1 * s0, z1)]
+                n0, n1 = (_point(frame, dz * c / length, dz * s / length, -dr / length) for c, s in ((c0, s0), (c1, s1)))
+                group.quad(points, [n0, n1, n1, n0])
+    if base is not None:
+        _box(group, base.min_mm, base.max_mm)
+    return PartMesh({finish: group}, tuple(min(p[j] for p in group.positions) for j in range(3)),
+                    tuple(max(p[j] for p in group.positions) for j in range(3)))
 
 
 def _f32(value: float) -> float:

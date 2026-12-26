@@ -8,6 +8,9 @@
 
   var I18N = {
     en: {
+      engineering: "Engineering", realistic: "Realistic", renderStyle: "Rendering",
+      previewNote: "Estimated finishes · display only", axisContrast: "Highlight design axis",
+      previewUnavailable: "Realistic lighting unavailable. Engineering view retained.",
       OPTICAL_SIMULATION_VIEW: "Optical Simulation View", EXPERIMENTAL_LAB_ASSEMBLY: "Experimental Lab Assembly",
       views: "Views", iso: "Iso", path_horizontal: "Path horizontal", top: "Top", front: "Front", side: "Side", beam_axis: "Along beam",
       planes: "Planes", plane_xy: "XY plane", plane_zx: "ZX plane", plane_yz: "YZ plane",
@@ -17,11 +20,57 @@
       turnBeamHint: "While on, dragging across the beam turns the view about it, like rolling a rod under your hand",
       fit: "Fit", fitAll: "Fit all", reset: "Reset", display: "Display", exact: "Exact geometry", spaced: "Spaced",
       labels: "Labels", labels_key: "Labels: key parts", labels_all: "Labels: all", labels_off: "Labels: off", edges: "Outlines", clearAperture: "Clear aperture", clearApertureHint: "Marks the outline of each surface's clear aperture", savePng: "Save PNG", legend: "Legend", beams: "Beams", selection: "Selection",
-      notes: "Notes", clickHint: "Click a part to see its id, name and size.",
+      notes: "Notes", stageOnly: "Stage component view only",
+      stageOnlyNote: "Other plan items and their layout checks are omitted.", clickHint: "Click a part to see its id, name and size.",
       PRIMARY: "Main beam", SECONDARY: "Weak branch (leak / ghost)", PUPIL: "Pupil rays", DESIGN_AXIS: "Beam (design axis)",
       REFERENCE: "Beam axis behind a central obstruction (no light)",
       spacedBanner: "Spaced display: support chains are moved apart for readability, so positions are not to scale and beams are hidden. Choose “Exact geometry” to see the real layout.",
       units: "Units: mm", up: "Design up: +Z", frame: "Frame", orbit: "Drag: rotate · right-drag: pan · wheel: zoom",
+      asPlaced: "As placed", display_source: "Geometry source", display_sha256: "Asset SHA-256", display_body_key: "Body",
+      display_fidelity: "Fidelity", display_lod: "Detail level", display_fallback: "Fallback reason",
+      mounting_holes: "Mounting hole indices", taps_mm: "Tap centers (mm)", output_mm: "Output origin (mm)", supply: "Supply",
+      body_key: "Body", parent_body_key: "Parent body", item_id: "Plan item", display_motion_basis: "Motion basis",
+      engineering_status: "Engineering status", val_INCOMPLETE: "Incomplete",
+      preview_scope: "Preview scope", pose_frame: "Pose frame", revision_variant: "Seating case",
+      plan_digest: "Plan digest", project_hash: "Project digest",
+      installation_face: "Installation face", installation_origin_basis: "Installation datum",
+      installation_origin_mm: "Installation origin (mm, project frame)", handedness: "Product handedness",
+      opening_direction_installation: "Opening (installation frame)", opening_direction_lab: "Opening (project frame)",
+      support_plane_underrun_mm: "Below support plane (max mm)",
+      val_X_LOW: "CAD −X face", val_slot_midpoint_at_support_plane: "Slot midpoint projected to the support plane",
+      tip_deg: "Tip (°)", tilt_deg: "Tilt (°)", actuator_displacements_mm: "Assumed axial offsets (mm)",
+      val_virtual_angular_trial: "Discrete angular trial. Adjusters and springs stay at their CAD poses. Support, stiffness, retention and travel are unverified.",
+      identity_status: "Reference identity", geometry_usage: "Geometry use",
+      val_conflict: "File identity conflict", val_product_name_match: "STEP product name matches",
+      val_file_geometry_reference_only: "File geometry only", val_nominal_accessory_step: "Candidate accessory STEP",
+      trial_contact_status: "Test geometry", trial_diameter_mm: "Test disc diameter (mm)",
+      trial_thickness_mm: "Test edge thickness (mm)", jaw_angles_deg: "Jaw angles 1–3 (°)",
+      revision_variant_reference: "CAD reference pose", revision_variant_trial: "Trial jaw pose",
+      revision_variant_thick_reference: "Thicker disc at CAD reference pose",
+      val_CAD_REFERENCE: "CAD reference only", val_CONTACT_VERIFIED: "Contact in tested geometry",
+      val_self_centering_discrete_trial: "Discrete geometry preview. The base, elastic parts and ring stay fixed. Physical linkage, retention force and travel remain unverified.",
+      trial_width_mm: "Test plate width (mm)", trial_height_mm: "Test plate height (mm)",
+      trial_axis_height_mm: "Optical axis height above installation plane (mm)",
+      revision_variant_square: "Square test plate", revision_variant_rectangle: "Rectangular test plate",
+      val_rectangular_filter_discrete_trial: "Static geometry preview with the plate centred and seated at its lower edge. Support and retention force remain unverified.",
+      disc_role: "Disc", val_Z_LOW: "CAD −Z face", val_Y_LOW: "CAD −Y face",
+      val_z_low: "Bottom installation", val_y_low: "Side installation",
+      val_LEFT: "Left-hand", val_RIGHT: "Right-hand",
+      val_mounting_axis_at_support_plane: "Mounting-hole axis at the selected support plane",
+      val_cad_placeholder_excluded_from_clearance: "CAD placeholder excluded from beam clearance",
+      val_fixed_cad_trial: "Fixed CAD reference pose with a virtual trial plane. Support, retention and angular travel are unverified.",
+      val_virtual_revision_preview: "Virtual project revision", val_isolated_component_preview: "Isolated component",
+      val_MOUNT_INSTALLATION_FRAME: "Mount installation frame", val_PROJECT_DESIGN_FRAME: "Project design frame",
+      val_COMPONENT_PREVIEW_FRAME: "Component preview frame", val_F1_PARAMETRIC: "F1 · Parametric preview estimate",
+      val_F2_VENDOR_VISUAL: "F2 · CAD model",
+      val_recess_one_mm: "Trial ring recessed by 1 mm", val_native_ring_reference: "Ring at CAD reference position",
+      val_STEP_reference: "STEP reference pose",
+      val_explicit_preview_assumption: "Explicit trial pose. Angular limits and installed clearance are unverified.",
+      val_stage_motion_preview_estimate: "Motion is a preview estimate. Retainers, springs and micrometer components follow their assigned rigid bodies. Their individual motion and spring deformation have not been measured in this preview.",
+      display_package_marker: "Marker", display_marker_source: "Marker source", display_marker_hole: "Board hole",
+      display_marker_base_mm: "Marker base (mm)", val_screw_head: "Screw head", val_preview_estimate: "Preview estimate",
+      val_package: "Preview package", source_unit: "Source unit", source_sha256: "Source SHA-256",
+      cache_hit: "Mesh cache", cache_warning: "Cache warning", check_status: "Check status", design_bom_line: "Design BOM line",
       id: "Id", name: "Name", sku: "SKU", cls: "Class", size: "Size (x × y × z)", center: "Centre", mm: "mm",
       category: "Category", optical_role: "Optical role", form: "Form", diameter_mm: "Diameter (mm)", size_mm: "Size (mm)", position_mm: "Position (mm)",
       quaternion_wxyz: "Orientation (w, x, y, z)", carried_by: "Carried by", support_relation: "Support", line_ref: "BOM line",
@@ -50,6 +99,9 @@
       part_SOURCE: "Source", part_OBSERVATION_PLANE: "Observation plane", part_TARGET_PLANE: "Target plane"
     },
     "zh-CN": {
+      engineering: "工程", realistic: "写实", renderStyle: "渲染",
+      previewNote: "外观为预览估计", axisContrast: "高亮设计光轴",
+      previewUnavailable: "当前设备无法启用写实光照，保留工程视图。",
       OPTICAL_SIMULATION_VIEW: "光学仿真视图", EXPERIMENTAL_LAB_ASSEMBLY: "实验室装配视图",
       views: "视角", iso: "轴测", path_horizontal: "光路水平", top: "俯视", front: "前视", side: "侧视", beam_axis: "沿光束",
       planes: "平面", plane_xy: "XY 平面", plane_zx: "ZX 平面", plane_yz: "YZ 平面",
@@ -59,11 +111,57 @@
       turnBeamHint: "开启后，横跨光束拖动即绕光束转动视图，如同用手滚动一根杆",
       fit: "适配", fitAll: "显示全部", reset: "复位", display: "显示", exact: "精确几何", spaced: "间隔显示",
       labels: "标签", labels_key: "标签：关键零件", labels_all: "标签：全部", labels_off: "标签：关闭", edges: "轮廓线", clearAperture: "通光孔径", clearApertureHint: "标出每个表面通光孔径的轮廓", savePng: "保存 PNG", legend: "图例", beams: "光束", selection: "选中对象",
-      notes: "说明", clickHint: "点击零件查看编号、名称和尺寸。",
+      notes: "说明", stageOnly: "仅查看位移台组件",
+      stageOnlyNote: "此视图不展示计划中的其他部件及其装配检查结果。", clickHint: "点击零件查看编号、名称和尺寸。",
       PRIMARY: "主光束", SECONDARY: "弱分支（泄漏/鬼像）", PUPIL: "光瞳光线", DESIGN_AXIS: "光束（设计光轴）",
       REFERENCE: "中心遮挡后的光束轴（无光）",
       spacedBanner: "间隔显示：为便于辨认，各支撑链被分开摆放，位置不按比例，光束已隐藏。选择“精确几何”查看真实布局。",
       units: "单位：mm", up: "设计坐标向上：+Z", frame: "坐标系", orbit: "拖动：旋转 · 右键拖动：平移 · 滚轮：缩放",
+      asPlaced: "装配位置", display_source: "模型来源", display_sha256: "模型 SHA-256", display_body_key: "刚体",
+      display_fidelity: "保真度", display_lod: "细节等级", display_fallback: "回退原因",
+      mounting_holes: "安装孔索引", taps_mm: "螺纹孔中心（mm）", output_mm: "输出原点（mm）", supply: "供货来源",
+      body_key: "刚体", parent_body_key: "父级刚体", item_id: "计划实例", display_motion_basis: "随动依据",
+      engineering_status: "工程状态", val_INCOMPLETE: "未完成",
+      preview_scope: "预览范围", pose_frame: "位姿坐标系", revision_variant: "装片工况",
+      plan_digest: "计划摘要", project_hash: "项目摘要",
+      installation_face: "安装面", installation_origin_basis: "安装基准",
+      installation_origin_mm: "安装原点（mm，项目坐标）", handedness: "型号手性",
+      opening_direction_installation: "开口方向（安装坐标）", opening_direction_lab: "开口方向（项目坐标）",
+      support_plane_underrun_mm: "越过支承面的最大深度（mm）",
+      val_X_LOW: "原厂 CAD −X 面", val_slot_midpoint_at_support_plane: "腰槽圆心中点在支承面上的投影",
+      tip_deg: "俯仰（°）", tilt_deg: "偏摆（°）", actuator_displacements_mm: "假设轴向交点偏移（mm）",
+      val_virtual_angular_trial: "离散试摆。调节器与弹性件保持 CAD 参考姿态。实装支撑、刚度、夹持和行程待核。",
+      identity_status: "参考件身份", geometry_usage: "几何用途",
+      val_conflict: "文件身份冲突", val_product_name_match: "STEP 产品名相符",
+      val_file_geometry_reference_only: "仅参考文件几何", val_nominal_accessory_step: "拟配件 STEP",
+      trial_contact_status: "试装几何状态", trial_diameter_mm: "试片直径（mm）",
+      trial_thickness_mm: "试片边厚（mm）", jaw_angles_deg: "夹臂 1–3 试摆角（°）",
+      revision_variant_reference: "CAD 参考位", revision_variant_trial: "夹臂试摆",
+      revision_variant_thick_reference: "参考位厚片试装",
+      val_CAD_REFERENCE: "仅 CAD 参考位", val_CONTACT_VERIFIED: "离散工况几何接触",
+      val_self_centering_discrete_trial: "离散几何试摆。底座、弹性件和环保持 CAD 参考姿态。实际联动、夹紧力和行程待核。",
+      trial_width_mm: "试片宽度（mm）", trial_height_mm: "试片高度（mm）",
+      trial_axis_height_mm: "光轴距安装面的高度（mm）",
+      revision_variant_square: "方形试片", revision_variant_rectangle: "矩形试片",
+      val_rectangular_filter_discrete_trial: "静态几何试装。试片居中，下缘坐底。实装支撑与夹紧力待核。",
+      disc_role: "盘件", val_Z_LOW: "原厂 CAD −Z 面", val_Y_LOW: "原厂 CAD −Y 面",
+      val_z_low: "底面安装", val_y_low: "侧面安装",
+      val_LEFT: "左手型号", val_RIGHT: "右手型号",
+      val_mounting_axis_at_support_plane: "安装孔轴与所选支承面的交点",
+      val_cad_placeholder_excluded_from_clearance: "CAD 占位盘，光束净空检查排除该盘",
+      val_fixed_cad_trial: "按 CAD 参考姿态固定显示，采用虚拟试装面。支撑、夹持和调角行程待核。",
+      val_virtual_revision_preview: "虚拟项目修订", val_isolated_component_preview: "独立组件",
+      val_MOUNT_INSTALLATION_FRAME: "镜架安装坐标系", val_PROJECT_DESIGN_FRAME: "项目设计坐标系",
+      val_COMPONENT_PREVIEW_FRAME: "组件预览坐标系", val_F1_PARAMETRIC: "F1 · 参数化预览估计",
+      val_F2_VENDOR_VISUAL: "F2 · CAD 外观",
+      val_recess_one_mm: "试装环内沉 1 mm", val_native_ring_reference: "原位环（CAD 参考位）",
+      val_STEP_reference: "STEP 参考位",
+      val_explicit_preview_assumption: "显式试摆假设。机械角限和实装间隙未核验。",
+      val_stage_motion_preview_estimate: "随动为预览估计。保持架、弹簧和测微头部件随各自分配的刚体移动。此预览未实测这些部件的独立运动或弹簧变形。",
+      display_package_marker: "标记", display_marker_source: "标记来源", display_marker_hole: "板孔索引",
+      display_marker_base_mm: "标记底面中心（mm）", val_screw_head: "螺钉头", val_preview_estimate: "预览估计",
+      val_package: "预览包", source_unit: "原件单位", source_sha256: "原件 SHA-256",
+      cache_hit: "网格缓存", cache_warning: "缓存提示", check_status: "检查状态", design_bom_line: "设计 BOM 行",
       id: "编号", name: "名称", sku: "SKU", cls: "类别", size: "尺寸（x × y × z）", center: "中心", mm: "mm",
       category: "类别", optical_role: "光学作用", form: "形式", diameter_mm: "直径（mm）", size_mm: "尺寸（mm）", position_mm: "位置（mm）",
       quaternion_wxyz: "姿态（w, x, y, z）", carried_by: "承载于", support_relation: "支撑方式", line_ref: "BOM 行",
@@ -118,6 +216,19 @@
     if ((I18N[lang] && I18N[lang][key]) || I18N.en[key]) return t(key);
     if (typeof v === "string" && I18N.en["role_" + v]) return t("role_" + v);
     return String(v);
+  }
+  function pickedFactText(k, v) {
+    if (k === "jaw_angles_deg" && Array.isArray(v) && v.every(Number.isFinite)) {
+      return v.map(function (angle) { return angle.toFixed(4); }).join(", ");
+    }
+    if (["trial_diameter_mm", "trial_width_mm", "trial_height_mm", "trial_axis_height_mm"].includes(k)
+        && Number.isFinite(v)) {
+      return v.toFixed(6).replace(/(\.\d*?)0+$/, "$1").replace(/\.$/, "");
+    }
+    if (k === "revision_variant" && I18N.en["revision_variant_" + v]) {
+      return t("revision_variant_" + v);
+    }
+    return k === "absorbing_extent" ? t("absorb_" + v) : valueText(v);
   }
   function $(id) { return document.getElementById(id); }
   function el(tag, cls, text) {
@@ -295,6 +406,9 @@
     this.hiddenRoles = { PUPIL: false, SECONDARY: false, REFERENCE: false };
     this.labelMode = "key";
     this.showEdges = true;
+    this.axisAccent = false;
+    this.realistic = false;
+    this.edgeChoice = [true, false];
     this.mode = "exact";
     this.selected = null;
     var fb = doc.focus_bounds, ab = doc.bounds;
@@ -321,6 +435,7 @@
     this.scene.add(this.perspective, this.orthographic);
     var hemi = new T.HemisphereLight(0xffffff, 0x9aa1ab, 2.2);
     hemi.position.set(0, 0, 1);
+    this.hemi = hemi;
     this.scene.add(hemi);
     var head = new T.DirectionalLight(0xffffff, 1.6);
     head.position.set(-0.3, 0.5, 1);
@@ -401,6 +516,226 @@
     this.applyLook(shown);
     this.renderNow();
     return url;
+  };
+
+  // A local equirectangular light rig. Broad panels reveal curvature, narrow strips pick out
+  // machined edges. World Z is up; Three's equirectangular texture uses latitude along Y.
+  function softboxMap() {
+    var w = 512, h = 256, pixels = new Uint16Array(w * h * 4);
+    var panels = [
+      // direction, width, height, radiance
+      [-0.7, -0.4, 0.8, 0.86, 0.46, 3.7],
+      [0.8, 0.3, 0.48, 0.28, 0.9, 2.9],
+      [-0.2, 0.9, 0.28, 0.76, 0.19, 5.1],
+      [0.5, -1, 0.12, 0.15, 0.75, 1.8]
+    ].map(function (p) {
+      var n = new T.Vector3(p[0], p[1], p[2]).normalize();
+      var u = new T.Vector3(-n.y, n.x, 0).normalize();
+      return { n: n, v: n.clone().cross(u).multiplyScalar(1 / p[4]), u: u.multiplyScalar(1 / p[3]), power: p[5] };
+    });
+    var d = new T.Vector3();
+    for (var j = 0; j < h; j++) {
+      var lat = ((j + 0.5) / h - 0.5) * Math.PI;
+      for (var i = 0; i < w; i++) {
+        var lon = ((i + 0.5) / w - 0.5) * 2 * Math.PI;
+        d.set(Math.cos(lat) * Math.cos(lon), Math.sin(lat), Math.cos(lat) * Math.sin(lon));
+        var level = 0.13 + 0.42 * Math.max(0, d.z);
+        for (var k = 0; k < panels.length; k++) {
+          var p = panels[k], dot = d.dot(p.n);
+          if (dot <= 0) continue;
+          var edge = Math.max(Math.abs(d.dot(p.u)), Math.abs(d.dot(p.v))) / dot;
+          level += p.power * Math.min(1, Math.max(0, (1.1 - edge) * 5));
+        }
+        var at = 4 * (j * w + i);
+        pixels[at] = T.DataUtils.toHalfFloat(level * 0.95);
+        pixels[at + 1] = T.DataUtils.toHalfFloat(level);
+        pixels[at + 2] = T.DataUtils.toHalfFloat(level * 1.07);
+        pixels[at + 3] = T.DataUtils.toHalfFloat(1);
+      }
+    }
+    var texture = new T.DataTexture(pixels, w, h, undefined, T.HalfFloatType);
+    texture.mapping = T.EquirectangularReflectionMapping;
+    texture.needsUpdate = true;
+    return texture;
+  }
+
+  // A short-range screen-space contact shade on opaque hardware only. Sample in view
+  // space so a nearby hole or flange has the same scale in both camera projections.
+  var CONTACT_GLSL = [
+    "uniform sampler2D partDepth;",
+    "uniform mat4 inverseClip;",
+    "uniform vec2 viewportPx;",
+    "uniform vec2 projectionScale;",
+    "uniform float contactRadius;",
+    "float contactLight(vec3 position, vec3 normal) {",
+    "  vec2 uv = gl_FragCoord.xy / viewportPx;",
+    "  vec2 radius = projectionScale * contactRadius / (isOrthographic ? 1.0 : max(0.001, -position.z));",
+    "  vec2 dir = vec2(0.92388, 0.38268);",
+    "  float occlusion = 0.0;",
+    "  for (int i=0; i<16; ++i) {",
+    "    float f = (float(i) + 1.0) / 16.0;",
+    "    vec2 st = uv + dir * radius * f * f;",
+    "    dir = mat2(-0.73737, 0.67549, -0.67549, -0.73737) * dir;",
+    "    if (any(lessThan(st, vec2(0.0))) || any(greaterThanEqual(st, vec2(1.0)))) continue;",
+    "    vec2 size = vec2(textureSize(partDepth, 0));",
+    "    st = (floor(st * size) + 0.5) / size;",
+    "    float depth = texture2D(partDepth, st).r;",
+    "    if (depth >= 1.0) continue;",
+    "    vec4 q = inverseClip * vec4(vec3(st, depth) * 2.0 - 1.0, 1.0);",
+    "    vec3 delta = q.xyz / q.w - position;",
+    "    float dist = max(length(delta), 0.0001);",
+    "    float cosine = max(0.0, (dot(normal, delta) - contactRadius * 0.009) / dist - 0.055);",
+    "    occlusion += cosine * (1.0 - smoothstep(0.0, contactRadius, dist));",
+    "  }",
+    "  return max(0.35, 1.0 - 2.2 * occlusion / 16.0);",
+    "}"
+  ].join("\n");
+
+  function contactPass(radius, center) {
+    // Tighten depth precision for distant assemblies without touching the interactive camera.
+    var cameras = { PerspectiveCamera: new T.PerspectiveCamera(), OrthographicCamera: new T.OrthographicCamera() };
+    var relative = new T.Vector3();
+    var depth = new T.DepthTexture(1, 1);
+    var target = new T.WebGLRenderTarget(1, 1, { depthTexture: depth });
+    var material = new T.MeshDepthMaterial({ side: T.DoubleSide, colorWrite: false });
+    var uniforms = {
+      partDepth: { value: depth }, inverseClip: { value: new T.Matrix4() },
+      viewportPx: { value: new T.Vector2() }, projectionScale: { value: new T.Vector2() },
+      contactRadius: { value: Math.min(radius * 0.033, 10) }
+    };
+    function draw(renderer, scene, eye, spaced) {
+      var camera = cameras[eye.type].copy(eye, false);
+      camera.layers.set(1);
+      if (camera.isPerspectiveCamera) {
+        var distance = -relative.copy(center).applyMatrix4(eye.matrixWorldInverse).z;
+        var extent = radius * (spaced ? SPACING_FACTOR : 1.02);
+        camera.near = Math.max(eye.near, distance - extent);
+        camera.far = Math.max(camera.near + 1, distance + extent);
+        camera.updateProjectionMatrix();
+      }
+      var px = renderer.getDrawingBufferSize(uniforms.viewportPx.value);
+      var scale = Math.min(1, 2048 / Math.max(px.x, px.y));
+      target.setSize(Math.max(1, Math.round(px.x * scale)), Math.max(1, Math.round(px.y * scale)));
+      uniforms.inverseClip.value.copy(camera.projectionMatrixInverse);
+      var proj = camera.projectionMatrix.elements;
+      uniforms.projectionScale.value.set(proj[0] * 0.5, proj[5] * 0.5);
+      var background = scene.background;
+      try {
+        scene.overrideMaterial = material;
+        scene.background = null;
+        renderer.shadowMap.enabled = false;
+        renderer.setRenderTarget(target);
+        renderer.render(scene, camera);
+      } finally {
+        renderer.setRenderTarget(null);
+        renderer.shadowMap.enabled = true;
+        scene.background = background;
+        scene.overrideMaterial = null;
+      }
+    }
+    return { draw: draw, uniforms: uniforms };
+  }
+
+  // Reuse the existing indexed triangles for both looks and picking. Keep transparent optics,
+  // beam layers, measurement marks and the optical simulation's shader untouched.
+  function previewMaterial(mesh, spec, contact) {
+    var finishes = new Map();
+    function finish(color, metal, rough) {
+      var key = [color, metal, rough].join("/");
+      if (finishes.has(key)) return finishes.get(key);
+      var material = new T.MeshStandardMaterial({
+        color: color, metalness: metal, roughness: Math.max(0.14, rough), side: T.DoubleSide,
+        flatShading: !spec.normals, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1
+      });
+      // Roll off specular peaks only on the product. Leave optical overlays in display space.
+      material.onBeforeCompile = function (shader) {
+        Object.assign(shader.uniforms, contact.uniforms);
+        shader.fragmentShader = CONTACT_GLSL + "\n" + shader.fragmentShader.replace("#include <opaque_fragment>",
+          "outgoingLight *= contactLight(-vViewPosition, normal);" +
+          "float peak = max(outgoingLight.r, max(outgoingLight.g, outgoingLight.b));" +
+          "if (peak > 0.52) outgoingLight *= (1.0 - 0.2304 / (peak - 0.04)) / peak;\n" +
+          "#include <opaque_fragment>");
+      };
+      finishes.set(key, material);
+      return material;
+    }
+    if (!spec.preview_ranges) return finish(srgb(spec.rgb), spec.finish.metallic, spec.finish.roughness);
+    var start = 0;
+    return spec.preview_ranges.map(function (row, index) {
+      mesh.geometry.addGroup(start * 3, (row[0] - start) * 3, index);
+      start = row[0];
+      return finish(row[1], row[2], row[3]);
+    });
+  }
+
+  Viewer.prototype.prepareLighting = function () {
+    var sun = new T.DirectionalLight(0xfff4e8, 2.75), r = this.radius;
+    sun.target.position.copy(this.focusCenter);
+    sun.position.copy(this.focusCenter).addScaledVector(new T.Vector3(-0.65, -0.75, 1.38), 2.3 * r);
+    sun.castShadow = true;
+    var size = Math.min(2048, this.renderer.capabilities.maxTextureSize);
+    sun.shadow.mapSize.set(size, size);
+    sun.shadow.normalBias = 0.00048 * r;
+    sun.shadow.bias = -0.00004;
+    sun.shadow.radius = 3;
+    if (!this.renderer.extensions.has("EXT_color_buffer_float") &&
+        !this.renderer.extensions.has("EXT_color_buffer_half_float")) throw new Error("No HDR render target");
+    this.renderer.shadowMap.type = T.PCFShadowMap;
+    this.renderer.shadowMap.autoUpdate = false;
+    var rim = new T.DirectionalLight(0xd0e4ff, 1.35);
+    rim.position.set(0.8, 0.65, 0.34);
+    var environment = softboxMap();
+    this.lights = { sun: sun, rim: rim, env: environment, original: this.scene.background,
+      background: backdropTexture({ top: [0.88, 0.91, 0.94], bottom: [0.98, 0.985, 0.99] }) };
+    this.scene.add(sun, sun.target, rim);
+  };
+
+  Viewer.prototype.setRealistic = function (enabled) {
+    if (this.doc.view_kind !== "EXPERIMENTAL_LAB_ASSEMBLY" || enabled === this.realistic) return;
+    if (!this.lights) {
+      try {
+        var contact = contactPass(this.radius, this.focusCenter);
+        this.parts.forEach(function (p) {
+          p.meshes.forEach(function (mesh, i) {
+            var spec = p.doc.meshes[i];
+            if (spec.alpha < 1 || spec.finish.transmission > 0) return;
+            mesh.userData.engineering = mesh.material;
+            mesh.layers.enable(1);
+            mesh.userData.preview = previewMaterial(mesh, spec, contact);
+          });
+        });
+        this.prepareLighting();
+        this.contact = contact;
+      } catch (error) {
+        $("render-style").value = "engineering";
+        $("render-style").disabled = true;
+        $("preview-note").dataset.i18n = "previewUnavailable";
+        $("preview-note").textContent = t("previewUnavailable");
+        $("preview-note").hidden = false;
+        return;
+      }
+    }
+    this.edgeChoice[Number(this.realistic)] = this.showEdges;
+    this.realistic = enabled;
+    this.showEdges = this.edgeChoice[Number(enabled)];
+    this.head.visible = this.hemi.visible = !enabled;
+    this.lights.sun.visible = this.lights.rim.visible = enabled;
+    this.scene.environment = enabled ? this.lights.env : null;
+    this.scene.background = enabled ? this.lights.background : this.lights.original;
+    this.renderer.shadowMap.enabled = enabled;
+    this.parts.forEach(function (p) {
+      p.meshes.forEach(function (mesh) {
+        var state = mesh.userData;
+        if (!state.preview) return;
+        mesh.material = enabled ? state.preview : state.engineering;
+        mesh.castShadow = mesh.receiveShadow = enabled;
+      });
+    });
+    $("render-style").value = enabled ? "realistic" : "engineering";
+    $("preview-note").hidden = !enabled;
+    $("toggle-edges").classList.toggle("active", this.showEdges);
+    this.applyVisibility();
+    this.select(this.selected);
   };
 
   Viewer.prototype.buildParts = function () {
@@ -1043,7 +1378,18 @@
     this.requestRender();
   };
 
-  Viewer.prototype.applyVisibility = function () {
+  Viewer.prototype.applyVisibility = function (outlinesOnly) {
+    // World-space shadows stay valid while orbiting. Rebuild for visibility or layout changes.
+    if (this.realistic && !outlinesOnly) {
+      var camera = this.lights.sun.shadow.camera;
+      var radius = this.radius * (this.mode === "spaced" ? SPACING_FACTOR : 1.02);
+      camera.left = camera.bottom = -radius;
+      camera.top = camera.right = radius;
+      camera.near = 0.01 * radius;
+      camera.far = 6 * radius;
+      camera.updateProjectionMatrix();
+      this.renderer.shadowMap.needsUpdate = true;
+    }
     var self = this;
     this.parts.forEach(function (p) {
       var hidden = !!self.hiddenClasses[p.doc["class"]] || !!self.hiddenParts[p.doc.id];
@@ -1095,11 +1441,19 @@
       turn.setAttribute("aria-pressed", String(self.turning));
       self.controls.enableRotate = !self.turning;
     });
+    if (this.doc.view_kind === "EXPERIMENTAL_LAB_ASSEMBLY") {
+      $("render-options").hidden = false;
+      $("render-style").addEventListener("change", function (e) {
+        self.setRealistic(e.target.value === "realistic");
+      });
+    }
     var modes = $("modes");
     ["exact"].concat(this.doc.view_kind === "EXPERIMENTAL_LAB_ASSEMBLY" ? ["spaced"] : []).forEach(function (mode) {
       var b = el("button", mode === "exact" ? "active" : "", "");
       b.dataset.mode = mode;
-      b.dataset.i18n = mode;
+      b.dataset.i18n = mode === "exact" && self.doc.parts.some(function (p) {
+        return p.facts && p.facts.display_marker_source === "preview_estimate";
+      }) ? "asPlaced" : mode;
       b.addEventListener("click", function () { self.setMode(mode); });
       modes.appendChild(b);
     });
@@ -1115,7 +1469,7 @@
     $("toggle-edges").addEventListener("click", function (e) {
       self.showEdges = !self.showEdges;
       e.currentTarget.classList.toggle("active", self.showEdges);
-      self.applyVisibility();
+      self.applyVisibility(true);
     });
     var aperture = $("toggle-aperture");
     if (!this.apertureMeshes.length) aperture.style.display = "none";
@@ -1171,14 +1525,18 @@
     document.querySelectorAll("[data-i18n-title]").forEach(function (n) { n.title = t(n.dataset.i18nTitle); });
     $("toggle-labels").textContent = t("labels_" + this.labelMode);
     $("lang").textContent = lang === "en" ? "中文" : "English";
-    $("title").textContent = t(this.doc.view_kind);
-    document.title = t(this.doc.view_kind) + " · OpenSci";
+    var stageOnly = (this.doc.notes || []).some(function (n) { return n.code === "PLAN_TRANSLATION_STAGE_ONLY"; });
+    var title = t(stageOnly ? "stageOnly" : this.doc.view_kind);
+    $("title").textContent = title;
+    document.title = title + " · OpenSci";
     $("banner").textContent = t("spacedBanner");
     this.buildLegend();
     var notes = $("notes");
     notes.textContent = "";
     (this.doc.notes || []).forEach(function (n) {
       var text = n.code === "FAR_PLANE" ? t("farPlane").replace("{id}", n.id).replace("{d}", fmt(n.distance_mm)) : (n.text || "");
+      if (n.code === "PLAN_TRANSLATION_STAGE_ONLY") text = t("stageOnlyNote");
+      if (n.code === "TRANSLATION_STAGE_MOTION_ESTIMATE") text = valueText(n.motion_basis || n.text);
       notes.appendChild(el("div", "", text));
     });
     var footer = $("footer");
@@ -1233,8 +1591,8 @@
     // a beam's swatch in the colour the scene draws it in; on a panel it does not stand out against, with the beam casing
     var panel = cssColour(getComputedStyle(beams).backgroundColor) || cssColour(getComputedStyle(beams.parentNode).backgroundColor) || [1, 1, 1];
     var casing = this.doc.shading.beam_casing;
-    function lineSwatch(b, dashed) {
-      var ink = self.look.beams[b.id].rgb, sw = el("span", "swatch line" + (dashed ? " dashed" : ""));
+    function lineSwatch(b, dashed, accent) {
+      var ink = accent ? [1, 72 / 255, 30 / 255] : self.look.beams[b.id].rgb, sw = el("span", "swatch line" + (dashed ? " dashed" : ""));
       sw.style.borderTopColor = css(ink);
       if (contrast(ink, panel) < MIN_BEAM_CONTRAST) {
         sw.classList.add("cased");
@@ -1268,7 +1626,7 @@
         label.appendChild(ref);
       } else {
         colours.forEach(function (b) {
-          var sw = lineSwatch(b, role === "SECONDARY");
+          var sw = lineSwatch(b, role === "SECONDARY", role === "DESIGN_AXIS" && self.axisAccent);
           sw.title = b.wavelength_nm ? b.wavelength_nm + " nm" : "";
           label.appendChild(sw);
         });
@@ -1277,6 +1635,28 @@
       row.appendChild(label);
       beams.appendChild(row);
     });
+    // This extra cue is for an uncoloured design axis only, never a wavelength or a traced ray.
+    if (this.doc.view_kind === "EXPERIMENTAL_LAB_ASSEMBLY" && roles.indexOf("DESIGN_AXIS") >= 0 &&
+        colours.length === 1 && this.doc.beams.every(function (b) { return !b.wavelength_nm; })) {
+      var accent = el("div", "legend-row"), control = el("label"), check = el("input");
+      check.type = "checkbox";
+      check.id = "highlight-axis";
+      check.checked = this.axisAccent;
+      check.addEventListener("change", function () {
+        self.axisAccent = check.checked;
+        var color = self.axisAccent ? new T.Color(0xff481e) : srgb(colours[0].rgb);
+        self.beamObjects.forEach(function (g) {
+          g.children.forEach(function (o) {
+            if (o.userData.role === "DESIGN_AXIS" && o.renderOrder >= 1) o.material.color.copy(color);
+          });
+        });
+        self.buildLegend();
+        self.requestRender();
+      });
+      control.append(check, el("span", "", t("axisContrast")));
+      accent.appendChild(control);
+      beams.appendChild(accent);
+    }
     colours.forEach(function (b) {
       if (!b.wavelength_nm) return;
       var row = el("div", "legend-row count");
@@ -1466,7 +1846,9 @@
       var on = hit && hit.kind === "part" && hit.entry === p;
       p.meshes.forEach(function (m) {
         var picked = on && hit.surface && m.userData.surfaceId === hit.surface;
-        m.material.emissive.setHex(picked ? 0x2f6fff : (on ? (hit.surface ? 0x0d2350 : 0x1f4fb8) : 0x000000));
+        var tint = picked ? 0x2f6fff : (on ? (hit.surface ? 0x0d2350 : 0x1f4fb8) : 0x000000);
+        if (Array.isArray(m.material)) m.material.forEach(function (mat) { mat.emissive.setHex(tint); });
+        else m.material.emissive.setHex(tint);
       });
       if (p.labelEl) p.labelEl.classList.toggle("selected", !!on);
     });
@@ -1486,7 +1868,7 @@
       var text = Array.isArray(v) ? v.map(function (x) {
         return typeof x === "object" ? Object.keys(x).map(function (kk) { return kk + " " + x[kk]; }).join(", ") : (typeof x === "number" ? fmt(x) : x);
       }).join(Array.isArray(v) && typeof v[0] === "object" ? "; " : ", ") : String(v);
-      tr.append(el("td", "", t(k)), el("td", "", text));
+      tr.append(el("td", "", t(k)), el("td", k === "id" ? "picked-id" : "", text));
       table.appendChild(tr);
     }
     row("id", d.id);
@@ -1500,7 +1882,15 @@
     } else {
       row("position_mm", d.position_mm);
     }
-    Object.keys(d.facts || {}).forEach(function (k) { row(k, k === "absorbing_extent" ? t("absorb_" + d.facts[k]) : valueText(d.facts[k])); });
+    var facts = d.facts || {};
+    Object.keys(facts).forEach(function (k) {
+      if (k === "body_key" && facts.body_key === facts.display_body_key) return;
+      if ((k === "mounting_holes" || k === "taps_mm") && Array.isArray(facts[k]) && facts[k].every(Array.isArray)) {
+        row(k, facts[k].map(function (point) { return "(" + point.join(", ") + ")"; }).join(" · "));
+        return;
+      }
+      row(k, pickedFactText(k, facts[k]));
+    });
     details.appendChild(table);
     if (hit.kind === "part" && d.surfaces && d.surfaces.length) this.surfacePanel(details, hit);
     this.requestRender();
@@ -1583,6 +1973,7 @@
   Viewer.prototype.renderNow = function () {
     this.camera.updateMatrixWorld();
     this.updateOutlines();
+    if (this.realistic) this.contact.draw(this.renderer, this.scene, this.camera, this.mode === "spaced");
     this.renderer.render(this.scene, this.camera);
     this.updateLabels();
     this.updateTriad();

@@ -12,8 +12,8 @@ from dataclasses import dataclass
 
 from ..designations import board_designation
 from .catalog import KBoard, KHolder, KMount, KPost, OpticMechanicsV1
-from .geometry import IDENTITY, Pose, Quat, Vec3, YawBox, q_conj, q_mul, rotate, snap_quat, snap_vec, sub, yaw_quaternion
-from .resolve import _fmt, _metric
+from .geometry import IDENTITY, Pose, Quat, Vec3, YawBox, dot, q_conj, q_mul, rotate, snap_quat, snap_vec, sub, yaw_quaternion
+from .lens_seat import LensProfile, lens_seat_details
 
 #: Decimals of the interface designation numbers (``OD25.4-SEAT``).
 _DESIGNATION_DIGITS = 3
@@ -24,6 +24,7 @@ DATUMS = {
     "MOUNT": ("support", "seat"),
     "POST": ("bottom", "top"),
     "POST_HOLDER": ("bottom", "bore_top"),
+    "FORK_CLAMP": ("bottom", "fork"),
     "BREADBOARD": ("board_top",),
 }
 #: (carried datum, carrier datum) of each chain link kind.
@@ -32,6 +33,8 @@ LINK_DATUMS = {
     "MOUNT_ON_POST": ("support", "top"),
     "POST_IN_HOLDER": ("bottom", "bore_top"),
     "HOLDER_ON_BOARD": ("bottom", "board_top"),
+    "HOLDER_IN_CLAMP": ("shoulder", "fork"),
+    "CLAMP_ON_BOARD": ("bottom", "board_top"),
 }
 
 
@@ -48,11 +51,17 @@ def mount_rotation(axis_lab: Vec3) -> Quat:
     return yaw_quaternion((axis_lab[0], axis_lab[1]))
 
 
-def optic_origin_in_mount(optic: OpticMechanicsV1, mount: KMount) -> Vec3:
+def optic_origin_in_mount(optic: OpticMechanicsV1, mount: KMount, lens_profile: LensProfile | None = None, *,
+                          flipped: bool = False) -> Vec3:
     """Where the optic's own frame origin sits in the mount frame: on the seat stop (its rear face against it), or centred
     on the post axis, at the mount's centre height."""
 
-    if mount.seat_stop_x_mm is not None:
+    if mount.lens_seat is not None:
+        _, details = lens_seat_details(mount.lens_seat, optic, lens_profile, flipped=flipped)
+        # Manual edits may keep incompatible hardware, so leave the optical origin at the
+        # mount axis when there is no contact solution. The interface check reports the cause.
+        x = details.get("origin_x_mm", 0.0)
+    elif mount.seat_stop_x_mm is not None:
         x = mount.seat_stop_x_mm - optic.axial_max_mm
     else:
         x = -(optic.axial_min_mm + optic.axial_max_mm) / 2.0
@@ -71,13 +80,14 @@ class ChainPoses:
 
 
 def chain_poses(optic: OpticMechanicsV1, optic_pose: Pose, axis_lab: Vec3, mount: KMount, post: KPost, holder: KHolder,
-                holder_yaw: Quat) -> ChainPoses:
+                holder_yaw: Quat, lens_profile: LensProfile | None = None) -> ChainPoses:
     """The poses of the chain that holds ``optic`` at ``optic_pose`` (lab): the mount turned with the optic's horizontal
     axis ``axis_lab`` and placed so the optic sits in its seat, the post below the mount's post interface, the holder
     on the board under the post axis turned by ``holder_yaw``; the insertion depth closes the height."""
 
     rotation = mount_rotation(axis_lab)
-    origin = optic_origin_in_mount(optic, mount)
+    optic_axis = rotate(optic_pose.rotation, (0.0, 0.0, 1.0))
+    origin = optic_origin_in_mount(optic, mount, lens_profile, flipped=dot(optic_axis, axis_lab) < 0.0)
     mount_position = snap_vec(sub(optic_pose.position, rotate(rotation, origin)))
     mount_pose = Pose(mount_position, snap_quat(rotation))
     post_pose = Pose(snap_vec((mount_position[0], mount_position[1], mount_position[2] - post.length_mm)), mount_pose.rotation)
@@ -128,14 +138,18 @@ def interface_designations(optic: OpticMechanicsV1, mount: KMount, post: KPost, 
                            board: KBoard) -> dict[str, str]:
     """The interface designation of each link (``OD25.4-SEAT``, ``M4x0.7``, ``OD12.7-POST``, ``M6x1.0-GRID25``)."""
 
-    return {"OPTIC_IN_MOUNT": f"OD{_fmt(optic.size_mm, _DESIGNATION_DIGITS)}-SEAT",
-            "MOUNT_ON_POST": _metric(mount.post_thread),
+    from .resolve import _fmt, _metric, mount_post_designation, optic_seat_designation
+
+    return {"OPTIC_IN_MOUNT": optic_seat_designation(optic, mount),
+            "MOUNT_ON_POST": mount_post_designation(mount),
             "POST_IN_HOLDER": f"OD{_fmt(post.diameter_mm, _DESIGNATION_DIGITS)}-POST",
             "HOLDER_ON_BOARD": board_designation(board.thread, board.pitch_mm)}
 
 
 def fixation_thread(holder: KHolder) -> str:
     """The thread of a holder's fixing screw (``FIXATION_THREAD``)."""
+
+    from .resolve import _metric
 
     return _metric(holder.base.thread)
 

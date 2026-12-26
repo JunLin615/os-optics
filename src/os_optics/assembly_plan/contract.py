@@ -243,6 +243,8 @@ class ItemRoleV1(StrEnum):
     MOUNT = "MOUNT"
     POST = "POST"
     POST_HOLDER = "POST_HOLDER"
+    FORK_CLAMP = "FORK_CLAMP"
+    TRANSLATION_STAGE = "TRANSLATION_STAGE"
     BREADBOARD = "BREADBOARD"
     DECLARED_ENVELOPE = "DECLARED_ENVELOPE"  # a customer part known only by its envelope (declare_envelope)
 
@@ -253,6 +255,8 @@ class ItemPrefixV1(StrEnum):
     MNT = "mnt"
     PST = "pst"
     HLD = "hld"
+    CLP = "clp"
+    STG = "stg"
     BRD = "brd"
     ENV = "env"
 
@@ -264,11 +268,13 @@ ROLE_PREFIX: dict[ItemRoleV1, ItemPrefixV1] = {
     ItemRoleV1.MOUNT: ItemPrefixV1.MNT,
     ItemRoleV1.POST: ItemPrefixV1.PST,
     ItemRoleV1.POST_HOLDER: ItemPrefixV1.HLD,
+    ItemRoleV1.FORK_CLAMP: ItemPrefixV1.CLP,
+    ItemRoleV1.TRANSLATION_STAGE: ItemPrefixV1.STG,
     ItemRoleV1.BREADBOARD: ItemPrefixV1.BRD,
     ItemRoleV1.DECLARED_ENVELOPE: ItemPrefixV1.ENV,
 }
 _ALLOCATED_ID = re.compile(r"^(" + "|".join(p.value for p in ItemPrefixV1) + r")-([1-9][0-9]*)$")
-CHAIN_HARDWARE_ROLES = frozenset({ItemRoleV1.MOUNT, ItemRoleV1.POST, ItemRoleV1.POST_HOLDER})
+CHAIN_HARDWARE_ROLES = frozenset({ItemRoleV1.MOUNT, ItemRoleV1.POST, ItemRoleV1.POST_HOLDER, ItemRoleV1.FORK_CLAMP})
 DESIGN_INSTANCE_ROLES = frozenset({ItemRoleV1.OPTIC, ItemRoleV1.COMPONENT})
 
 
@@ -332,6 +338,8 @@ class ChainLinkKindV1(StrEnum):
     MOUNT_ON_POST = "MOUNT_ON_POST"
     POST_IN_HOLDER = "POST_IN_HOLDER"
     HOLDER_ON_BOARD = "HOLDER_ON_BOARD"
+    HOLDER_IN_CLAMP = "HOLDER_IN_CLAMP"
+    CLAMP_ON_BOARD = "CLAMP_ON_BOARD"
 
 
 #: (carried role, carrier role, support relation of the carried item) of each link kind, in chain order.
@@ -339,6 +347,8 @@ LINK_KINDS: dict[ChainLinkKindV1, tuple[ItemRoleV1, ItemRoleV1, SupportRelationV
     ChainLinkKindV1.OPTIC_IN_MOUNT: (ItemRoleV1.OPTIC, ItemRoleV1.MOUNT, SupportRelationV1.SEATED_IN),
     ChainLinkKindV1.MOUNT_ON_POST: (ItemRoleV1.MOUNT, ItemRoleV1.POST, SupportRelationV1.MOUNTED_ON),
     ChainLinkKindV1.POST_IN_HOLDER: (ItemRoleV1.POST, ItemRoleV1.POST_HOLDER, SupportRelationV1.INSERTED_INTO),
+    ChainLinkKindV1.HOLDER_IN_CLAMP: (ItemRoleV1.POST_HOLDER, ItemRoleV1.FORK_CLAMP, SupportRelationV1.MOUNTED_ON),
+    ChainLinkKindV1.CLAMP_ON_BOARD: (ItemRoleV1.FORK_CLAMP, ItemRoleV1.BREADBOARD, SupportRelationV1.FASTENED_TO),
     ChainLinkKindV1.HOLDER_ON_BOARD: (ItemRoleV1.POST_HOLDER, ItemRoleV1.BREADBOARD, SupportRelationV1.STANDS_ON),
 }
 
@@ -362,6 +372,7 @@ class PlanFactBasisV1(StrEnum):
 
 
 class RangeKindV1(StrEnum):
+    STAGE_TRAVEL = "STAGE_TRAVEL"
     POST_HEIGHT = "POST_HEIGHT"  # mm along lab +Z (holder: insertion interval within the post length)
     POST_ROTATION = "POST_ROTATION"  # deg about the post axis
     SLOT_TRAVEL = "SLOT_TRAVEL"  # mm along the fork slot
@@ -453,6 +464,8 @@ class PlanFindingCodeV1(StrEnum):
     BEAM_CLEARANCE = "BEAM_CLEARANCE"
     NO_FIXING_HOLE = "NO_FIXING_HOLE"
     BEAM_CLIPPED_AT_INCIDENCE = "BEAM_CLIPPED_AT_INCIDENCE"
+    LENS_SEAT_PREVIEW_ASSUMPTION = "LENS_SEAT_PREVIEW_ASSUMPTION"
+    CUBE_SEAT_PREVIEW_ASSUMPTION = "CUBE_SEAT_PREVIEW_ASSUMPTION"
     OBLIQUE_CLEARANCE_UNVERIFIED = "OBLIQUE_CLEARANCE_UNVERIFIED"
     OPTIC_TILT_NOT_SUPPORTED = "OPTIC_TILT_NOT_SUPPORTED"
     DOF_NOT_DELIVERED = "DOF_NOT_DELIVERED"
@@ -704,7 +717,59 @@ class DeriveBudgetV1(StrictContractModel):
     time_limit_s: Annotated[StrictFloat, Field(gt=0)] | None = None
 
 
+class StageObstacleV1(StrictContractModel):
+    min_mm: Vec3
+    max_mm: Vec3
+
+
+class StageRequestV1(StrictContractModel):
+    """Explicit virtual load. Local translations are in the free observation's frame."""
+
+    observation_id: InstanceKey
+    board_sku: str
+    payload: Literal["VIRTUAL_PLATE_50X50X8"]
+    required_normal: Literal["+X", "-X", "+Y", "-Y", "+Z", "-Z"]
+    local_axes: tuple[Literal["X", "Y", "Z"], ...] = Field(min_length=1, max_length=3)
+    stage_sku: str | None = None
+    holes: tuple[BoardHole, ...] | None = Field(default=None, min_length=4, max_length=4)
+    yaw_deg: StrictInt | None = None
+    occupied: tuple[BoardHole, ...] = ()
+    obstacles: tuple[StageObstacleV1, ...] = ()
+    assume_midstroke: StrictBool = False
+    assume_reference_at_min: StrictBool = Field(default=False, exclude_if=lambda value: not value)
+    control: Literal["MANUAL"] = "MANUAL"
+    require_lock: StrictBool = False
+
+
+class StagePlacementV1(StrictContractModel):
+    """Recomputable snapshot, including layer motion and remaining travel from this revision."""
+
+    stage_sku: str
+    board_sku: str
+    holes: tuple[BoardHole, ...]
+    yaw_deg: StrictInt
+    base_mm: Vec3
+    axis_keys: tuple[str, ...]
+    order: tuple[str, ...]
+    positions_mm: dict[str, Mm]
+    start_positions_mm: dict[str, Mm]
+    start_anchor_mm: Vec3
+    reference_from_min_mm: dict[str, Mm]
+    remaining_mm: dict[str, tuple[Mm, Mm] | None]
+    body_offsets_mm: dict[str, Vec3]
+    output_mm: Vec3
+    normal: Vec3
+    anchor_mm: Vec3
+    taps_mm: tuple[Vec3, ...]
+    payload_holes_mm: tuple[Vec3, ...]
+    preview_risks: tuple[str, ...]
+    warnings: tuple[str, ...]
+    directions_mm: dict[str, Vec3]
+    local_directions: dict[str, Vec3]
+
+
 class DeriveOptionsV1(StrictContractModel):
+    translation_stage: StageRequestV1 | None = None
     max_board_size_mm: tuple[PositiveMm, PositiveMm] | None = None
     beam_height_mm: Mm | None = Field(default=None, description="Requested lab height of design z = 0.")
     customer_table: CustomerTableV1 | None = None
@@ -904,13 +969,16 @@ ROLE_IDENTITIES: dict[ItemRoleV1, frozenset[ItemIdentityKindV1]] = {
     ItemRoleV1.COMPONENT: frozenset({ItemIdentityKindV1.CUSTOMER_PART}),
     ItemRoleV1.MOUNT: frozenset({ItemIdentityKindV1.OS_MECH, ItemIdentityKindV1.USER_MECH, ItemIdentityKindV1.NONE}),
     ItemRoleV1.POST: frozenset({ItemIdentityKindV1.OS_MECH, ItemIdentityKindV1.USER_MECH, ItemIdentityKindV1.NONE}),
+    ItemRoleV1.FORK_CLAMP: frozenset({ItemIdentityKindV1.OS_MECH, ItemIdentityKindV1.USER_MECH}),
     ItemRoleV1.POST_HOLDER: frozenset({ItemIdentityKindV1.OS_MECH, ItemIdentityKindV1.USER_MECH, ItemIdentityKindV1.NONE}),
+    ItemRoleV1.TRANSLATION_STAGE: frozenset({ItemIdentityKindV1.OS_MECH}),
     ItemRoleV1.BREADBOARD: frozenset({ItemIdentityKindV1.OS_MECH, ItemIdentityKindV1.CUSTOMER_TABLE}),
     ItemRoleV1.DECLARED_ENVELOPE: frozenset({ItemIdentityKindV1.CUSTOMER_PART}),
 }
 
 
 class PlanItemV1(StrictContractModel):
+    stage: StagePlacementV1 | None = None
     item_id: ItemId
     role: ItemRoleV1
     identity: ItemIdentityV1
@@ -946,6 +1014,10 @@ def _item_problems(item: PlanItemV1) -> list[str]:
     parts = item_id_parts(item.item_id)
     if parts is None or parts[0] is not ROLE_PREFIX[role]:
         problems.append(f"a {role.value} item id is '{ROLE_PREFIX[role].value}-<n>'")
+    if (item.stage is not None) != (role is ItemRoleV1.TRANSLATION_STAGE):
+        problems.append("only a translation stage has a stage placement and it requires one")
+    if item.stage is not None and (item.stage.stage_sku != item.identity.opensci_sku or item.purchase.selected):
+        problems.append("a virtual assembly stage requires its selected identity and cannot be purchased")
     if kind not in ROLE_IDENTITIES[role]:
         problems.append(f"a {role.value} item has identity {' or '.join(sorted(k.value for k in ROLE_IDENTITIES[role]))}")
     if (item.design_instance_id is not None) != (role in DESIGN_INSTANCE_ROLES):
@@ -977,15 +1049,26 @@ def _item_problems(item: PlanItemV1) -> list[str]:
     if placement is not None:
         if (item.is_anchor or role is ItemRoleV1.BREADBOARD) and placement.support is not None:
             problems.append("the board and anchors have no support")
-        if placement.fixation is not None and role is not ItemRoleV1.POST_HOLDER:
-            problems.append("a fixation belongs to a POST_HOLDER")
-        if (placement.ranges or placement.dofs) and role is not ItemRoleV1.OPTIC:
+        if placement.fixation is not None and role not in (ItemRoleV1.POST_HOLDER, ItemRoleV1.FORK_CLAMP):
+            problems.append("a fixation belongs to a POST_HOLDER or FORK_CLAMP")
+        if role is ItemRoleV1.TRANSLATION_STAGE:
+            if placement.dofs or any(r.kind is not RangeKindV1.STAGE_TRAVEL for r in placement.ranges):
+                problems.append("only stage travel ranges are permitted on a translation stage")
+        elif (placement.ranges or placement.dofs) and role is not ItemRoleV1.OPTIC:
             problems.append("declared ranges and DOF results belong to an OPTIC")
+        if role is ItemRoleV1.FORK_CLAMP:
+            if sum(s.kind is SettingKindV1.FIXATION_THREAD for s in placement.settings) != 1:
+                problems.append("a fork clamp has exactly one included screw thread")
+            if placement.fixation and len(placement.fixation.board_holes) != 1:
+                problems.append("a fork clamp occupies one board hole")
         if role is ItemRoleV1.BREADBOARD and placement.assembly_order != 1:
             problems.append("the board is assembled first (assembly_order 1)")
         prefix = "rng-" + item.item_id + "-"
         for declared in placement.ranges:
-            if declared.range_id != prefix + declared.kind.value.lower().replace("_", "-"):
+            if declared.kind is RangeKindV1.STAGE_TRAVEL:
+                if item.stage is None or declared.range_id not in {prefix + k.lower() for k in item.stage.axis_keys}:
+                    problems.append("a stage travel range names its axis key")
+            elif declared.range_id != prefix + declared.kind.value.lower().replace("_", "-"):
                 problems.append(f"range {declared.range_id} is named '{prefix}<kind>'")
     if role is ItemRoleV1.DECLARED_ENVELOPE:
         if item.envelope is None or item.envelope.basis is not EnvelopeBasisV1.USER_DECLARED:
@@ -1172,6 +1255,8 @@ class IdCountersV1(StrictContractModel):
     mnt: NonNegativeInt = 0
     pst: NonNegativeInt = 0
     hld: NonNegativeInt = 0
+    clp: NonNegativeInt = Field(default=0, exclude_if=lambda value: value == 0)
+    stg: NonNegativeInt = Field(default=0, exclude_if=lambda value: value == 0)
     brd: NonNegativeInt = 0
     env: NonNegativeInt = 0
 
@@ -1252,6 +1337,8 @@ def content_problems(content: AssemblyPlanContentV1) -> list[str]:
     items = {i.item_id: i for i in content.items}
     problems += _id_problems(content, items)
     boards = [i.item_id for i in content.items if i.role is ItemRoleV1.BREADBOARD]
+    if sum(i.stage is not None for i in content.items) != int(content.derive_options.translation_stage is not None):
+        problems.append("exactly one stage is required with a translation_stage request")
     if boards != [content.board_item_id]:
         problems.append("exactly one BREADBOARD item, named by board_item_id")
     instances = [i.design_instance_id for i in content.items if i.design_instance_id is not None]
@@ -1302,6 +1389,7 @@ def _link_problems(revision: AssemblyPlanContentV1, items: dict[str, PlanItemV1]
     link_ids = [link.link_id for link in revision.links]
     if link_ids != sorted(set(link_ids)):
         problems.append("links must be unique and sorted by link_id")
+    clamped: set[str] = set()
     outgoing: dict[str, ChainLinkV1] = {}
     incoming: dict[str, list[ChainLinkV1]] = {}
     for link in revision.links:
@@ -1315,6 +1403,13 @@ def _link_problems(revision: AssemblyPlanContentV1, items: dict[str, PlanItemV1]
         unresolved = ItemIdentityKindV1.NONE in (a.identity.kind, b.identity.kind)
         if unresolved != (link.interface is None):
             problems.append(f"link {link.link_id}: interface and b_in_a are absent exactly when an end is unresolved")
+        if link.kind is ChainLinkKindV1.HOLDER_IN_CLAMP:
+            # Shoulder contact is an extra mate. Both parts stand directly on the board.
+            if a.item_id in clamped or unresolved or (a.placement and a.placement.fixation):
+                problems.append(f"{a.item_id} needs exactly one separate fork and no integral fixation")
+            clamped.add(a.item_id)
+            incoming.setdefault(b.item_id, []).append(link)
+            continue
         if link.a_item_id in outgoing:
             problems.append(f"{link.a_item_id} is carried by more than one item")
         outgoing[link.a_item_id] = link
@@ -1345,12 +1440,13 @@ def _link_problems(revision: AssemblyPlanContentV1, items: dict[str, PlanItemV1]
 
 def _complete_chain(optic_id: str, outgoing: dict[str, ChainLinkV1], items: dict[str, PlanItemV1], board_id: str) -> bool:
     current = optic_id
-    for kind in LINK_KINDS:
+    for kind in (ChainLinkKindV1.OPTIC_IN_MOUNT, ChainLinkKindV1.MOUNT_ON_POST, ChainLinkKindV1.POST_IN_HOLDER):
         link = outgoing.get(current)
         if link is None or link.kind is not kind:
             return False
         current = link.b_item_id
-    return current == board_id and current in items
+    link = outgoing.get(current)
+    return bool(link and link.kind is ChainLinkKindV1.HOLDER_ON_BOARD and link.b_item_id == board_id and board_id in items)
 
 
 def _reference_problems(revision: AssemblyPlanContentV1, items: dict[str, PlanItemV1]) -> list[str]:
@@ -1639,6 +1735,7 @@ class HistoryLineV1(StrictContractModel):
     result_digest: Sha256Digest
     project_hash: Sha256Digest
     result: PlanCallSummaryV1
+    stage_plan_ops: tuple[AssemblyPlanOpV1, ...] | None = Field(default=None, min_length=1, max_length=MAX_OPS_PER_EDIT)
     engine_version: BuildVersion
     engine_build_id: BuildVersion
 

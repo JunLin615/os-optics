@@ -33,7 +33,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from .._vendor.shared_contracts.assembly_preview.validation import AssemblyIssueCodeV1
-from .contract import (CUSTOMER_TABLE_SKU, MAX_TABLE_SIZE_MM, AssemblyPlanContentV1, ChainLinkKindV1, FindingCheckV1,
+from .contract import (CUSTOMER_TABLE_SKU, MAX_TABLE_SIZE_MM, AssemblyPlanContentV1, ChainLinkKindV1, FindingBasisV1, FindingCheckV1,
                        FindingSourceV1, FindingV1, ItemIdentityKindV1, ItemRoleV1, MountingV1, PlanFindingCodeV1, PlanItemV1,
                        SettingKindV1, SupplyReasonV1, SupplyV1)
 from .declared import component_geometry
@@ -41,11 +41,16 @@ from .designations import same_board_thread
 from .findings import make_finding
 from .kernel import KBoard, KHolder, KMount, KPost, table_board
 from .chain import slot_offset
-from .kernel.assemble import ChainPoses, chain_bodies
+from .kernel.assemble import ChainPoses, chain_bodies, fixation_thread
 from .kernel.geometry import (IDENTITY, Pose, Vec3, YawBox, cross, dot, norm, overlap_depth, plan_bounds, q_mul, rotate, scale,
                               snap_vec, sub)
-from .kernel.resolve import PLACEMENT_TOLERANCE_MM, SIZE_TOL, board_overhang
-from .mechanical.model import OpticShapeV1
+from .kernel.cube_seat import cube_contact_datums, cube_seat_details
+from .kernel.catalog import KClamp
+from .kernel.models import BeamPathV2
+from .kernel.lens_seat import lens_seat_details, lens_profile_of
+from .kernel.resolve import PLACEMENT_TOLERANCE_MM, SIZE_TOL, board_overhang, _incidences, oblique_basis, oblique_clearance, oblique_status
+from .request import chain_optic
+from .mechanical.model import MountKindV1, OpticShapeV1
 
 #: A position (mm) and a unit-quaternion dot product this close agree: the plan's number rule rounds positions to 1e-6 mm
 #: and the frame's yaw to 1e-6 deg, which moves a point 300 mm from the frame origin by up to 2.6e-6 mm.
@@ -84,10 +89,10 @@ def board_view(content: AssemblyPlanContentV1, context: Any) -> KBoard | None:
 def chain_items(content: AssemblyPlanContentV1, optic_id: str) -> dict[ItemRoleV1, PlanItemV1]:
     """``{role: item}`` of the hardware an optic's chain links name (mount, post, holder)."""
 
-    carried_by = {link.a_item_id: link.b_item_id for link in content.links}
+    carried_by = {link.a_item_id: link.b_item_id for link in content.links if link.kind is not ChainLinkKindV1.HOLDER_ON_BOARD}
     out: dict[ItemRoleV1, PlanItemV1] = {}
     current = optic_id
-    for role in (ItemRoleV1.MOUNT, ItemRoleV1.POST, ItemRoleV1.POST_HOLDER):
+    for role in (ItemRoleV1.MOUNT, ItemRoleV1.POST, ItemRoleV1.POST_HOLDER, ItemRoleV1.FORK_CLAMP):
         nxt = carried_by.get(current)
         item = None if nxt is None else content.item(nxt)
         if item is None or item.role is not role:
@@ -121,13 +126,20 @@ class ResolvedChain:
         self.resolved = all(h is not None and h.placement is not None for h in (self.mount, self.post, self.holder))
         views = [None if h is None else context.kcatalog.member(h.identity.opensci_sku or "") for h in (self.mount, self.post, self.holder)]
         self.mount_view, self.post_view, self.holder_view = views
-        self.complete = (self.resolved and isinstance(self.mount_view, KMount) and isinstance(self.post_view, KPost)
+        self.clamp = hardware.get(ItemRoleV1.FORK_CLAMP)
+        self.bad_clamp = False
+        if self.resolved and isinstance(self.post_view, KPost) and isinstance(self.holder_view, KHolder):
+            fork = context.kcatalog.member(self.clamp.identity.opensci_sku or "") if self.clamp else None
+            paired = self.holder_view.paired(self.post_view, fork if isinstance(fork, KClamp) else None)
+            self.bad_clamp = paired is None or (self.clamp is not None and not isinstance(fork, KClamp))
+            self.holder_view = paired
+        self.complete = (self.resolved and not self.bad_clamp and isinstance(self.mount_view, KMount) and isinstance(self.post_view, KPost)
                          and isinstance(self.holder_view, KHolder))
 
     def poses(self) -> ChainPoses | None:
         if not self.complete:
             return None
-        mount, post, holder = pose_of(self.mount), pose_of(self.post), pose_of(self.holder)  # type: ignore[arg-type]
+        mount, post, holder = pose_of(self.mount), pose_of(self.post), pose_of(self.clamp or self.holder)  # type: ignore[arg-type]
         optic = pose_of(self.optic)
         assert mount is not None and post is not None and holder is not None and optic is not None
         depth = self.holder_view.height_mm + self.post_view.length_mm - mount.position[2]  # type: ignore[union-attr]
@@ -146,6 +158,36 @@ def resolved_chains(content: AssemblyPlanContentV1, context: Any) -> list[Resolv
 # ------------------------------------------------------------------------------------------------ interfaces
 
 
+def _lens_seat_findings(chain: ResolvedChain, context: Any, mechanics: Any, items: tuple[str, str]) -> list[FindingV1]:
+    mount = chain.mount_view
+    poses = chain.poses()
+    assert mount.lens_seat is not None and poses is not None
+    optic_axis = rotate(poses.optic.rotation, (0., 0., 1.))
+    mount_axis = rotate(poses.mount.rotation, (1., 0., 0.))
+    alignment = dot(optic_axis, mount_axis)
+    product = context.product(chain.optic.identity.opensci_sku)
+    reason, details = lens_seat_details(mount.lens_seat, mechanics, lens_profile_of(product), flipped=alignment < 0)
+    if abs(alignment) < 1 - ROTATION_DOT_TOLERANCE:
+        reason = "LENS_SEAT_ORIENTATION"
+    if reason is None:
+        expected = poses.mount.compose(Pose((details["origin_x_mm"], 0., mount.centre_height_mm))).position
+        if math.dist(expected, poses.optic.position) > POSITION_TOLERANCE_MM:
+            reason = "LENS_SEAT_CONTACT"
+    if reason is not None:
+        return [_finding(_I.INTERFACE_MISMATCH, items, FindingCheckV1.PLAN_INTERFACES,
+                         interface=ChainLinkKindV1.OPTIC_IN_MOUNT, details={"rule": reason, **details})]
+    component = context.component(chain.optic.design_instance_id)
+    if component is not None and product is not None:
+        req = chain_optic(component, product)
+        paths = [BeamPathV2(p.path_key, p.points_design_mm, p.through) for p in context.beam_axes if p.through]
+        incidence = _incidences((req,), paths).get(req.instance_id)
+        if incidence is not None and oblique_clearance(req, mount, incidence, context.kcatalog.policy, flipped=alignment < 0) < 0:
+            return [_finding(_I.BEAM_CLIPPED_AT_INCIDENCE, items, FindingCheckV1.PLAN_INTERFACES,
+                             interface=ChainLinkKindV1.OPTIC_IN_MOUNT, details=details)]
+    return [make_finding(_I.LENS_SEAT_PREVIEW_ASSUMPTION, items, check=FindingCheckV1.PLAN_INTERFACES,
+                         source=FindingSourceV1.CHECK, basis=FindingBasisV1.PREVIEW_ASSUMPTION, details=details)]
+
+
 def _seat_findings(chain: ResolvedChain, context: Any) -> list[FindingV1]:
     optic, mount = chain.optic, chain.mount_view
     assert isinstance(mount, KMount) and chain.mount is not None
@@ -154,6 +196,8 @@ def _seat_findings(chain: ResolvedChain, context: Any) -> list[FindingV1]:
     if mechanics is None:
         return [_finding(_I.MISSING_MECHANICAL_DATA, (optic.item_id,), FindingCheckV1.PLAN_INTERFACES,
                          missing=(f"{optic.identity.opensci_sku}:mechanics",))]
+    if mount.lens_seat is not None:
+        return _lens_seat_findings(chain, context, mechanics, items)
     holds = mount.holds
     mismatch: list[tuple[str, Any, Any]] = []
     if holds.shape is not mechanics.shape:
@@ -168,6 +212,39 @@ def _seat_findings(chain: ResolvedChain, context: Any) -> list[FindingV1]:
             mismatch.append(("THICKNESS_RANGE", [holds.thickness_min_mm, holds.thickness_max_mm], mechanics.thickness_mm))
         if mechanics.transmissive and not holds.transmissive:
             mismatch.append(("TRANSMISSIVE", "a mount that leaves a clear aperture", "a mount without one"))
+    if not mismatch and mount.cube_seat is not None:
+        component = context.component(optic.design_instance_id)
+        product = context.product(optic.identity.opensci_sku)
+        ports = chain_optic(component, product).ports if component is not None and product is not None else ()
+        poses = chain.poses()
+        assert poses is not None
+        reason, details = cube_seat_details(mount, mechanics, poses.optic.rotation, ports)
+        if reason is None:
+            optic_seat, mount_seat = cube_contact_datums(mount, mechanics.size_mm)
+            if not _same_pose(poses.optic.compose(optic_seat), poses.mount.compose(mount_seat)):
+                reason = "CUBE_SEAT_CONTACT"
+        if reason is not None:
+            return [_finding(_I.INTERFACE_MISMATCH, items, FindingCheckV1.PLAN_INTERFACES,
+                             interface=ChainLinkKindV1.OPTIC_IN_MOUNT, details={"rule": reason, **details})]
+        return [make_finding(_I.CUBE_SEAT_PREVIEW_ASSUMPTION, items, check=FindingCheckV1.PLAN_INTERFACES,
+                             source=FindingSourceV1.CHECK, basis=FindingBasisV1.PREVIEW_ASSUMPTION, details=details)]
+    # Manual replacements bypass ranking. Reuse the current Project's nominal paths and the kernel's footprint.
+    if not mismatch and mount.mount_kind is MountKindV1.ROTATION:
+        component = context.component(optic.design_instance_id)
+        if component is not None:
+            req = chain_optic(component, context.product(optic.identity.opensci_sku))
+            paths = [BeamPathV2(p.path_key, p.points_design_mm, p.through) for p in context.beam_axes if p.through]
+            incidence = _incidences((req,), paths).get(req.instance_id)
+            # A traced path may omit an optic (e.g. a plate behind the source).
+            # There is then no incident beam to clip. A missing trace stays unknown.
+            if paths and incidence is None:
+                return []
+            status = "UNVERIFIED" if incidence is None else oblique_status(req, mount, incidence, context.kcatalog.policy)
+            if status != "CLEAR":
+                code = _I.BEAM_CLIPPED_AT_INCIDENCE if status == "CLIPPED" else _I.OBLIQUE_CLEARANCE_UNVERIFIED
+                return [_finding(code, items, FindingCheckV1.PLAN_INTERFACES, interface=ChainLinkKindV1.OPTIC_IN_MOUNT,
+                                 details={"assumed_mount_facts": list(oblique_basis(req, mount, incidence)),
+                                          "beam_path_known": incidence is not None})]
     return [_finding(_I.INTERFACE_MISMATCH, items, FindingCheckV1.PLAN_INTERFACES, interface=ChainLinkKindV1.OPTIC_IN_MOUNT,
                      details={"rule": rule, "expected": expected, "found": found}) for rule, expected, found in mismatch]
 
@@ -235,14 +312,26 @@ def _fixation_findings(chains: list[ResolvedChain], board: KBoard | None, board_
     for chain in chains:
         if not chain.complete:
             continue
-        holder = chain.holder
+        holder = chain.clamp or chain.holder
         assert holder is not None and holder.placement is not None and isinstance(chain.holder_view, KHolder)
+        if chain.clamp:
+            recorded = next(s.value for s in holder.placement.settings if s.kind is SettingKindV1.FIXATION_THREAD)
+            if recorded != fixation_thread(chain.holder_view):
+                out.append(_finding(_I.INTERFACE_MISMATCH, (holder.item_id, board_id), FindingCheckV1.PLAN_INTERFACES,
+                                    interface=ChainLinkKindV1.CLAMP_ON_BOARD, details={"rule": "FASTENER_THREAD"}))
         fixation = holder.placement.fixation
         if fixation is None:
             out.append(_finding(_I.NO_FIXING_HOLE, (holder.item_id,), FindingCheckV1.PLAN_LAYOUT))
             continue
         pose = pose_of(holder)
         assert pose is not None
+        if chain.clamp:
+            tube = pose_of(chain.holder)
+            if (tube is None or math.dist(pose.position, tube.position) > POSITION_TOLERANCE_MM
+                    or abs(pose.position[2]) > POSITION_TOLERANCE_MM
+                    or max(abs(q) for q in (*pose.rotation[1:3], *tube.rotation[1:3])) > ROTATION_DOT_TOLERANCE):
+                out.append(_finding(_I.INTERFACE_MISMATCH, (chain.holder.item_id, holder.item_id), FindingCheckV1.PLAN_INTERFACES,
+                                    interface=ChainLinkKindV1.HOLDER_IN_CLAMP, details={"rule": "FORK_NOT_SEATED"}))
         for hole in fixation.board_holes:
             users.setdefault(tuple(hole), []).append(holder.item_id)  # type: ignore[arg-type]
             if not (0 <= hole[0] < nx and 0 <= hole[1] < ny):
@@ -251,7 +340,9 @@ def _fixation_findings(chains: list[ResolvedChain], board: KBoard | None, board_
                 continue
             along, across = slot_offset(board, tuple(hole), (pose.position[0], pose.position[1]), pose.rotation)  # type: ignore[arg-type]
             base = chain.holder_view.base
-            if abs(across) > POSITION_TOLERANCE_MM or not base.slot_start_mm - POSITION_TOLERANCE_MM <= along <= base.slot_end_mm + POSITION_TOLERANCE_MM:
+            if (abs(across) > POSITION_TOLERANCE_MM or fixation.thread != fixation_thread(chain.holder_view)
+                    or abs(fixation.slot_offset_mm - along) > POSITION_TOLERANCE_MM
+                    or not base.slot_start_mm - POSITION_TOLERANCE_MM <= along <= base.slot_end_mm + POSITION_TOLERANCE_MM):
                 out.append(_finding(_I.FIXATION_HOLE_INVALID, (holder.item_id,), FindingCheckV1.PLAN_LAYOUT,
                                     details={"hole": list(hole), "reason": "NOT_ON_SLOT",
                                              "slot_mm": [base.slot_start_mm, base.slot_end_mm], "along_mm": along,
@@ -616,6 +707,10 @@ def plan_findings(content: AssemblyPlanContentV1, context: Any) -> list[FindingV
     chains = resolved_chains(content, context)
     out = _supply_findings(content) + _catalog_findings(content, context) + project_findings(content, context.project)
     for chain in chains:
+        if chain.bad_clamp:
+            out.append(_finding(_I.INTERFACE_MISMATCH, (chain.holder.item_id, (chain.clamp or chain.post).item_id),
+                                FindingCheckV1.PLAN_INTERFACES, interface=ChainLinkKindV1.HOLDER_IN_CLAMP,
+                                details={"rule": "INCOMPATIBLE_FORK_OR_CONTACT"}))
         if chain.complete:
             out += _chain_findings(chain, board, content.board_item_id, context)
         out += _dof_findings(chain.optic)

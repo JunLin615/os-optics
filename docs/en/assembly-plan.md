@@ -2,9 +2,11 @@
 
 [User guide](README.md) · English · [简体中文](../zh-CN/assembly-plan.md)
 
-A local assembly plan says how your Project is built on a breadboard: which mount holds each optic, on which post, in which post holder, fixed on which board hole, who supplies each part and what you buy. `os-optics assembly plan` derives, edits, checks and draws it on your computer. It needs no OpenSci Account token and makes no network connection. Its inputs are the Project, the [public optical catalog](catalog.md) and the [public mechanical catalog](mechanical-catalog.md).
+A local assembly plan says how your Project is built on a breadboard: which mount holds each optic, on which post, in which post holder, fixed on which board hole, who supplies each part and what you buy. `os-optics assembly plan` derives, edits, checks and draws it on your computer. These plan commands run offline without an OpenSci Account token. Its inputs are the Project, the [public optical catalog](catalog.md) and the [public mechanical catalog](mechanical-catalog.md).
 
 The plan is checked whenever it changes. Every revision is kept, so you can reopen any of them, compare them and go back to one. When it is ready, the purchase BOM it writes is the file `os-optics order quote` sends ([Continue to hardware](hardware.md)).
+
+With a separate fork, the holder and clamp both rest on the board. The clamp (`clp-1`) turns around the tube and owns the fixing hole. Use its ID for `set_fixation`. With an integrated base, use the holder ID (`hld-1`). Both designs can share a board. The design BOM records the included screw (for example M6) on the clamp line. The purchase BOM counts the clamp once. `READY` indicates a checked layout. A quote still needs a confirmed price.
 
 ## Derive a plan
 
@@ -14,7 +16,7 @@ os-optics project example --kind focus > project.json
 os-optics assembly plan derive project.json --out plan
 ```
 
-`derive` places each catalog optic in a mount, post and holder at its design height and turns the holder towards the nearest free hole of the smallest breadboard that holds the layout. Your own components keep their design positions. The planner reserves space for known optical envelopes. When no hardware fits, the plan is still written and the findings explain why.
+`derive` places each catalog optic in a mount, post and holder at its design height and turns the integrated base or separate clamp towards the nearest free hole of the smallest breadboard that holds the layout. Your own components keep their design positions. The planner reserves space for known optical envelopes. When no hardware fits, the plan is still written and the findings explain why.
 
 If the origin of a mounted optic or a part you supply falls beside the board, `derive` tries the same supports again with every non-source origin included in the footprint. It can use different fixing holes or a larger allowed board. A light source may stay beside the board. If the retry cannot fit the parts within your constraints and the search budget, you keep the original layout and a `PLACEMENT_OUTSIDE_BOARD` warning for each customer-supplied optic still outside.
 
@@ -98,14 +100,14 @@ If the copy cannot be written, exit 66 includes recovery instructions. Once all 
 revision named by the last journal entry (for example `revisions/r0002.json`) to `plan.json`. If the journal,
 revisions or bound Projects fail verification, the command exits 66 without attempting this repair.
 
-Every item has a stable id (`opt-1`, `mnt-1`, `pst-1`, `hld-1`, `brd-1`, `cmp-1`, `env-1`). An id is never reused: an edit that replaces a part keeps its id, and a removed part's id is retired.
+Every item has a stable id (`opt-1`, `mnt-1`, `pst-1`, `hld-1`, `clp-1`, `brd-1`, `cmp-1`, `env-1`). An id is never reused: an edit that replaces a part keeps its id, and a removed part's id is retired.
 
 ## Check a plan
 
 Each revision records the check made when it was written. `os-optics assembly plan check PLAN` checks it again with this Engine and the catalogs you have now. It leaves revisions unchanged. Use `--out FILE` to save the result. The check covers:
 
-- the interfaces of each chain: the optic in its mount (shape, size, thickness range, clear aperture for a transmissive optic), the mount's thread on the post, the post diameter in the holder, the insertion depth and the height it closes, the holder's thread in the board;
-- the layout: every holder on a board hole within its fork slot, no hole shared, nothing inside a declared envelope;
+- the interfaces of each chain: the optic in its mount (shape, size, thickness range, clear aperture for a transmissive optic), the mount's thread on the post, the post diameter in the holder, the insertion depth and the height it closes, the fixing screw's thread in the board;
+- the layout: each fixing hole within its fork slot, no hole shared, nothing inside a declared envelope;
 - placement: each part you place yourself: its body, or its origin when no geometry is known, below the board top (error); its origin outside the board (warning; a light source may stand beside it) or above the highest beam height the hardware reaches (warning);
 - the layout and collision check of the plan's preview package: interference between parts, parts outside the board, the beam axis blocked by hardware;
 - supply and catalogs: parts nobody supplies, optics OpenSci supplies without a mount, identities missing from the catalogs in use;
@@ -130,8 +132,8 @@ A finding whose part rests on a conservative profile of the mechanical catalog h
 | --- | --- |
 | `move_optic` | moves an optic (`delta_design_mm` or `position_design_mm`, optional `quaternion_wxyz`) in the Project; its chain follows and the holder is fixed again when its slot no longer reaches the hole (`refix`) |
 | `adjust` | moves an optic within one of its declared ranges (`range_id`, `delta`) |
-| `set_hardware` | replaces a mount, post or holder (`opensci_sku`, OS-MECH or USER-MECH) |
-| `set_fixation` | fixes a holder on another board hole (`hole: [i, j]`) |
+| `set_hardware` | replaces a mount, post, holder or clamp (`opensci_sku`, OS-MECH or USER-MECH) |
+| `set_fixation` | moves the integrated base or separate clamp to another fixing hole (`hole: [i, j]`) |
 | `set_board` | replaces the board (`opensci_sku` or `customer_table`), `recentre` to centre the layout on it |
 | `set_supply` | `OPENSCI` or `CUSTOMER_OWNED` for an item |
 | `set_purchase` | whether an item is bought, its quantity and its spare units |
@@ -187,6 +189,36 @@ When `mountable` lists optics, the CLI checks a possible edit in memory. If it w
 
 If the edit cannot be applied, the commands derive the drawn Project into a separate plan `NEW_PLAN_DIR` with the recorded settings and leave your plan unchanged. Drawing an earlier revision (`--revision N`) prints read-only commands for revision N and the draw of the head. An optic with no matching mount (`MOUNT_NOT_FOUND`) or an unsupported orientation gets no mounting command. `preview`, `view` and `bom --design` still show the plan. Drawings are never uploaded. `--locale zh-CN` draws in Simplified Chinese.
 
+### Optional display geometry
+
+```bash
+os-optics view preview.zip
+os-optics view plan --fetch-display
+os-optics view stage-plan --mechanical mechanical.json --catalog optical.json --fetch-display
+os-optics view plan --fetch-display --write-html assembly.html
+```
+
+Choose **Engineering** (default) or **Realistic** in the assembly page’s Rendering menu. Engineering keeps the check colors. Realistic adds estimated finishes, reflections and contact shading. Each mode remembers its outline setting. The Beams section can highlight a single-color design axis with no assigned wavelength. These display choices never change optical tracing, placement or collision checks.
+
+An internal trial may specify a local appearance file with `OPENSCI_CAD_APPEARANCE`. Finishes require matching source and mesh digests. Direct CAD uses a neutral finish without a valid match. Default exports omit private finish ranges.
+
+An Assembly Preview Package opens offline using its packaged meshes. A verified plan directory uses eligible cached geometry for its exact OpenSci mechanical version and document SHA-256 by default. `--fetch-display` allows the Python client to fetch the bound index and assets on demand from the configured catalog service. It accepts one plan directory, including a translation-stage plan with the required explicit local `--mechanical` input.
+
+Ordinary viewing uses customer-cache permissions. Only eligible GLBs can be saved to disk, subject to cache permission and the service's cache policy. The disk cache is scoped by service origin, use, mechanical version and document digest. `--write-html` selects export permissions because the HTML embeds meshes. An authorized internal trial requires `OPENSCI_DISPLAY_TRIAL_TOKEN`, `--fetch-display` and a configured loopback service. Use the interactive view or `--snapshot` with the trial index. Trial indexes, asset bytes and CAD meshes are kept in memory by the client. The per-file limit is 32 MiB for GLB and 256 MiB for internal-trial catalog CAD (STEP or IGS with the optional worker).
+
+A stage needs one complete representation of its ordered body chain (`base` followed by the mechanical catalog's axis keys). The Viewer tries eligible internal-trial CAD with matching groups, then a complete GLB set at one LOD and fidelity. If neither passes authorization, integrity and geometry checks, the whole stage uses its native preview and reports the fallback reason. Body meshes share the stage's reference frame. The Viewer applies the saved base pose plus each body's cumulative world-space offset, including parent motion and base yaw, once. The virtual payload and observation marker use their already solved positions. Scene notes and selection details flag motion as a preview estimate. Retainers, springs and micrometers follow their assigned bodies. Their individual motion and deformation have not been measured.
+
+The native stage view shows the stage component with its board, virtual payload, observation and any specified obstacles. Clicking a visible body highlights that body, and its details identify the owning stage item and associated design BOM line when available. Static enhanced meshes retain the existing assembly item's selection. Click empty space to clear the selection. Stage display retains placement warnings and preview assumptions, including the virtual payload and any assumed travel reference or direction. Display geometry serves visual inspection only. Plan status, optical results, layout and interference checks, BOMs, package generation and purchase eligibility follow the existing engineering inputs and rules.
+
+### Open a local CAD file
+
+```bash
+os-optics view model.step
+os-optics view model.igs --write-html model.html
+```
+
+The Viewer accepts local STEP/STP and IGS/IGES files. Set `OPENSCI_CAD_PYTHON` to the Python executable in a separate environment with `opensci-display-geometry-tool` installed. The worker requires Python 3.12 or 3.13, `cadquery-ocp==7.9.3.1.1`, NumPy and Pydantic. The worker also needs matching `opensci_data.geometry.body_bindings` and `shared_contracts.display_geometry` modules. In a development checkout, add the source directories for these two packages to the worker’s Python search path. It tessellates the model in its source frame and returns a neutral mesh in millimetres. Optional `OPENSCI_CAD_CACHE_DIR` enables a private mesh cache for local files. Catalog CAD uses a separate in-memory route. Catalog IGES uses an anonymous pipe on macOS or a memory file on Linux with memfd support. Local IGES files use the worker's file reader.
+
 ## Bills of materials
 
 ```bash
@@ -221,3 +253,101 @@ body, report = ap.purchase_bom(plan)
 ```
 
 `ap.check_plan`, `ap.plan_preview`, `ap.plan_drawing` and `ap.design_bom` take a plan directory or an open plan; `ap.apply_plan_ops` edits a revision in memory. A host that is not a Python program uses the JSON API methods `derive_assembly_plan`, `check_assembly_plan`, `apply_assembly_plan_ops`, `assembly_plan_preview`, `assembly_plan_drawing`, `assembly_plan_bom` and `mechanical_catalog`. `os-optics schema assembly-plan` (also `assembly-plan-ops`, `design-bom`, `purchase-bom`, `bom-review`, `public-mechanical-catalog`) prints the JSON Schema of each document.
+
+## Trial assembly of a horizontal lens tube
+
+Use `assembly plan tube` for one lens in a tube on a removable-stud post, a stepped holder and a separate fork. This explicit local branch writes a single version 1.1 JSON file. It leaves the standard plan directory, automatic mount selection and purchase flow unchanged.
+
+```sh
+os-optics assembly plan tube --catalog optics.json --mechanical mechanical.json --project project.json --instance L --request support.json --out trial.json --viewer trial.html
+os-optics assembly plan tube --catalog optics.json --mechanical mechanical.json --project project.json --instance L --reopen trial.json --edit changes.json --out revised.json --viewer section.html --section
+```
+
+Use the actual instance ID and catalog identities. In `support.json` supply `tube_sku`, `clamp_sku`, `fork_sku` and `board_sku`. The Project supplies the lens and its pose. For a free trial omit both Project options and specify `optical_sku`, `origin_mm` and a horizontal unit `axis`. A positive `rotation_deg` rotates about +Z before `translation_mm` moves the assembly to board coordinates. Optional pins are `post_sku`, `holder_sku`, `post_xy_mm`, `center_mm` and the zero-based board `hole`. The distances `a_mm` and `center_mm` start at the negative tube end. An edit replaces only the requested input fields. Reopening verifies both catalogs, the prescription, the placement, the contacts and the BOM.
+
+The trial assumes a removed stud, an M4 through screw with a 7 mm diameter head, 4 mm head height and 8 mm under-head length, and two movable retaining rings. The assembly may need an extra ring. Check `assumptions` and `unverified` before using the result. No thread engagement, tool access, clamping strength or complete collision check is certified. This trial generates no purchase lines.
+
+## Trial assembly of a dual-ring laser clamp
+
+Bind an existing source instance to an explicit local mechanical 1.2 catalog and a housing request.
+
+```sh
+os-optics assembly plan laser-clamp --mechanical mechanical.json --project project.json --instance SRC --request housing.json --out trial.json
+os-optics assembly plan laser-clamp --mechanical mechanical.json --project project.json --instance SRC --reopen trial.json
+```
+
+Supply `clamp_sku`, `board_sku` and `sections` in the request. Each section has `start_mm`, `end_mm`, `diameter_mm` and a Boolean `grippable`. Cover the full housing continuously from depth zero at the front toward the rear. The bound Project source supplies the emission point and the horizontal axis from local +Z. A positive `emission_depth_mm` puts the housing front ahead of the emission point.
+
+Optional choices are `emission_depth_mm` (0), `spacer_height_mm` (25), `spacer_diameter_mm` (16), `holes` (an ordered pair of zero-based board holes, or automatic when omitted or null), `occupied` (empty), `insertion_end` (`FRONT` or `REAR`, default `FRONT`), `tilt_deg` (0) and `ring_spacing_mm` (117). The trial uses a horizontal coaxial housing and the fixed zero-tilt clamp. Keep the Ø60 zero-clearance warning when evaluating insertion.
+
+The command prints the snapshot and optionally creates a new file. Reopening recomputes the placement against the bound Project, instance and catalog and rejects changed snapshots. The design BOM references the customer source once and records the nominal support requirements. The purchase BOM is empty.
+
+Add `--html FILE` to either command to create a standalone Viewer preview. Use `--html FILE --section` for a longitudinal section through the optical axis and spacer axes. Choose distinct new paths for the snapshot and HTML. The preview uses the recomputed placement and shows schematic contacts and spacer envelopes.
+
+## Manual translation stage trial
+
+For a Z-only lift, select `local_axes: ["Z"]` with an upward output face. Add
+`assume_reference_at_min: true` to use the reference pose as the lower end of a
+preview stroke. The allowed positive displacement reaches the nominal total
+travel, and the plan records `PREVIEW_ASSUMPTION`. With the field omitted, the
+plan accepts the reference position and provides no adjustment range. The
+midstroke option applies to the original translation stages.
+
+Each of the four virtual load plate holes must match an M6 tap within the
+hole-alignment tolerance. A missing or wrong-thread tap returns
+`PAYLOAD_PATTERN_MISMATCH` before the plan can generate a BOM.
+
+Use an explicit local 1.2 mechanical file with a matching stage and board. Save these choices as `stage.json`. The four zero-based hole indices form a 50 mm square. The 50 × 50 × 8 mm plate is a virtual payload with four 6.6 mm through holes on a 25 mm square.
+
+```json
+{
+  "stage_sku": "STAGE_SKU",
+  "board_sku": "BOARD_SKU",
+  "holes": [[6,4],[6,6],[8,4],[8,6]],
+  "payload": "VIRTUAL_PLATE_50X50X8",
+  "reference_from_min_mm": {"lower": 12.5, "upper": 12.5},
+  "positions_mm": {"lower": 10, "upper": 10},
+  "order": ["upper", "lower"],
+  "obstacles": [{"min_mm": [216,112,40], "max_mm": [223,119,59]}]
+}
+```
+
+```sh
+os-optics assembly plan translation-stage --mechanical mechanical.json --request stage.json --out plan.json --html stage.html
+os-optics assembly plan translation-stage --mechanical mechanical.json --request stage.json --reopen plan.json
+```
+
+Both `start_positions_mm` and `positions_mm` are absolute offsets in mm from the CAD pose. Omitted axes default to zero in each map. Every nonzero offset needs an explicit assumed distance from the lower stop, `reference_from_min_mm`. The total stroke is 25 mm per guide. The example assumes a midpoint and moves along positive base directions. The XY keys name the lower and upper layers. `order` lists each key once and defaults to the bottom-up sequence.
+
+Optional `yaw_deg` rotates the stage about board +Z in quarter turns (0, 90, 180, 270). Use `occupied` to reserve other grid holes. Filter with `required_axes` (unsigned world axes) and `required_normal` (signed world axis). The trial accepts manual control and top-entry screws. It cannot confirm locking or auxiliary-hole use.
+
+The example clears the red block by moving the upper layer first. Reversing the order gives `PATH_COLLISION`. The solid payload envelope is checked against fixed world boxes, including each straight segment. `preview_risks` reports possible overlaps or board overhang of simplified stage parts. Fasteners, access, load rating and complete physical clearance remain unverified. The design BOM counts one stage and the purchase BOM stays empty.
+
+Add `--project reference.json --observation P --project-out trial.json` to move one observation from the centre of the outer payload face at the CAD pose. Its orientation and all unbound objects stay fixed. Run the trial Project separately for new optical results. Keep the original request, catalog, Project and observation ID for re-opening. Output paths must be new and distinct.
+
+## Select a manual stage in a plan
+
+Use a local 1.2 mechanical file and one free observation. Save this example as `request.json`. The Project has observation P at (187.48799, 137.5, 46) mm with quaternion (0.5, 0.5, 0.5, 0.5). Its local X and Z point along world Y and X. The payload face must point along world +Z.
+
+```json
+{
+  "observation_id": "P", "board_sku": "BOARD_SKU",
+  "payload": "VIRTUAL_PLATE_50X50X8", "local_axes": ["X", "Z"],
+  "required_normal": "+Z", "assume_midstroke": true
+}
+```
+
+
+```sh
+os-optics assembly plan derive reference.json --out stage-plan --translation-stage request.json --mechanical mechanical.json --catalog optical.json
+os-optics assembly plan show stage-plan --items --mechanical mechanical.json --catalog optical.json
+os-optics assembly plan edit stage-plan --op '{"op":"adjust","item_id":"stg-1","range_id":"rng-stg-1-upper","delta":2}' --mechanical mechanical.json --catalog optical.json --write-project moved.json
+os-optics assembly plan check stage-plan --mechanical mechanical.json --catalog optical.json
+os-optics view stage-plan --mechanical mechanical.json --catalog optical.json --write-html stage.html
+```
+
+These plan commands return 2 for a written or inspected `INCOMPLETE` plan. The legacy preview package cannot represent the moving layers, so whole-layout validation stays unknown. The native view shows the stage subassembly only and does not support `--finding`. The design BOM includes the stage. Purchase export is disabled.
+
+An explicit request authorizes the virtual plate. Without optical support chains, the design coordinates are board coordinates plus the optional beam height. Otherwise the existing lab frame, occupied fixations and chain boxes constrain placement. Omit `stage_sku`, `holes` and `yaw_deg` to search. The selector prefers fewer axes, less travel and then central bases. The midpoint assumption enables nominal travel of ±12.5 mm. Without it only the CAD reference is available.
+
+Use the returned range IDs. Each `adjust` moves only the bound observation in the Project, so rerun optics. The stage base stays fixed. `set_hardware` matches the new SKU to the current target. For `set_fixation`, specify the minimum grid indices of the four holes and optionally a quarter-turn yaw. Reopening replays edits and checks travel and collisions. A failed edit leaves the previous revision intact.

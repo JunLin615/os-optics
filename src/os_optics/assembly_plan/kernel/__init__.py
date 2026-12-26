@@ -79,6 +79,8 @@ from .resolve import (
     resolve_optic_chain,
 )
 
+from .stage_selection import select_translation_stage
+
 __all__ = [
     "BOARD_KEY", "FACT_BASES", "OPTIC_CHAIN_ROTATION", "RESOLVER_KERNEL_ID", "RESOLVER_KERNEL_VERSION", "AssemblyRealizationV2",
     "AssemblyResolutionRefusal", "AssemblyResolutionRequestV2", "BeamPathV2", "BoardDecisionV2", "ChainJointV1", "ChainPins",
@@ -89,5 +91,5 @@ __all__ = [
     "diagnose_kept_fallbacks", "dof_frame", "height_intervals", "height_span", "interface_designations", "is_child_key", "link_poses",
     "mount_incompatibility", "stack_pairs",
     "oblique_clearance", "oblique_status", "optic_incidences", "part_datums", "rank_mounts", "resolve_assembly",
-    "resolve_optic_chain", "table_board", "trace_beam_paths", "view_of",
+    "resolve_optic_chain", "select_translation_stage", "table_board", "trace_beam_paths", "view_of",
 ]

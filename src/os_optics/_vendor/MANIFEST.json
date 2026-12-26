@@ -105,6 +105,15 @@
     "shared_contracts/design_catalog/optical_catalog.py": {
       "sha256": "353daf672c325f944c16faac67336fb6879d4bd2f138bba67cfc2d56edb32c54"
     },
+    "shared_contracts/display_geometry/__init__.py": {
+      "sha256": "538b6ccbb9cf46ee51f08ddb806bce0ad8081a3460fa8b4ab78a4878f376dd09"
+    },
+    "shared_contracts/display_geometry/catalog.py": {
+      "sha256": "7d1bbc805722a9f6e6db44563c2416e8ba6b6b3b5fd16f0ecea86f4b1ac3d81c"
+    },
+    "shared_contracts/display_geometry/catalog_v2.py": {
+      "sha256": "1f475730b76bf6350dce9f2cd85485c170ebf87041ddf04e2e32496c9c7e3857"
+    },
     "shared_contracts/optical_design/__init__.py": {
       "sha256": "d955a3350f217e15174cdd2a315d9aac529967aa6e539d7fe3b4a4626a9f4134"
     },

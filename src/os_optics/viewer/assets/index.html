@@ -25,6 +25,13 @@
       <button id="fit-all" data-i18n="fitAll">Fit all</button>
       <button id="reset" data-i18n="reset">Reset</button>
     </div>
+    <label id="render-options" hidden>
+      <span class="group-label" data-i18n="renderStyle">Rendering</span>
+      <select id="render-style">
+        <option value="engineering" data-i18n="engineering">Engineering</option>
+        <option value="realistic" data-i18n="realistic">Realistic</option>
+      </select>
+    </label>
     <div class="group" id="modes"><span class="group-label" data-i18n="display">Display</span></div>
     <div class="group">
       <button id="toggle-labels" class="active" data-i18n="labels">Labels</button>
@@ -51,6 +58,7 @@
       <h2 data-i18n="selection">Selection</h2>
       <div id="details"><span class="count" data-i18n="clickHint">Click a part to see its id, name and size.</span></div>
       <h2 data-i18n="notes">Notes</h2>
+      <div id="preview-note" hidden data-i18n="previewNote">Estimated finishes · display only</div>
       <div id="notes" class="count"></div>
     </aside>
   </div>

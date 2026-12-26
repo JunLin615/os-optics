@@ -1,4 +1,4 @@
-"""The public mechanical catalog (``opensci.public_mechanical_catalog`` 1.0) a local assembly plan selects hardware from.
+"""The public mechanical catalog (``opensci.public_mechanical_catalog`` 1.0 through 1.2) a local assembly plan selects hardware from.
 
 Pure: documents arrive as bytes (``load_mechanical_catalog``, ``load_mechanical_document``) and the set one command
 uses is a ``MechanicalSources``. Reading the local store, ``--mechanical`` files and ``OS_OPTICS_MECHANICAL_CATALOG``
@@ -14,6 +14,10 @@ from .model import (
     PARAM_KEYS,
     SUPPORTED_MECHANICAL_SCHEMA_VERSIONS,
     BoxV1,
+    CubeSeatV1,
+    LensSeatV1,
+    LensTubeBoreV1,
+    LensTubeIdentityV1,
     BreadboardIdentityV1,
     ForkBaseV1,
     IdentityProfileV1,
@@ -34,6 +38,8 @@ from .model import (
     MountIdentityV1,
     MountKindV1,
     MountMechanismV1,
+    RectangularFilterBottomHoleV1,
+    RectangularFilterV1,
     OpticShapeV1,
     PostFasteningV1,
     PostHolderIdentityV1,
@@ -41,6 +47,15 @@ from .model import (
     PublicBasisV1,
     PublicMechanicalCatalogV1,
     PublicResolverPolicyV1,
+    TubeClampHoleV1,
+    IrisDiaphragmIdentityV1,
+    LaserClampIdentityV1,
+    DetectorAdapterIdentityV1,
+    RotationReferenceV1,
+    ObservationScreenIdentityV1,
+    ThreadAdapterIdentityV1,
+    TranslationStageIdentityV1,
+    TubeClampIdentityV1,
     VisualPrimitiveV1,
     canonical_mechanical_bytes,
     canonical_visual,
@@ -54,12 +69,15 @@ from .model import (
 
 __all__ = [
     "FACT_BASES", "IDENTITY_MODELS", "MECHANICAL_CATALOG_SCHEMA_ID", "MECHANICAL_CATALOG_SCHEMA_VERSION",
-    "MECHANICAL_PART_FRAMES", "PARAM_KEYS", "SUPPORTED_MECHANICAL_SCHEMA_VERSIONS", "BoxV1", "BreadboardIdentityV1", "ForkBaseV1", "IdentityProfileV1",
-    "LoadedMechanicalDocument", "MechanicalCatalogError", "MechanicalCatalogManifestV1", "MechanicalDocumentRefV1",
+    "MECHANICAL_PART_FRAMES", "PARAM_KEYS", "SUPPORTED_MECHANICAL_SCHEMA_VERSIONS", "BoxV1", "CubeSeatV1", "LensSeatV1", "BreadboardIdentityV1", "ForkBaseV1", "IdentityProfileV1",
+    "LensTubeBoreV1", "LensTubeIdentityV1", "LoadedMechanicalDocument", "MechanicalCatalogError", "MechanicalCatalogManifestV1", "MechanicalDocumentRefV1",
     "MechanicalErrorCode", "MechanicalIdentityBaseV1", "MechanicalIdentityV1", "MechanicalKindV1", "MechanicalPlanBinding",
     "MechanicalReleaseEntryV1", "MechanicalSourceKind", "MechanicalSources", "MechanismKindV1", "MountHoldsV1",
-    "MountIdentityV1", "MountKindV1", "MountMechanismV1", "OpticShapeV1", "PostFasteningV1", "PostHolderIdentityV1",
-    "PostIdentityV1", "PublicBasisV1", "PublicMechanicalCatalogV1", "PublicResolverPolicyV1", "VisualPrimitiveV1",
-    "canonical_mechanical_bytes", "canonical_visual", "load_mechanical_catalog", "load_mechanical_document",
+    "MountIdentityV1", "MountKindV1", "MountMechanismV1", "RectangularFilterBottomHoleV1", "RectangularFilterV1", "OpticShapeV1", "PostFasteningV1", "PostHolderIdentityV1",
+    "PostIdentityV1", "PublicBasisV1", "PublicMechanicalCatalogV1", "PublicResolverPolicyV1", "TubeClampHoleV1", "TubeClampIdentityV1", "VisualPrimitiveV1",
+    "DetectorAdapterIdentityV1",
+    "RotationReferenceV1",
+    "ObservationScreenIdentityV1",
+    "IrisDiaphragmIdentityV1", "LaserClampIdentityV1", "ThreadAdapterIdentityV1", "TranslationStageIdentityV1", "canonical_mechanical_bytes", "canonical_visual", "load_mechanical_catalog", "load_mechanical_document",
     "mechanical_catalog_json_schema", "mechanical_content_digest", "seal_mechanical_document", "weakest_basis",
 ]

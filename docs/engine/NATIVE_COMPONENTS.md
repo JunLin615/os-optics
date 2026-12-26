@@ -417,8 +417,7 @@ placed, so the 4f relay's object-to-image `B` shows the sub-micrometre residue o
 
 ## Field models
 
-Two devices act on a field or an irradiance map and have no optical model of their own. `native_components()` lists them under `field_models`, `os-optics native list` beside the classes, and `os-optics native describe ID` prints one. They depend on no
-catalog or supplier: you state the device. Place a mirror, a window or an observation plane in the Project where the device sits if the layout needs it.
+Two devices act on a field or an irradiance map and have no optical model of their own. `native_components()` lists them under `field_models`, `os-optics native list` beside the classes, and `os-optics native describe ID` prints one. The caller states the device parameters directly. Place a mirror, a window or an observation plane in the Project where the device sits if the layout needs it.
 
 | Id | What it is | Run it with | Takes |
 |---|---|---|---|
@@ -465,3 +464,48 @@ Parameters of a compound unit's lens are reported as `lens1.<name>` / `lens2.<na
 * J. H. McLeod, "The axicon: a new type of optical element", J. Opt. Soc. Am. 44, 592 (1954).
 * J. Durnin, J. J. Miceli and J. H. Eberly, "Diffraction-free beams", Phys. Rev. Lett. 58, 1499 (1987).
 * H. D. Eckhardt, "Simple model of corner reflector phenomena", Appl. Opt. 10, 1559 (1971).
+
+## Project-bound dual-ring laser clamp trial
+
+`LaserClampPlanner(mechanical, project, instance)` reads the explicit mechanical 1.2 catalog and a native Project with one selected source instance. The source nominal position provides the emission point and its rotated local +Z provides the optical axis. The caller supplies a continuous piecewise cylindrical housing and mechanical choices. The kernel owns the two full ring-band checks, insertion path, grid-hole selection and nominal support clearances.
+
+The snapshot records those choices in `request` and the kernel result in `placement`. The canonical Project payload digest, source instance ID and mechanical content digest bind the inputs. Reopening verifies the binding and digest, reruns the kernel and compares the entire canonical snapshot. The customer source is referenced once in the design BOM and the purchase BOM is empty. This branch uses the static same-axis, zero-tilt geometry. Screw reach, engagement, load and tool access remain unverified.
+
+`LaserClampPlanner.scene(snapshot, section=False)` reopens and verifies the snapshot before passing its placement to the Viewer. The CLI writes the same scene as standalone HTML via `--html` and optionally selects the axial cut via `--section`.
+
+## Manual translation stage catalog preview
+
+`TRANSLATION_STAGE` uses the explicit local schema 1.2 path. Store and plan-local fallback
+sources reject documents containing these identities. The catalog index keeps each stage as a single part.
+
+The B frame starts at the base counterbore array centre on the bottom face, with +Z up. The output
+origin is the centre tap on the output face, measured in B at the reference pose. Output U follows +X,
+and output V is the outward normal crossed with +X. Axis keys run in order from the fixed base to
+the output body. Guide axes are unsigned B directions and travel is the full span of each axis.
+The catalog provides reference geometry for one part and carries no motion or assembly result.
+
+### Local manual stage placement
+
+`kernel.translation_stage.place_translation_stage` checks four counterbores against board indices and propagates the ordered guide translations to the output face. The starting and target offsets share the same CAD datum. One cardinal guide moves per path segment, so the bounding box of the two payload envelopes is their continuous swept box. Boundary contact alone is allowed. The payload envelope includes its holes. Conservative boxes for the simplified base, guides, micrometers, bracket and slides produce separate warnings against the board and supplied obstacles. They do not certify internal clearance or fastener access.
+
+`TranslationStagePlanner` recomputes from the original request, explicit mechanical catalog and optional reference Project on every reopen. Only the bound observation is moved in a trial copy. No hardware identity enters the optical Project. The standalone Viewer consumes this verified placement and displays nominal geometry. The command has no catalog activation, procurement or automatic assembly side effects.
+
+### Translation stages in assembly plan revisions
+
+`assembly_plan.kernel.stage_selection` projects the requested observation-local axes through the lab quaternion and tests containment in each rotated guide span. Candidate order is guide count, squared displacement, squared distance from the board centre, identity, yaw and hole indices. The existing placement kernel checks the payload sweep and returns the layer offsets. `assembly_plan.stage_binding` binds these decisions to one free observation, its board and the explicit local catalog. A stage owns four mounting holes and each declared travel range names its physical guide. Its base pose remains fixed during adjustment.
+
+`derive_options.translation_stage` stores the request and a `TRANSLATION_STAGE` item stores the recomputable result. Reopening repeats initial selection and checks journaled stage-plan operations against their parent Project and request digest. Unchanged installations resume at their current offsets on rederive. The optional fields and zero stage counter are omitted from earlier revisions. The legacy layout package cannot encode stage motion. The stage-only native viewer consumes the verified item and whole-layout validation stays unknown. Purchase export is refused.
+
+## Viewer geometry and native model boundaries
+
+`os-optics view MODEL.step` and the corresponding STP, IGS and IGES file targets invoke the optional CAD worker through the executable in `OPENSCI_CAD_PYTHON`. Install `opensci-display-geometry-tool` in a separate Python 3.12 or 3.13 environment with `cadquery-ocp==7.9.3.1.1`, NumPy and Pydantic. The worker also needs matching `opensci_data.geometry.body_bindings` and `shared_contracts.display_geometry` modules. In a development checkout, add the source directories for these two packages to the worker’s Python search path. The engine receives validated mesh arrays and a manifest from the worker. Local CAD uses the source frame and converts to millimetres. `OPENSCI_CAD_CACHE_DIR` opts local files into disk caching. Catalog CAD is passed to the worker in memory with its reference. Catalog IGES uses an anonymous pipe on macOS or a memory file on Linux with memfd support. When neither is available, the Viewer falls back to eligible GLB or preview geometry. Local IGES file input is a separate path through the file reader.
+
+A verified plan resolves the optional display index against its bound OpenSci mechanical version and SHA-256 of the exact document bytes. Schema 1.2 extends earlier readable mechanical schemas. The asset index is a separate versioned contract. Preview packages opened directly use their packaged geometry. Static asset replacement uses the existing pose and preserves item identity, markers and check results.
+
+The plan Viewer reads eligible cached assets offline by default. `--fetch-display` explicitly enables network access for one plan directory, including a stage plan opened with its explicit local `--mechanical` input. Customer-cache viewing persists only verified GLBs with cache permission under the service's cache policy. Cache identity includes origin, usage, mechanical version and document digest. Self-contained `--write-html` selects export authorization. Internal trial viewing and PNG snapshots require `OPENSCI_DISPLAY_TRIAL_TOKEN`, explicit fetch and a loopback service. Trial indexes, blobs and worker-produced meshes stay in memory. The worker environment excludes the trial token. GLBs are limited to 32 MiB per file. The 256 MiB per-file limit applies to catalog CAD in internal trials. A successful `catalog sync` refreshes the optional bound index without downloading blobs. Sync with a trial token validates the index in memory on loopback only.
+
+For a translation stage, the required chain is `base` followed by the ordered mechanical axis keys. The resolver tries authorized internal-trial CAD with matching body groups, then complete GLB sets with one common LOD and fidelity. File size, SHA-256 and decoded geometry are checked before use. If no complete representation is available, the native stage preview supplies the entire chain and reports the reason. The scene records the source, digest and body key for each resolved body, plus LOD and fidelity for GLBs.
+
+All stage body meshes share the part reference frame. GLB coordinates are converted from metres to millimetres on load. For each mesh vertex, world placement is `R_base @ p_local_mm + t_base_mm + body_offsets_mm[body_key]`. The offset is already a cumulative world-space translation including ancestor motion and base orientation, so it is added once. This placement applies to the supported translational guides. The virtual plate and bound observation marker use already solved positions.
+
+The native stage scene is a component view with its board and any specified obstacles. It omits other plan items and their layout checks and does not support `--finding`. Each moving body has a separate selectable part ID derived from its owner and body key. The selected body's facts carry the owning stage item ID and available design BOM association. The stage's base uses the stage item ID directly. The virtual payload retains its preview-assumption annotation. Placement warnings and preview risks remain visible. Interactive and snapshot rendering share the same scene. A complete display chain supports visual inspection of placement and motion. Simulation, plan checks, BOMs, preview package generation and purchase restrictions follow the engineering model, and exact solid interference remains unverified.

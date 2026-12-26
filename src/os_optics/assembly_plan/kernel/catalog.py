@@ -30,8 +30,19 @@ from ..mechanical.model import (
     DEFAULT_MAX_GEOMETRY_CHECKS,
     FACT_BASES,
     BoxV1,
+    CubeSeatV1,
+    LensSeatV1,
+    GimbalV1,
+    ThreePointV1,
+    SelfCenteringV1,
+    RectangularFilterV1,
+    RotationReferenceV1,
+    ClearEdgeV1,
+    LensTubeIdentityV1,
     BreadboardIdentityV1,
     ForkBaseV1,
+    ForkClampIdentityV1,
+    RoundBaseV1,
     MechanicalIdentityBaseV1,
     MechanicalSources,
     MechanismKindV1,
@@ -45,6 +56,13 @@ from ..mechanical.model import (
     PostIdentityV1,
     PublicBasisV1,
     PublicResolverPolicyV1,
+    IrisDiaphragmIdentityV1,
+    LaserClampIdentityV1,
+    DetectorAdapterIdentityV1,
+    ObservationScreenIdentityV1,
+    ThreadAdapterIdentityV1,
+    TranslationStageIdentityV1,
+    TubeClampIdentityV1,
     VisualPrimitiveV1,
 )
 
@@ -94,8 +112,20 @@ class KMember:
 class KPost(KMember):
     role: Literal["POST"] = ROLE_POST
     diameter_mm: float
+    bottom_relief_mm: float | None = None
+    top_relief_mm: float | None = None
     length_mm: float
     top_thread: str  # the stud that enters the mount's post interface
+    top_stud_removable: bool | None = None
+    upper_tapped_thread: str | None = None
+    upper_thread_marked_depth_mm: float | None = None
+    upper_effective_thread_depth_mm: float | None = None
+
+
+@dataclass(frozen=True, kw_only=True)
+class KClamp(KMember):
+    role: Literal["FORK_CLAMP"] = "FORK_CLAMP"
+    fork: ForkClampIdentityV1
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -107,7 +137,31 @@ class KHolder(KMember):
     #: How deep a post may be inserted (mm below the bore opening).
     insertion_min_mm: float
     insertion_max_mm: float
-    base: ForkBaseV1
+    base: ForkBaseV1 | RoundBaseV1 | ForkClampIdentityV1
+    clamp: KClamp | None = None
+    round_base: RoundBaseV1 | None = None
+    knob_solid_mm: BoxV1 | None = None
+    tool_space_mm: BoxV1 | None = None
+
+    def paired(self, post: KPost, clamp: KClamp | None) -> KHolder | None:
+        """Resolve the slot owner and the post-dependent contact interval before ranking."""
+        if not isinstance(self.base, RoundBaseV1):
+            return self if self.clamp == clamp else None
+        if clamp is None or post.bottom_relief_mm is None or post.top_relief_mm is None:
+            return None
+        fork = clamp.fork
+        low = self.insertion_min_mm + post.bottom_relief_mm
+        high = min(self.insertion_max_mm, post.length_mm - post.top_relief_mm)
+        if (fork.compatible_tube_diameter_mm != self.tube_diameter_mm or self.base.thickness_mm != fork.shoulder_height_mm
+                or not fork.opening_diameter_mm < self.base.diameter_mm < fork.shoulder_diameter_mm
+                or fork.slot_start_mm < (self.base.diameter_mm + float(fork.thread[1:])) / 2 or low > high):
+            return None
+        basis = dict(self.basis)
+        # Both limits depend on a post end and a nominal contact model, even if a diameter is documented.
+        basis.update({"insertion_min_mm": "PREVIEW_ASSUMPTION", "insertion_max_mm": "PREVIEW_ASSUMPTION",
+                      "base.slot": fork.basis.get("slot.end_centers_mm", "PREVIEW_ASSUMPTION")})
+        return replace(self, base=fork, round_base=self.base, clamp=clamp, insertion_min_mm=low, insertion_max_mm=high,
+                       basis=tuple(sorted(basis.items())))
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -124,11 +178,84 @@ class KMount(KMember):
     centre_height_mm: float
     #: Position along +x of the stop the optic's rear face rests against (None: the optic is centred on the post axis).
     seat_stop_x_mm: float | None = None
+    cube_seat: CubeSeatV1 | None = None
+    lens_seat: LensSeatV1 | None = None
     envelope: BoxV1  # in the mount frame
     mechanisms: tuple[MountMechanismV1, ...] = ()
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "mount_kind", MountKindV1(self.mount_kind))  # (the kernel compares kinds by identity)
+
+
+@dataclass(frozen=True, kw_only=True)
+class KGimbal(KMember):
+    """Slotted reflective mount, served by a component preview and excluded from threaded post chains."""
+
+    role: Literal["OPTIC_MOUNT"] = ROLE_MOUNT
+    holds: MountHoldsV1
+    gimbal: GimbalV1
+    centre_height_mm: float
+    envelope: BoxV1
+
+
+@dataclass(frozen=True, kw_only=True)
+class KClearEdge(KMember):
+    """Open-sided mirror mount, excluded from threaded post chains."""
+
+    role: Literal["OPTIC_MOUNT"] = ROLE_MOUNT
+    holds: MountHoldsV1
+    clear_edge: ClearEdgeV1
+    centre_height_mm: float
+    envelope: BoxV1
+
+
+@dataclass(frozen=True, kw_only=True)
+class KThreePoint(KMember):
+    """Preview-only three-adjuster mount with two unverified support interfaces."""
+
+    role: Literal["OPTIC_MOUNT"] = ROLE_MOUNT
+    holds: MountHoldsV1
+    three_point: ThreePointV1
+    centre_height_mm: float
+    envelope: BoxV1
+
+
+@dataclass(frozen=True, kw_only=True)
+class KSelfCentering(KMember):
+    """Preview geometry kept outside the automatic support candidate pool."""
+
+    role: Literal["OPTIC_MOUNT"] = ROLE_MOUNT
+    self_centering: SelfCenteringV1
+    centre_height_mm: float
+    envelope: BoxV1
+
+
+@dataclass(frozen=True, kw_only=True)
+class KRectangularFilter(KMember):
+    """Static preview kept outside the automatic support candidate pool."""
+
+    role: Literal["OPTIC_MOUNT"] = ROLE_MOUNT
+    rectangular_filter: RectangularFilterV1
+    envelope: BoxV1
+
+
+RECTANGULAR_FILTER_SUPPORT_UNSUPPORTED = "RECTANGULAR_FILTER_SUPPORT_CHAIN_UNSUPPORTED"
+SELF_CENTERING_SUPPORT_UNSUPPORTED = "SELF_CENTERING_SUPPORT_CHAIN_UNSUPPORTED"
+THREE_POINT_SUPPORT_UNSUPPORTED = "THREE_POINT_SUPPORT_CHAIN_UNSUPPORTED"
+CLEAR_EDGE_SUPPORT_UNSUPPORTED = "CLEAR_EDGE_SUPPORT_CHAIN_UNSUPPORTED"
+
+
+ROTATION_REFERENCE_SUPPORT_UNSUPPORTED = "ROTATION_REFERENCE_SUPPORT_CHAIN_UNSUPPORTED"
+
+
+@dataclass(frozen=True, kw_only=True)
+class KRotationReference(KMember):
+    """A catalog lookup view with no selectable support interfaces."""
+
+    role: Literal["OPTIC_MOUNT"] = ROLE_MOUNT
+    rotation_reference: RotationReferenceV1
+    centre_height_mm: float
+    envelope: BoxV1
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -184,7 +311,63 @@ class OpticMechanicsV1:
         return self.optical_sku
 
 
-KMechanical = KPost | KHolder | KMount | KBoard
+@dataclass(frozen=True, kw_only=True)
+class KLensTube(KMember):
+    """Local lens stack only. A tube has no post datum of its own."""
+
+    role: Literal["LENS_TUBE"] = "LENS_TUBE"
+    tube: LensTubeIdentityV1
+
+
+@dataclass(frozen=True, kw_only=True)
+class KTubeClamp(KMember):
+    role: Literal["TUBE_CLAMP"] = "TUBE_CLAMP"
+    clamp: TubeClampIdentityV1
+
+
+@dataclass(frozen=True, kw_only=True)
+class KIris(KMember):
+    role: Literal["IRIS_DIAPHRAGM"] = "IRIS_DIAPHRAGM"
+    iris: IrisDiaphragmIdentityV1
+
+
+@dataclass(frozen=True, kw_only=True)
+class KLaserClamp(KMember):
+    role: Literal["LASER_CLAMP"] = "LASER_CLAMP"
+    laser_clamp: LaserClampIdentityV1
+
+
+@dataclass(frozen=True, kw_only=True)
+class KTranslationStage(KMember):
+    role: Literal["TRANSLATION_STAGE"] = "TRANSLATION_STAGE"
+    translation_stage: TranslationStageIdentityV1
+
+
+@dataclass(frozen=True, kw_only=True)
+class KThreadAdapter(KMember):
+    """Indexed for lookup and excluded from automatic assembly selection."""
+
+    role: Literal["THREAD_ADAPTER"] = "THREAD_ADAPTER"
+    thread_adapter: ThreadAdapterIdentityV1
+
+
+@dataclass(frozen=True, kw_only=True)
+class KObservationScreen(KMember):
+    """A catalog member for explicit lookup."""
+
+    role: Literal["OBSERVATION_SCREEN"] = "OBSERVATION_SCREEN"
+    observation_screen: ObservationScreenIdentityV1
+
+
+@dataclass(frozen=True, kw_only=True)
+class KDetectorAdapter(KMember):
+    """Detector adapter plate available for explicit lookup."""
+
+    role: Literal["DETECTOR_ADAPTER"] = "DETECTOR_ADAPTER"
+    detector_adapter: DetectorAdapterIdentityV1
+
+
+KMechanical = KRotationReference | KDetectorAdapter | KObservationScreen | KThreadAdapter | KRectangularFilter | KSelfCentering | KThreePoint | KClearEdge | KGimbal | KPost | KHolder | KMount | KBoard | KClamp | KLensTube | KTubeClamp | KIris | KLaserClamp | KTranslationStage
 
 
 def _common(identity: MechanicalIdentityBaseV1, publisher: str) -> dict[str, object]:
@@ -205,17 +388,60 @@ def view_of(identity: MechanicalIdentityBaseV1, publisher: str = "OPENSCI") -> K
     """The kernel view of one catalog identity."""
 
     common = _common(identity, publisher)
+    if isinstance(identity, LensTubeIdentityV1):
+        return KLensTube(**common, tube=identity)
+    if isinstance(identity, IrisDiaphragmIdentityV1):
+        return KIris(**common, iris=identity)
+    if isinstance(identity, DetectorAdapterIdentityV1):
+        return KDetectorAdapter(**common, detector_adapter=identity)
+    if isinstance(identity, ObservationScreenIdentityV1):
+        return KObservationScreen(**common, observation_screen=identity)
+    if isinstance(identity, ThreadAdapterIdentityV1):
+        return KThreadAdapter(**common, thread_adapter=identity)
+    if isinstance(identity, LaserClampIdentityV1):
+        return KLaserClamp(**common, laser_clamp=identity)
+    if isinstance(identity, TranslationStageIdentityV1):
+        return KTranslationStage(**common, translation_stage=identity)
+    if isinstance(identity, TubeClampIdentityV1):
+        return KTubeClamp(**common, clamp=identity)
+    if isinstance(identity, ForkClampIdentityV1):
+        return KClamp(**common, fork=identity)
     if isinstance(identity, PostIdentityV1):
-        return KPost(**common, diameter_mm=identity.diameter_mm, length_mm=identity.length_mm, top_thread=identity.top_thread)
+        return KPost(**common, diameter_mm=identity.diameter_mm, length_mm=identity.length_mm, top_thread=identity.top_thread,
+                     bottom_relief_mm=identity.bottom_relief_mm, top_relief_mm=identity.top_relief_mm,
+                     top_stud_removable=identity.top_stud_removable, upper_tapped_thread=identity.upper_tapped_thread,
+                     upper_thread_marked_depth_mm=identity.upper_thread_marked_depth_mm,
+                     upper_effective_thread_depth_mm=identity.upper_effective_thread_depth_mm)
     if isinstance(identity, PostHolderIdentityV1):
         return KHolder(**common, post_diameter_mm=identity.post_diameter_mm, height_mm=identity.height_mm,
-                       tube_diameter_mm=identity.tube_diameter_mm, insertion_min_mm=identity.insertion_min_mm,
-                       insertion_max_mm=identity.insertion_max_mm, base=identity.base)
+                       tube_diameter_mm=identity.tube_diameter_mm, insertion_min_mm=identity.insertion_min_mm or identity.contact_coverage_mm,
+                       insertion_max_mm=identity.insertion_max_mm or identity.through_depth_mm, base=identity.base,
+                       knob_solid_mm=identity.knob_solid_mm, tool_space_mm=identity.tool_space_mm)
     if isinstance(identity, MountIdentityV1):
+        if identity.rectangular_filter is not None:
+            return KRectangularFilter(**common, rectangular_filter=identity.rectangular_filter, envelope=identity.envelope)
+        assert identity.centre_height_mm is not None
+        if identity.rotation_reference is not None:
+            return KRotationReference(**common, rotation_reference=identity.rotation_reference,
+                                      centre_height_mm=identity.centre_height_mm, envelope=identity.envelope)
+        if identity.self_centering is not None:
+            return KSelfCentering(**common, self_centering=identity.self_centering,
+                                  centre_height_mm=identity.centre_height_mm, envelope=identity.envelope)
+        assert identity.holds is not None  # Validated conventional mount.
+        if identity.three_point is not None:
+            return KThreePoint(**common, holds=identity.holds, three_point=identity.three_point,
+                               centre_height_mm=identity.centre_height_mm, envelope=identity.envelope)
+        if identity.clear_edge is not None:
+            return KClearEdge(**common, holds=identity.holds, clear_edge=identity.clear_edge,
+                              centre_height_mm=identity.centre_height_mm, envelope=identity.envelope)
+        if identity.gimbal is not None:
+            return KGimbal(**common, holds=identity.holds, gimbal=identity.gimbal,
+                           centre_height_mm=identity.centre_height_mm, envelope=identity.envelope)
+        assert identity.post_thread is not None  # Validated ordinary mount.
         fastening, options = _fastening(o.value for o in identity.post_fastening)
         return KMount(**common, mount_kind=identity.mount_kind, holds=identity.holds, post_thread=identity.post_thread,
                       post_fastening=fastening, fastening_options=options, centre_height_mm=identity.centre_height_mm,
-                      seat_stop_x_mm=identity.seat_stop_x_mm, envelope=identity.envelope, mechanisms=tuple(identity.mechanisms))
+                      seat_stop_x_mm=identity.seat_stop_x_mm, cube_seat=identity.cube_seat, lens_seat=identity.lens_seat, envelope=identity.envelope, mechanisms=tuple(identity.mechanisms))
     if isinstance(identity, BreadboardIdentityV1):
         return KBoard(**common, size_x_mm=identity.size_x_mm, size_y_mm=identity.size_y_mm, thickness_mm=identity.thickness_mm,
                       pitch_mm=identity.pitch_mm, edge_offset_mm=identity.edge_offset_mm, thread=identity.thread)
@@ -241,13 +467,33 @@ class KernelCatalog:
     holders: tuple[KHolder, ...]
     mounts: tuple[KMount, ...]
     boards: tuple[KBoard, ...]
+    clamps: tuple[KClamp, ...] = ()
+    lens_tubes: tuple[KLensTube, ...] = ()
+    tube_clamps: tuple[KTubeClamp, ...] = ()
+    irises: tuple[KIris, ...] = ()
+    laser_clamps: tuple[KLaserClamp, ...] = ()
+    translation_stages: tuple[KTranslationStage, ...] = ()
+    gimbals: tuple[KGimbal, ...] = ()
+    clear_edges: tuple[KClearEdge, ...] = ()
+    three_points: tuple[KThreePoint, ...] = ()
+    self_centering_mounts: tuple[KSelfCentering, ...] = ()
+    rectangular_filters: tuple[KRectangularFilter, ...] = ()
+    rotation_references: tuple[KRotationReference, ...] = ()
+    thread_adapters: tuple[KThreadAdapter, ...] = ()
+    observation_screens: tuple[KObservationScreen, ...] = ()
+    detector_adapters: tuple[KDetectorAdapter, ...] = ()
     _index: dict[str, KMechanical] = field(default_factory=dict, compare=False, repr=False, hash=False)
 
     def __post_init__(self) -> None:
-        for name in ("posts", "holders", "mounts", "boards"):
+        for name in ("posts", "holders", "mounts", "boards", "clamps", "lens_tubes", "tube_clamps", "irises",
+                     "laser_clamps", "translation_stages", "gimbals", "clear_edges", "three_points", "self_centering_mounts",
+                     "rectangular_filters", "rotation_references", "thread_adapters", "observation_screens", "detector_adapters"):
             items = tuple(sorted(getattr(self, name), key=lambda m: m.identity))
             object.__setattr__(self, name, items)
-        members = [*self.posts, *self.holders, *self.mounts, *self.boards]
+        members = [*self.posts, *self.holders, *self.mounts, *self.boards, *self.clamps, *self.lens_tubes, *self.tube_clamps, *self.irises,
+                   *self.laser_clamps, *self.translation_stages, *self.gimbals, *self.clear_edges, *self.three_points,
+                   *self.self_centering_mounts, *self.rectangular_filters, *self.rotation_references, *self.thread_adapters, *self.observation_screens,
+                   *self.detector_adapters]
         index: dict[str, KMechanical] = {}
         for member in members:
             if member.identity in index:
@@ -265,7 +511,22 @@ class KernelCatalog:
         views = [view_of(identity, publisher) for identity, publisher in identities]
         own_boards = tuple(v for v in views if isinstance(v, KBoard))
         return cls(policy=policy, posts=tuple(v for v in views if isinstance(v, KPost)),
+                   clamps=tuple(v for v in views if isinstance(v, KClamp)),
+                   lens_tubes=tuple(v for v in views if isinstance(v, KLensTube)),
+                   tube_clamps=tuple(v for v in views if isinstance(v, KTubeClamp)),
+                   irises=tuple(v for v in views if isinstance(v, KIris)),
+                   detector_adapters=tuple(v for v in views if isinstance(v, KDetectorAdapter)),
+                   observation_screens=tuple(v for v in views if isinstance(v, KObservationScreen)),
+                   thread_adapters=tuple(v for v in views if isinstance(v, KThreadAdapter)),
+                   laser_clamps=tuple(v for v in views if isinstance(v, KLaserClamp)),
+                   translation_stages=tuple(v for v in views if isinstance(v, KTranslationStage)),
                    holders=tuple(v for v in views if isinstance(v, KHolder)),
+                   gimbals=tuple(v for v in views if isinstance(v, KGimbal)),
+                   clear_edges=tuple(v for v in views if isinstance(v, KClearEdge)),
+                   three_points=tuple(v for v in views if isinstance(v, KThreePoint)),
+                   self_centering_mounts=tuple(v for v in views if isinstance(v, KSelfCentering)),
+                   rotation_references=tuple(v for v in views if isinstance(v, KRotationReference)),
+                   rectangular_filters=tuple(v for v in views if isinstance(v, KRectangularFilter)),
                    mounts=tuple(v for v in views if isinstance(v, KMount)),
                    boards=tuple(boards) if boards is not None else own_boards)
 
@@ -296,7 +557,22 @@ class KernelCatalog:
         keep = set(identities)
         boards = tuple(b for b in self.boards if b.identity in keep) or self.boards
         return replace(self, posts=tuple(p for p in self.posts if p.identity in keep),
+                       lens_tubes=tuple(t for t in self.lens_tubes if t.identity in keep),
+                       tube_clamps=tuple(c for c in self.tube_clamps if c.identity in keep),
+                       irises=tuple(i for i in self.irises if i.identity in keep),
+                       detector_adapters=tuple(a for a in self.detector_adapters if a.identity in keep),
+                       observation_screens=tuple(s for s in self.observation_screens if s.identity in keep),
+                       thread_adapters=tuple(a for a in self.thread_adapters if a.identity in keep),
+                       laser_clamps=tuple(c for c in self.laser_clamps if c.identity in keep),
+                       translation_stages=tuple(s for s in self.translation_stages if s.identity in keep),
+                       clamps=tuple(c for c in self.clamps if c.identity in keep),
                        holders=tuple(h for h in self.holders if h.identity in keep),
+                       gimbals=tuple(m for m in self.gimbals if m.identity in keep),
+                       clear_edges=tuple(m for m in self.clear_edges if m.identity in keep),
+                       three_points=tuple(m for m in self.three_points if m.identity in keep),
+                       self_centering_mounts=tuple(m for m in self.self_centering_mounts if m.identity in keep),
+                       rotation_references=tuple(m for m in self.rotation_references if m.identity in keep),
+                       rectangular_filters=tuple(m for m in self.rectangular_filters if m.identity in keep),
                        mounts=tuple(m for m in self.mounts if m.identity in keep), boards=boards, _index={})
 
 
@@ -304,5 +580,5 @@ __all__ = [
     "CUSTOMER_TABLE_COLOR", "DEFAULT_MAX_GEOMETRY_CHECKS", "FACT_BASES", "BoxV1", "ForkBaseV1", "KBoard", "KHolder", "KMechanical",
     "KMember", "KMount", "KPost", "KernelCatalog", "MechanismKindV1", "MountHoldsV1", "MountKindV1", "MountMechanismV1",
     "OpticCategory", "OpticMechanicsV1", "OpticShapeV1", "PublicBasisV1", "ResolverPolicyV1", "VisualPrimitiveV1", "table_board",
-    "view_of",
+    "KRotationReference", "KDetectorAdapter", "KObservationScreen", "KIris", "KLaserClamp", "KThreadAdapter", "KLensTube", "KTubeClamp", "KTranslationStage", "view_of",
 ]

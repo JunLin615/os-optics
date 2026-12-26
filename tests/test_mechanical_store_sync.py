@@ -450,3 +450,66 @@ def test_the_store_refuses_a_document_that_is_not_an_opensci_release(empty_catal
     with pytest.raises(CatalogError) as version:
         store.add_release(OPENSCI_BYTES, source="sync", expected_version=NEXT_VERSION)
     assert version.value.code is CatalogErrorCode.CATALOG_INTEGRITY_FAILED and store.state()["stored"] == {}
+
+
+def test_sync_accepts_schema_12_and_checks_its_manifest_binding(tmp_path, monkeypatch):
+    from catalog_service_stub import CatalogServiceState
+
+    state = CatalogServiceState()
+    document = fixture_document(OPENSCI_FIXTURE)
+    document["schema_version"] = "1.2"
+    data = canonicalize_osc1_bytes(seal_mechanical_document(document))
+    state.publish_mechanical(data)
+
+    def manifest(*args, **kwargs):
+        from os_optics.assembly_plan.mechanical.model import MechanicalCatalogManifestV1
+
+        return MechanicalCatalogManifestV1.model_validate(state.mechanical_manifest())
+
+    monkeypatch.setattr(catalog_service.remote, "fetch_mechanical_manifest", manifest)
+    downloads = []
+
+    def download(url, entry, *, timeout):
+        downloads.append(url)
+        return data
+
+    monkeypatch.setattr(catalog_service.remote, "fetch_release", download)
+    env = {"OPENSCI_CATALOG_DIR": str(tmp_path), "OPENSCI_CATALOG_URL": "http://127.0.0.1:3737"}
+    assert catalog_service.sync_mechanical(environ=env)["outcome"] == "DOWNLOADED"
+    assert catalog_service.check_mechanical(environ=env)["up_to_date"] is True
+    state.publish_mechanical(data, schema_version="1.1")
+    checked = catalog_service.check_mechanical(environ=env)
+    synced = catalog_service.sync_mechanical(environ=env)
+    assert checked["outcome"] == synced["outcome"] == "FAILED"
+    assert checked["error"]["code"] == synced["error"]["code"] == "CATALOG_INTEGRITY_FAILED"
+    assert checked["up_to_date"] is False
+    assert len(downloads) == 1  # Check reports the mismatch without downloading, and sync rejects the held bytes.
+    env["OPENSCI_CATALOG_DIR"] = str(tmp_path / "empty")
+    report = catalog_service.sync_mechanical(environ=env)
+    assert report["outcome"] == "FAILED" and report["active"] is None
+
+
+def test_catalog_sync_uses_the_explicit_trial_token_for_only_the_display_index(online, stub, monkeypatch):
+    from os_optics.catalog.display_geometry import ENV_DISPLAY_TRIAL_TOKEN
+
+    token = "x" * 32
+    monkeypatch.setenv(ENV_DISPLAY_TRIAL_TOKEN, token)
+    entry = stub.state.publish_mechanical(OPENSCI_BYTES)
+    calls = []
+
+    def fetch_display(url, *, accept, limit, etag, trial_token):
+        calls.append((url, accept, etag, trial_token))
+        data = json.dumps({
+            "schema": "opensci.display_geometry.catalog", "schema_version": "2.0", "usage": "internal_trial",
+            "mechanical_version": OPENSCI_VERSION, "mechanical_sha256": entry["sha256"], "parts": [],
+        }).encode()
+        return 200, {"content-type": "application/json", "cache-control": "no-store"}, data
+
+    monkeypatch.setattr(catalog_service.remote, "fetch_display", fetch_display)
+    code, report = _cli("catalog", "sync")
+    assert code == 0 and report["mechanical"]["outcome"] == "DOWNLOADED"
+    assert report["display_geometry"]["outcome"] == "AVAILABLE"
+    assert calls == [(f"{stub.url}/api/v1/catalog/display-geometry/{OPENSCI_VERSION}.json?schema_version=2.0",
+                      "application/json", None, token)]
+    assert not (online.root.parent / "display-geometry-v2").exists()
+    assert token not in json.dumps(report)

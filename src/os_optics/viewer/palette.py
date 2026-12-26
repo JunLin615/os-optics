@@ -25,6 +25,11 @@ TARGET_PLANE_ALPHA = 0.5
 
 # Experimental Lab Assembly: part classes (PreviewPartV1.category -> class below), plus the customer's own hardware.
 ASSEMBLY_CLASSES = (
+    DisplayClass("LENS_TUBE", (.24, .31, .40), 1.0, "Lens tube", "透镜套筒"),
+    DisplayClass("TUBE_CLAMP", (.34, .42, .52), 1.0, "Tube clamp", "套筒安装夹"),
+    DisplayClass("TRIAL_FASTENER", (.94, .55, .18), 1.0, "Assumed fastener", "假设紧固件"),
+    DisplayClass("RETAINING_RING", (.16, .64, .61), 1.0, "Retaining ring", "压圈"),
+    DisplayClass("TRIAL_RING", (.94, .55, .18), 1.0, "Assumed ring", "假设新增压圈"),
     DisplayClass("OPTIC", (0.42, 0.74, 0.93), GLASS_ALPHA, "Optics", "光学元件"),
     DisplayClass("MOUNT", (0.93, 0.56, 0.2), 1.0, "Optic mounts", "镜架"),
     DisplayClass("STAGE", (0.79, 0.3, 0.24), 1.0, "Adjustment stages", "调整台"),
