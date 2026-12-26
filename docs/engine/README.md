@@ -173,6 +173,7 @@ os-optics catalog use 2026-09-30.3         # make a stored release the active on
 os-optics catalog mechanical list          # the mechanical catalog in effect (--kind, --holds-size MM, --mechanical FILE)
 os-optics catalog mechanical show OS-MECH-...   # one identity's facts
 os-optics catalog mechanical status        # which mechanical documents are in effect, and from where
+os-optics catalog mechanical seal mine.json --out mine.json   # fill in a USER document's content_digest
 ```
 
 `catalog sync` also fetches the public mechanical catalog when the service offers it (verified by SHA-256; a service
@@ -2273,7 +2274,12 @@ Preview, view and the design BOM still work for these plans.
 
 The mechanical catalog in effect is the active release `catalog sync` or `catalog import` stored, or the documents you
 name with `--mechanical FILE` (repeatable) or `OS_OPTICS_MECHANICAL_CATALOG`, including your own hardware (`USER-MECH-*`,
-publisher `USER`); `os-optics catalog mechanical list | show | status` reads it. The user guide pages
+publisher `USER`); `os-optics catalog mechanical list | show | status` reads it and `catalog mechanical seal FILE
+--out FILE` fills in a USER document's `content_digest`, writing its osc1 canonical bytes. Documents you name replace
+the plan's documents of their publisher only, also on `derive --from`. A plan binds a USER document by the SHA-256 of
+its exact bytes: a JSON API host passes it as text or bytes, since an object is identified by its canonical bytes and is
+refused (`MECHANICAL_CATALOG_INVALID`, `details.reason` `USER_DOCUMENT_BYTES_REQUIRED`) where a plan binds other bytes
+of that `mechanical_version`. The user guide pages
 `docs/en/assembly-plan.md` and `docs/en/mechanical-catalog.md` describe the plan and the catalog in full. From Python:
 
 ```python
