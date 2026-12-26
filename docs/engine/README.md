@@ -2193,6 +2193,17 @@ hardware, and the head revision's recorded `derive_options` (customer table, bea
 customer-owned optics; the search budget comes from the current policy). A flag given overrides that one setting, a table
 flag one field of the recorded table, and `--no-inherit` uses only the flags given. Standard error names the settings kept.
 
+The plan check judges each chain's mount against the Project's nominal beam as derive does (`_oblique_findings` in
+`assembly_plan/interfaces.py`): the beam visits of the context's beam axes give each optic's worst incidence and offset
+(`kernel.resolve._incidences`), and `kernel.resolve.oblique_status` judges the mount's bore there. A bore that clips the
+policy footprint gives `BEAM_CLIPPED_AT_INCIDENCE` (ERROR, the optic and its mount, with `incidence_deg`, `offset_mm`,
+`clearance_mm`, `max_incidence_deg` and `assumed_mount_facts`); one that passes only the lenient check on an unrecorded
+clear aperture gives `OBLIQUE_CLEARANCE_UNVERIFIED` (UNKNOWN). A cube and an optic the beam does not visit are not judged.
+So a `set_hardware` swap to a mount that clips a fold mirror's beam is found at check time. A holder whose fork points at
+its fixing hole but whose slot does not reach it (`move_optic` with `refix` `KEEP_HOLE`, or `set_fixation` on a hole too
+near or too far) gives `RANGE_EXCEEDED` of the optic with the slot-travel `range_id`, `slot_mm` and `along_mm`, in place
+of `FIXATION_HOLE_INVALID` (which keeps the holes off the grid, off the fork's centreline or shared).
+
 A plan puts the Project's design +Z axis along lab height. Design items the plan does not mount are checked against the
 board (`_placement_findings` in `assembly_plan/interfaces.py`, `tests/test_plan_placement.py`).
 `PLACEMENT_BELOW_BOARD`, an error, judges the body of an item that reserves an envelope: the corners of its box or
