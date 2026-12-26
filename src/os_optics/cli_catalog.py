@@ -1,4 +1,4 @@
-"""``os-optics catalog status|check|sync|verify|import|use|materials|material`` and ``os-optics project update-catalog``.
+"""``os-optics catalog status|check|sync|verify|import|use|materials|material|mechanical`` and ``os-optics project update-catalog``.
 
 Material discovery (``os_optics.catalog_materials``; ``--catalog FILE`` before the subcommand browses that release):
 
@@ -45,6 +45,8 @@ The public optical catalog lives in a local store synchronized with the OpenSci 
   ``catalog import FILE`` stores a mechanical document as well as an optical release (detected by
   its schema), and ``catalog mechanical list|show|status`` browse the mechanical documents in effect (``--mechanical
   FILE``, else ``OS_OPTICS_MECHANICAL_CATALOG``, else the active stored release; no token, no network);
+* ``catalog mechanical seal FILE [--out FILE]``: set a USER mechanical document's ``content_digest`` and write it as its
+  osc1 canonical bytes (``SEAL_DESCRIPTION``); exit 0, 64 (unreadable / unwritable), 65 (not a valid USER document);
 * ``project update-catalog project.json [--out FILE] [--catalog FILE] [--include-changed]``: re-pin the Project's
   catalog components to the active release where their product is unchanged; exit 0 (``CURRENT`` / ``UPDATED`` /
   ``UPDATED_UNVERIFIED``: re-pinned, but some products changed or could not be compared, so run the Project again and
@@ -93,6 +95,14 @@ MECHANICAL_DESCRIPTION = (
     "USER-MECH-*), else those OS_OPTICS_MECHANICAL_CATALOG names (paths separated by the system path separator), else the "
     "active release 'catalog sync' or 'catalog import' stored. No token and no network are used. Exit codes: 0, 64 = an "
     "unreadable file, 65 = no usable mechanical catalog (or an invalid document), 1 = 'show' of an unknown identity."
+)
+SEAL_DESCRIPTION = (
+    "Seal your own USER mechanical document: set its content_digest to the digest of its content and check the result "
+    "as --mechanical FILE does. --out writes the sealed document as its osc1 canonical bytes (compact JSON with sorted "
+    "keys), the form a host's JSON object of the same document is identified by; without --out nothing is written. A "
+    "plan binds a USER document by the SHA-256 of its exact bytes, so seal it before you derive a plan from it. OPENSCI "
+    "releases come sealed from the catalog service and are not sealed here. Exit codes: 0, 64 = an unreadable FILE or "
+    "an unwritable --out, 65 = not a USER mechanical document, or not a valid one once sealed."
 )
 MECHANICAL_KINDS = ("POST", "POST_HOLDER", "MOUNT", "BREADBOARD")
 #: The engineering facts a one-line listing shows for each kind (``catalog mechanical list``).
@@ -270,6 +280,11 @@ def register(catalog_commands: argparse._SubParsersAction) -> None:
         parser.add_argument("--mechanical", action="append", default=[], metavar="FILE",
                             help="a public mechanical catalog document to use (repeatable)")
         parser.set_defaults(handler=handler)
+    sealed = mechanical_sub.add_parser("seal", help="fill in the content_digest of your own USER mechanical document",
+                                       description=SEAL_DESCRIPTION)
+    sealed.add_argument("file", metavar="FILE", help="a USER mechanical document (USER-MECH-* identities)")
+    sealed.add_argument("--out", metavar="FILE", help="write the sealed document here (may be FILE itself)")
+    sealed.set_defaults(handler=_mechanical_seal)
 
 
 def register_project(project_commands: argparse._SubParsersAction) -> None:
@@ -483,6 +498,65 @@ def _mechanical_status(args: argparse.Namespace) -> int:
         document["next_steps"] = ["os-optics catalog sync", "os-optics catalog import FILE", "--mechanical FILE"]
     _out(document)
     return 0 if not sources.empty else NOT_READY
+
+
+def _mechanical_seal(args: argparse.Namespace) -> int:
+    from .assembly_plan.mechanical import (MECHANICAL_CATALOG_SCHEMA_ID, MechanicalCatalogError, canonical_mechanical_bytes,
+                                           load_mechanical_document, seal_mechanical_document)
+    from .assembly_plan.mechanical.model import PUBLISHER_USER
+    from .cli_project import _write_atomically
+
+    try:
+        data = Path(args.file).read_bytes()
+    except OSError as exc:
+        print(f"error: cannot read the mechanical document: {exc}", file=sys.stderr)
+        return USAGE_ERROR
+
+    def refused(message: str, details: dict | None = None) -> int:
+        _out({"status": "ERROR", "error": {"code": "MECHANICAL_CATALOG_INVALID", "message": message,
+                                           "details": {"location": args.file, **(details or {})}}})
+        return LOCAL_INPUT_ERROR
+
+    try:
+        document = json.loads(data.decode("utf-8"))
+    except (UnicodeDecodeError, ValueError, RecursionError) as exc:
+        return refused(f"the mechanical document is not valid UTF-8 JSON: {exc}")
+    if not isinstance(document, dict) or document.get("schema") != MECHANICAL_CATALOG_SCHEMA_ID:
+        return refused(f"not a mechanical catalog document (schema {MECHANICAL_CATALOG_SCHEMA_ID} expected)")
+    if document.get("publisher") != PUBLISHER_USER:
+        return refused("only a USER mechanical document is sealed here: an OPENSCI release comes sealed from the catalog "
+                       "service", {"publisher": document.get("publisher")})
+    try:
+        load_mechanical_document(data, publisher=PUBLISHER_USER)
+        input_valid = True
+    except MechanicalCatalogError:
+        input_valid = False
+    try:
+        sealed = canonical_mechanical_bytes(seal_mechanical_document(document))
+    except ValueError as exc:  # outside the osc1 JSON domain (a non-finite number, an unpaired surrogate, ...)
+        return refused(f"the mechanical document cannot be sealed: {exc}")
+    try:
+        loaded = load_mechanical_document(sealed, location=args.file, publisher=PUBLISHER_USER)
+    except MechanicalCatalogError as exc:
+        _out({"status": "ERROR", "error": exc.as_dict()})
+        return LOCAL_INPUT_ERROR
+    # a file already sealed in canonical form is not rewritten in place
+    write = bool(args.out) and not (sealed == data and _same_file(args.out, args.file))
+    if write:
+        try:
+            _write_atomically(args.out, sealed)
+        except OSError as exc:
+            print(f"error: cannot write the sealed document: {exc}", file=sys.stderr)
+            return USAGE_ERROR
+    report = {"status": "SEALED", "publisher": loaded.publisher, "mechanical_version": loaded.document.mechanical_version,
+              "identities": len(loaded.document.identities), "content_digest": loaded.document.content_digest,
+              "sha256": loaded.sha256, "size_bytes": loaded.size_bytes, "input_valid": input_valid,
+              "input_canonical": sealed == data, "out": args.out, "written": write}
+    if not args.out:
+        report["next_step"] = {"message": "nothing was written: run the command again with --out to save the sealed document",
+                               "command": f"os-optics catalog mechanical seal {args.file} --out {args.file}"}
+    _out(report)
+    return 0
 
 
 def _use(args: argparse.Namespace) -> int:
