@@ -403,7 +403,7 @@ class Observations:
                 dispersive=pk.dispersive, delays=pk.delays,
                 power_bound_W=(min(pk.power_bound_W, pk.chief_power()) if pk.bulk_loss_unknown and pk.power_bound_W is not None
                                 else pk.power_bound_W), polarization_open=pk.polarization_open,
-                grating_steps=pk.grating_steps, coincidence=pk.coincidence, polarization_component=pk.src.polarization_component,
+                grating_steps=pk.grating_steps, groove_path_mm=pk.groove_path, coincidence=pk.coincidence, polarization_component=pk.src.polarization_component,
                 sampling=sampling, taken_at=taken_at, taken_upper_W=taken_upper_W, taken_lower_W=pk.taken_lower_W,
                 reference_promoted=pk.reference_promoted, samples_unresolved=pk.samples_unresolved,
             )

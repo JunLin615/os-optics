@@ -747,7 +747,8 @@ interferometer the arms meet those coatings differently, so:
   `value_basis` of kind `ESTIMATE` with `UNSTATED_PHASE_AS_INTERFACE` and the passes that leave the phase open, in the form
   `<surface_id>:<event>:<side>`. Where such a pass also states no optical path (an ideal or tabulated thin lens, a Faraday rotator, a
   grating) the pair's `phase_difference_rad` and `combined_power_collinear_W` are stated on the thin-element path (a lens's paraxial
-  `-n h^2 / 2f` at the chief ray's height, nothing for the others, no substrate path) with `THIN_ELEMENT_PATH` and those passes in their
+  `-n h^2 / 2f` at the chief ray's height, at a grating both beams take in the same orders the groove phase `m K . (r_a - r_b)` of
+  their hit points, nothing for the others, no substrate path) with `THIN_ELEMENT_PATH` and those passes in their
   entry, `optical_path_difference_mm` has no value (the error of any estimate of it has no bound) and `phase_statement` names the
   passes; the phase may be any, so the range below is the statement. Behind a modulator beam of open phase they have no value
   (`PHASE_UNDEFINED`), and so does the plane's `CoherentSuperposition.total_power_W` behind any of these elements (its arrivals
