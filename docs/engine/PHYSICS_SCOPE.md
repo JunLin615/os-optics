@@ -3974,8 +3974,18 @@ the beam's power on the region's apertures. Each moment radiates its own envelop
 (`j_m` the spherical Bessel function; `sinc(z)` for the zeroth), so the pixel's far field is the integral of the beam over its aperture
 to that tolerance. By Parseval the omitted part holds at most that share of the power over all directions, so a relative power `s` moves
 by at most about `2 sqrt(1e-10 s)` through it. Degree 4 resolves a flat beam to the tolerance down to about 2.5 pitches; a curved beam whose
-phase changes by more than about 0.7 rad across a pixel at its radius (`k a w / |R|` above about 0.7; `2e-9` of its power omitted at 1,
-`2e-6` at 2) is not resolved to it, and the omitted share is not reported. Before (the field taken at the pixel centres and held over each
+phase changes by more than about 0.7 rad across a pixel at its radius (`k a w / |R|` above about 0.7; `2.5e-9` of its power omitted at 1,
+`1.6e-6` at 2, `3.5e-3` at 5) is not resolved to it, and the result says so: `validity.aperture_moments_resolved` false, reason
+`MODULATOR_APERTURE_MOMENTS_UNRESOLVED`, the largest omitted share `e` and the bound `2 sqrt(e) + e` on how far it may move a relative
+power (`aperture_moment_error`), with a record per such beam (`aperture_moments_unresolved`: beam, degree, omitted share, bound),
+present only then. The run's check `aperture_moment_omitted_share` fails (against `1e-10`); while the bound is at most `1e-2`
+(`APERTURE_MOMENT_MAX_ERROR`, the size the model allows its other approximations; `k a w / |R|` up to about 2.7) the values stand,
+and above it every value but the incident power is `OUT_OF_MODEL_SCOPE` (an estimate with that check). Against a brute-force far field
+of the apertures (64 Gauss nodes per aperture axis, `tests/test_modulator_curved_beam.py`) the orders of a beam of 8 pitches at
+`k a w / |R|` of 1 and 2 agree within `2 sqrt(e s) + e` (measured: `1.6e-6 sqrt(s)` and `7.6e-5 sqrt(s)`, against bounds of `1e-4 sqrt(s)`
+and `2.6e-3 sqrt(s)`); the reported share matches a brute-force projection within 1 %. Raising the degree past 4 for such beams
+would resolve them (degree 7 at 2) but the normalization holds one pair of envelopes per pair of moments, about 5.5 times the pairs.
+Before (the field taken at the pixel centres and held over each
 pixel) every order took the envelope across its whole spot, where the exact field takes it at the order's centre alone: a uniform pattern's
 first order under a beam of 8 pitches came out 16 % high. `tests/test_modulator_aperture.py` compares uniform patterns, whose orders are
 `|E(alpha_pq, beta_pq)|^2` times the obliquity averaged over the beam's angular spectrum (analytic for any Gaussian, curved or not), with

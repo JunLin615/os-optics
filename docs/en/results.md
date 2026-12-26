@@ -38,7 +38,10 @@ Even a `KNOWN` order power depends on that assumption.
 
 Each pixel integrates the incident beam over its active aperture, so the weak diffraction orders near a zero of the pixel's
 envelope under a narrow or curved beam come much closer to their exact values. A strongly curved beam, whose phase changes by
-more than about 0.7 rad across a pixel, is not resolved to the stated tolerance, and no field reports that yet (issue #397).
+more than about 0.7 rad across a pixel, is not resolved to the stated tolerance. Then
+`arrays.summary.validity.aperture_moments_unresolved` names the beam and the share of its power left out, the check
+`aperture_moment_omitted_share` fails, and `aperture_moment_error` bounds how far a relative power may move. Above 0.01 the
+values are `OUT_OF_MODEL_SCOPE` estimates (`MODULATOR_APERTURE_MOMENTS_UNRESOLVED`).
 
 For LCOS, `arrays.summary.reflection_matrix` indicates a full per-level polarization response.
 `arrays.summary.subpixel_field` describes the field sampled within each pixel. Check

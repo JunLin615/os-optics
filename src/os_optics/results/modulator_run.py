@@ -383,6 +383,11 @@ def _scope_message(check: ValidityCheck) -> str:
     if check.code == kernel.NORMALIZATION_UNRESOLVED:
         return ("The propagating integral is unresolved or the integrated output violates the device power budget. "
                 "Treat the reported value as an estimate. See arrays.summary.validity.normalization_unresolved.")
+    if check.code == kernel.APERTURE_MOMENTS_UNRESOLVED:
+        return (f"a beam's wavefront is too strongly curved for the aperture moments: they omit {check.observed} of its power on the "
+                f"pixel apertures, above the model's {check.maximum}, and a relative power may move by more than "
+                f"{kernel.APERTURE_MOMENT_MAX_ERROR:g} through it; the value is the scalar model's estimate (see "
+                "arrays.summary.validity.aperture_moments_unresolved)")
     if check.code == kernel.BEAM_BELOW_PIXEL_SCALE:
         return (f"a beam's radius along a pixel axis is {check.observed} pitches, below the model's {check.minimum}: the field varies "
                 "within a pixel and the value is the scalar model's estimate (widen the beam on the device)")
@@ -418,6 +423,11 @@ def _analysis(results: Any, device_id: str, surf: SurfaceG, request: Any, out: k
     beam_check = ValidityCheck(parameter="beam_radius_pitches", minimum=validity["beam_radius_min_pitches"],
                                observed=_sig(validity["beam_radius_pitches"]), within=bool(validity["beam_resolved"]), code=validity["beam_reason"])
     checks.append(beam_check)
+    moment_check = None
+    if validity.get("aperture_moments_resolved") is False:  # (only then: an analysis whose moments meet their tolerance keeps its checks)
+        moment_check = ValidityCheck(parameter="aperture_moment_omitted_share", maximum=validity["aperture_moment_rtol"],
+                                     observed=_sig(validity["aperture_moment_omitted_share"]), within=False, code=validity["aperture_moments_reason"])
+        checks.append(moment_check)
     unknown = validity.get("polarization_unknown_beams")
     polarization_check = None
     if unknown is not None:
@@ -449,7 +459,10 @@ def _analysis(results: Any, device_id: str, surf: SurfaceG, request: Any, out: k
     quantities: list[Quantity] = []
     # every value but the incident power rests on the pixel sampling of the beams; a beam of unknown polarization on an LCOS
     # bounds the relative values (their bounds) and leaves the maps estimates
-    outside = ValueBasis(kind=ValueKind.ESTIMATE, validity=(beam_check,)) if not beam_check.within else None
+    # (or a beam's aperture moments omit so much of its power that a relative power may move by more than the model's size)
+    outside = (ValueBasis(kind=ValueKind.ESTIMATE, validity=(beam_check,)) if not beam_check.within
+               else ValueBasis(kind=ValueKind.ESTIMATE, validity=(moment_check,))
+               if moment_check is not None and not validity["aperture_moments_in_domain"] else None)
     # a normalization the quadrature does not resolve: every value it scales is the stated arithmetic's estimate, and so is an
     # interval that adds one (the intervals of a beam of unknown polarization through a coupling matrix hold whatever it is)
     unresolved = (ValueBasis(kind=ValueKind.ESTIMATE, validity=(normalization_check,))
