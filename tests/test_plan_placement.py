@@ -298,7 +298,8 @@ def test_the_vertical_axis_rule_is_a_plan_wide_info_finding_of_the_layout_check(
     finding = make_finding(code, (), check=FindingCheckV1.PLAN_LAYOUT, source=FindingSourceV1.CHECK,
                            details={"items": [{"item_id": "cmp-1", "optical_axis_lab": [0.0, 0.0, 1.0]}], "items_total": 1})
     assert finding_problems(finding) == [] and finding.severity.value == "INFO" and finding.item_ids == ()
-    for name in ("details.items", "details.turn_axis", "details.turn_pivot_mm", "details.translation_mm", "--from"):
+    for name in ("details.items", "details.turn_axis", "details.turn_pivot_mm", "details.translation_mm", "--from",
+                 "details.left_behind"):
         assert name in FINDING_RULES[code].message
     with pytest.raises(ValueError):
         make_finding(code, ("cmp-1",), check=FindingCheckV1.PLAN_LAYOUT, source=FindingSourceV1.CHECK)

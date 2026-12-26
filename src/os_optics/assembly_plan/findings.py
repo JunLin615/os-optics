@@ -184,8 +184,8 @@ _PLAN_RULES: dict[PlanFindingCodeV1, FindingRule] = {
         _S.INFO, (0,), None, (_C.PLAN_LAYOUT,),
         "The optical axis of these design items is vertical in the lab (details.items). To lay it horizontal at the beam "
         "height, turn every component and free observation plane a quarter turn about details.turn_axis around "
-        "details.turn_pivot_mm and move them by details.translation_mm (os-optics project update, op transform). No turn "
-        "moves what details.left_behind lists: remove its system apertures."),
+        "details.turn_pivot_mm, move them by details.translation_mm (os-optics project update, op transform), derive with "
+        "--from. No turn moves details.left_behind: remove its system apertures."),
 }
 
 _ISSUE_SEVERITY: dict[LocalValidationStatusV1, FindingSeverityV1] = {
