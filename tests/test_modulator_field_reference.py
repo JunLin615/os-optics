@@ -362,7 +362,9 @@ def test_only_beams_lighting_both_mirror_states_share_the_interception_limit():
 
 @pytest.mark.parametrize("offset", [0.8, 0.9, 1.1])
 def test_a_weak_tail_on_the_other_mirror_state_keeps_a_finite_flux_scale(offset):
-    """In the opposite half the amplitude survives where its square can underflow."""
+    """In the opposite half the amplitude survives where its square can underflow. There the tail falls by about ``e^7``
+    across a mirror: its aperture moments widen its pattern, so its state's flux factor moves from the smooth field's
+    (about 1.23) by a few percent, to 1.20 and 1.29 (the tail on the off mirrors, and on the on ones)."""
     half = np.zeros((1080, 1920), dtype=np.int8)
     half[:, :960] = 1
     left, right = (replace(dmd_beam(0.04), position_mm=(x, 0.0)) for x in (-offset, offset))
@@ -371,7 +373,7 @@ def test_a_weak_tail_on_the_other_mirror_state_keeps_a_finite_flux_scale(offset)
     assert result.scalars["validity"]["micromirror_interception"]["beam_indices"] == [0, 1]
     for beam in result.scalars["beams"]:
         assert beam["state_scale"]["on"] == 1.0
-        assert 1.22 < beam["state_scale"]["off"] < 1.25
+        assert 1.18 < beam["state_scale"]["off"] < 1.31
     # Compare with two uniform patterns at the same pixel coordinates. A zero-power beam keeps the same region.
     on = modulator_field(dmd(), 1, "BINARY", [left, replace(right, power_w=0.0)], request)
     off = modulator_field(dmd(), 0, "BINARY", [replace(left, power_w=0.0), right], request)

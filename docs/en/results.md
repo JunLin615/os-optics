@@ -36,6 +36,9 @@ Using the projected area of each tilted mirror instead changes two strong orders
 [24-degree stripe example](../engine/PHYSICS_SCOPE.md#p10n-modulator-field-focal-pattern-directions-and-orders-of-a-pixelated-modulator).
 Even a `KNOWN` order power depends on that assumption.
 
+Each pixel integrates the incident beam over its active aperture, so a narrow or curved beam no longer biases the weak
+diffraction orders near a zero of the pixel's envelope.
+
 For LCOS, `arrays.summary.reflection_matrix` indicates a full per-level polarization response.
 `arrays.summary.subpixel_field` describes the field sampled within each pixel. Check
 `arrays.summary.validity.normalization_unresolved` before using the power of any modulator. If it

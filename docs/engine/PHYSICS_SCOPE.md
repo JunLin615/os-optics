@@ -3949,30 +3949,47 @@ response or DMD tilts), the pattern it shows, the TEM00 beams on its active face
 scalars for the analysis document.
 
 **Field.** The illuminated region is the rectangle of pixels within `roi_beam_radii` (default 3) beam radii of a beam's footprint, clipped to the
-array; every reported array keeps the original pixel indices. Each beam's unit-power field is sampled at the pixel centres (Gaussian amplitude
-with the `|d_z|` flux factor, incident tilt, wavefront curvature) and is taken constant over a pixel apart from the tilt. A beam whose radius
-along a pixel axis is below two pitches has its irradiance integrated over each pixel instead (each pixel's amplitude the root of its mean
-irradiance), so its power on the array is its integral over the pixels and never more than the beam's power; below four pitches its other
-values are out of the model's domain (below). A pixel's active aperture is the centred rectangle `pitch sqrt(fill_factor)` per axis; light on the gaps is not
-delivered. LCOS: the field across the beam splits as in the trace (P10m): along `a_t = a - (a . d) d`, normalized, and `b_t = d x a_t`, the
+array; every reported array keeps the original pixel indices. Each beam's unit-power field (Gaussian amplitude with the `|d_z|` flux factor,
+incident tilt, wavefront curvature) is integrated over each pixel's active aperture: apart from the tilt it is expanded about the pixel's
+centre in the Legendre polynomials orthonormal over the aperture, `g(x_n + u, y_n + v) = sum_m g_m P_mx(2 u / a_x) P_my(2 v / a_y)`, each
+moment the field's mean against its polynomial (Gauss-Legendre, 7 nodes per axis; the field's logarithm is a quadratic form, so every
+pixel's moments are matrix products over the nodes), to the least total degree, at most 4, whose omitted moments carry at most `1e-10` of
+the beam's power on the region's apertures. Each moment radiates its own envelope, `e_m(z) = (-i)^m sqrt(2m + 1) j_m(pi z)` per axis
+(`j_m` the spherical Bessel function; `sinc(z)` for the zeroth), so the pixel's far field is the integral of the beam over its aperture
+to that tolerance. By Parseval the omitted part holds at most that share of the power over all directions, so a relative power `s` moves
+by at most about `2 sqrt(1e-10 s)` through it. Degree 4 resolves a flat beam to the tolerance down to about 2.5 pitches; a curved beam whose
+phase changes by more than about 0.7 rad across a pixel at its radius (`k a w / |R|` above about 0.7; `2e-9` of its power omitted at 1,
+`2e-6` at 2) is not resolved to it, and the omitted share is not reported. Before (the field taken at the pixel centres and held over each
+pixel) every order took the envelope across its whole spot, where the exact field takes it at the order's centre alone: a uniform pattern's
+first order under a beam of 8 pitches came out 16 % high. `tests/test_modulator_aperture.py` compares uniform patterns, whose orders are
+`|E(alpha_pq, beta_pq)|^2` times the obliquity averaged over the beam's angular spectrum (analytic for any Gaussian, curved or not), with
+the kernel: every share above `1e-6` within `1e-4` relative or the bound above (strong orders within `1.3e-5`), against up to 16 %
+(flat), 35 % (oblique, turned and curved), 4 % (2 x 2 samples of a uniform sub-pixel field) and 15 % (all-on micromirrors at 24 deg)
+before, for orders above `1e-3`. The incident power on the array is the beam's pixel-sampled power (the field at the pixel centres
+times the pitch cell), and the fractions weight each pixel by its mean irradiance over its aperture. A beam whose radius along a pixel
+axis is below two pitches has its irradiance integrated over each pixel instead (each pixel's amplitude the root of its mean
+irradiance, its only moment), so its power on the array is its integral over the pixels and never more than the beam's power; below four
+pitches its other values are out of the model's domain (below). A pixel's active aperture is the centred rectangle `pitch sqrt(fill_factor)`
+per axis; light on the gaps is not delivered. LCOS: the field across the beam splits as in the trace (P10m): along `a_t = a - (a . d) d`, normalized, and `b_t = d x a_t`, the
 beam's field z component following from its x and y (the field is transverse). The `a_t` component is multiplied by `amplitude exp(+i
 phase)` (a `LEVELS` pattern through the phase response at the light's wavelength), the `b_t` component is reflected unmodulated, the two add
-in irradiance; each pixel radiates `sinc(a_x (alpha - alpha_0) / lambda) sinc(a_y (beta - beta_0) / lambda)` about the specular direction.
+in irradiance; each pixel radiates `sinc(a_x (alpha - alpha_0) / lambda) sinc(a_y (beta - beta_0) / lambda)` about the specular direction
+from its mean field, and each higher moment its own envelope.
 A response that states its reflection matrix (P10m) maps each pixel's field by its level's `M_g`: a stated polarization leaves as the
 coherent `field_a = (aa j_a + ab j_b) g` and `field_b = (ba j_a + bb j_b) g`; unpolarized light as the incoherent halves from each incident
 polarization, `field_a`, `field_b` and, where `M` couples them, `field_ab = ab g / sqrt 2` (the a output from the incident b) and
 `field_ba`; `DEVICE_PLANE` adds the matrices (`jones_aa`, `jones_ab`, `jones_ba`, `jones_bb`), the summary `reflection_matrix`
 `STATED` and the assumption of a stated polarization change.
-A pattern's sub-pixel field at the light's wavelength (P10m) takes the place of the pixels' values: each beam is sampled at the field's
-sample centres instead of the pixel centres (each sample lit over its `pitch / s` share of the pitch cell, so the incident power on the
+A pattern's sub-pixel field at the light's wavelength (P10m) takes the place of the pixels' values: each beam is integrated over each
+sample's aperture `a / s` instead of the pixel's (each sample lit over its `pitch / s` share of the pitch cell, so the incident power on the
 array and every relative value keep their meaning), each sample multiplies it by its a-a element (or maps it by its matrix, as `M_g`
 above) and radiates its part of the aperture, `sinc(a_x (alpha - alpha_0) / (s_x lambda)) sinc(a_y (beta - beta_0) / (s_y lambda))`, from
 its own position. The power normalization takes each sample of a pixel as a state on the pixel lattice: a pair of samples weights the
 lattice's Fourier coefficients of the obliquity-weighted sample envelope by `exp(-i k ((alpha - alpha_0) dx + (beta - beta_0) dy))` of
 their offset, so the hemisphere still holds the delivered fraction (`fill_factor (|J_a|^2 <|aa|^2> + |J_b|^2)` over the samples). A field
 equal on every sample of a pixel is the per-pixel model's by construction: the samples' envelopes sum to the pixel's, `sum_j (a / s)
-sinc(a alpha / (s lambda)) exp(-i k alpha dx_j) = a sinc(a alpha / lambda)`, term by term in the normalization too; what differs is the
-incident beam, taken at the samples instead of held over each pixel. The beam-radius domain stays four pixel pitches. `DEVICE_PLANE`
+sinc(a alpha / (s lambda)) exp(-i k alpha dx_j) = a sinc(a alpha / lambda)`, term by term in the normalization too, and the samples'
+moments hold the beam over the same aperture: both give its integral to the moments' tolerance. The beam-radius domain stays four pixel pitches. `DEVICE_PLANE`
 maps are then `[sample rows][sample columns]` at the samples' `x_mm` / `y_mm` with the samples' elements (`subpixel_aa`, and
 `subpixel_ab` / `subpixel_ba` / `subpixel_bb` of a whole matrix); the summary's `subpixel_field` states the wavelength, sampling, form
 (`AA` or `MATRIX`), digest, the samples' aperture and the RMS difference between each pixel's mean a-a sample and the pattern's per-pixel
@@ -4015,7 +4032,9 @@ rather than raise.
 **What the normalization resolves.** Light at the horizon sets the error: the obliquity `gamma` ends there as a square root, so the
 Fourier coefficients of the weights fall slowly with the lag. The weights take 64 to 1024 samples per lattice period and axis, as many as
 `NORMALIZATION_ZONE_BUDGET` allows (512 at a pitch of 2 wavelengths, 128 at 16), and every lag that the field and the samples both have
-enters. Once the samples are twice the field's pixels the sum is the mean of `|AF|^2` times weights that are not negative, so no field's
+enters. Each pair of states (a DMD's mirror states, the aperture moments) takes the weights of its pair of envelopes at the same samples,
+`T_ji = conj(T_ij)`: up to 120 pairs for moments to degree 4. The weights keep only the lags a field of the region's shape has, and the
+latest of them (64 MB at most) are kept across analyses, so a pattern or polarization changed under the same light reuses them. Once the samples are twice the field's pixels the sum is the mean of `|AF|^2` times weights that are not negative, so no field's
 integral can be. The integral is taken from all samples, every second and every fourth; the change at the last doubling, or half of the
 change before it where that is larger, estimates its error. `tests/test_modulator_normalization.py` compares it with an independent
 quadrature of the hemisphere (Gauss-Legendre along alpha, Gauss-Chebyshev of the second kind along beta, whose weight is `gamma`
@@ -4078,7 +4097,8 @@ time: each beam's array factors are computed on the first period alone and repea
 share, so the table has the bins and sums of the table taken at once (to rounding), up to `2^28` bins (`MODULATOR_FIELD_GRID_TOO_LARGE`
 above). `COLLECTION` projects each direction bin straight from the
 beam's hit point to the observation plane and sums the bins landing inside its active area. `DEVICE_PLANE` returns the reflected field at the
-pixel centres (x / y components when the beam states a Jones vector).
+pixel centres, each pixel's moments evaluated there (x / y components when the beam states a Jones vector); its power sums to the
+delivered fraction, the aperture integral, to within the midpoint rule's error over a pixel.
 
 **Power.** `relative` values are fractions of the power incident on the pixel array. The density over direction cosines is `gamma |F|^2`
 (`gamma = sqrt(1 - alpha^2 - beta^2)`, zero for evanescent directions), each independent field scaled so that its total over every propagating
@@ -4121,8 +4141,9 @@ power for a nonzero amplitude, the calculation rescales that state's amplitudes 
 
 **Validity.** Scalar diffraction of a thin pixelated plane: no fringing fields, pixel crosstalk or polarization change besides the LCOS
 projection, apart from what a pattern's sub-pixel field states at its samples (finer structure is not resolved). Each beam's radius along each pixel axis is at least four pitches (`beam_radius_pitches`); below, the field varies within a pixel and
-every value but the incident power is `OUT_OF_MODEL_SCOPE` (`BEAM_BELOW_PIXEL_SCALE`), an estimate. At four pitches a uniform pattern's strongest
-order lies within 1 % of its wide-beam value (fill factor 0.9: 0.9 %; 3.6 % at two pitches, 0.4 % at six, 0.13 % at ten). `FOURIER_LENS` is paraxial about the reference direction: a marginal sine (region half diagonal over `f` plus the grid's largest
+every value but the incident power is `OUT_OF_MODEL_SCOPE` (`BEAM_BELOW_PIXEL_SCALE`), an estimate. Integrated over the apertures (above), a
+uniform pattern's orders lie within `1e-5` of their wide-beam values from two pitches (fill factor 0.9; held at the pixel centres they were
+0.9 % off at four pitches and 3.6 % at two), so the domain is the one stated before the integration, not its error. `FOURIER_LENS` is paraxial about the reference direction: a marginal sine (region half diagonal over `f` plus the grid's largest
 sine) above 0.2 puts its maps out of the model's domain (`NA_ABOVE_SCALAR_LIMIT`). `COLLECTION` holds in the far field only: it
 projects directions from the beam's spot, while within a few Rayleigh ranges of the beam on the device the light has not yet spread
 into them (a 0.3 mm disk 120 mm from a 0.2 mm beam passes 96.5 % of it, the projection all of it). Each outgoing beam is taken as the

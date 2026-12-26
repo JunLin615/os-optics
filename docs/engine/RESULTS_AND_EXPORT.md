@@ -1406,8 +1406,9 @@ Handoff beams: a beam's radii and curvatures lie along its own two Gaussian axes
 
 `RunResults.modulator_field(device_id, request=None)`, `os-optics results modulator RUN --device ID [--request R.json]` and `json_api.run_results`
 kind `modulator` (`device`, `request`: a JSON object, as in Pyodide) analyse the light a spatial light modulator of a run (a component whose model is a
-`MODULATOR`: an LCOS phase modulator or a digital micromirror device, declared or a catalog product) returns from its pixels. The method, its
-power normalization and its validation are in `PHYSICS_SCOPE.md`, P10n; the request schema is `os-optics schema modulator-field-request`.
+`MODULATOR`: an LCOS phase modulator or a digital micromirror device, declared or a catalog product) returns from its pixels. The method (each
+beam integrated over every pixel's active aperture by its Legendre moments, to `1e-10` of its power), its power normalization and its
+validation are in `PHYSICS_SCOPE.md`, P10n; the request schema is `os-optics schema modulator-field-request`.
 
 In both the run summary and `manifest.json`, the `element_models` row for a `MODULATOR` reports `fidelity` as
 `IDEAL_THIN_ELEMENT`. The [run](../../src/os_optics/local/run.py), catalog listing and 3D view use the same

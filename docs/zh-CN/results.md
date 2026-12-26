@@ -35,6 +35,8 @@ os-optics project verify run
 在 [24° 入射的条纹示例](../engine/PHYSICS_SCOPE.md#p10n-modulator-field-focal-pattern-directions-and-orders-of-a-pixelated-modulator) 中，
 改按倾斜镜面的投影面积分配后，两个强衍射级次的功率分别增加和减少约 9.5%。即使级次功率标为 `KNOWN`，也依赖这项模型假设。
 
+每个像素在其有效孔径上对入射光束积分，因此较窄或带曲率的光束不再使像素包络零点附近的弱衍射级次产生偏差。
+
 对于 LCOS，`arrays.summary.reflection_matrix` 表示各驱动级使用完整的偏振响应矩阵，
 `arrays.summary.subpixel_field` 记录像素内的场采样。使用任何调制器的功率结果前，请检查
 `arrays.summary.validity.normalization_unresolved`。若出现 `QUADRATURE_NOT_CONVERGED`，
