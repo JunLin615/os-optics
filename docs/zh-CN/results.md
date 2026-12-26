@@ -164,6 +164,10 @@ JSON 摘要在 `exit_contract` 中注明所用规则。无法修改命令行的�
 与运行文件同名的用户文件会使运行以退出码 64 停止，该文件保持不变。这也包括你放在那里的调制器图案文件
 （`.npy`），即使之前的运行读取并列出了它：同名图案内容不同的运行会以退出码 64 停止。
 
+退出码 70 表示 os-optics 内部错误：打印的 JSON 中代码为 `INTERNAL_ERROR`，并给出异常类型，回溯信息写到标准错误。
+通过 JSON API（`json_api.call_method`）调用 os-optics 的程序会在回复中得到同样的代码和类型，而不是 Python 异常。
+请用 `os-optics feedback submit --category PROBLEM` 报告此类错误。
+
 `results targets` 成功返回时退出码为 0，即使目标未满足；`results freshness` 的退出码
 0、1、2 分别表示 `CURRENT`、`HISTORICAL`、`UNDETERMINED`。科学任务是否完成应依据结构化
 判定，不能仅根据命令退出成功。

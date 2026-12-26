@@ -151,6 +151,9 @@ decision; neither has been done.
   reports its own changed items (#295). Plan refusals repeat `--plan-id` and `--tolerance`, and notes quote the commands
   they name (#293).
 - Exporting a lens with a rectangular clear aperture returns a refusal report instead of raising `TypeError` (#355).
+- Every JSON API method answers an exception it does not document as `INTERNAL_ERROR` with the exception's `type`
+  (through `json_api.call_method`; `run_results` and `configurations_comparison` also when called directly), as the
+  command line's exit 70 does, instead of raising it to the host (#45).
 
 ### Changed
 
