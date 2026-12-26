@@ -54,6 +54,11 @@ not establish validity outside the declared domain. Keep the calculation inside 
 domain when you need a `MET` or `UNMET` assessment; the
 [metasurface case](https://github.com/JunLin615/os-optics-kit/tree/main/cases/interop-metasurface) in os-optics-kit works through such a domain.
 
+A coating stated for a single design angle or wavelength keeps its published values when the light meets it beyond the
+tolerance. The numbers that depend on it then also list `HELD_AT_NEAREST_STATED_POINT` under `value_basis.assumed`, with
+the published angle or wavelength the values were read at. Light between two single wavelengths of one coating is
+interpolated, not held, and carries only the range check.
+
 ```bash
 os-optics results targets run
 os-optics results freshness run --project project.json

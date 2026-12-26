@@ -50,6 +50,10 @@ os-optics project verify run
 请将计算保持在适用范围内；os-optics-kit 中的
 [超表面案例](https://github.com/JunLin615/os-optics-kit/tree/main/cases/interop-metasurface)演示了这一适用范围。
 
+只给出单一设计角度或设计波长的膜层，在光线超出容差使用时仍沿用其公布数值。依赖它的数值会在
+`value_basis.assumed` 中另外列出 `HELD_AT_NEAREST_STATED_POINT`，并给出读取数值时所用的公布角度或波长。
+落在同一膜层两个单一波长之间的光采用插值，而非保持值，只带有范围检查。
+
 ```bash
 os-optics results targets run
 os-optics results freshness run --project project.json
