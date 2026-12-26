@@ -362,6 +362,23 @@ os-optics assembly plan component reopen trial.json
 禁止外推调节范围、擅自换件或补成支撑链。快照保留 `INCOMPLETE`，结果中
 `collision_status=NOT_RUN`、`physical_fit=UNVERIFIED`，采购清单为空。
 
+#### 有条件的局部试装
+
+运行 `os-optics assembly plan component solve SKU --case ID --place --out local.json`，在指定接口摆放试件。
+用 `os-optics assembly plan component reopen local.json` 重算。结果范围为 `LOCAL_PLACEMENT`。
+先看 `result.placement.host_sku` 和 `frame`，再读 `bodies[].position_mm` 和 `quaternion_wxyz`。
+坐标相对镜架、位移台或可用轴向空间的中点给出。试片和压圈以中心定位，轴向为局部 X。
+底槽构型只摆空架。四孔构型把转接板的局部 +Z 对齐台面输出法向。
+
+当 `component show` 返回 `local_placement.thickness_override=true`，可用 `--place --thickness-mm 3.98`
+指定平片厚度。引擎在所选平片座、对置双圈或固定爪位下重算轴向余量。直径、爪角、圈数、垫片等条件保持锁定。
+传入的 `--request` 必须完整匹配实际 `case.request`。改变厚度时，`case.reference` 保留原始输入和条件。
+原接触记录只适用于复核过的厚度。例如爪位上限为 4 mm，未测过的 3.98 mm 试片余 0.02 mm，
+会提示 `JAW_CONTACT_UNVERIFIED`。4.01 mm 试片会因 `ARM_INTERFERENCE` 被拒绝。
+
+检查 `result.placement.warnings` 和 `case.exclusions`。摆位只覆盖局部尺寸。整机碰撞、通光、锁紧和承载
+仍待验证。状态保留 `INCOMPLETE`，采购清单为空。
+
 ## 手动位移台试摆
 
 执行 `os-optics catalog sync` 后，`translation-stage`、`iris`、`laser-clamp` 和 `tube` 可直接使用当前唯一的机械目录。配置了多个来源时，用 `--mechanical FILE` 指定其中一份。`tube` 还可按 Project 或当前版本查找光学目录。重开快照时需要同一份目录。

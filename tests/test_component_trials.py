@@ -57,6 +57,8 @@ def _trials(data):
 
 def test_scope_and_counterexamples(data):
     trials = _trials(data)
+    with pytest.raises(TrialError, match="INTERFACE_LIBRARY_REQUIRED"):
+        trials.solve(GIMBAL, "example", place=True)
     assert trials.candidates(kind="fixed_lens")["count"] == 0
     assert (
         trials.candidates(match={"identity": {"holds": {"size_mm": 38.1}}, "request": {"pitch_deg": 2}})["count"] == 1

@@ -378,6 +378,27 @@ bevels on virtual cubes and screw head clearance in a slot. Do not infer an adju
 hardware silently or add a support chain. The snapshot remains `INCOMPLETE`, with
 `collision_status=NOT_RUN`, `physical_fit=UNVERIFIED` and an empty purchase BOM.
 
+#### Conditional local placement
+
+Use `os-optics assembly plan component solve SKU --case ID --place --out local.json` to place the
+trial bodies at the selected interface. Reopen with `os-optics assembly plan component reopen local.json`.
+The result has `scope=LOCAL_PLACEMENT`. Read `result.placement.host_sku` and `frame` before using
+`bodies[].position_mm` and `quaternion_wxyz`. The coordinates are relative to the mount, stage or
+midpoint of the available axial span. Discs and rings are centred on their local X axis. A slot places
+an empty mount. A four-hole pattern places the plate with its local +Z along the stage output normal.
+
+When `component show` reports `local_placement.thickness_override=true`, supply the desired flat disc
+thickness with `--place --thickness-mm 3.98`. The engine recalculates the axial budget for the chosen
+flat seat, opposed rings or fixed jaw opening. Diameter, jaw angles, ring count, washer and other
+conditions remain locked. `--request` must match the entire effective `case.request`. When thickness
+changes, `case.reference` records the source inputs and conditions. The original contact evidence
+applies only at reviewed thicknesses. For a 4 mm jaw limit, an untested 3.98 mm disc has 0.02 mm
+remaining and a `JAW_CONTACT_UNVERIFIED` warning. A 4.01 mm disc fails with `ARM_INTERFERENCE`.
+
+Read `result.placement.warnings` and `case.exclusions`. The pose covers local dimensions only. System
+collision checks, optical clearance, locking and load capacity remain unverified. The trial stays
+`INCOMPLETE`, with an empty purchase BOM.
+
 ## Manual translation stage trial
 
 After `os-optics catalog sync`, the `translation-stage`, `iris`, `laser-clamp` and `tube` commands can use a single active mechanical catalog. An explicit `--mechanical FILE` selects that file. When multiple sources are configured, choose one file. The tube command can also resolve its optical catalog from the Project or active release. Keep the same catalog for replay.

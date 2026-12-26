@@ -4,6 +4,8 @@ from math import isfinite
 
 KINDS = ("flat_seat", "reference_disc", "opposed_rings", "jaw_contact", "stage_pattern", "cube_relief", "slot_head")
 SCOPE = "INTERFACE_ONLY"
+PLACED = "LOCAL_PLACEMENT"
+VARIABLE_THICKNESS = ("flat_seat", "opposed_rings", "jaw_contact")
 _CONTACT_TOLERANCE_MM = 1e-6
 _RECESS_DIGITS = 9
 #: The catalog rounds cube intrusion to the nearest micrometre. Allow half a step.
@@ -20,6 +22,19 @@ def _length(value):
     return value
 
 
+def with_thickness(kind, case, thickness_mm):
+    """Change only an explicit trial dimension. Never reuse the original contact claim at another thickness."""
+    _require(kind in VARIABLE_THICKNESS, "FIXED_INTERFACE_GEOMETRY")
+    request = case["request"]
+    if _length(thickness_mm) == request["thickness_mm"]:
+        return case
+    return dict(
+        case,
+        request=dict(request, thickness_mm=thickness_mm),
+        conditions=["Nominal flat disc at the requested thickness. Keep the reference hardware and orientation."],
+    )
+
+
 def _flat(part, req, evidence):
     from .kernel.lens_seat import flat_lens_fit
     from .mechanical.model import LensSeatV1
@@ -31,6 +46,7 @@ def _flat(part, req, evidence):
     error, pose = flat_lens_fit(seat, req["diameter_mm"], req["thickness_mm"], washer_mm=req["washer_mm"])
     if error:
         raise ValueError(error)
+    _require(pose["remaining_mm"] >= 0, "OPTIC_TOO_THICK")
     pose["clear_aperture_mm"] = min(pose["clear_aperture_mm"], part["holds"]["clear_aperture_mm"])
     pose["centre_mm"] = [pose["shoulder_x_mm"] - req["thickness_mm"] / 2, 0, part["centre_height_mm"]]
     return pose
@@ -61,8 +77,8 @@ def _rings(part, req, evidence):
     _require(req["ring_count"] == 2 and req["diameter_mm"] == diameter, "PAIR_SIZE_MISMATCH")
     _require(_length(evidence["opening_mm"]) < diameter, "NO_RADIAL_OVERLAP")
     t, h = req["thickness_mm"], _length(evidence["ring_mm"])
+    _require(t <= span - 2 * h, "AXIAL_OVERRUN")
     margin = round((span - 2 * h - t) / 2, _RECESS_DIGITS)
-    _require(margin >= 0, "AXIAL_OVERRUN")
     centre = (t + h) / 2
     return dict(
         axis_origin="SPAN_MIDPOINT",
@@ -75,7 +91,7 @@ def _rings(part, req, evidence):
     )
 
 
-def _jaw(part, req, evidence):
+def _jaw(part, req, evidence, *, place):
     _require(part["kind"] == "MOUNT" and part["mount_kind"] == "SELF_CENTERING", "JAW_MOUNT_REQUIRED")
     jaw = part["self_centering"]
     d, t = req["diameter_mm"], req["thickness_mm"]
@@ -90,7 +106,7 @@ def _jaw(part, req, evidence):
              "JAW_SHOULDER_MISMATCH")
     limit = round(shoulder - max(v["stem_axial_mm"][0] for v in arms.values()), 6)
     _require(t <= limit, "ARM_INTERFERENCE")
-    _require(t in evidence["contact_thicknesses_mm"], "UNREVIEWED_CONTACT")
+    _require(place or t in evidence["contact_thicknesses_mm"], "UNREVIEWED_CONTACT")
     return dict(
         centre_mm=[shoulder - t / 2, *jaw["optic_axis_origin_mm"][1:]],
         shoulder_x_mm=shoulder,
@@ -111,6 +127,9 @@ def _pattern(part, req, stages):
     x, y = part["mounting_pitch_mm"]
     holes = [[i * x / 2, j * y / 2] for i in (-1, 1) for j in (-1, 1)]
     _require(all(p in stage["output_taps_uv_mm"] for p in holes), "STAGE_HOLE_MISMATCH")
+    if stage.get("output_taps"):
+        available = [tap["uv_mm"] for tap in stage["output_taps"] if tap["thread"] in ("M6", "M6-6H")]
+        _require(all(p in available for p in holes), "STAGE_THREAD_MISMATCH")
     return dict(
         stage_sku=req["stage_sku"],
         hole_uv_mm=holes,
@@ -176,7 +195,7 @@ def _slot(part, req, evidence, stages):
     )
 
 
-def solve(entry, case, stages):
+def solve(entry, case, stages, *, place=False):
     """Recompute the selected, digest-bound interface without inferring neighboring hardware."""
     kind, part, req = entry["kind"], entry["identity"], case["request"]
     evidence = case["evidence"]
@@ -209,9 +228,12 @@ def solve(entry, case, stages):
         _length(req["thickness_mm"])
         extra = {"flat_seat": {"ring", "washer_mm"}, "opposed_rings": {"ring", "ring_count"}}
         _require(set(req) == {"diameter_mm", "thickness_mm"} | extra.get(kind, set()), "UNSUPPORTED_INTERFACE_INPUT")
-        compute = {"flat_seat": _flat, "reference_disc": _reference, "opposed_rings": _rings, "jaw_contact": _jaw}[kind]
-        fit = compute(part, req, evidence)
-    return dict(
+        if kind == "jaw_contact":
+            fit = _jaw(part, req, evidence, place=place)
+        else:
+            compute = {"flat_seat": _flat, "reference_disc": _reference, "opposed_rings": _rings}[kind]
+            fit = compute(part, req, evidence)
+    result = dict(
         scope=SCOPE,
         status="INCOMPLETE",
         geometry_status=SCOPE,
@@ -222,3 +244,11 @@ def solve(entry, case, stages):
         design_bom=dict(parts=parts, accessories=case.get("required_accessories", [])),
         purchase_bom=[],
     )
+    if place:
+        from .component_placement import place_interface
+
+        result.update(
+            scope=PLACED, geometry_status="CONDITIONAL",
+            placement=place_interface(entry, case, fit, stages),
+        )
+    return result

@@ -63,7 +63,10 @@ def command(args):
         elif args.action == "solve":
             request = parse_object(Path(args.request).read_bytes()) if args.request else None
             project = parse_object(Path(args.project).read_bytes()) if args.project else None
-            result = trials.solve(args.sku, args.case, request=request, project=project, instance=args.instance)
+            result = trials.solve(
+                args.sku, args.case, request=request, project=project, instance=args.instance,
+                place=args.place, thickness_mm=args.thickness_mm,
+            )
             if args.out:
                 _write_iris_files({Path(args.out): (json.dumps(result, indent=2, allow_nan=False) + "\n").encode()})
         else:
@@ -114,7 +117,9 @@ def register(add):
     solve = action("solve", "apply the selected case, including its specified accessory changes")
     solve.add_argument("sku")
     solve.add_argument("--case", required=True, help="one available case ID from list")
-    solve.add_argument("--request", help="also require this complete request JSON to match the case exactly")
+    solve.add_argument("--request", help="require this complete request JSON to match the effective inputs exactly")
+    solve.add_argument("--place", action="store_true", help="place the reviewed interface in a local frame only")
+    solve.add_argument("--thickness-mm", type=float, help="with --place, vary flat disc thickness on supported interfaces")
     solve.add_argument("--project", help="use a Project with a compatible observation, aperture stop or source")
     solve.add_argument("--instance", help="target ID in that Project (defaults to the original target ID)")
     solve.add_argument("--out", help="save the result to a new file")

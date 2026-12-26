@@ -300,8 +300,15 @@ class ComponentTrials:
         entry = self._get(sku)
         if case_id is not None and not any(c["id"] == case_id for c in entry["cases"]):
             raise TrialError("UNKNOWN_COMPONENT_CASE", sku=sku, case_id=case_id)
+        options = {}
+        if self._scope == component_interface.SCOPE:
+            options["local_placement"] = {
+                "scope": component_interface.PLACED,
+                "thickness_override": entry["kind"] in component_interface.VARIABLE_THICKNESS,
+            }
         return deepcopy(
             {
+                **options,
                 "scope": self._scope,
                 "bindings": self._pins,
                 "sku": sku,
@@ -334,8 +341,18 @@ class ComponentTrials:
         _, case = self._select(sku, case_id)
         return deepcopy((case["request"], case.get("project")))
 
-    def solve(self, sku: str, case_id: str, *, request: dict | None = None, project=None, instance=None):
+    def solve(
+        self, sku: str, case_id: str, *, request: dict | None = None, project=None, instance=None,
+        place: bool = False, thickness_mm: float | None = None,
+    ):
         entry, case = self._select(sku, case_id)
+        original = case
+        if type(place) is not bool or (place and self._scope != component_interface.SCOPE):
+            raise TrialError("INTERFACE_LIBRARY_REQUIRED")
+        if thickness_mm is not None:
+            if not place:
+                raise TrialError("LOCAL_PLACEMENT_REQUIRED")
+            case = component_interface.with_thickness(entry["kind"], case, thickness_mm)
         if request is not None and not isinstance(request, dict):
             raise TrialError("EXPECTED_OBJECT")
         if request is not None and not _same(request, case["request"]):
@@ -351,7 +368,7 @@ class ComponentTrials:
         elif instance is not None:
             raise TrialError("PROJECT_REQUIRED")
         if self._scope == component_interface.SCOPE:
-            result = component_interface.solve(entry, bound, self._stages)
+            result = component_interface.solve(entry, bound, self._stages, place=place)
         else:
             result = _dispatch(self._mechanical, self._optical, entry, bound)
         if target and entry["kind"] in ("iris", "laser_clamp"):
@@ -368,7 +385,7 @@ class ComponentTrials:
         snapshot = {
             "schema": SNAPSHOT,
             "schema_version": "1.0",
-            "scope": self._scope,
+            "scope": component_interface.PLACED if place else self._scope,
             "status": "INCOMPLETE",
             "bindings": self._pins,
             "sku": sku,
@@ -378,6 +395,8 @@ class ComponentTrials:
             "result": result,
             "purchase_bom": [],
         }
+        if case is not original:
+            snapshot["case"]["reference"] = dict(request=original["request"], conditions=original["conditions"])
         return deepcopy({**snapshot, "digest": sha256(encode(snapshot)).hexdigest()})
 
     def reopen(self, saved: dict, *, project=None):
@@ -390,11 +409,20 @@ class ComponentTrials:
             raise TrialError("ORIGINAL_PROJECT_REQUIRED")
         if binding is not None and not isinstance(binding, dict):
             raise TrialError("INVALID_COMPONENT_SNAPSHOT")
+        place = saved.get("scope") == component_interface.PLACED
+        request = saved["case"].get("request")
+        if place and not isinstance(request, dict):
+            raise TrialError("INVALID_COMPONENT_SNAPSHOT")
+        thickness = None
+        if place and self._get(saved["sku"])["kind"] in component_interface.VARIABLE_THICKNESS:
+            thickness = request.get("thickness_mm")
         fresh = self.solve(
             saved["sku"],
             saved["case"].get("id"),
             project=project,
             instance=binding.get("instance") if binding else None,
+            place=place,
+            thickness_mm=thickness,
         )
         if encode(fresh) != encode(saved):
             raise TrialError("STALE_COMPONENT_TRIAL")

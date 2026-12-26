@@ -146,6 +146,15 @@ the bound base catalog. A dimension budget may use an identity without a collisi
 `INTERFACE_ONLY` snapshot records a local fit, skips system collision checks, excludes external Projects
 and cannot grant ordinary planning or purchasing eligibility.
 
+An explicit `component solve --place` maps these same checks to [local poses](../../src/os_optics/assembly_plan/component_placement.py).
+The library loader still requires the reviewed inputs. For flat seats, opposed rings and fixed jaw
+openings the caller may override just the flat disc thickness. Request locks apply to the effective
+dimensions. An untested jaw thickness within the arm limit retains a contact warning. A hard
+overrun fails. A span without measured end positions stays in a midpoint frame. The `LOCAL_PLACEMENT`
+snapshot records its host, poses, warnings and assumptions. Reopening recalculates the pose from
+the pinned case and the effective thickness and compares the full snapshot. Neither mode runs a
+system collision check or binds a Project.
+
 ### Native display adapters
 
 The command line supplies an authorized reader to the [display resolver](../../src/os_optics/viewer/display_geometry.py).

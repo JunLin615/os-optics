@@ -78,6 +78,10 @@ The snapshot remains `INCOMPLETE`. Never submit it for a quote or claim full-sys
 For `scope=INTERFACE_ONLY`, use the [separate interface library](docs/en/assembly-plan.md#single-interface-calculations)
 without a Project. Report only the local measurements in `result.fit` with the case assumptions and
 exclusions. A hole pattern match leaves the payload side open. A trial disc does not define a range.
+For a conditional pose, add `--place` to `component solve`. Read `result.placement.frame`, `bodies`
+and `warnings` in the `LOCAL_PLACEMENT` result. Only use `--thickness-mm` when `component show`
+reports `local_placement.thickness_override`. Check the effective `case.request` against the user's
+dimensions and preserve the reference hardware. Report unverified contacts explicitly.
 
 A plan with findings is still written. Read `status.state` (`READY`,
 `READY_WITH_WARNINGS`, `INCOMPLETE`, `HAS_ERRORS`; exit 0, 0, 2, 1) and each finding's
