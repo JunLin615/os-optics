@@ -334,6 +334,14 @@ at an angle, add `"image_plane": "OBSERVATION"`. Frequencies and lengths are the
 the combination. `rays.plane` gives the angle of incidence and the image's axes in the detector's own axes.
 This also works behind mirrors and for the beams of a run, which [sensor imaging](sensor-imaging.md) does not cover.
 
+For a field scan that needs only the MTF at a few frequencies, add `"mtf_only": true`, for example
+`{"mtf_only": true, "frequencies_cyc_per_mm": [10, 30, 50]}`. The analysis then makes no point spread function map:
+the MTF comes from pairs of pupil points, as it does in the full analysis, so the curves are the same numbers.
+The Strehl ratio and the encircled-energy radii are `NOT_COMPUTED`. It works for single lines and with
+`"polychromatic": true`, but not with `include_psf_map` or `polychromatic_psf`. Without a map, a frequency above the
+map's Nyquist rate is no longer `null`, and a field that the full analysis refuses as `PUPIL_UNDERSAMPLED` only because
+its map is wide against the rays' spacing gets its MTF.
+
 To weigh each line by the light that also passes the system, add `"spectral_normalization": "TRANSMITTED_FLUX"`.
 The weights are then incident power per unit area. Each is multiplied by the line's transmitted DC, which includes the
 coatings, interfaces and bulk absorption along every ray. `SRC#poly.sampling` lists `transmitted_dc_mm2` and

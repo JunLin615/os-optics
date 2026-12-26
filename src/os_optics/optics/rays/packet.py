@@ -67,6 +67,28 @@ class _CrystalLeg:
 
 
 @dataclass(frozen=True)
+class _Twin:
+    """The other of two coherent crystal waves one face split the light into (``_Packet.coherent_twin``), as it left that face:
+    the face, the crystal both travel in, the length of the lineage both carry from there, the split point of the chief rays,
+    the other wave's ray direction, wave vector and Gaussian state there (with its reduced q error and that error's growth per
+    mm of its leg: ``crystal_gaussian``), the widest tangential spread of the incident beam's plane-wave spectrum on that face
+    (``None``: not known) and the face's unit normal. The first face the two meet after it reads from this where the other one
+    is (``CrystalInteractions._twins_apart``)."""
+
+    surface_id: str
+    medium: str
+    lineage_len: int
+    point: Array
+    ray: Array
+    wave: Array
+    gstate: GState
+    gaussian_error_mm: float
+    gaussian_error_per_mm: float
+    spread: float | None
+    normal: Array
+
+
+@dataclass(frozen=True)
 class _Shadow:
     """The element whose back the chief ray met inside the beam (``Obstruction.obstruct``): the plane across the chief ray at that
     point (``origin``, unit axes ``ax``, ``ay``), the element's support outline projected along the chief ray onto it (``ring``,
@@ -256,6 +278,8 @@ class _Packet:
     # negligible level (``CrystalInteractions.cross_face``): the two are one coherent field until something separates them, and a
     # later face that splits this wave again into two waves mixes them. Inherited by a fork.
     coherent_twin: bool = False
+    # The other wave of that split, for the first face after it (``_Twin``; ``None``: not known). Inherited by a fork.
+    twin: _Twin | None = None
     # The bounded shares surfaces took of the beam on the legs behind it: (surface id, the most power it took there in W,
     # the leg -- ``interactions`` when it was taken). A surface beside the chief ray the beam's tail may meet
     # (``FootprintBounds.tail_beside_chief``) or pupil rays meet first (``ApertureClipping.met_beside_chief``), an absorbing plane part of the beam
@@ -283,7 +307,7 @@ class _Packet:
             polarization_open=self.polarization_open, grating_steps=self.grating_steps, groove_path=self.groove_path, sampling=self.sampling, crystal=self.crystal,
             gaussian_error_mm=self.gaussian_error_mm, launch_spread=self.launch_spread, edge_cells=self.edge_cells,
             openings=self.openings, reference_promoted=self.reference_promoted, transfer_base=self.transfer_base,
-            shadow=self.shadow, harmonic_at=self.harmonic_at, coherent_twin=self.coherent_twin,
+            shadow=self.shadow, harmonic_at=self.harmonic_at, coherent_twin=self.coherent_twin, twin=self.twin,
             taken_path=self.taken_path, samples_unresolved=self.samples_unresolved,
         )
 

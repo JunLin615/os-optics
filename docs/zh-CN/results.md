@@ -289,6 +289,13 @@ JSON 文档，包含各物理量的状态、区间和收敛依据、模型有效
 直接在探测器平面上计算。此时单色和多色结果的频率与长度都在探测器平面上度量，`rays.plane` 给出入射角，以及两个方向在探测器自身坐标轴中的分量。
 该选项也适用于含反射镜的系统和运行中的各光束，这些情形不在[传感器成像分析](sensor-imaging.md)的范围内。
 
+若扫描视场时只需要少数几个频率的 MTF，可加入 `"mtf_only": true`，例如
+`{"mtf_only": true, "frequencies_cyc_per_mm": [10, 30, 50]}`。此时不计算点扩散函数分布图，
+MTF 与完整分析一样由光瞳点对求得，因此曲线数值相同。斯特列尔比和环围能量半径为 `NOT_COMPUTED`。
+该选项适用于单色分析，也可与 `"polychromatic": true` 同用，但不能与 `include_psf_map` 或 `polychromatic_psf` 同用。
+没有分布图时，高于分布图奈奎斯特频率的样本不再为 `null`；完整分析仅因分布图相对光线间距过宽而判为
+`PUPIL_UNDERSAMPLED` 的视场，也能给出 MTF。
+
 若要按实际透过系统的光量为各谱线加权，可加入 `"spectral_normalization": "TRANSMITTED_FLUX"`。
 此时权重表示单位面积上的入射功率，再乘以该谱线的透射直流量，其中计入每条光线经过的镀膜、界面和材料体吸收。
 `SRC#poly.sampling` 逐条列出 `transmitted_dc_mm2` 和 `effective_weight`。被完全阻挡的谱线按零计，不影响其余谱线。
