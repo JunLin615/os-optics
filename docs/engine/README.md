@@ -1060,7 +1060,7 @@ Project without the optical-solid check, so a design whose bodies overlap is sti
 
 `thermal_sweep` (`os-optics project thermal`) gives these numbers, the defocus at a detector and the requirements at each of a list
 of temperatures, with the expansion coefficients you state for the glasses and the mount. See
-[a design at stated temperatures](THERMAL.md).
+[a design at stated temperatures](https://github.com/JunLin615/os-optics/blob/main/docs/engine/THERMAL.md).
 
 ## Optical cavities: stability, eigenmode and resonances
 
