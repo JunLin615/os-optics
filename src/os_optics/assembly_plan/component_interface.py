@@ -200,19 +200,16 @@ def _jaw(part, req, evidence, *, place):
 
 
 def _pattern(part, req, stages):
+    from .kernel.translation_stage import stage_m6_indices, stage_taps
+
     _require(part["kind"] == "DETECTOR_ADAPTER", "DETECTOR_ADAPTER_REQUIRED")
     stage = stages.get(req["stage_sku"])
     _require(stage is not None and stage["kind"] == "TRANSLATION_STAGE", "UNKNOWN_STAGE")
-    _require(
-        stage.get("output_thread") in ("M6", "M6-6H") and part["stage_clearance_diameter_mm"] >= 6,
-        "STAGE_THREAD_MISMATCH",
-    )
+    _require(part["stage_clearance_diameter_mm"] >= 6, "STAGE_THREAD_MISMATCH")
     x, y = part["mounting_pitch_mm"]
     holes = [[i * x / 2, j * y / 2] for i in (-1, 1) for j in (-1, 1)]
-    _require(all(p in stage["output_taps_uv_mm"] for p in holes), "STAGE_HOLE_MISMATCH")
-    if stage.get("output_taps"):
-        available = [tap["uv_mm"] for tap in stage["output_taps"] if tap["thread"] in ("M6", "M6-6H")]
-        _require(all(p in available for p in holes), "STAGE_THREAD_MISMATCH")
+    taps = stage_taps(stage.get("output_taps"), stage.get("output_taps_uv_mm"), stage.get("output_thread"))
+    stage_m6_indices(taps, holes)
     return dict(
         stage_sku=req["stage_sku"],
         hole_uv_mm=holes,

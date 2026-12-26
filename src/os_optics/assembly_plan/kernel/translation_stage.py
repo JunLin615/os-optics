@@ -1,11 +1,13 @@
-"""Nominal stage placement and virtual payload envelope checks in the board frame."""
+"""Nominal stage placement and payload envelope checks in the board frame."""
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from math import dist, isfinite
 
 from ..mechanical.model import QUARTER_TURN_DEG
 from .catalog import KBoard, KernelCatalog, KTranslationStage
+from .geometry import cross
 from .resolve import _hole_xy
 
 _Vector = tuple[float, float, float]
@@ -26,6 +28,47 @@ _REQUEST_FIELDS = {
     "required_normal", "require_lock", "counterbore_side", "use_auxiliary", "positions_mm",
     "start_positions_mm", "reference_from_min_mm", "order", "obstacles",
 }
+
+
+@dataclass(frozen=True)
+class StagePayload:
+    """Geometry supplied by the planner, never taken from request fields.
+
+    Datum at the stage-facing centre, U along the stage X axis, V = normal × U.
+    Bounds are relative to the datum and include any outward rounding in the profile.
+    """
+
+    sku: str
+    thickness_mm: float
+    holes_uv_mm: tuple[tuple[float, float], ...]
+    bounds: _Box | None
+
+
+_HALF = _PAYLOAD_HALF_WIDTH_MM
+VIRTUAL_PLATE = StagePayload(_PAYLOAD, _PAYLOAD_THICKNESS_MM, tuple(sorted(_PAYLOAD_HOLES)),
+                             ((-_HALF, -_HALF, 0), (_HALF, _HALF, _PAYLOAD_THICKNESS_MM)))
+EMPTY_STAGE = StagePayload("EMPTY", 0.0, (), None)
+
+
+def stage_taps(per_hole, uniform_uv, uniform_thread):
+    """Ordered (UV, thread) pairs for the stage output. A lift has individually designated taps."""
+    if per_hole is not None:
+        return tuple((tuple(t["uv_mm"]), t["thread"]) if isinstance(t, dict)
+                     else (t.uv_mm, t.thread) for t in per_hole)
+    return tuple((tuple(uv), uniform_thread) for uv in uniform_uv or ())
+
+
+def stage_m6_indices(taps, holes):
+    """Require four distinct matching receiver holes. An M4 on a mixed face cannot take an M6 screw."""
+    indices = []
+    for hole in holes:
+        at = [i for i, (point, _) in enumerate(taps) if dist(hole, point) <= _ALIGNMENT_MM]
+        if len(at) != 1 or at[0] in indices:
+            raise ValueError("STAGE_HOLE_MISMATCH")
+        if taps[at[0]][1] not in ("M6", "M6-6H"):
+            raise ValueError("STAGE_THREAD_MISMATCH")
+        indices.append(at[0])
+    return indices
 
 
 def _number(value):
@@ -98,12 +141,12 @@ def _obstacle_boxes(value) -> list[_Box]:
     return boxes
 
 
-def _payload_box(center: _Vector, normal: _Vector) -> _Box:
-    outer = _shift(center, normal, _PAYLOAD_THICKNESS_MM)
-    half_width = tuple(0.0 if n else _PAYLOAD_HALF_WIDTH_MM for n in normal)
-    lo = tuple(min(a, b) - h for a, b, h in zip(center, outer, half_width))
-    hi = tuple(max(a, b) + h for a, b, h in zip(center, outer, half_width))
-    return lo, hi
+def payload_box(center, normal, yaw, bounds) -> _Box:
+    """Cardinal stage and plate axes make the transformed opposite corners sufficient."""
+    u = _rotate(_UNIT["X"], yaw)
+    v = cross(normal, u)
+    a, b = (_shift(_shift(_shift(center, u, x), v, y), normal, z) for x, y, z in bounds)
+    return tuple(map(min, a, b)), tuple(map(max, a, b))
 
 
 def _overlaps(box: _Box, obstacles: list[_Box]) -> bool:
@@ -138,8 +181,8 @@ def _outside_board(box, board):
     return lo[0] < 0 or lo[1] < 0 or hi[0] > board.size_x_mm or hi[1] > board.size_y_mm
 
 
-def _check_payload(board, centers, normal, obstacles):
-    boxes = [_payload_box(center, normal) for center in centers]
+def _check_payload(board, centers, normal, obstacles, yaw, bounds):
+    boxes = [payload_box(center, normal, yaw, bounds) for center in centers]
     start, target = boxes[0], boxes[-1]
     # Distinct cardinal guides make each world coordinate monotone over the move.
     if _outside_board(start, board) or _outside_board(target, board):
@@ -250,7 +293,12 @@ def _screen_stage(bounds, base, yaw, path, board, obstacles):
 
 
 def place_translation_stage(catalog: KernelCatalog, /, **req) -> dict:
-    """Place one stage and move its virtual plate by an ordered list of axis moves.
+    """Legacy virtual-plate entry point. JSON cannot inject a different payload definition."""
+    return place_stage_payload(catalog, VIRTUAL_PLATE, **req)
+
+
+def place_stage_payload(catalog: KernelCatalog, load: StagePayload, /, **req) -> dict:
+    """Place one stage and move its payload by an ordered list of axis moves.
 
     Check the plate's exterior box and the embedded stage envelope, when supplied.
     The legacy illustrative bodies still provide advisory risks.
@@ -272,7 +320,7 @@ def place_translation_stage(catalog: KernelCatalog, /, **req) -> dict:
     yaw = int(yaw)
 
     payload = req.get("payload")
-    if type(payload) is not str or payload != _PAYLOAD:
+    if type(payload) is not str or payload != load.sku:
         raise ValueError("INVALID_PAYLOAD")
 
     obstacles = _obstacle_boxes(req.get("obstacles", []))
@@ -327,7 +375,8 @@ def place_translation_stage(catalog: KernelCatalog, /, **req) -> dict:
     reference = _add(base, _rotate(stage.output_origin_mm, yaw))
     centers = [_add(reference, pose[axes[-1]]) for pose in path]
     output = centers[-1]
-    _check_payload(board, centers, normal, obstacles)
+    if load.bounds is not None:
+        _check_payload(board, centers, normal, obstacles, yaw, load.bounds)
     if member.collision is not None:
         _screen_stage(member.collision.bounds_mm, base, yaw, path, board, obstacles)
     risks = _preview_risks(stage, board, base, yaw, path, obstacles)
@@ -336,18 +385,21 @@ def place_translation_stage(catalog: KernelCatalog, /, **req) -> dict:
     u_direction = _rotate(_UNIT["X"], yaw)
     # In B, V = N × U and U is +X for both output face orientations.
     v_direction = _rotate((0, normal_b[2], -normal_b[1]), yaw)
-    anchor = _shift(output, normal, _PAYLOAD_THICKNESS_MM)
+    anchor = _shift(output, normal, load.thickness_mm)
     taps, payload_holes = [], []
-    m6_taps = (tuple(tap.uv_mm for tap in stage.output_taps if tap.thread == "M6-6H")
-               if stage.output_taps else stage.output_holes_uv_mm)
-    if any(not any(dist(hole, tap) <= _ALIGNMENT_MM for tap in m6_taps) for hole in _PAYLOAD_HOLES):
-        raise ValueError("PAYLOAD_PATTERN_MISMATCH")
-    for u, v in stage.output_holes_uv_mm:
+    threaded = stage_taps(stage.output_taps, stage.output_taps_uv_mm, stage.output_thread)
+    try:
+        stage_m6_indices(threaded, load.holes_uv_mm)
+    except ValueError as exc:
+        if load is VIRTUAL_PLATE:
+            raise ValueError("PAYLOAD_PATTERN_MISMATCH") from exc
+        raise
+    for (u, v), _ in threaded:
         tap = _shift(_shift(output, u_direction, u), v_direction, v)
         taps.append(list(tap))
-    for u, v in sorted(_PAYLOAD_HOLES):
+    for u, v in load.holes_uv_mm:
         hole = _shift(_shift(output, u_direction, u), v_direction, v)
-        payload_holes.append(list(_shift(hole, normal, _PAYLOAD_THICKNESS_MM)))
+        payload_holes.append(list(_shift(hole, normal, load.thickness_mm)))
 
     warnings = ["FULL_BODY_INTERFERENCE_UNVERIFIED", "FASTENERS_UNVERIFIED", "LOCK_AND_LOAD_UNVERIFIED"]
     if member.collision is not None:
@@ -360,7 +412,7 @@ def place_translation_stage(catalog: KernelCatalog, /, **req) -> dict:
         warnings.append("PREVIEW_ENVELOPE_RISK")
     return dict(stage_sku=stage_sku, board_sku=board_sku, holes=[list(hole) for hole in holes], yaw_deg=yaw,
                 base_mm=list(base), axis_keys=list(axes), order=list(order), positions_mm=positions,
-                start_positions_mm=start, start_anchor_mm=list(_shift(centers[0], normal, _PAYLOAD_THICKNESS_MM)),
+                start_positions_mm=start, start_anchor_mm=list(_shift(centers[0], normal, load.thickness_mm)),
                 reference_from_min_mm=references, remaining_mm=remaining, body_offsets_mm=body_offsets,
                 output_mm=list(output), normal=list(normal), anchor_mm=list(anchor), taps_mm=taps,
                 payload_holes_mm=payload_holes, preview_risks=risks, warnings=warnings)

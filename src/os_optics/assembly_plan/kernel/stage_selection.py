@@ -1,4 +1,4 @@
-"""Automatic selection for a virtual observation-plane translation stage."""
+"""Automatic selection of a translation stage and mounting position for a known load."""
 
 from __future__ import annotations
 
@@ -10,9 +10,9 @@ from .catalog import KBoard, KernelCatalog
 from .resolve import _hole_xy
 from .translation_stage import (
     STAGE_YAWS_DEG,
+    VIRTUAL_PLATE,
+    StagePayload,
     _NORMALS,
-    _PAYLOAD,
-    _PAYLOAD_THICKNESS_MM,
     _UNIT,
     _axis_values,
     _hole_indices,
@@ -20,7 +20,7 @@ from .translation_stage import (
     _obstacle_boxes,
     _remaining,
     _rotate,
-    place_translation_stage,
+    place_stage_payload,
 )
 
 _TOLERANCE = 1e-6
@@ -61,11 +61,11 @@ def _square_groups(board):
         yield [(i, j), (i, j + stride), (i + stride, j), (i + stride, j + stride)]
 
 
-def _solve_anchor(target, base, face, normal, guides, *, lift_travel_mm=None):
+def _solve_anchor(target, base, face, normal, guides, *, thickness_mm, lift_travel_mm=None):
     zero = dict.fromkeys(guides, 0)
     if target is None:
         return zero
-    anchor = tuple(origin + offset + _PAYLOAD_THICKNESS_MM * n for origin, offset, n in zip(base, face, normal))
+    anchor = tuple(origin + offset + thickness_mm * n for origin, offset, n in zip(base, face, normal))
     exact_lift_position = None
     if lift_travel_mm is not None:
         lower_z = anchor[2]
@@ -92,6 +92,11 @@ def _solve_anchor(target, base, face, normal, guides, *, lift_travel_mm=None):
 
 
 def select_translation_stage(catalog: KernelCatalog, /, **req) -> dict:
+    """Preserve the virtual observation-plate contract for existing plans."""
+    return select_stage_payload(catalog, VIRTUAL_PLATE, **req)
+
+
+def select_stage_payload(catalog: KernelCatalog, load: StagePayload, /, **req) -> dict:
     """Select a mount and ask the placement kernel to check its complete move."""
     normal = req.get("required_normal")
     local_axes = req.get("local_axes")
@@ -99,7 +104,7 @@ def select_translation_stage(catalog: KernelCatalog, /, **req) -> dict:
     assumed = req.get("assume_midstroke", False)
     low_reference = req.get("assume_reference_at_min", False)
     lock = req.get("require_lock", False)
-    if (req.keys() - _KEYS or req.get("payload") != _PAYLOAD or type(req.get("board_sku")) is not str
+    if (req.keys() - _KEYS or req.get("payload") != load.sku or type(req.get("board_sku")) is not str
             or type(normal) is not str or normal not in _NORMALS
             or type(local_axes) is not list or not local_axes
             or any(type(axis) is not str or axis not in _UNIT for axis in local_axes)
@@ -182,7 +187,7 @@ def select_translation_stage(catalog: KernelCatalog, /, **req) -> dict:
                 continue
             try:
                 positions = _solve_anchor(
-                    target, base, face, world_normal, guides,
+                    target, base, face, world_normal, guides, thickness_mm=load.thickness_mm,
                     lift_travel_mm=stage.total_travel_mm if low_reference else None,
                 )
                 _remaining(start, positions, reference, stage.total_travel_mm)
@@ -197,8 +202,8 @@ def select_translation_stage(catalog: KernelCatalog, /, **req) -> dict:
     for rank, guides, positions, reference in queue:
         _, _, _, sku, angle, holes = rank
         try:
-            result = place_translation_stage(
-                catalog, stage_sku=sku, board_sku=board.identity, payload=_PAYLOAD,
+            result = place_stage_payload(
+                catalog, load, stage_sku=sku, board_sku=board.identity, payload=load.sku,
                 holes=[list(hole) for hole in holes], yaw_deg=angle, occupied=occupied,
                 obstacles=obstacles, control=control, require_lock=lock, required_normal=normal,
                 start_positions_mm=initial, positions_mm=positions, reference_from_min_mm=reference,

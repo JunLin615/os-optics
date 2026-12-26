@@ -8,8 +8,8 @@ from math import dist
 from ..local.catalog import load_project
 from .kernel.catalog import KernelCatalog
 from .kernel.geometry import PREVIEW_POSITION_TOL_MM
-from .kernel.stage_selection import select_translation_stage
-from .kernel.translation_stage import place_translation_stage
+from .kernel.stage_selection import select_stage_payload
+from .kernel.translation_stage import EMPTY_STAGE, VIRTUAL_PLATE, StagePayload, place_stage_payload
 from .mechanical.model import MechanicalSources
 
 
@@ -35,18 +35,19 @@ def _digest(value):
     return sha256(_encode(value)).hexdigest()
 
 
-def _bom(placement):
-    return {
-        "parts": [
-            dict(role="BREADBOARD", sku=placement["board_sku"], quantity=1),
-            dict(role="TRANSLATION_STAGE", sku=placement["stage_sku"], quantity=1),
-        ],
-        "accessories": [
-            dict(purpose="VIRTUAL_PLATE_50X50X8", quantity=1, basis="PREVIEW_ASSUMPTION"),
-            dict(purpose="M6_BASE_CONNECTION", locations=4, supply_status="UNKNOWN"),
-            dict(purpose="M6_PAYLOAD_CONNECTION", locations=4, supply_status="UNKNOWN"),
-        ],
-    }
+def _bom(placement, load):
+    parts = [
+        dict(role="BREADBOARD", sku=placement["board_sku"], quantity=1),
+        dict(role="TRANSLATION_STAGE", sku=placement["stage_sku"], quantity=1),
+    ]
+    accessories = [dict(purpose="M6_BASE_CONNECTION", locations=4, supply_status="UNKNOWN")]
+    if load is VIRTUAL_PLATE:
+        accessories.insert(0, dict(purpose=load.sku, quantity=1, basis="PREVIEW_ASSUMPTION"))
+    elif load is not EMPTY_STAGE:
+        parts.append(dict(role="DETECTOR_ADAPTER", sku=load.sku, quantity=1))
+    if load.holes_uv_mm:
+        accessories.append(dict(purpose="M6_PAYLOAD_CONNECTION", locations=len(load.holes_uv_mm), supply_status="UNKNOWN"))
+    return dict(parts=parts, accessories=accessories)
 
 
 class TranslationStagePlanner:
@@ -58,6 +59,7 @@ class TranslationStagePlanner:
         if document.schema_version not in ("1.2", "1.3"):
             raise ValueError("STAGE_REQUIRES_MECHANICAL_1_2")
         self.catalog = KernelCatalog.for_component_planning(sources)
+        self.document = document
         self._mechanical_digest = document.content_digest
         self._project = None
         self._index = None
@@ -89,28 +91,34 @@ class TranslationStagePlanner:
         )
 
     def plan(self, request: dict) -> dict:
+        payload = self._snapshot(request, VIRTUAL_PLATE)
+        return {**payload, "digest": _digest(payload)}
+
+    def _snapshot(self, request: dict, load: StagePayload) -> dict:
+        """Recompute the shared fields before the caller binds any additional component evidence."""
         if not isinstance(request, dict) or not all(isinstance(key, str) for key in request):
             raise ValueError("INVALID_REQUEST")
         choices = parse_stage_json(_encode(request))
         if choices.keys() == {"select"}:
             if not isinstance(choices["select"], dict):
                 raise ValueError("INVALID_REQUEST")
-            placement = select_translation_stage(self.catalog, **deepcopy(choices["select"]))
+            placement = select_stage_payload(self.catalog, load, **deepcopy(choices["select"]))
         else:
-            placement = place_translation_stage(self.catalog, **deepcopy(choices))
-        assumptions = ["VIRTUAL_PLATE_50X50X8", "NOMINAL_FACE_CONTACT", "SIMPLIFIED_STAGE_GEOMETRY"]
+            placement = place_stage_payload(self.catalog, load, **deepcopy(choices))
+        assumptions = ["NOMINAL_FACE_CONTACT", "SIMPLIFIED_STAGE_GEOMETRY"]
+        if load is VIRTUAL_PLATE:
+            assumptions.insert(0, load.sku)
         if placement["reference_from_min_mm"]:
             assumptions.append("POSITIVE_BASE_GUIDES_AND_ASSUMED_STROKE_REFERENCE")
-        payload = dict(
+        return dict(
             schema="opensci.assembly_plan.translation_stage", schema_version="1.0", scope="PREVIEW_ONLY",
             mechanical_digest=self._mechanical_digest, request=choices, placement=placement,
             binding=self._binding(placement), assumptions=assumptions,
             stroke_basis=dict.fromkeys(placement["reference_from_min_mm"], "PREVIEW_ASSUMPTION"),
             unverified=["MECHANICAL_ZERO_AND_DRIVE_SIGN", "TOOL_ACCESS", "SCREW_LENGTH_AND_ENGAGEMENT",
                         "LOCK_AND_LOAD", "FULL_BODY_INTERFERENCE"],
-            design_bom=_bom(placement), purchase_bom=[],
+            design_bom=_bom(placement, load), purchase_bom=[],
         )
-        return {**payload, "digest": _digest(payload)}
 
     def reopen(self, snapshot: dict, request: dict) -> dict:
         plan = self.plan(request)
