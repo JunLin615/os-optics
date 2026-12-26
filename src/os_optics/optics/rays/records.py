@@ -342,6 +342,9 @@ class ArrivalRecord:
     power_bound_W: float | None = None
     polarization_open: bool = False
     grating_steps: tuple[tuple[str, int], ...] = ()
+    # Per grating order of ``grating_steps``, the groove phase the order added at the chief ray's hit point as a path (mm,
+    # ``_Packet.groove_path``).
+    groove_path_mm: tuple[float, ...] = ()
     # The plane passes through a physical surface's chief-ray hit point (``_Packet.coincidence``)
     coincidence: SurfaceCoincidenceRecord | None = None
     # The power is on the geometric pupil-sample basis (``_Packet.sampling``): its sampling resolution as a fraction of

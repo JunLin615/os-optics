@@ -107,8 +107,11 @@
   `#phase<=…fs`), the value at the default interface phases with `value_basis` (`ESTIMATE`,
   `UNSTATED_PHASE_AS_INTERFACE`, the passes). Where such a pass also states no optical path (an ideal or tabulated thin lens, a
   Faraday rotator, a grating) `OPL_a − OPL_b` is taken on the thin-element path: the trace's lengths plus, at each such lens, the
-  paraxial `−n h²/2f` at the chief ray's height `h` from its axis, nothing at a rotator or a grating (`ESTIMATE`,
-  `THIN_ELEMENT_PATH`, the passes); `optical_path_difference_mm` itself is None there. None (`PHASE_UNDEFINED`) behind a
+  paraxial `−n h²/2f` at the chief ray's height `h` from its axis, nothing at a rotator; at a grating both beams take in
+  the same orders, the groove phase `m K·(r_a − r_b)` of their chief rays' hit points (`K` the grating vector, `2π/L`
+  across the grooves; as a path `m (λ/L) K̂·(r_a − r_b)`), nothing at a grating whose orders they do not share (no grating
+  states its grooves' registration, so that phase is not known) (`ESTIMATE`, `THIN_ELEMENT_PATH`, the passes);
+  `optical_path_difference_mm` itself is None there. None (`PHASE_UNDEFINED`) behind a
   modulator beam of open phase.
 * Phase resolution: the wrapped phases `phase_rad` (`k₀·OPL + arg(Eₓ)`, or `+ arg(E_y)` where `|E_y|²` exceeds `|Eₓ|²` by more
   than `DOMINANT_COMPONENT_REL_TOL` = 1e-9 relative: a beam at 45° keeps `Eₓ` whatever the rounding of its components) and `phase_difference_rad`
