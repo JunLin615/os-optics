@@ -158,6 +158,11 @@ decision; neither has been done.
   `workspace_record_validation` reply carry `configuration_id`, the configuration a validation was compared with (`null`
   for the Project itself). For a Project with configurations, `current_validation` is `null` until every configuration
   has a `CURRENT` validation, and the new `current_validations` gives the latest one per configuration (#407).
+- **Curved beams on a modulator** (#397). `results modulator` names a beam whose wavefront is too curved for the pixel
+  aperture moments to reach their tolerance (`validity.aperture_moments_unresolved`, reason
+  `MODULATOR_APERTURE_MOMENTS_UNRESOLVED`) with the share of its power they leave out and the bound on how far it may
+  move a relative power. The run's check `aperture_moment_omitted_share` fails, and above a bound of 0.01 every value but
+  the incident power is `OUT_OF_MODEL_SCOPE`. A beam the moments resolve keeps its payload and hashes.
 
 ### Development
 

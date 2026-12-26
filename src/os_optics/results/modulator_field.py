@@ -36,8 +36,11 @@ Field model (scalar, Fraunhofer):
    an independent quadrature of the apertures (``tests/test_modulator_aperture.py``) the orders of a uniform pattern under a
    beam of 8 pitches agree within ``1e-4`` relative down to shares of ``7e-6`` (the field at the pixel centres, held over
    each pixel, put the first order 16 % high). A curved beam whose wavefront's tilt makes its phase change by more than
-   about 0.7 rad across a pixel at its radius (``k a w / |R|`` above about 0.7; ``2e-9`` of its power omitted at 1, ``2e-6``
-   at 2) is not resolved to that tolerance by degree 4; its omitted share is not reported. The incident power on the array
+   about 0.7 rad across a pixel at its radius (``k a w / |R|`` above about 0.7; ``2.5e-9`` of its power omitted at 1,
+   ``1.6e-6`` at 2) is not resolved to that tolerance by degree 4: the scalars name each such beam with its omitted share ``e``
+   and the bound ``2 sqrt(e) + e`` on how far it moves a relative power (``validity.aperture_moments_unresolved``,
+   ``APERTURE_MOMENTS_UNRESOLVED``, present only then), and above ``APERTURE_MOMENT_MAX_ERROR`` (1e-2) every value but the
+   incident power is out of the model's domain (``aperture_moments_in_domain`` false). The incident power on the array
    stays the beam's pixel-sampled power, the field at the pixel centres times the pitch cell. The model's domain stays a beam
    radius along each pixel axis (``_pixel_radii``) of at least ``BEAM_RADIUS_MIN_PITCHES`` (4) pitches; degree 4 resolves a
    flat beam to the tolerance down to about 2.5. Below,
@@ -339,6 +342,14 @@ BEAM_SAMPLES_PER_RADIUS = 2.0
 #: share of its power on the region's apertures, and at most ``APERTURE_MOMENT_MAX_DEGREE``.
 APERTURE_MOMENT_RTOL = 1e-10
 APERTURE_MOMENT_MAX_DEGREE = 4
+# reason of a beam whose aperture moments stop at APERTURE_MOMENT_MAX_DEGREE with more than APERTURE_MOMENT_RTOL of its power
+# omitted (``validity.aperture_moments_unresolved``, present only then): a strongly curved beam (module docstring, step 2)
+APERTURE_MOMENTS_UNRESOLVED = "MODULATOR_APERTURE_MOMENTS_UNRESOLVED"
+#: The most the omitted aperture moments may move a relative power, ``2 sqrt(omitted share) + omitted share`` (Parseval, for a
+#: share of at most 1), for the values to be in the model's domain (``APERTURE_MOMENTS_UNRESOLVED``): the size the model allows
+#: its other approximations (``NORMALIZATION_RTOL``, ``COLLECTION_FAR_FIELD_MAX_ERROR``). Above it every value but the incident
+#: power is out of the model's domain; at or below it the values stand and the validity check states the miss.
+APERTURE_MOMENT_MAX_ERROR = 1e-2
 #: The Gauss-Legendre nodes per aperture axis that the moments and the aperture irradiance are integrated with.
 APERTURE_QUADRATURE_NODES = APERTURE_MOMENT_MAX_DEGREE + 3
 #: A beam whose direction runs within this of the modulated axis has no modulated field direction (grazing incidence).
@@ -609,6 +620,9 @@ class _Light:
     # irradiance samples per pixel along x and y (1: the pixel centre), the beam's radius along x and y in pitches
     samples: tuple[int, int] = (1, 1)
     radius_pitches: tuple[float, float] = (math.inf, math.inf)
+    # the share of the beam's power on the apertures its aperture moments omit (``_aperture_moments``; ``None``: a beam
+    # narrower than ``BEAM_SAMPLES_PER_RADIUS`` samples per radius, whose irradiance is integrated over each pixel instead)
+    moments_omitted: float | None = None
     # the normalizations the quadrature does not resolve (``NORMALIZATION_UNRESOLVED``; empty: every one resolved)
     unresolved: list[dict[str, Any]] = field(default_factory=list)
 
@@ -779,7 +793,7 @@ def _pixel_radii(beam: IncidentBeam, a1: Array, a2: Array) -> tuple[float, float
 
 
 def _incident(beam: IncidentBeam, d: Array, a1: Array, a2: Array, x: Array, y: Array, k: float, pitch: tuple[float, float],
-              aperture: tuple[float, float]) -> tuple[CArray, tuple[tuple[int, int], ...], CArray, tuple[int, int], tuple[float, float]]:
+              aperture: tuple[float, float]) -> tuple[CArray, tuple[tuple[int, int], ...], CArray, tuple[int, int], tuple[float, float], float | None]:
     """The beam's unit-power field over the pixels ``[rows][columns]`` without its specular tilt (module docstring, step 2):
     the tilt ``exp(i k (alpha_0 x + beta_0 y))`` is the demodulation the array factor is taken about. Returns its aperture
     moments ``[moment][rows][columns]`` over each pixel's active ``aperture`` and the moments they are (``_aperture_moments``),
@@ -810,8 +824,8 @@ def _incident(beam: IncidentBeam, d: Array, a1: Array, a2: Array, x: Array, y: A
     radii = (rx / pitch[0], ry / pitch[1])
     if samples == (1, 1):
         g = np.sqrt(flux) * np.exp(-(t1 * t1 / (w1 * w1) + t2 * t2 / (w2 * w2))) * np.exp(1j * phase)
-        moments, orders = _aperture_moments(beam, a1, a2, x, y, k, aperture, g)
-        return moments, orders, g, samples, radii
+        moments, orders, omitted = _aperture_moments(beam, a1, a2, x, y, k, aperture, g)
+        return moments, orders, g, samples, radii, omitted
     _check_points(x.size * y.size * samples[0] * samples[1], "sampling a beam narrower than the pixels")
     parts_x = ((np.arange(samples[0]) + 0.5) / samples[0] - 0.5) * pitch[0]
     parts_y = ((np.arange(samples[1]) + 0.5) / samples[1] - 0.5) * pitch[1]
@@ -821,7 +835,7 @@ def _incident(beam: IncidentBeam, d: Array, a1: Array, a2: Array, x: Array, y: A
             s1, s2 = offsets(dx + ox, dy + oy)
             irradiance += np.exp(-2.0 * (s1 * s1 / (w1 * w1) + s2 * s2 / (w2 * w2)))
     g = np.sqrt(flux * irradiance / (samples[0] * samples[1])) * np.exp(1j * phase)
-    return g[None].copy(), ((0, 0),), g, samples, radii
+    return g[None].copy(), ((0, 0),), g, samples, radii, None
 
 
 def _moment_orders(degree: int) -> list[tuple[int, int]]:
@@ -837,7 +851,7 @@ def _legendre(order: int, points: Array) -> Array:
 
 
 def _aperture_moments(beam: IncidentBeam, a1: Array, a2: Array, x: Array, y: Array, k: float, aperture: tuple[float, float],
-                      centre: CArray) -> tuple[CArray, tuple[tuple[int, int], ...]]:
+                      centre: CArray) -> tuple[CArray, tuple[tuple[int, int], ...], float]:
     """The beam's field over each pixel's active aperture (``a_x x a_y`` about each centre ``(x, y)``) as its moments in the
     Legendre polynomials orthonormal over the aperture (module docstring, step 2): ``g(x_n + u, y_n + v) = sum_m g_m,n
     P_mx(2 u / a_x) P_my(2 v / a_y)`` (``P`` as ``_legendre``), ``g_m,n`` the mean of ``g P_mx P_my`` over the aperture, so that
@@ -880,12 +894,13 @@ def _aperture_moments(beam: IncidentBeam, a1: Array, a2: Array, x: Array, y: Arr
             held += float(np.sum((value * np.conj(value)).real))
         if total - held <= APERTURE_MOMENT_RTOL * total:
             break
+    omitted = max(total - held, 0.0) / total if total > 0.0 else 0.0
     if len(orders) == 1:
-        return value[None], tuple(orders)
+        return value[None], tuple(orders), omitted
     moments = np.empty((len(orders), *centre.shape), dtype=np.complex128)
     for n, order in enumerate(orders):
         moments[n] = moment(order)
-    return moments, tuple(orders)
+    return moments, tuple(orders), omitted
 
 
 def _reflect(d: Array, n: Array) -> Array:
@@ -1571,7 +1586,7 @@ def _lights(beams: list[IncidentBeam], device: _Device, pattern: float | NDArray
                                          device.on_tilt_deg, device.off_tilt_deg)  # type: ignore[arg-type]
     lights = []
     for beam, d, a1, a2 in frames:
-        g, orders, at_centres, samples, radius_pitches = _incident(beam, d, a1, a2, xs, ys, k, sample_pitch, aperture)
+        g, orders, at_centres, samples, radius_pitches, omitted = _incident(beam, d, a1, a2, xs, ys, k, sample_pitch, aperture)
         if sub is not None:  # (the domain is stated in pixel pitches)
             radius_pitches = (radius_pitches[0] / sub.oversampling[0], radius_pitches[1] / sub.oversampling[1])
         # (g: the field's aperture moments, [moment][rows][columns]; the pixel-sampled power on the array, and each pixel's mean
@@ -1584,7 +1599,7 @@ def _lights(beams: list[IncidentBeam], device: _Device, pattern: float | NDArray
         polarization = "UNKNOWN" if not beam.polarization_known else "UNPOLARIZED" if beam.jones is None else "STATED"
         light = _Light(beam=beam, direction=d, axes=(a1, a2), incident=at_centres, power_on_array=power,
                        phase_constant=complex(np.exp(-1j * k * (alpha0 * beam.position_mm[0] + beta0 * beam.position_mm[1]))),
-                       polarization=polarization, orders=orders, samples=samples, radius_pitches=radius_pitches)
+                       polarization=polarization, orders=orders, samples=samples, radius_pitches=radius_pitches, moments_omitted=omitted)
         light.directions["specular"] = [alpha0, beta0, -float(d[2])]
         if device.mechanism == LCOS:
             # the trace's decomposition (optics.modulator.modulated_basis): a_t, the field direction across the beam nearest
@@ -2958,6 +2973,22 @@ def subpixel_assumptions(assumptions: Sequence[str]) -> list[str]:
     return [swap.get(a, a) for a in assumptions]
 
 
+def _moment_error(omitted: float) -> float:
+    """The most, about, that aperture moments omitting ``omitted`` of a beam's power on the apertures move a relative power of
+    at most 1: ``|a + b|^2 - |a|^2`` over every direction is at most ``2 |a| |b| + |b|^2`` (Parseval)."""
+
+    return 2.0 * math.sqrt(omitted) + omitted
+
+
+def _moments_unresolved(lights: list[_Light]) -> list[dict[str, Any]]:
+    """One record per beam with light on the array whose aperture moments omit more than ``APERTURE_MOMENT_RTOL`` of its power
+    on the apertures at ``APERTURE_MOMENT_MAX_DEGREE`` (``APERTURE_MOMENTS_UNRESOLVED``)."""
+
+    return [{"beam": light.beam.label, "degree": max(sum(order) for order in light.orders), "omitted_share": light.moments_omitted,
+             "error": _moment_error(light.moments_omitted)}
+            for light in lights if light.weight > 0.0 and light.moments_omitted is not None and light.moments_omitted > APERTURE_MOMENT_RTOL]
+
+
 def modulator_field(device: ModulatorModelV1 | ModulatorInteraction | ModulatorG, pattern: Any, content: str, beams: Sequence[IncidentBeam],
                     request: Any, *, collection: CollectionPlane | None = None,
                     subpixel_fields: Sequence[SubpixelFieldG] = ()) -> ModulatorFieldResult:
@@ -3070,6 +3101,15 @@ def modulator_field(device: ModulatorModelV1 | ModulatorInteraction | ModulatorG
     else:
         _device_plane(lights, ctx, arrays)
 
+    moments = _moments_unresolved(lights)
+    if moments:  # (only then: an analysis whose moments meet their tolerance keeps its payload and hash)
+        omitted = max(record["omitted_share"] for record in moments)
+        error = _moment_error(omitted)
+        scalars["validity"].update({"aperture_moments_resolved": False, "aperture_moments_reason": APERTURE_MOMENTS_UNRESOLVED,
+                                    "aperture_moment_rtol": APERTURE_MOMENT_RTOL, "aperture_moment_omitted_share": omitted,
+                                    "aperture_moment_error": error, "aperture_moment_max_error": APERTURE_MOMENT_MAX_ERROR,
+                                    "aperture_moments_in_domain": error <= APERTURE_MOMENT_MAX_ERROR,
+                                    "aperture_moments_unresolved": moments})
     unresolved = [record for light in lights for record in light.unresolved]
     _check_output_budget(scalars, unresolved)
     if unresolved:  # (only then: a resolved analysis keeps its payload and hash)
@@ -3080,7 +3120,7 @@ def modulator_field(device: ModulatorModelV1 | ModulatorInteraction | ModulatorG
 
 
 __all__ = [
-    "ASSUMPTIONS", "BEAM_BELOW_PIXEL_SCALE", "JONES_ASSUMPTION", "BEAM_RADIUS_MIN_PITCHES", "BOUNDED", "COLLECTION_FAR_FIELD_MAX_ERROR",
+    "APERTURE_MOMENTS_UNRESOLVED", "ASSUMPTIONS", "BEAM_BELOW_PIXEL_SCALE", "JONES_ASSUMPTION", "BEAM_RADIUS_MIN_PITCHES", "BOUNDED", "COLLECTION_FAR_FIELD_MAX_ERROR",
     "COLLECTION_FAR_FIELD_RAYLEIGH_RANGES", "COLLECTION_NOT_FAR_FIELD", "CollectionPlane", "INCIDENT_POWER_UNKNOWN", "IncidentBeam",
     "KNOWN", "MODEL_ID", "MODULATOR_FIELD_ANALYSIS", "MODULATOR_FIELD_ANALYSIS_VERSION", "ModulatorFieldError", "ModulatorFieldResult",
     "NORMALIZATION_UNRESOLVED", "POLARIZATION_UNKNOWN", "REFLECTANCE_NOT_STATED", "SUBPIXEL_ASSUMPTIONS", "UNAVAILABLE",

@@ -36,7 +36,10 @@ os-optics project verify run
 改按倾斜镜面的投影面积分配后，两个强衍射级次的功率分别增加和减少约 9.5%。即使级次功率标为 `KNOWN`，也依赖这项模型假设。
 
 每个像素在其有效孔径上对入射光束积分，因此在较窄或带曲率的光束下，像素包络零点附近的弱衍射级次更接近精确值。
-曲率很强的光束（相位在一个像素上的变化超过约 0.7 rad）达不到所述容差，目前也没有字段报告这一点（issue #397）。
+曲率很强的光束（相位在一个像素上的变化超过约 0.7 rad）达不到所述容差。此时
+`arrays.summary.validity.aperture_moments_unresolved` 列出该光束及其被略去的功率份额，检查项
+`aperture_moment_omitted_share` 不通过，`aperture_moment_error` 给出相对功率可能偏移的上限。该上限超过 0.01 时，
+各数值为 `OUT_OF_MODEL_SCOPE` 估计值（`MODULATOR_APERTURE_MOMENTS_UNRESOLVED`）。
 
 对于 LCOS，`arrays.summary.reflection_matrix` 表示各驱动级使用完整的偏振响应矩阵，
 `arrays.summary.subpixel_field` 记录像素内的场采样。使用任何调制器的功率结果前，请检查

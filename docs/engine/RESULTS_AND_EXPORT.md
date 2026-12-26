@@ -1493,15 +1493,22 @@ This example gives no general bound on a device's order powers.
 
 **Document.** An analysis document (`os-optics schema analysis-result`): `identity` (Engine build, the run's `engine_input_hash` and
 `run_result_hash`, `settings_hash`), `models` (basis `scalar_fraunhofer_pixelated_modulator` with its validity checks: `pitch_over_wavelength_x/y`,
-`beam_radius_pitches` (at least 4), `polarization_unknown_beams` for an LCOS, `normalization_unresolved_outputs` only where a normalization
-is not resolved (below), `medium_index`, `marginal_ray_sine` for a focal plane and
+`beam_radius_pitches` (at least 4), `polarization_unknown_beams` for an LCOS, `aperture_moment_omitted_share` only where a beam's
+aperture moments miss their tolerance (below), `normalization_unresolved_outputs` only where a normalization is not resolved (below), `medium_index`, `marginal_ray_sine` for a focal plane and
 `collection_far_field_error` for a collection), `settings` (`device_id`, `surface_id`, the `configuration_id` of a configuration run, `method`,
 `pattern` with its content and SHA-256 or uniform value, `response_digest` of the phase response used, `wavelength_nm`, `power_normalization`, the
 parsed `request`), `quantities` and `arrays` (the output's arrays, `conventions`, and `summary`: the kernel's scalars, including the region of pixels
 and the beams). A focal plane past the scalar model's sine limit (0.2) keeps its maps as an estimate and states its quantities `OUT_OF_MODEL_SCOPE`.
 A beam narrower than four pitches along a pixel axis (a beam focused on the device) states every quantity but the incident power on the array
 `OUT_OF_MODEL_SCOPE` (`BEAM_BELOW_PIXEL_SCALE`), an estimate: the field varies within a pixel. Below two pitches it is integrated over each pixel,
-so the incident power on the array stays its true value, never above the beam's power. A `COLLECTION` plane in the near field of a beam on
+so the incident power on the array stays its true value, never above the beam's power. A beam whose wavefront is so curved that its
+aperture moments (P10n) omit more than `1e-10` of its power on the apertures at degree 4 (its phase changing by more than about 0.7 rad
+across a pixel at its radius) has `summary.validity` state `aperture_moments_resolved` false, `aperture_moments_reason`
+`MODULATOR_APERTURE_MOMENTS_UNRESOLVED`, `aperture_moment_rtol`, the largest `aperture_moment_omitted_share` `e`, `aperture_moment_error`
+(`2 sqrt(e) + e`, the most it may move a relative power), `aperture_moment_max_error` (0.01), `aperture_moments_in_domain` and the records
+`aperture_moments_unresolved` (beam, degree, `omitted_share`, `error`), present only then; the check `aperture_moment_omitted_share` fails.
+While the bound is within 0.01 the quantities keep their states; above it every quantity but the incident power on the array is
+`OUT_OF_MODEL_SCOPE` (`MODULATOR_APERTURE_MOMENTS_UNRESOLVED`), an estimate. A `COLLECTION` plane in the near field of a beam on
 the device states `collected_relative_power` and `collected_power_W` `OUT_OF_MODEL_SCOPE` (`COLLECTION_NOT_FAR_FIELD`), an estimate, never
 `KNOWN`: the projection of directions is the light's far field, and `arrays.collection.far_field` states how far it may be off there
 (`error_bound`, a fraction of the delivered light, at most 0.01 in the model's domain; per beam the plane's distances, the outgoing cosines,
