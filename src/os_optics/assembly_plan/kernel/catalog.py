@@ -26,6 +26,7 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field, replace
 from typing import Literal
 
+from ..collision import CollisionCatalog, Profile
 from ..mechanical.model import (
     DEFAULT_MAX_GEOMETRY_CHECKS,
     FACT_BASES,
@@ -85,6 +86,7 @@ class KMember:
     without an entry is not recorded (``basis_of`` is None, which the kernel's fact rule treats as no assumption)."""
 
     identity: str
+    collision: Profile | None = None
     publisher: str = "OPENSCI"
     display_name: str = ""
     display_name_zh_cn: str | None = None
@@ -505,10 +507,15 @@ class KernelCatalog:
 
     @classmethod
     def from_identities(cls, identities: Iterable[tuple[MechanicalIdentityBaseV1, str]], policy: PublicResolverPolicyV1,
-                        *, boards: Iterable[KBoard] | None = None) -> KernelCatalog:
+                        *, boards: Iterable[KBoard] | None = None, collision: CollisionCatalog | None = None) -> KernelCatalog:
         """The catalog of ``(identity, publisher)`` pairs; ``boards`` replaces the catalog's boards (a customer table)."""
 
         views = [view_of(identity, publisher) for identity, publisher in identities]
+        if collision is not None:
+            # Filter before ranking, including single-chain fallback and edits.
+            views = [replace(v, collision=profile) for v in views
+                     if (profile := collision.profiles[v.identity]).mode == "solid"
+                     and isinstance(v, (KBoard, KMount, KHolder, KClamp, KPost))]
         own_boards = tuple(v for v in views if isinstance(v, KBoard))
         return cls(policy=policy, posts=tuple(v for v in views if isinstance(v, KPost)),
                    clamps=tuple(v for v in views if isinstance(v, KClamp)),
@@ -539,7 +546,7 @@ class KernelCatalog:
         for loaded in sources.documents:
             for identity in loaded.document.identities:
                 pairs.append((identity, loaded.document.publisher))
-        return cls.from_identities(pairs, sources.policy, boards=boards)
+        return cls.from_identities(pairs, sources.policy, boards=boards, collision=sources.collision)
 
     def member(self, identity: str) -> KMechanical | None:
         return self._index.get(identity)

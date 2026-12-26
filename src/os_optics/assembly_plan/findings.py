@@ -84,13 +84,13 @@ _PLAN_RULES: dict[PlanFindingCodeV1, FindingRule] = {
         _S.ERROR, (1, 2), None, (_C.DERIVE,),
         "No beam height above the board is reachable by the hardware of these optics together."),
     _F.BOARD_TOO_SMALL: _rule(
-        _S.ERROR, (1,), _L.HOLDER_ON_BOARD, (_C.DERIVE,),
+        _S.ERROR, (1,), _L.HOLDER_ON_BOARD, (_C.DERIVE, _C.PLAN_LAYOUT),
         "The layout's footprint does not fit on the largest allowed board."),
     _F.SUPPORTS_COLLIDE: _rule(
-        _S.ERROR, (1, 2), None, (_C.DERIVE,),
+        _S.ERROR, (1, 2), None, (_C.DERIVE, _C.PLAN_LAYOUT),
         "The supports of these items collide; more spacing between the components is needed."),
     _F.BEAM_CLEARANCE: _rule(
-        _S.ERROR, (1, 2), None, (_C.DERIVE,),
+        _S.ERROR, (1, 2), None, (_C.DERIVE, _C.PLAN_LAYOUT),
         "This hardware blocks the beam to or from the optic."),
     _F.NO_FIXING_HOLE: _rule(
         _S.ERROR, (1, 2), _L.HOLDER_ON_BOARD, (_C.DERIVE, _C.PLAN_LAYOUT),

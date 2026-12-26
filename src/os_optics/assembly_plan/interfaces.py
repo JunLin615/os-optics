@@ -41,9 +41,9 @@ from .designations import same_board_thread
 from .findings import make_finding
 from .kernel import KBoard, KHolder, KMount, KPost, table_board
 from .chain import slot_offset
-from .kernel.assemble import ChainPoses, chain_bodies, fixation_thread
-from .kernel.geometry import (IDENTITY, Pose, Vec3, YawBox, cross, dot, norm, overlap_depth, plan_bounds, q_mul, rotate, scale,
-                              snap_vec, sub)
+from .kernel.assemble import ChainPoses, chain_bodies, collision_bodies, fixation_thread
+from .kernel.geometry import (IDENTITY, Pose, Vec3, YawBox, cross, dot, is_yaw_only, norm, overlap_depth, plan_bounds, q_mul, rotate, scale,
+                              segment_box_hit, snap_vec, sub)
 from .kernel.cube_seat import cube_contact_datums, cube_seat_details
 from .kernel.catalog import KClamp
 from .kernel.models import BeamPathV2
@@ -700,6 +700,71 @@ def project_findings(content: AssemblyPlanContentV1, project: Any) -> list[Findi
     return out
 
 
+def _collision_findings(content: AssemblyPlanContentV1, board: KBoard | None, chains: list[ResolvedChain],
+                        context: Any) -> list[FindingV1]:
+    """Check the actual item poses, also after edits and a partial search fallback.
+
+    Only direct mechanical mates share volume. Their closure, thread, depth and fixation
+    checks still apply. In particular a fork is not allowed through a neighbouring tube.
+    """
+    out: list[FindingV1] = []
+    policy = context.kcatalog.policy
+    pin = content.derive_options.collision_sha256
+    frame = frame_pose(content)
+    segments = [(frame.apply(p), frame.apply(q), axis.through[i:i + 2] if axis.through else ())
+                for axis in context.beam_axes
+                for i, (p, q) in enumerate(zip(axis.points_design_mm, axis.points_design_mm[1:]))]
+    mates = {frozenset((link.a_item_id, link.b_item_id)) for link in content.links
+             if link.kind in (ChainLinkKindV1.MOUNT_ON_POST, ChainLinkKindV1.POST_IN_HOLDER, ChainLinkKindV1.HOLDER_IN_CLAMP)}
+    chain_of = {item.item_id: chain.optic.design_instance_id for chain in chains
+                for item in (chain.mount, chain.post, chain.holder, chain.clamp) if item is not None}
+    previous: dict[str, list[YawBox]] = {}
+    half = policy.inter_chain_clearance_mm / 2
+
+    def report(code: PlanFindingCodeV1, *ids: str, **details: Any) -> None:
+        out.append(make_finding(code, ids, check=FindingCheckV1.PLAN_LAYOUT, source=FindingSourceV1.CHECK,
+                                basis=FindingBasisV1.CONSERVATIVE_PROFILE,
+                                details={"collision_sha256": pin, **details}))
+
+    for item in content.items:
+        if (item.role is ItemRoleV1.OPTIC and item.mounting is MountingV1.ANCHOR
+                and item.supply is SupplyV1.OPENSCI and item.supply_reason is None):
+            # The requested support was demoted to a bare anchor. Never call its clearance verified.
+            report(_I.LAYOUT_NOT_EVALUATED, item.item_id, reason="COLLISION_GEOMETRY_UNVERIFIED")
+        if item.identity.kind not in (ItemIdentityKindV1.OS_MECH, ItemIdentityKindV1.USER_MECH):
+            continue
+        key = item.item_id
+        part = context.kcatalog.member(item.identity.opensci_sku)
+        pose = pose_of(item)
+        if part is None or not part.collision or pose is None or not is_yaw_only(pose.rotation):
+            report(_I.LAYOUT_NOT_EVALUATED, key, reason="COLLISION_GEOMETRY_UNVERIFIED")
+            continue
+        if item.role is ItemRoleV1.BREADBOARD:
+            continue  # boundary and hole lattice checked analytically
+        bodies = collision_bodies(part, key, pose)
+        if board is not None:
+            edge = policy.board_edge_margin_mm - POSITION_TOLERANCE_MM
+            if any(b.bounds[0] < edge or b.bounds[1] < edge or b.bounds[3] > board.size_x_mm - edge
+                   or b.bounds[4] > board.size_y_mm - edge for b in bodies):
+                report(_I.BOARD_TOO_SMALL, key, reason="COLLISION_BODY_OVERHANG")
+        for start, end, endpoints in segments:
+            if chain_of.get(key) not in endpoints and any(
+                    (segment_box_hit(start, end, b, margin=policy.beam_clearance_mm) or 0) > POSITION_TOLERANCE_MM
+                    for b in bodies):
+                report(_I.BEAM_CLEARANCE, key, reason="COLLISION_BODY_IN_BEAM")
+                break
+        for other, group in previous.items():
+            same = key in chain_of and chain_of[key] == chain_of.get(other)
+            if same and frozenset((key, other)) in mates:
+                continue
+            margin = 0.0 if same else half
+            depth = max(overlap_depth(a.inflated(margin), b.inflated(margin)) for a in bodies for b in group)
+            if depth > POSITION_TOLERANCE_MM:
+                report(_I.SUPPORTS_COLLIDE, key, other, clearance_mm=2 * margin, overlap_mm=depth)
+        previous[key] = bodies
+    return out
+
+
 def plan_findings(content: AssemblyPlanContentV1, context: Any) -> list[FindingV1]:
     """Every plan-level finding of a revision's decisions (module docstring)."""
 
@@ -714,6 +779,8 @@ def plan_findings(content: AssemblyPlanContentV1, context: Any) -> list[FindingV
         if chain.complete:
             out += _chain_findings(chain, board, content.board_item_id, context)
         out += _dof_findings(chain.optic)
+    if content.derive_options.collision_sha256:
+        out += _collision_findings(content, board, chains, context)
     out += _fixation_findings(chains, board, content.board_item_id)
     out += _intrusion_findings(content, chains)
     out += _placement_findings(content, board, chains, context)

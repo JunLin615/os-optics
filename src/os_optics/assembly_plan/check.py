@@ -117,6 +117,10 @@ def _assumption_items(content: AssemblyPlanContentV1, context: Any) -> list[str]
         placement = item.placement
         if placement is None:
             continue
+        geometry = context.mechanical.collision
+        if geometry and (proxy := geometry.profiles.get(item.identity.opensci_sku)) and proxy.quality == "derived":
+            out.append(item.item_id)
+            continue
         if item.stage is not None:
             out.append(item.item_id)
             continue
@@ -215,6 +219,11 @@ def check_content(content: Any, context: Any, *, derive_findings: Iterable[Findi
     """The check of one revision's decisions (module docstring)."""
 
     revision = unchecked_revision(content)
+    collision = context.mechanical.collision
+    if revision.derive_options.collision_sha256 != (collision.sha256 if collision else None):
+        from .collision import invalid
+
+        raise invalid("plan and collision evidence do not match")
     if revision.derive_options.translation_stage:
         from .stage_binding import verify_stage
 

@@ -127,6 +127,29 @@ the placement, classified optic and hardware ids by role, or `add_anchor` with t
 [The derivation tests](../../tests/test_derive.py) compare rebuilt chains with the original plan for both resolved
 and unresolved hardware.
 
+### Optional static collision profiles
+
+[The loader](../../src/os_optics/assembly_plan/collision.py) accepts bounded UTF-8 JSON with
+`schema` set to `assembly.collision/1`, the byte hash `mechanical_sha256`, a reviewed source
+catalog digest `source_digest` and `profiles` keyed by every identity of that one document.
+Each profile carries `role` (mechanical kind), `source_sha256`, `quality`, `mode`,
+`bounds_mm` (lower XYZ followed by upper XYZ) and up to 64 uniquely named `bodies`.
+A body is either a `box` with `id`, `kind`, `min_mm` and `max_mm`, or a `cylinder` with
+`id`, `kind`, `center_mm`, `radius_mm` and `height_mm` along local Z. Both use the
+mechanical part frame. Reviewed and derived profiles allow filled geometry (`solid`)
+or screening only (`screen`). Preview and quarantined profiles require `unverified` and
+an empty body list. The offline reviewer verifies source alignment, coverage and evidence.
+Runtime validates the pinned bytes and the mechanical binding without access to CAD.
+
+Pass `collision=raw_bytes, collision_sha256=verified_sha256` to `derive_plan`.
+The pin participates in the revision digest. Existing unbound plans keep their original
+serialization. Older readers may reject the optional field. The kernel filters candidates
+before ranking and uses yawed boxes and vertical cylinders during fixation search. A split
+holder keeps its orientation while the fork rotates. Plan checks rebuild the bodies from
+recorded poses after edits. The resulting findings augment the preview check. Examples
+use [synthetic hardware](../../tests/test_plan_collision.py) and
+[cylinder contact controls](../../tests/test_kernel_cylinders.py).
+
 ## 4. Public contracts
 
 ### 4.1 Frozen (physics/math layer)

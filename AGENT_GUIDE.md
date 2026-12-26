@@ -55,6 +55,13 @@ os-optics assembly plan bom plan --purchase --out bom.json
 os-optics order quote bom.json
 ```
 
+For a static support plan with reviewed collision geometry, add
+`--collision FILE --collision-sha256 VERIFIED_SHA256` and its matching `--mechanical FILE`.
+Use the pin from independent review. Keep the bound directory intact. Check the overall status
+after every edit. A passing preview alone can miss a clearance conflict in a detailed support.
+Use `--require-check` on edits to refuse new errors or unknown results. Use the [assembly plan
+guide](docs/en/assembly-plan.md#optional-collision-geometry) for scope and recovery.
+
 A plan with findings is still written. Read `status.state` (`READY`,
 `READY_WITH_WARNINGS`, `INCOMPLETE`, `HAS_ERRORS`; exit 0, 0, 2, 1) and each finding's
 items, interface and basis before editing. Edits are atomic. `--op-id` replays safely.

@@ -75,7 +75,7 @@ from pydantic import (AfterValidator, Field, SerializerFunctionWrapHandler, Stri
 from .._vendor.shared_contracts.assembly_preview.scene import (DatumKey, DisplayText, DofMechanismV1, InterfaceDesignation,
                                                                 SettingKindV1, SettingValue, SupportRelationV1)
 from .._vendor.shared_contracts.assembly_preview.validation import AssemblyIssueCodeV1, AssemblyValidationStatusV1
-from .._vendor.shared_contracts.base import StrictContractModel
+from .._vendor.shared_contracts.base import OmitAbsentFields, StrictContractModel
 from .._vendor.shared_contracts.common.geometry import PoseV1
 from .._vendor.shared_contracts.common.hashes import (HashProfile, HashRef, Sha256Digest, canonicalize_osc1_bytes,
                                                       osc1_digest)
@@ -768,7 +768,9 @@ class StagePlacementV1(StrictContractModel):
     local_directions: dict[str, Vec3]
 
 
-class DeriveOptionsV1(StrictContractModel):
+class DeriveOptionsV1(OmitAbsentFields, StrictContractModel):
+    _omit_when_none = ("collision_sha256",)
+    collision_sha256: Sha256Digest | None = None
     translation_stage: StageRequestV1 | None = None
     max_board_size_mm: tuple[PositiveMm, PositiveMm] | None = None
     beam_height_mm: Mm | None = Field(default=None, description="Requested lab height of design z = 0.")

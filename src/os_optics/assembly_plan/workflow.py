@@ -15,7 +15,7 @@ from __future__ import annotations
 import hashlib
 import json
 from collections.abc import Callable, Iterable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
@@ -25,6 +25,7 @@ from .._vendor.shared_contracts.common.hashes import osc1_digest
 from .._vendor.shared_contracts.optical_design import LocalValidationRecordV1, ProjectDocumentV2
 from .check import CheckOutcome, check_content
 from .context import PlanContext, plan_context
+from .collision import invalid as invalid_collision, load_collision
 from .contract import (AssemblyPlanError, AssemblyPlanErrorCode, AssemblyPlanRevisionV1, DeriveOptionsV1,
                        EditRequestV1, HistoryLineV1, OpResultV1, PlanCallResultV1, PlanCallSummaryV1, PlanOriginV1, content_payload)
 from .directory import PlanDirectory
@@ -243,11 +244,14 @@ def _line(lines: list[HistoryLineV1], kind: PlanOriginV1, op_id: str, request_di
 
 def derive_plan(project: Any, *, out_dir: str | Path | None = None, run: Any = None, from_plan: str | Path | None = None,
                 mechanical: Any = None, catalog: Any = None, options: DeriveOptionsV1 | Mapping[str, Any] | None = None,
+                collision: bytes | None = None, collision_sha256: str | None = None,
                 plan_id: str | None = None, op_id: str | None = None, on_recovery: Callable[[int], None] | None = None) -> PlanResult:
     """Derive a plan of ``project`` (DESIGN 2.3) and write it: revision 1 of a new plan directory ``out_dir`` (absent or
     empty, else ``PLAN_DIR_NOT_EMPTY``), or with ``from_plan`` a REDERIVE revision of that plan (ids, supply, purchase and
     pins kept; into ``from_plan`` itself when ``out_dir`` is None or the same directory). Without a directory the plan is
-    derived and checked in memory only (``plan_dir`` None)."""
+    derived and checked in memory only. Supply collision bytes together with their independently verified
+    SHA-256 for ordinary support chains. Re-deriving a bound plan reuses its pinned file by default
+    (in memory: ``plan_dir`` None)."""
 
     from .derive import derive_plan_content
 
@@ -281,6 +285,25 @@ def derive_plan(project: Any, *, out_dir: str | Path | None = None, run: Any = N
         if options is None or (isinstance(options, Mapping) and "beam_height_mm" not in options):
             inherited["beam_height_mm"] = base.derive_options.beam_height_mm
         derive_options = derive_options.model_copy(update=inherited)
+    if sources.collision is not None:
+        raise invalid_collision("pass raw bytes and a verified SHA-256 to derive_plan")
+    if collision is None and collision_sha256 is None and base is not None and base.derive_options.collision_sha256:
+        collision_sha256 = base.derive_options.collision_sha256
+        collision = base_dir.directory.collision_bytes(collision_sha256)
+    if derive_options.collision_sha256 is not None and derive_options.collision_sha256 != collision_sha256:
+        raise invalid_collision("derive options do not match supplied evidence")
+    if collision is not None or collision_sha256 is not None:
+        if collision is None or collision_sha256 is None or derive_options.translation_stage:
+            raise invalid_collision("supply a file and its verified SHA-256 for a static support plan")
+        verified = load_collision(collision, collision_sha256, sources)
+        if base is not None:
+            for item in base.items:
+                if item.pinned and item.identity.kind.value in ("OS_MECH", "USER_MECH"):
+                    profile = verified.profiles.get(item.identity.opensci_sku)
+                    if profile is None or profile.mode != "solid":
+                        raise invalid_collision(f"unverified pinned hardware {item.item_id}")
+        sources = replace(sources, collision=verified)
+        derive_options = derive_options.model_copy(update={"collision_sha256": verified.sha256})
     record = read_run_record(run)
     revision_number = 1 if not rederive else base.revision + 1  # type: ignore[union-attr]
     parent = None if not rederive else base.content_digest  # type: ignore[union-attr]
@@ -319,7 +342,7 @@ def derive_plan(project: Any, *, out_dir: str | Path | None = None, run: Any = N
         result = _call_result(target, revision, op_id=call_id, base=base if rederive else None, ops=[], project_changed=False,
                               run_freshness=check.freshness)
         line = _line(lines, kind, call_id, request, base if rederive else None, revision, result)
-        directory.commit(revision, document, line, user_documents=user_document_bytes(sources), run_record=record)
+        directory.commit(revision, document, line, user_documents=user_document_bytes(sources), run_record=record, collision=collision)
     return PlanResult(revision=revision, project=document, result=result, plan_dir=target, check=check)
 
 
@@ -358,7 +381,13 @@ class OpenPlan:
 
     def sources(self, revision: AssemblyPlanRevisionV1, mechanical: Any = None) -> MechanicalSources:
         binding = self.directory.mechanical_binding(revision)
-        return _require(resolve_mechanical(mechanical or self.mechanical or None, binding))
+        sources = _require(resolve_mechanical(mechanical or self.mechanical or None, binding))
+        pin = revision.derive_options.collision_sha256
+        if pin is None:
+            if sources.collision is not None:
+                raise invalid_collision("unexpected evidence for a nominal plan")
+            return sources
+        return replace(sources, collision=load_collision(self.directory.collision_bytes(pin), pin, sources))
 
     def context(self, revision: AssemblyPlanRevisionV1 | None = None, *, mechanical: Any = None) -> PlanContext:
         """The check / output context of ``revision`` (default the head): its Project, optical catalog, mechanical

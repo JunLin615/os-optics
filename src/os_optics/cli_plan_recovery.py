@@ -375,6 +375,8 @@ def _fallback(plan_dir: Any, head: Any, inputs: CommandInputs, mountable: Sequen
         if not bound:
             command = named_command(["os-optics", "assembly", "plan", "run-optics", NEW_PLAN_DIR, "--out", "RUN_DIR", *inputs.argv()])
             out.notes.append(f"NEW_PLAN_DIR has no optics run bound: bind one with: {command}")
+        if (pin := head.derive_options.collision_sha256) is not None:
+            bound += ["--collision", command_path(Path(plan_dir) / "collision" / f"{pin}.json"), "--collision-sha256", pin]
         out.argvs += [_plan("derive", _stored(plan_dir, head), "--out", NEW_PLAN_DIR, *settings.argv, *bound, *inputs.argv()),
                       _plan("draw", NEW_PLAN_DIR, "--out", DRAWING_DIR, *inputs.argv())]
     return out.extend(read_only_tail(p, inputs))
@@ -397,7 +399,8 @@ def bound_run_record(plan: Any, head: Any) -> Path | None:
 
 def run_directory_argvs(exc: Any, run: Any, command: str, *, inputs: CommandInputs, plan_dir: Any = None,
                         settings: SettingsArgv | None = None, from_plan: Any = None, revision: int | None = None,
-                        plan_id: str | None = None, tolerances: Sequence[tuple[str, Any]] = ()) -> Recovery:
+                        plan_id: str | None = None, tolerances: Sequence[tuple[str, Any]] = (),
+                        collision: str | None = None, collision_sha256: str | None = None) -> Recovery:
     """The commands of a ``RUN_HAS_CONFIGURATIONS`` refusal, per completed configuration of the run: ``derive`` its
     Project with its run, with the user's own derive ``settings`` (and ``--from``, ``--plan-id``), into
     ``NEW_PLAN_DIR_<id>``; or ``check`` the plan against its run (``--revision`` and each ``--tolerance`` when given)."""
@@ -414,6 +417,8 @@ def run_directory_argvs(exc: Any, run: Any, command: str, *, inputs: CommandInpu
         if command == "derive":
             base = ["--from", command_path(from_plan)] if from_plan else []
             named = ["--plan-id", plan_id] if plan_id else []
+            if collision and collision_sha256:
+                named += ["--collision", command_path(collision), "--collision-sha256", collision_sha256]
             out.argvs.append(_plan("derive", f"{directory}/project.json", "--run", directory, *base, "--out",
                                    f"NEW_PLAN_DIR_{cid}", *(settings.argv if settings else []), *named, *inputs.argv()))
         else:

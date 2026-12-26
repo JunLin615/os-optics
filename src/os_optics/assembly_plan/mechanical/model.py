@@ -43,7 +43,10 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import Path
-from typing import Annotated, Any, ClassVar, Literal, Union
+from typing import TYPE_CHECKING, Annotated, Any, ClassVar, Literal, Union
+
+if TYPE_CHECKING:
+    from ..collision import CollisionCatalog
 
 from pydantic import ConfigDict, Field, StrictBool, StringConstraints, ValidationError, field_validator, model_validator
 
@@ -2099,6 +2102,7 @@ class MechanicalSources:
     twice count once. ``policy`` is the OPENSCI document's, else the ``PublicResolverPolicyV1`` defaults."""
 
     documents: tuple[LoadedMechanicalDocument, ...] = ()
+    collision: CollisionCatalog | None = None
 
     def __post_init__(self) -> None:
         documents = _ordered(self.documents)

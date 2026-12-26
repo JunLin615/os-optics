@@ -6,6 +6,7 @@ Layout (``contract`` names every entry)::
     revisions/r0001.json ...      revision documents, canonical osc1 bytes, 1-based and contiguous
     projects/<project_hash>.json  every Project a revision binds (canonical bytes; the name is its osc1 hash)
     mechanical/<sha256>.json      the USER mechanical documents a revision binds (their bytes as given)
+    collision/<sha256>.json      optional verified collision geometry (one copy per digest)
     runs/<record_hash>.json       the Local Validation record of every optics run a revision binds
     history.jsonl                 the journal: one ``HistoryLineV1`` per line; its last line names the head
     plan.lock                     held for every write
@@ -194,6 +195,16 @@ class PlanDirectory:
             return None
         return record if record.record_hash() == record_hash else None
 
+    def collision_bytes(self, pin: str) -> bytes:
+        path = self.path / "collision" / f"{pin}.json"
+        try:
+            data = path.read_bytes()
+        except OSError:
+            data = None
+        if data is None or hashlib.sha256(data).hexdigest() != pin:
+            raise _inconsistent("collision evidence missing or changed", [f"collision/{pin}.json"], self.path)
+        return data
+
     def mechanical_binding(self, revision: AssemblyPlanRevisionV1) -> MechanicalPlanBinding:
         """What source resolution needs to reopen ``revision``'s mechanical documents (its refs and the plan's copies)."""
 
@@ -239,6 +250,7 @@ class PlanDirectory:
             return problems, None
         parent: str | None = None
         revisions: dict[int, AssemblyPlanRevisionV1] = {}
+        checked_pins: set[str] = set()
         head_bytes: bytes | None = None
         for number in range(1, head + 1):
             try:
@@ -257,6 +269,12 @@ class PlanDirectory:
                 self.project(revision.bindings.project.project_hash.digest)
             except AssemblyPlanError as exc:
                 problems += [f"revision {number}: {p}" for p in exc.problems]
+            if (pin := revision.derive_options.collision_sha256) is not None and pin not in checked_pins:
+                try:
+                    self.collision_bytes(pin)
+                    checked_pins.add(pin)
+                except AssemblyPlanError as exc:
+                    problems.append(f"revision {number}: {exc.message} ({pin})")
             for binding in revision.bindings.mechanical:
                 if binding.publisher.value == "USER":
                     copy = self.path / MECHANICAL_DIR / f"{binding.sha256}.json"
@@ -332,9 +350,17 @@ class PlanDirectory:
         return PlanLock(self)
 
     def commit(self, revision: AssemblyPlanRevisionV1, project: ProjectDocumentV2, line: HistoryLineV1, *,
-               user_documents: dict[str, bytes] | None = None, run_record: LocalValidationRecordV1 | None = None) -> None:
+               user_documents: dict[str, bytes] | None = None, run_record: LocalValidationRecordV1 | None = None,
+               collision: bytes | None = None) -> None:
         """Write one revision (under ``locked``): bound files, the revision, the journal line, ``plan.json``."""
 
+        if (pin := revision.derive_options.collision_sha256) is not None:
+            if collision is None:
+                self.collision_bytes(pin)
+            elif hashlib.sha256(collision).hexdigest() != pin:
+                raise _inconsistent("wrong collision digest", [pin], self.path)
+            else:
+                _replace(self.path / "collision" / f"{pin}.json", collision)
         project_path = self.path / PROJECTS_DIR / f"{project.content_hash()}.json"
         if not project_path.is_file():
             _replace(project_path, project_bytes(project))

@@ -103,7 +103,7 @@ from .catalog import (
     PublicBasisV1,
     ResolverPolicyV1,
 )
-from .assemble import optic_origin_in_mount
+from .assemble import collision_bodies, holder_bodies as placed_holder_bodies, optic_origin_in_mount
 from .lens_seat import WARNING_CODE, WARNING_MESSAGE, lens_seat_details
 from .cube_seat import cube_contact_datums, cube_seat_details
 from .geometry import (
@@ -910,6 +910,14 @@ def _chain_bodies(plan: _ChainPlan, t: tuple[float, float], holder_yaw: Quat | N
     holder = plan.stack.holder
     post_bottom_z = mount_pose.position[2] - post.length_mm
     axis = (mount_pose.position[0], mount_pose.position[1])
+    if plan.mount.collision is not None:
+        post_pose = Pose((axis[0], axis[1], post_bottom_z), plan.mount_rotation)
+        holder_pose = Pose((*axis, 0.0), holder_yaw or IDENTITY)
+        return {
+            pk(key, "mount"): collision_bodies(plan.mount, pk(key, "mount"), mount_pose),
+            pk(key, "post"): collision_bodies(post, pk(key, "post"), post_pose),
+            pk(key, "holder"): placed_holder_bodies(holder, pk(key, "holder"), holder_pose, fork=holder_yaw is not None),
+        }
     r = post.diameter_mm / 2.0
     bodies = {
         pk(key, "mount"): [YawBox(pk(key, "mount"), plan.mount.envelope.min_mm, plan.mount.envelope.max_mm, mount_pose)],
@@ -980,7 +988,7 @@ def _reserved_bodies(externals: Sequence[ExternalRequest], orientation: Quat, li
 
 
 def _shifted(bodies: dict[str, list[YawBox]], t: tuple[float, float]) -> dict[str, list[YawBox]]:
-    return {key: [YawBox(b.owner, b.lo, b.hi, Pose(add(b.pose.position, (t[0], t[1], 0.0)), b.pose.rotation)) for b in boxes]
+    return {key: [YawBox(b.owner, b.lo, b.hi, Pose(add(b.pose.position, (t[0], t[1], 0.0)), b.pose.rotation), b.cylindrical) for b in boxes]
             for key, boxes in bodies.items()}
 
 
@@ -1488,7 +1496,8 @@ class _ChainOptions:
         self.blocked_failure: dict[str, Any] | None = None
         axis_xy = (plan.post_axis_rel[0] + t[0], plan.post_axis_rel[1] + t[1])
         fixed = _chain_bodies(plan, t, None)
-        self.tube = fixed.pop(pk(key, "holder"))[0]
+        self.axis_xy = axis_xy
+        self.stationary = fixed.pop(pk(key, "holder"))
         self.fixed = fixed
         fixed_boxes = [b for bs in fixed.values() for b in bs]
         if not state.inside(fixed_boxes):
@@ -1516,9 +1525,15 @@ class _ChainOptions:
 
         key = self.plan.optic.chain_key
         holder_key = pk(key, "holder")
-        holder_pose = Pose(self.tube.pose.position, fixation.yaw)
-        base = self.plan.stack.holder.base.body
-        holder = [YawBox(holder_key, self.tube.lo, self.tube.hi, holder_pose), YawBox(holder_key, base.min_mm, base.max_mm, holder_pose)]
+        part = self.plan.stack.holder
+        if part.collision is not None:
+            pose = Pose((*self.axis_xy, 0.0), fixation.yaw)
+            holder = placed_holder_bodies(part, holder_key, pose, fork=True)
+        else:
+            tube = self.stationary[0]
+            holder_pose = Pose(tube.pose.position, fixation.yaw)
+            base = part.base.body
+            holder = [YawBox(holder_key, tube.lo, tube.hi, holder_pose), YawBox(holder_key, base.min_mm, base.max_mm, holder_pose)]
         return {pk(key, "mount"): self.fixed[pk(key, "mount")], pk(key, "post"): self.fixed[pk(key, "post")], holder_key: holder}
 
     def next(self) -> tuple[_Fixation, dict[str, list[YawBox]]] | None:
@@ -1547,6 +1562,14 @@ class _ChainOptions:
             state.charge(len(holder) * len(mount_boxes))
             if any(overlap_depth(x, y) > _EPS for x in holder for y in mount_boxes):
                 continue
+            part = self.plan.stack.holder
+            if part.collision and part.clamp:
+                # The post may enter its tube but must clear the two arms of the clamp.
+                fork = holder[len(part.collision.bodies):]
+                post = bodies[pk(key, "post")]
+                state.charge(len(fork) * len(post))
+                if any(overlap_depth(x, y) > _EPS for x in fork for y in post):
+                    continue
             return fixation, bodies
         return None
 
@@ -1824,7 +1847,7 @@ def _mount_geometry_sig(mount: KMount) -> tuple:
     """Every mount fact the layout depends on: two mounts equal here realize identically (only their adjusters and
     identity differ), so a layout failure of one is a layout failure of the other."""
 
-    return (mount.envelope.min_mm, mount.envelope.max_mm, mount.centre_height_mm, mount.seat_stop_x_mm, mount.post_thread, mount.cube_seat, mount.lens_seat)
+    return (mount.collision, mount.envelope.min_mm, mount.envelope.max_mm, mount.centre_height_mm, mount.seat_stop_x_mm, mount.post_thread, mount.cube_seat, mount.lens_seat)
 
 
 def _plate_tilt_cosine(policy: ResolverPolicyV1) -> float:
@@ -2991,6 +3014,10 @@ def _reach(plan: _ChainPlan) -> float:
     """The farthest (mm, in plan) any body of a chain reaches from its optic, at any fixation: its mount, its post, and its
     holder turned towards any hole."""
 
+    if plan.mount.collision is not None:
+        offset = math.hypot(plan.optic_position_lab_rel[0] - plan.mount_position_rel[0], plan.optic_position_lab_rel[1] - plan.mount_position_rel[1])
+        return offset + max(math.hypot(x, y) for group in _chain_bodies(plan, (0., 0.), IDENTITY).values()
+                            for b in group for x in (b.lo[0], b.hi[0]) for y in (b.lo[1], b.hi[1]))
     envelope, base = plan.mount.envelope, plan.stack.holder.base.body
     mount = max(math.hypot(x, y) for x in (envelope.min_mm[0], envelope.max_mm[0]) for y in (envelope.min_mm[1], envelope.max_mm[1]))
     fork = max(math.hypot(x, y) for x in (base.min_mm[0], base.max_mm[0]) for y in (base.min_mm[1], base.max_mm[1]))
@@ -3342,7 +3369,7 @@ def _clearing_spacing(mine: Sequence[YawBox], theirs: Sequence[YawBox], away: tu
     at which their projections on ``away`` are apart."""
 
     def clear(s: float) -> bool:
-        moved = [YawBox(b.owner, b.lo, b.hi, Pose(add(b.pose.position, (away[0] * s, away[1] * s, 0.0)), b.pose.rotation)) for b in mine]
+        moved = [YawBox(b.owner, b.lo, b.hi, Pose(add(b.pose.position, (away[0] * s, away[1] * s, 0.0)), b.pose.rotation), b.cylindrical) for b in mine]
         charge(len(moved) * len(theirs))
         return not any(overlap_depth(a, b) > 0 for a in moved for b in theirs)
 
@@ -3369,7 +3396,7 @@ def _lateral_clearance(box: YawBox, p0: Vec3, p1: Vec3, policy: ResolverPolicyV1
     for amount, direction in options:
         shift = _round_up(amount)
         for _ in range(_LATERAL_STEPS):
-            moved = YawBox(box.owner, box.lo, box.hi, Pose(add(box.pose.position, (direction[0] * shift, direction[1] * shift, 0.0)), box.pose.rotation))
+            moved = YawBox(box.owner, box.lo, box.hi, Pose(add(box.pose.position, (direction[0] * shift, direction[1] * shift, 0.0)), box.pose.rotation), box.cylindrical)
             if shift > 0.0 and segment_box_hit(p0, p1, moved, margin=policy.beam_clearance_mm) is None:
                 return shift, direction
             shift = _round(shift + 0.1, 1)
@@ -4358,12 +4385,16 @@ def _assemble(
             arm = clamp.fork.body
             parts.append(RealizedPartV2(
                 owner, "FORK_CLAMP", key, req.instance_id, clamp, None, fork_pose,
-                (YawBox(owner, arm.min_mm, arm.max_mm, fork_pose),),
+                (tuple(collision_bodies(clamp, owner, fork_pose)) if clamp.collision is not None
+                 else (YawBox(owner, arm.min_mm, arm.max_mm, fork_pose),)),
                 {"bottom": Pose((0., 0., 0.)), "fork": holder_datums["shoulder"]},
                 BOARD_KEY, "FASTENED_TO", order, clamp.visual, clamp.color_rgb, True))
             order += 1
-            tube = holder_boxes[0]
-            holder_boxes = (YawBox(tube.owner, tube.lo, tube.hi, holder_pose),)
+            if stack.holder.collision is not None:
+                holder_boxes = tuple(collision_bodies(stack.holder, pk(key, "holder"), holder_pose))
+            else:
+                tube = holder_boxes[0]
+                holder_boxes = (YawBox(tube.owner, tube.lo, tube.hi, holder_pose),)
             mates.append(RealizedMateV2(pk(key, "holder"), "bottom", BOARD_KEY, "board_top",
                                         _pose_in(holder_pose, board_top_world), "FLAT-BASE"))
             mates.append(RealizedMateV2(pk(key, "holder"), "shoulder", owner, "fork",

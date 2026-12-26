@@ -3,9 +3,8 @@
 Only IEEE-correctly-rounded operations are used (+, -, *, /, sqrt): no trigonometry, so the same inputs give the
 same bits on every platform. Rotations are quaternions (w, x, y, z), Hamilton, active: ``x_world = R(q) x_local``.
 
-Every mechanical body the kernel places is a **yaw-only box**: an axis-aligned box in its part frame, whose
-part frame is rotated about the vertical +z only. Two such boxes overlap iff their z intervals overlap and their
-plan rectangles overlap (2-D separating-axis test on the four edge normals).
+Bodies rotate about +z only. Intersections combine a height interval with a plan rectangle or disk.
+The corners of a cylindrical body's enclosing box are conservative for footprint estimates.
 """
 
 from __future__ import annotations
@@ -167,6 +166,7 @@ class YawBox:
     lo: Vec3
     hi: Vec3
     pose: Pose
+    cylindrical: bool = False
 
     def __post_init__(self) -> None:
         q = self.pose.rotation
@@ -192,6 +192,11 @@ class YawBox:
         object.__setattr__(self, "_corners", tuple(corners))
         object.__setattr__(self, "_z", z)
         #: the world axis-aligned bounds ``(x0, y0, z0, x1, y1, z1)``
+        if self.cylindrical:
+            x, y, _ = self.pose.apply(((self.lo[0] + self.hi[0]) / 2, (self.lo[1] + self.hi[1]) / 2, 0.0))
+            r = (self.hi[0] - self.lo[0]) / 2
+            object.__setattr__(self, "disk", (x, y, r))
+            xs, ys = [x - r, x + r], [y - r, y + r]
         object.__setattr__(self, "bounds", (min(xs), min(ys), z[0], max(xs), max(ys), z[1]))
 
     def __getattr__(self, name: str) -> Any:
@@ -215,7 +220,7 @@ class YawBox:
         last = self.__dict__.get("_inflated")
         if last is not None and last[0] == margin:
             return last[1]
-        box = YawBox(self.owner, sub(self.lo, (margin, margin, margin)), add(self.hi, (margin, margin, margin)), self.pose)
+        box = YawBox(self.owner, sub(self.lo, (margin, margin, margin)), add(self.hi, (margin, margin, margin)), self.pose, self.cylindrical)
         object.__setattr__(self, "_inflated", (margin, box))
         return box
 
@@ -249,6 +254,24 @@ def overlap_depth(a: YawBox, b: YawBox) -> float:
     apart = bounds_apart(a.bounds, b.bounds)
     if apart is not None:
         return apart
+    if a.cylindrical or b.cylindrical:
+        disk, other = (a, b) if a.cylindrical else (b, a)
+        x, y, radius = disk.disk
+        if other.cylindrical:
+            u, v, r = other.disk
+            distance = math.sqrt((x - u)**2 + (y - v)**2)
+            radius += r
+            x, y = max(abs(x), abs(u)), max(abs(y), abs(v))
+        else:
+            px, py, _ = rotate(q_conj(other.pose.rotation), sub((x, y, 0.0), other.pose.position))
+            # Signed distance from the circle centre to the rectangle, negative in its interior.
+            dx = max(other.lo[0] - px, px - other.hi[0])
+            dy = max(other.lo[1] - py, py - other.hi[1])
+            distance = math.sqrt(dx*dx + dy*dy) if dx > 0 and dy > 0 else max(dx, dy)
+        gap = radius - distance
+        # A few ulps in a transformed tangency should not turn contact into penetration.
+        tolerance = 16 * math.ulp(max(abs(x), abs(y), radius, abs(distance), 1.0))
+        return 0.0 if abs(gap) <= tolerance else min(depth, gap)
     ca, cb = a._corners, b._corners  # type: ignore[attr-defined]
     for axis in (*a._axes, *b._axes):  # type: ignore[attr-defined]
         lo_a, hi_a = _project(ca, axis)
@@ -269,14 +292,35 @@ def segment_box_hit(p0: Vec3, p1: Vec3, box: YawBox, *, margin: float = 0.0) -> 
     if (max(p0[0], p1[0]) < x0 - s or min(p0[0], p1[0]) > x1 + s or max(p0[1], p1[1]) < y0 - s or min(p0[1], p1[1]) > y1 + s
             or max(p0[2], p1[2]) < z0 - s or min(p0[2], p1[2]) > z1 + s):
         return None
-    inv = q_conj(box.pose.rotation)
-    a = rotate(inv, sub(p0, box.pose.position))
-    b = rotate(inv, sub(p1, box.pose.position))
-    lo = sub(box.lo, (margin, margin, margin))
-    hi = add(box.hi, (margin, margin, margin))
     t0, t1 = 0.0, 1.0
-    d = sub(b, a)
-    for i in range(3):
+    if box.cylindrical:
+        # No inverse rotation of a tangent segment: the circular section is yaw invariant.
+        a, d = p0, sub(p1, p0)
+        lo, hi = (0., 0., z0 - margin), (0., 0., z1 + margin)
+        cx, cy, radius = box.disk
+        x, y, r = a[0] - cx, a[1] - cy, radius + margin
+        speed2 = d[0]**2 + d[1]**2
+        if speed2 == 0:
+            if x*x + y*y >= r*r:
+                return None
+        else:
+            # Parametric interval strictly inside the disk. A tangent has no length.
+            projection = -(x*d[0] + y*d[1])
+            discriminant = r*r*speed2 - (x*d[1] - y*d[0])**2
+            if discriminant <= 0:
+                return None
+            span = math.sqrt(discriminant)
+            t0, t1 = max(t0, (projection - span) / speed2), min(t1, (projection + span) / speed2)
+            if t0 >= t1:
+                return None
+    else:
+        inv = q_conj(box.pose.rotation)
+        a = rotate(inv, sub(p0, box.pose.position))
+        b = rotate(inv, sub(p1, box.pose.position))
+        lo = sub(box.lo, (margin, margin, margin))
+        hi = add(box.hi, (margin, margin, margin))
+        d = sub(b, a)
+    for i in range(2 if box.cylindrical else 0, 3):
         if d[i] == 0.0:
             if a[i] <= lo[i] or a[i] >= hi[i]:
                 return None
@@ -299,9 +343,8 @@ def plan_bounds(boxes: list[YawBox], *, origins: Iterable[Vec3] = ()) -> tuple[t
         xs.append(x)
         ys.append(y)
     for box in boxes:
-        for x, y in box.plan_corners():
-            xs.append(x)
-            ys.append(y)
+        xs.extend((box.bounds[0], box.bounds[3]))
+        ys.extend((box.bounds[1], box.bounds[4]))
     return (min(xs), min(ys)), (max(xs), max(ys))
 
 

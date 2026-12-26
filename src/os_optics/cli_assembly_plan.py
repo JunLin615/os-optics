@@ -102,9 +102,14 @@ def _findings_summary(findings: Any) -> list[dict[str, Any]]:
             for f in findings if f.severity.value in SUMMARY_SEVERITIES]
 
 
+def _collision_summary(revision: Any) -> dict[str, str]:
+    pin = revision.derive_options.collision_sha256
+    return {} if pin is None else {"collision_sha256": pin}
+
+
 def _summary(revision: Any, plan_dir: Any, *, extra: dict[str, Any] | None = None) -> dict[str, Any]:
     board = revision.item(revision.board_item_id)
-    return {"plan_dir": None if plan_dir is None else str(plan_dir), "plan_id": revision.plan_id, "revision": revision.revision,
+    return {**_collision_summary(revision), "plan_dir": None if plan_dir is None else str(plan_dir), "plan_id": revision.plan_id, "revision": revision.revision,
             "origin": revision.origin.value, "content_digest": revision.content_digest, "status": revision.status.state.value,
             "optics_results": revision.status.optics_results.value,
             "layout_validation": None if revision.status.layout_validation is None else revision.status.layout_validation.status.value,
@@ -247,7 +252,12 @@ def _derive(args: argparse.Namespace) -> int:
 
     inputs = inputs_of(args)
     try:
-        result = derive_plan(data, out_dir=out, run=args.run, from_plan=args.from_plan, mechanical=args.mechanical or None,
+        collision = None
+        if args.collision is not None:
+            collision = _read(args.collision, "collision")
+            if collision is None:
+                return USAGE_ERROR
+        result = derive_plan(data, collision=collision, collision_sha256=args.collision_sha256, out_dir=out, run=args.run, from_plan=args.from_plan, mechanical=args.mechanical or None,
                              catalog=_catalog(args), options=options, plan_id=args.plan_id, on_recovery=report_plan_recovery)
     except AssemblyPlanError as exc:
         if (exc.details or {}).get("location") == "customer_table.thread":
@@ -257,7 +267,8 @@ def _derive(args: argparse.Namespace) -> int:
         if exc.code is AssemblyPlanErrorCode.RUN_HAS_CONFIGURATIONS:
             own = list(dict.fromkeys(args.customer_owned or ()))
             recovery = run_directory_argvs(exc, args.run, "derive", inputs=inputs, from_plan=args.from_plan,
-                                           settings=settings_argv(options, customer_owned=own), plan_id=args.plan_id)
+                                           settings=settings_argv(options, customer_owned=own), plan_id=args.plan_id,
+                                           collision=args.collision, collision_sha256=args.collision_sha256)
             exc.details.update(next_payload(recovery.argvs, recovery.note))
         raise
     revision = result.revision
@@ -285,7 +296,7 @@ def _items(revision: Any) -> list[dict[str, Any]]:
             row["mounting"] = item.mounting.value
             chain = chain_items(revision, item.item_id)
             if chain:
-                row["chain"] = [chain[r].item_id for r in sorted(chain, key=lambda r: ("MOUNT", "POST", "POST_HOLDER").index(r.value))]
+                row["chain"] = [chain[r].item_id for r in sorted(chain, key=lambda r: ("MOUNT", "POST", "POST_HOLDER", "FORK_CLAMP").index(r.value))]
             if item.placement is not None and item.placement.ranges:
                 row["ranges"] = [{"range_id": r.range_id, "min": r.min, "max": r.max, "unit": r.unit.value} for r in item.placement.ranges]
         if item.stage is not None:
@@ -334,7 +345,7 @@ def _check(args: argparse.Namespace) -> int:
         raise
     revision = outcome.revision(target)
     drawing = outcome.drawability
-    document = {"plan": {"plan_dir": str(plan.path), "plan_id": revision.plan_id, "revision": revision.revision,
+    document = {"plan": {**_collision_summary(revision), "plan_dir": str(plan.path), "plan_id": revision.plan_id, "revision": revision.revision,
                          "content_digest": revision.content_digest},
                 "status": revision.status.model_dump(mode="json", exclude_none=True),
                 "findings": [f.model_dump(mode="json", exclude_none=True) for f in revision.findings],
@@ -792,6 +803,8 @@ def register(assembly: Any) -> None:
     derive.add_argument("--max-board-size-mm", nargs=2, type=float, metavar=("X", "Y"),
                         help="the largest board the derive may choose")
     derive.add_argument("--translation-stage", metavar="FILE", help="local manual-stage request for a free observation")
+    derive.add_argument("--collision", metavar="FILE", help="verified local collision geometry for ordinary support chains")
+    derive.add_argument("--collision-sha256", metavar="SHA256", help="independently verified SHA-256 of --collision")
     derive.add_argument("--beam-height-mm", type=float,
                         help="the lab height of design z = 0 above the board (the Project's design +Z is lab height); "
                              "change it when a placement finding lists BEAM_HEIGHT in details.changes")

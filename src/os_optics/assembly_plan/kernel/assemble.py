@@ -11,7 +11,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from ..designations import board_designation
-from .catalog import KBoard, KHolder, KMount, KPost, OpticMechanicsV1
+from .catalog import KBoard, KHolder, KMember, KMount, KPost, OpticMechanicsV1
 from .geometry import IDENTITY, Pose, Quat, Vec3, YawBox, dot, q_conj, q_mul, rotate, snap_quat, snap_vec, sub, yaw_quaternion
 from .lens_seat import LensProfile, lens_seat_details
 
@@ -154,11 +154,31 @@ def fixation_thread(holder: KHolder) -> str:
     return _metric(holder.base.thread)
 
 
+def collision_bodies(part: KMember, owner: str, pose: Pose) -> list[YawBox]:
+    """Transform one selected profile without parsing CAD or borrowing the visual geometry."""
+
+    if part.collision is None or part.collision.mode != "solid":
+        raise ValueError(f"missing collision bodies for {part.identity}")
+    return [YawBox(owner, *body.extent(), pose, body.kind == "cylinder") for body in part.collision.bodies]
+
+
+def holder_bodies(holder: KHolder, owner: str, pose: Pose, *, fork: bool) -> list[YawBox]:
+    # A separate clamp turns to its fixing hole. Its tube and knob keep their own lab yaw.
+    if holder.clamp is None:
+        return collision_bodies(holder, owner, pose) if fork else []
+    fixed = collision_bodies(holder, owner, Pose(pose.position, IDENTITY))
+    return fixed + collision_bodies(holder.clamp, owner, pose) if fork else fixed
+
+
 def chain_bodies(mount: KMount, post: KPost, holder: KHolder, poses: ChainPoses, *, owner: str = "chain",
                  fork: bool = True) -> dict[str, tuple[YawBox, ...]]:
     """Collision bodies of one chain in the lab (``resolve._chain_bodies``), keyed by role: the mount's envelope, the
     post's cylinder as a box, the holder's tube and (``fork``) its turned fork base."""
 
+    if mount.collision is not None:
+        return {"MOUNT": tuple(collision_bodies(mount, f"{owner}:mount", poses.mount)),
+                "POST": tuple(collision_bodies(post, f"{owner}:post", poses.post)),
+                "POST_HOLDER": tuple(holder_bodies(holder, f"{owner}:holder", poses.holder, fork=fork))}
     post_box = YawBox(f"{owner}:post", (-post.diameter_mm / 2.0, -post.diameter_mm / 2.0, 0.0),
                       (post.diameter_mm / 2.0, post.diameter_mm / 2.0, post.length_mm), poses.post)
     rt = holder.tube_diameter_mm / 2.0
