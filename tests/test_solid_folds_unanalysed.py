@@ -60,16 +60,44 @@ def _extruded(corners, inside, internal=(), reflectance: float = 0.5, height: fl
 TRIANGLE = [(-10.0, -10.0 / math.sqrt(3.0)), (10.0, -10.0 / math.sqrt(3.0)), (0.0, 20.0 / math.sqrt(3.0))]
 
 
+#: Single-glass bodies that are not convex, whose faces' middles have their mean outside the glass (so the body side the
+#: analysis reads from it puts air behind some face): an L, a U and a chevron.
+NOT_CONVEX = {
+    "L": [(-10.0, -10.0), (10.0, -10.0), (10.0, -4.0), (-4.0, -4.0), (-4.0, 10.0), (-10.0, 10.0)],
+    "U": [(-10.0, -10.0), (10.0, -10.0), (10.0, 10.0), (5.0, 10.0), (5.0, -4.0), (-5.0, -4.0), (-5.0, 10.0), (-10.0, 10.0)],
+    "chevron": [(-10.0, -10.0), (0.0, 0.0), (10.0, -10.0), (10.0, 0.0), (0.0, 10.0), (-10.0, 0.0)],
+}
+
+
+def _two_plates() -> EngineeringComponentSnapshot:
+    """Two glass plates 3 mm thick in one element ``P``: one across the x axis, the other turned 45 deg about z, so that its
+    planes cut the first plate's apertures (no row), every face at reflectance 0.1."""
+    def face(sid, origin, normal):
+        return PlaneSurface(surface_id=sid, origin_mm=origin, normal=normal, aperture=CircularAperture(radius_mm=12.0),
+                            medium_positive="air", medium_negative="GLASS", interaction=RefractInteraction(coating=_constant(0.1)))
+
+    c = s = math.sqrt(0.5)
+    return EngineeringComponentSnapshot(instance_id="P", pose=Pose3D(), surfaces=(
+        face("A1", (-6.0, 0.0, 0.0), (-1.0, 0.0, 0.0)), face("A2", (-3.0, 0.0, 0.0), (1.0, 0.0, 0.0)),
+        face("B1", (6.0 - 1.5 * c, -1.5 * s, 0.0), (-c, -s, 0.0)), face("B2", (6.0 + 1.5 * c, 1.5 * s, 0.0), (c, s, 0.0))))
+
+
 def _unanalysed(name: str) -> tuple[ProjectSnapshot, str]:
     """A solid the fold analysis does not take, fed through a coated face, and why: a triangular prism of two glasses cemented
-    along its height, one of a crystal, and a square one with a notch in a side."""
+    along its height, one of a crystal, a square one with a notch in a side, an L, U and chevron of one glass, and two plates
+    in one element."""
+    if name in NOT_CONVEX:
+        return ProjectSnapshot(components=(FEED, _extruded(NOT_CONVEX[name], lambda m: "GLASS")), materials=(GLASS,)), "NOT_ONE_CONVEX_BODY"
+    if name == "two plates":
+        feed = B.laser("S", wavelength_nm=LAM, power_W=1.0, waist_radius_mm=0.5, position=(-40.0, 1.0, 0.0), direction=(1.0, 0.0, 0.0))
+        return ProjectSnapshot(components=(feed, _two_plates()), materials=(GLASS,)), "NOT_ONE_CONVEX_BODY"
     if name == "two glasses":
         solid = _extruded(TRIANGLE, lambda m: "SECOND" if m[0] > 0.0 else "GLASS", internal=(((0.0, 0.0, 0.0), (1.0, 0.0, 0.0), "SECOND", "GLASS", 20.0),))
         return ProjectSnapshot(components=(FEED, solid), materials=(GLASS, SECOND)), "SEVERAL_BODY_MEDIA"
     if name == "crystal":
         return ProjectSnapshot(components=(FEED, _extruded(TRIANGLE, lambda m: "CRYSTAL")), materials=(CRYSTAL,)), "CRYSTAL_BODY"
     notched = [(-10.0, -10.0), (10.0, -10.0), (10.0, 10.0), (3.0, 10.0), (0.0, 4.0), (-3.0, 10.0), (-10.0, 10.0)]
-    return ProjectSnapshot(components=(FEED, _extruded(notched, lambda m: "GLASS")), materials=(GLASS,)), "NON_CONVEX_BODY"
+    return ProjectSnapshot(components=(FEED, _extruded(notched, lambda m: "GLASS")), materials=(GLASS,)), "NOT_ONE_CONVEX_BODY"
 
 
 def _gains(project: ProjectSnapshot) -> resonance.ReturnGains:
@@ -87,11 +115,12 @@ def _rated(project: ProjectSnapshot) -> ProjectSnapshot:
     return project.model_copy(update={"components": parts, "targets": targets})
 
 
-@pytest.mark.parametrize("name", ("two glasses", "crystal", "notched"))
+@pytest.mark.parametrize("name", ("two glasses", "crystal", "notched", "L", "U", "chevron", "two plates"))
 def test_a_solid_the_fold_analysis_does_not_take_has_no_bound(name, monkeypatch):
     """Such a solid whose faces may close a fold is a closed return without a series: no surface the left-out light reaches has an
     upper bound, the run names the solid and why, and its target stays undecided. Before, its faces kept the finite counts that
-    leave its folds out."""
+    leave its folds out. The L, U, chevron and two plates have the mean of their faces' middles outside the glass: before, the
+    body side read from it named two media and the element was passed over without a word."""
     project, reason = _unanalysed(name)
     gains = _gains(project)
     (fold,) = gains.solid_folds
@@ -156,3 +185,14 @@ def test_a_glan_prism_whose_bodies_may_fold_has_no_bound():
     gains = resonance.return_gains(scene, library, [633.0])[633.0]
     (fold,) = gains.solid_folds
     assert (fold.owner_id, fold.uncertified) == ("X", "SEVERAL_BODY_MEDIA") and gains.closed_return_screen == "POTENTIAL_RETURN"
+
+
+def test_a_body_of_unknown_index_has_no_bound():
+    """A prism whose glass has no index at the wavelength (its data end at 700 nm) gives the analysis no body index: a closed
+    return with ``BODY_INDEX_UNKNOWN``. Before, it was passed over and its faces kept the counts that leave its folds out."""
+    visible = ConstantIndexMaterial(material_id="VISIBLE", refractive_index=1.5168, valid_wavelength_nm=(400.0, 700.0),
+                                    absorption_coefficient_per_mm=0.0)
+    gains = _gains(ProjectSnapshot(components=(FEED, _extruded(TRIANGLE, lambda m: "VISIBLE")), materials=(visible,)))
+    (fold,) = gains.solid_folds
+    assert (fold.owner_id, fold.uncertified, fold.bounded) == ("P", "BODY_INDEX_UNKNOWN", False)
+    assert gains.closed_return_screen == "POTENTIAL_RETURN"

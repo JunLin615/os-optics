@@ -72,6 +72,15 @@ decision; neither has been done.
   whose left-out light may be held by total internal reflection gets no upper bound (`EXPOSURE_BOUND_WITHHELD`, cause
   `LIGHT_HELD_IN_LENS`), so some ratings that were decided become `INDETERMINATE` or `CONDITIONS_NOT_VERIFIED`. The
   `exposures` and `power-ratings` exports gain `local_model_applicability` and `model_scope_issue_codes` (#344).
+- **Plane-faced solids the fold analysis does not take** (#31). A plane-faced element whose planes may close a walk
+  through three or more of them and that the fold analysis does not take -- two or more body media (a cemented compound
+  prism, a Glan prism), a crystal body, faces that bound no one convex body (an L, U or chevron, two plates in one
+  element), a body side or index it cannot tell, a source inside or a grating face -- is now a closed return: no surface
+  its left-out light reaches has an exposure upper bound, and the `CLOSED_RETURN_NOT_BOUNDED` notice gives why in
+  `solid_fold_reasons` (`SEVERAL_BODY_MEDIA`, `CRYSTAL_BODY`, `NOT_ONE_CONVEX_BODY`, `BODY_SIDE_UNDETERMINED`,
+  `BODY_INDEX_UNKNOWN`, `SOURCE_INSIDE_BODY`, `GRATING_FACE`). Before, its faces kept bounds that left its internal folds
+  out. Rows of planes (a cemented stack, a Wollaston or Rochon prism) keep their bounds; for tilted planes in a row, that
+  those bounds hold every internal fold is not shown (#420). The exposure model text says so.
 - **Model scope marks** (#336, #344, #345, #402, #404). Rays an analysis traces itself (imaging, ghosts, through-focus,
   fields) are judged against the elements' published ranges: a number they carry outside a range is `OUT_OF_MODEL_SCOPE`.
   Findings on sampled light mark only the planes behind the element. Numbers computed with a coating held at its single
