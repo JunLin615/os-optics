@@ -487,6 +487,7 @@ def _mechanical_list(args: argparse.Namespace) -> int:
         rows.append(payload if args.json else {
             "opensci_sku": payload["opensci_sku"], "kind": payload["kind"], "display_name": payload["display_name"],
             "publisher": sources.publisher_of(payload["opensci_sku"]), "facts": _key_facts(identity),
+            **({"collision_mode": identity.collision.mode} if identity.collision is not None else {}),
             "profile": payload["profile"]["kind"]})
     _out({"documents": _documents_in_effect(sources), "filters": {"kind": args.kind, "holds_size_mm": args.holds_size},
           "total": len(rows), "identities": rows})

@@ -235,7 +235,10 @@ def fetch_mechanical_manifest(url: str, *, timeout: float) -> Any:
 
     from ..assembly_plan.mechanical.model import MechanicalCatalogManifestV1
 
-    status, _, body = _get(url, {"Accept": "application/json"}, timeout, MAX_MANIFEST_BYTES)
+    # A single capability hint keeps the manifest URL (including static mirrors) unchanged. Older
+    # services ignore it. A service with both representations keeps legacy clients on their schema.
+    headers = {"Accept": "application/json", "X-OpenSci-Mechanical-Schema": "1.3"}
+    status, _, body = _get(url, headers, timeout, MAX_MANIFEST_BYTES)
     logger.debug("GET %s -> %s", urllib.parse.urlsplit(url).path, status)
     if status == HTTP_NOT_FOUND:
         return None

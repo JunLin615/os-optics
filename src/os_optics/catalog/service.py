@@ -48,6 +48,7 @@ import json
 import os
 import sys
 import time
+from collections import Counter
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
@@ -978,10 +979,14 @@ def sync_mechanical(mechanical_version: str | None = None, *, environ: Any = Non
                         header = None  # the store will diagnose an invalid document
                     if isinstance(header, dict):
                         _check_mechanical_schema(header.get("schema_version"), entry)
-                store.add_release(data, source=MECHANICAL_SOURCE_SYNC, expected_sha256=entry.sha256,
-                                  expected_size=entry.size_bytes, expected_version=entry.mechanical_version,
-                                  activate=mechanical_version is None)
+                _, cached = store.add_release(data, source=MECHANICAL_SOURCE_SYNC, expected_sha256=entry.sha256,
+                                              expected_size=entry.size_bytes, expected_version=entry.mechanical_version,
+                                              activate=mechanical_version is None)
                 block["outcome"] = MECHANICAL_DOWNLOADED
+            block["schema_version"] = entry.schema_version
+            if entry.schema_version == "1.3":
+                counts = Counter(i.collision.mode for i in cached.document.identities if i.collision is not None)
+                block["collision"] = {mode: counts[mode] for mode in ("solid", "screen", "unverified")}
     except CatalogError as exc:
         block = _mechanical_failure(block, exc)
     except ValueError as exc:  # MechanicalCatalogError: the downloaded document is not a valid mechanical catalog
