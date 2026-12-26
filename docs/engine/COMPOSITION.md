@@ -267,7 +267,12 @@ run made elsewhere (for example in a browser host) when it ran on this exact Pro
 is that configuration's: `CURRENT` while the configuration's Project hash and Engine input hash are the ones it ran on,
 so editing another configuration leaves it current; after an edit it is compared with the configuration that still has
 the physics it ran on (a target edit alone gives `TARGETS_CHANGED`), and it is `HISTORICAL` with `PHYSICS_CHANGED`
-once no configuration has that physics.
+once no configuration has that physics. Each row of `status` (and the reply of `record`) names the configuration it was compared
+with (`configuration_id`; `null` for the Project itself, and for a validation no configuration has the physics of any
+more). For a Project with configurations, `current_validation` is the index of the latest `CURRENT` validation only
+once every configuration has one (as a run of configurations is `CURRENT` only when it holds every configuration), and
+`null` while some configuration has none; `current_validations` maps each configuration id to the index of its latest
+`CURRENT` validation, or `null`. Without configurations, `current_validations` is `{}`.
 
 The local trace budget (512 paths, 2048 trace steps, 64 interactions per path) is part of the Engine input and is the
 same for composed systems: a system whose light needs more paths reports the incomplete evaluation (affected targets

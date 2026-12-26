@@ -14,7 +14,12 @@ of one of them (``configurations/<id>/`` of ``run_configured_project``) ran on t
 and ``record_validation`` records it like any run, with that Project's hash, Engine input hash and targets digest.
 Its freshness is that configuration's: ``CURRENT`` while some configuration's ``configured(id)`` has the Project hash
 and Engine input hash it ran on; after an edit, compared with the configuration that still has the physics it ran
-on (so a target edit alone says ``TARGETS_CHANGED``), and ``PHYSICS_CHANGED`` when no configuration has it any more.
+on (so a target edit alone says ``TARGETS_CHANGED``), and ``PHYSICS_CHANGED`` when no configuration has it any more. Each validation row names the configuration it was
+compared with (``configuration_id``; ``None``: the Project itself, or no configuration has the physics it ran on), and
+the Project counts as validated (``current_validation``) only when each of its configurations has a ``CURRENT``
+validation, as a run of configurations is ``CURRENT`` only when it holds every configuration
+(``local.configurations.configurations_freshness``); ``current_validations`` gives the latest ``CURRENT`` one per
+configuration.
 """
 
 from __future__ import annotations
@@ -71,11 +76,11 @@ def current_identity(workspace: OpticalWorkspaceV1, *, catalog: Any = None) -> d
 
 
 def configuration_identities(workspace: OpticalWorkspaceV1, *, catalog: Any = None) -> list[dict[str, Any]]:
-    """The identity (``current_identity``) of each configuration's Project ``configured(id)``, in the Project's order;
-    empty for a Project without configurations."""
+    """The identity (``current_identity``) of each configuration's Project ``configured(id)``, with its
+    ``configuration_id``, in the Project's order; empty for a Project without configurations."""
 
     project = workspace.project
-    return [_project_identity(project.configured(c.configuration_id), catalog=catalog)
+    return [{**_project_identity(project.configured(c.configuration_id), catalog=catalog), "configuration_id": c.configuration_id}
             for c in getattr(project, "configurations", None) or ()]
 
 
@@ -248,18 +253,22 @@ def freshness_rows(workspace: OpticalWorkspaceV1, identity: Mapping[str, Any],
     """Each validation with its freshness against ``identity`` (``current_identity``). ``configurations``
     (``configuration_identities``): a ``SYSTEM`` validation of another Project is compared with the configuration it
     validated (``_configuration_identity``); one no configuration has the physics of any more is ``HISTORICAL``
-    (``PHYSICS_CHANGED``)."""
+    (``PHYSICS_CHANGED``). ``configuration_id``: the configuration a row was compared with; ``None`` for one compared
+    with ``identity`` (the Project itself) and for one no configuration has the physics of."""
 
     rows = []
     for index, entry in enumerate(workspace.validations):
+        compared = None
         if entry.scope == "SYSTEM" and configurations and entry.project_hash != identity["project_hash"]:
             matched = _configuration_identity(entry, configurations)
+            compared = None if matched is None else matched.get("configuration_id")
             # no configuration has the physics it ran on: compared with neither a projection nor targets (PHYSICS_CHANGED)
             state, reasons = _freshness(entry, matched if matched is not None else
                                         {**identity, "design_projection_hash": None, "targets_digest": None})
         else:
             state, reasons = _freshness(entry, identity)
-        rows.append({"index": index, "scope": entry.scope, "validation_status": entry.validation_status.value, "freshness": state,
+        rows.append({"index": index, "scope": entry.scope, "configuration_id": compared,
+                     "validation_status": entry.validation_status.value, "freshness": state,
                      "reasons": reasons, "project_hash": entry.project_hash, "engine_input_hash": entry.engine_input_hash,
                      "engine_build_id": entry.engine_build_id, "runtime_kind": entry.runtime_kind.value,
                      "target_outcomes": [o.model_dump(mode="json", exclude_none=True) for o in entry.target_outcomes],
@@ -279,10 +288,31 @@ def compared_configurations(workspace: OpticalWorkspaceV1, identity: Mapping[str
     return []
 
 
+def current_validations(workspace: OpticalWorkspaceV1, rows: Sequence[Mapping[str, Any]]) -> tuple[int | None, dict[str, int | None]]:
+    """``(current_validation, current_validations)`` of ``workspace_status`` from its ``freshness_rows``. Without
+    configurations: the index of the latest ``CURRENT`` row (or ``None``) and ``{}``. With configurations: per
+    configuration id, in the Project's order, the index of the latest ``CURRENT`` row compared with it (or ``None``);
+    the Project is validated only when every configuration is, so ``current_validation`` is then the index of the latest
+    ``CURRENT`` row, and ``None`` while some configuration has none (as a run of configurations is ``CURRENT`` only when
+    it holds every configuration, ``local.configurations.configurations_freshness``)."""
+
+    current = [r["index"] for r in rows if r["freshness"] == "CURRENT"]
+    declared = [c.configuration_id for c in getattr(workspace.project, "configurations", None) or ()]
+    if not declared:
+        return (current[-1] if current else None), {}
+    per: dict[str, int | None] = dict.fromkeys(declared)
+    for row in rows:
+        if row["freshness"] == "CURRENT" and row.get("configuration_id") in per:
+            per[row["configuration_id"]] = row["index"]
+    return (current[-1] if current and all(index is not None for index in per.values()) else None), per
+
+
 def workspace_status(workspace: Any, *, catalog: Any = None) -> dict[str, Any]:
     """Everything an Agent needs to know about a workspace: its digests and the current Project / Engine identity, whether
-    the Project passes the local check, each validation with its freshness (``current_validation``: the index of the
-    latest ``CURRENT`` one, or ``None``), each instance (source, placement, the members the Project has, its local edits
+    the Project passes the local check, each validation with its freshness and the configuration it was compared with
+    (``configuration_id``), ``current_validation`` (the index of the latest ``CURRENT`` one, or ``None``; with
+    configurations, ``None`` until every configuration has one) and ``current_validations`` (per configuration: the
+    index of its latest ``CURRENT`` one, or ``None``; function ``current_validations``), each instance (source, placement, the members the Project has, its local edits
     and those of the instances nested in it -- what replacing it would discard (``edited``: ``EDITED`` / ``REMOVED`` /
     ``ADDED``, ``edited_members``) --, the definitions a replacement keeps because objects outside it use them
     (``kept_definitions``), fixture outcomes, interface ports in the Project's design frame
@@ -291,7 +321,7 @@ def workspace_status(workspace: Any, *, catalog: Any = None) -> dict[str, Any]:
     ws = load_workspace(workspace)
     identity = current_identity(ws, catalog=catalog)
     rows = freshness_rows(ws, identity, compared_configurations(ws, identity, catalog=catalog))
-    current = [r["index"] for r in rows if r["freshness"] == "CURRENT"]
+    current, per_configuration = current_validations(ws, rows)
     instances = []
     targets = {t.target_id for t in ws.project.targets}
     components = {c.instance_id for c in ws.project.components}
@@ -319,7 +349,8 @@ def workspace_status(workspace: Any, *, catalog: Any = None) -> dict[str, Any]:
         "module_digest": ws.module_digest(),
         **identity,
         "validations": rows,
-        "current_validation": current[-1] if current else None,
+        "current_validation": current,
+        "current_validations": per_configuration,
         "instances": instances,
         "groups": [g.model_dump(mode="json", exclude_none=True) for g in ws.groups],
         "module": ws.module.model_dump(mode="json", exclude_none=True) if ws.module is not None else None,
@@ -327,5 +358,5 @@ def workspace_status(workspace: Any, *, catalog: Any = None) -> dict[str, Any]:
     }
 
 
-__all__ = ["compared_configurations", "configuration_identities", "current_identity", "design_projection_hash", "physics_input_hash", "record_validation", "run_workspace", "workspace_status",
+__all__ = ["compared_configurations", "configuration_identities", "current_identity", "current_validations", "design_projection_hash", "physics_input_hash", "record_validation", "run_workspace", "workspace_status",
            "workspace_target_rows"]

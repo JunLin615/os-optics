@@ -184,7 +184,8 @@ def workspace_run(workspace: Any, options: Any = None, pattern_files: Any = None
 
 def workspace_record_validation(workspace: Any, request: Any) -> dict[str, Any]:
     """Append the system validation of a run made elsewhere: ``{"ok": True, "workspace", "workspace_digest", "validation",
-    "freshness"}``."""
+    "freshness", "configuration_id"}`` (``configuration_id``: the configuration the validation was compared with, as in
+    ``workspace_status``'s rows; ``None`` for the Project itself)."""
 
     def call() -> dict[str, Any]:
         ws, entry = val.record_validation(workspace, request)
@@ -192,7 +193,7 @@ def workspace_record_validation(workspace: Any, request: Any) -> dict[str, Any]:
         rows = val.freshness_rows(ws, identity, val.compared_configurations(ws, identity))
         row = next(r for r in reversed(rows) if r["project_hash"] == entry["project_hash"] and r["engine_input_hash"] == entry["engine_input_hash"])
         return {"ok": True, "workspace": ws.payload(), "workspace_digest": ws.workspace_digest(), "validation": entry,
-                "freshness": {"freshness": row["freshness"], "reasons": row["reasons"]}}
+                "freshness": {"freshness": row["freshness"], "reasons": row["reasons"]}, "configuration_id": row["configuration_id"]}
 
     return _guard(call)
 

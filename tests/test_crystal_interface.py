@@ -199,7 +199,12 @@ def test_a_prism_met_by_skew_light_sends_every_beam_the_exact_way_with_the_exact
     """Light tilted out of the prism's plane by ``skew_deg``, polarized along, across and between: the passed beams, the leakage of
     the rejected polarization and the beam a Glan prism rejects through its side face (each in both waves) equal the exact
     plane-wave solution, direction to 1e-11 and power to 1e-7 of itself down to 1e-15 of the input. Before, the face rule split each wave
-    apart with isotropic coefficients and missed the leakage by up to orders of magnitude."""
+    apart with isotropic coefficients and missed the leakage by up to orders of magnitude. Every beam's power is in model scope: the
+    two waves of each split reach the next face with tangential wave vectors 0.008 and more apart, against a spread of 7e-4 in the
+    beam's plane-wave spectrum, so each wave that face sends on from both is two beams going different ways (before, their
+    powers there were out of model scope). The Rochon met by light between its waves is the exception: its first prism carries the two waves 3-8 deg from its optic
+    axis, nearly as one field (indices 2e-4 to 1.4e-3 apart, walking off 0.1 mm at most from a 0.3 mm beam), and its split face
+    still puts the power behind it out of model scope."""
 
     alpha, axis_a, axis_b, gap = PRISMS[name]
     materials, bodies, n = _prism(alpha, axis_a, axis_b, gap_mm=gap, side=gap > 0.0)
@@ -217,6 +222,10 @@ def test_a_prism_met_by_skew_light_sends_every_beam_the_exact_way_with_the_exact
         _compare(by_mode(result, "SIDE"), rejected)
         assert bool(rejected) is (gap > 0.0)
         assert "BIREFRINGENT_INTERFACE_APPROXIMATE" not in issue_codes(result)
+        # (the Rochon's first prism carries both waves of the mixed polarization 3-8 deg from its optic axis: they meet the split face
+        # nearly as one field)
+        scoped = [a for plane_id in ("OUT", "SIDE") for a in arrivals(result, plane_id) if a.power_out_of_scope_at]
+        assert bool(scoped) is (name == "rochon" and polarization == 35.0)
 
 
 def laser_basis(d) -> tuple[np.ndarray, np.ndarray]:
@@ -501,3 +510,137 @@ def test_light_a_contact_reflects_whole_but_for_a_leak_is_traced_on(skew_deg: fl
     assert result.power_budget.conserved
     reflected = [s.power_start_W for p in result.paths if p.lineage[-1] == "A/split:tir_e" for s in p.segments[-1:]]
     assert max(reflected) == pytest.approx(POWER * fresnel_t_normal(1.0, 1.72), rel=1e-6)
+
+
+# ------------------------------------------------------------------------------------------------- two waves found apart
+
+
+def _gaussian(x, y, centre, radii, angle, curvature, tilt):
+    """A Gaussian field on a grid: an elliptical magnitude ``exp(-(u/a)^2 - (v/b)^2)`` (its 1/e^2 radii ``a``, ``b``, turned by
+    ``angle``) about ``centre``, a curved and tilted phase."""
+
+    c, s = math.cos(angle), math.sin(angle)
+    dx, dy = x - centre[0], y - centre[1]
+    u, v = c * dx + s * dy, -s * dx + c * dy
+    return np.exp(-(u / radii[0]) ** 2 - (v / radii[1]) ** 2 + 1j * (curvature * (dx * dx + dy * dy) + tilt[0] * dx + tilt[1] * dy))
+
+
+def test_the_overlap_bound_holds_for_any_two_gaussian_fields_and_is_tight_for_two_alike() -> None:
+    """``crystal.overlap_bound`` against the overlap ``|<u_a, u_b>|`` of two Gaussian fields integrated on a grid: elliptical,
+    turned, curved and tilted at random, of radii at most the bound's, it never exceeds the bound; two alike round collimated
+    fields ``d`` apart overlap by exactly ``exp(-d^2 / (2 w^2))``, which the bound is."""
+
+    from os_optics.optics.rays.interactions.crystal import overlap_bound
+
+    axis = np.linspace(-6.0, 6.0, 601)
+    x, y = np.meshgrid(axis, axis)
+    rng = np.random.default_rng(30)
+
+    def overlap(a, b) -> float:
+        return float(abs(np.vdot(b, a)) / math.sqrt(np.vdot(a, a).real * np.vdot(b, b).real))
+
+    for _ in range(40):
+        radii = [rng.uniform(0.3, 1.0, size=2) for _side in range(2)]
+        centre = rng.uniform(-1.5, 1.5, size=2)
+        fields = [_gaussian(x, y, (0.0, 0.0) if k == 0 else centre, radii[k], rng.uniform(0, math.pi), rng.normal(scale=2.0),
+                            rng.normal(scale=3.0, size=2)) for k in range(2)]
+        bound = overlap_bound(float(np.linalg.norm(centre)), float(max(radii[0])), float(max(radii[1])))
+        assert overlap(*fields) <= bound * (1.0 + 1e-9) + 1e-12
+    for offset in (0.5, 1.0, 2.0):
+        alike = [_gaussian(x, y, (k * offset, 0.0), (0.8, 0.8), 0.0, 0.0, (0.0, 0.0)) for k in range(2)]
+        assert overlap(*alike) == pytest.approx(math.exp(-offset * offset / (2.0 * 0.64)), rel=1e-9)
+        assert overlap_bound(offset, 0.8, 0.8) == pytest.approx(math.exp(-offset * offset / (2.0 * 0.64)), rel=1e-15)
+
+
+def _displacer_project(waist: float):
+    """A 10 mm calcite displacer (axis at 45 deg in its plane: the extraordinary beam walks off 1.08 mm) and a polarizer 10 mm behind
+    it, light at 45 deg to the two waves."""
+
+    theta = math.radians(45.0)
+    axis = (math.cos(theta), math.sin(theta), 0.0)
+    block = body("X", plane("front", (-5.0, 0, 0), (-1, 0, 0), "air", "calcite"), plane("back", (5.0, 0, 0), (1, 0, 0), "air", "calcite"))
+    analyzer = B.polarizer("P", position=(15.0, 0.0, 0.0), axis=(1.0, 0.0, 0.0), angle_deg=30.0, t_par=0.9, t_perp=1e-5)
+    out = B.observation_plane("OUT", position=(40.0, 0.0, 0.0), normal=X, radius_mm=100.0)
+    return project([crystal(axis)], [source(polarization_deg=45.0, waist=waist), block, analyzer], out)
+
+
+def test_a_displacers_beams_apart_cross_a_polarizer_each_with_its_own_power() -> None:
+    """The displacer's two beams leave it 1.08 mm apart. A 0.1 mm beam's two overlap there by at most 7e-19 (their footprints):
+    the polarizer passes each by Malus' law of its own polarization (the two polarizations orthogonal: the two passed shares add to
+    t_par + t_perp), each beam's power as the face's exact normal-incidence Fresnel split gives it. A 0.3 mm beam's two overlap by
+    1.6e-3 (the exact overlap of two alike collimated Gaussians, ``exp(-d^2 / (2 w^2))``): their cross term behind the polarizer
+    depends on their relative phase, so the power there stays out of model scope. Before, both were."""
+
+    theta = math.radians(45.0)
+    before = {"e": 0.5 * fresnel_t_normal(1.0, 1.0 / math.sqrt(math.cos(theta) ** 2 / NO**2 + math.sin(theta) ** 2 / NE**2)) ** 2 * POWER,
+              "o": 0.5 * fresnel_t_normal(1.0, NO) ** 2 * POWER}
+    result = run(_displacer_project(0.1))
+    assert result.power_budget.conserved
+    found = by_mode(result, "OUT")
+    assert set(found) == {"o", "e"} and not any(a.power_out_of_scope_at for a in found.values())
+    assert not [i for i in result.issues if i.code is ErrorCode.OUT_OF_MODEL_SCOPE]
+    passed = {mode: found[mode].beam.power_W / before[mode] for mode in found}
+    assert passed["o"] + passed["e"] == pytest.approx(0.9 + 1e-5, rel=1e-12)
+    assert all(1e-5 < share < 0.9 for share in passed.values())
+    close = run(_displacer_project(0.3))
+    assert all(a.power_out_of_scope_at == ("P/plate",) for a in arrivals(close, "OUT"))
+    assert any(i.code is ErrorCode.OUT_OF_MODEL_SCOPE and i.location == "surface:P/plate" for i in close.issues)
+
+
+def test_two_displacers_split_each_beam_again_into_four_beams_of_the_exact_powers() -> None:
+    """Two 10 mm calcite displacers, the second's axis turned 45 deg about the beam: the second splits each beam of the first, 1.08 mm
+    apart, again into its two waves. The four beams leave with the powers and directions of the exact plane-wave solution taken
+    face by face (``anisotropic_interface``), and every power is in model scope; before, the second plate's entrance put all four
+    out of it (two waves of one split, both split again)."""
+
+    theta, turn = math.radians(45.0), math.radians(45.0)
+    axes = [(math.cos(theta), math.sin(theta), 0.0), (math.cos(theta), math.sin(theta) * math.cos(turn), math.sin(theta) * math.sin(turn))]
+    plates = [body(f"X{k}", plane("front", (20.0 * k - 5.0, 0, 0), (-1, 0, 0), "air", f"c{k}"),
+                   plane("back", (20.0 * k + 5.0, 0, 0), (1, 0, 0), "air", f"c{k}")) for k in range(2)]
+    psi = math.radians(30.0)
+    laser = source(polarization_deg=30.0, waist=0.1)
+    out = B.observation_plane("OUT", position=(60.0, 0.0, 0.0), normal=X, radius_mm=100.0)
+    result = run(project([crystal(axes[0], "c0"), crystal(axes[1], "c1")], [laser, *plates], out))
+    assert result.power_budget.conserved
+    found = by_mode(result, "OUT")
+    assert set(found) == {"oo", "oe", "eo", "ee"}
+    assert not any(a.power_out_of_scope_at for a in found.values())
+    assert not [i for i in result.issues if i.code is ErrorCode.OUT_OF_MODEL_SCOPE and (i.location or "").startswith("surface:")]
+    air, eps = isotropic_eps(1.0), [uniaxial_eps(NO, NE, a) for a in axes]
+    e1, e2 = laser_basis((1.0, 0.0, 0.0))
+    x = np.array(X)
+    first = cross(entering(x, math.cos(psi) * e1 + math.sin(psi) * e2, 1.0), x, air, eps[0])
+    for in_first in first.transmitted:
+        left = cross(in_first, x, eps[0], air)
+        between = left.transmitted[0]
+        second = cross(between, x, air, eps[1])
+        for in_second in second.transmitted:
+            last = cross(in_second, x, eps[1], air)
+            leaving = last.transmitted[0]
+            power = POWER * first.share(in_first) * left.share(between) * second.share(in_second) * last.share(leaving)
+            arrival = found[_mode(in_first) + _mode(in_second)]
+            np.testing.assert_allclose(arrival.beam.direction, leaving.ray(), atol=1e-12)
+            assert arrival.beam.power_W == pytest.approx(power, rel=1e-9)
+
+
+def test_a_wollastons_two_beams_cross_a_polarizer_each_with_its_own_power() -> None:
+    """A Wollaston prism's two beams, its entrance face's two waves, meet its split face with tangential wave vectors 0.06 apart
+    (against a spread of 7e-4 in the beam's spectrum): they leave as two beams, and a polarizer behind passes each in proportion
+    to its own share of the input -- light at 35 deg gives each beam cos^2 or sin^2 of 35 deg of what light along its wave gives it.
+    Before, the polarizer put both powers out of model scope."""
+
+    alpha, axis_a, axis_b, _gap = PRISMS["wollaston"]
+    materials, bodies, _n = _prism(alpha, axis_a, axis_b)
+    analyzer = B.polarizer("P", position=(30.0, 0.0, 0.0), axis=X, angle_deg=30.0, t_par=0.9, t_perp=1e-5, clear_radius_mm=40.0)
+    out = B.observation_plane("OUT", position=(60.0, 0.0, 0.0), normal=X, radius_mm=100.0)
+
+    def beams(polarization_deg: float) -> dict:
+        result = run(project(materials, [source(polarization_deg=polarization_deg), *bodies, analyzer], out))
+        assert result.power_budget.conserved
+        return by_mode(result, "OUT")
+
+    mixed, along_e, along_o = beams(35.0), beams(0.0), beams(90.0)
+    assert set(mixed) == {"eo", "oe"} and not any(a.power_out_of_scope_at for a in mixed.values())
+    psi = math.radians(35.0)
+    assert mixed["eo"].beam.power_W == pytest.approx(math.cos(psi) ** 2 * along_e["eo"].beam.power_W, rel=1e-12)
+    assert mixed["oe"].beam.power_W == pytest.approx(math.sin(psi) ** 2 * along_o["oe"].beam.power_W, rel=1e-12)

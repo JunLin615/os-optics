@@ -537,6 +537,8 @@ def test_regrouping_keeps_hashes_and_optical_results_identical():
     regrouped = ok(J.workspace_group_dissolve(regrouped, {"group_id": "fa"}))["workspace"]
     status = ok(J.workspace_status(regrouped))["status"]
     assert [(v["freshness"], v["reasons"]) for v in status["validations"]] == [("CURRENT", [])] and status["current_validation"] == 0
+    # (#407: a Project without configurations: each row is compared with the Project itself)
+    assert [v["configuration_id"] for v in status["validations"]] == [None] and status["current_validations"] == {}
     after = ok(J.workspace_run(regrouped))
     assert after["summary"]["project_hash"] == before["summary"]["project_hash"]
     assert after["summary"]["engine_input_hash"] == before["summary"]["engine_input_hash"]

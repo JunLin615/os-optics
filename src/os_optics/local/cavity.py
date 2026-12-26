@@ -1849,6 +1849,33 @@ def _screen_content(source: Mapping[str, Any], modes: Mapping[str, Mapping[str, 
     return None if content is None else (content, order)
 
 
+def _own_bound(path: Any, bounds: Sequence[tuple[str | None, float]]) -> tuple[tuple[str | None, ...], float | None]:
+    """``(the surface at which the trace stops computing the power of a path that reaches the back of the first mirror, the most
+    power the path carries from there on)`` (``_traced_arrival``). ``bounds``: the ``(surface, power_upper_bound_W)`` of the issues
+    raised under the path's id, in the order raised.
+
+    The trace stops computing the path's power at the end of its last segment with a computed power, ``S``. A modulator raises the bounds
+    of the beams it branches off under the parent's path id, at its own surface, and once per surface, wavelength, cause and reason
+    (``ModulatorInteractions._report_issue``), so not every bound under the path's id is its own. Where the path crosses ``S`` once,
+    the path's own bound is the first raised at ``S`` (the beam it follows goes first, and no pass before left a bound there). Where it
+    crossed ``S`` before, a bound raised there may be one a beam branched off on that earlier pass, and the path's own may not have been
+    raised again at all; where none is raised at ``S``, nothing there states it either. The bound is then the power arriving at ``S`` on
+    the pass where its power stops being computed (``power_end_W`` of that segment): every element from there on is passive, so the path
+    carries at most that, and the bound is never one smaller than the path's own. ``None`` (no bound): no bound is raised under the
+    path's id, or no segment of it has a computed power."""
+
+    segments = path.segments
+    last = max((k for k, segment in enumerate(segments) if segment.power_end_W is not None), default=None)
+    if not bounds or last is None:
+        return (bounds[0][0],) if bounds else (), None
+    surface = segments[last].end_surface_id
+    there = [bound for where, bound in bounds if where == surface]
+    passes = sum(1 for segment in segments[:last + 1] if segment.end_surface_id == surface)
+    if passes == 1 and there:
+        return (surface,), there[0]
+    return (surface,), float(segments[last].power_end_W)
+
+
 def _traced_arrival(layout: Any, source_id: str, first: _Placed, emitted: float, screens: Sequence[str] = (), without: bool = False
                     ) -> tuple[float | None, dict[str, Any], str | None, bool, tuple[float, dict[str, float]] | None]:
     """``(power arriving at the back of the first mirror or None, the record of that arrival, what stands between the source's beam and
@@ -1895,12 +1922,7 @@ def _traced_arrival(layout: Any, source_id: str, first: _Placed, emitted: float,
             bounds = [(issue.location.removeprefix("surface:") if issue.location else None, float(issue.numerical_context["power_upper_bound_W"]))
                       for issue in result.issues if (issue.numerical_context or {}).get("path_id") == path.path_id
                       and (issue.numerical_context or {}).get("power_upper_bound_W") is not None]
-            # (the bound the path carries is the first one raised where its power stops being computed, at the end of its last
-            # segment with a computed power: a modulator there or before raises the bounds of the beams it branches off under the
-            # path's id too, so neither the least nor the first of all of them need be the path's own)
-            ends = [segment.end_surface_id for segment in path.segments if segment.power_end_W is not None]
-            own_bounds = [entry for entry in bounds if ends and entry[0] == ends[-1]] or bounds[:1]
-            uncomputed.append((path, tuple(surface for surface, _bound in own_bounds[:1]), own_bounds[0][1] if own_bounds else None))
+            uncomputed.append((path, *_own_bound(path, bounds)))
     met: list[str] = []
     for path in roots:
         for event in path.lineage:

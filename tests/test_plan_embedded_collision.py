@@ -125,6 +125,26 @@ def test_rederive_only_changes_release_on_explicit_request(tmp_path, monkeypatch
     assert updated.external_collision_sha256 is None
 
 
+def test_rederive_with_user_file_keeps_the_bound_shapes_until_an_explicit_release(tmp_path, empty_catalog_store):
+    path = tmp_path / "plan"
+    project = h.project("focus", catalog())
+    first = packed(document())
+    import_mechanical(first)
+    ap.derive_plan(project, out_dir=path, catalog=catalog())
+    replacement = tmp_path / "new-release.json"
+    second = packed(dict(document(), mechanical_version="m4.123456789abc"))
+    replacement.write_bytes(second)
+    import_mechanical(second)
+
+    kept = ap.derive_plan(project, from_plan=path, mechanical=[USER_MECHANICAL[1]], catalog=catalog()).revision
+    assert kept.derive_options.collision_sha256 == sha(first)
+    assert [b.publisher.value for b in kept.bindings.mechanical] == ["OPENSCI", "USER"]
+    updated = ap.derive_plan(project, from_plan=path, mechanical=[replacement], catalog=catalog()).revision
+    assert updated.derive_options.collision_sha256 == sha(second)
+    assert updated.bindings.mechanical[1] == kept.bindings.mechanical[1]
+    assert ap.open_plan(path, catalog=catalog()).verify() == []
+
+
 def test_user_parts_cannot_be_promoted_by_an_embedded_release():
     user = Path(USER_MECHANICAL[1]).read_bytes()
     sources = MechanicalSources.of(packed(document()), user)

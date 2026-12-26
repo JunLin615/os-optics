@@ -27,7 +27,7 @@ LAUNCH_SEARCH_DEFAULT_RADII = 16.0
 LAUNCH_SEARCH_MIN_RADII = 2.0
 LAUNCH_SEARCH_MAX_RADII = 1024.0
 #: Options that a request names only when it uses them, so a request without them reads and hashes as it always has.
-_ADDED_OPTIONS = {"polychromatic_psf": False, "image_plane": "BEAM_NORMAL"}
+_ADDED_OPTIONS = {"polychromatic_psf": False, "image_plane": "BEAM_NORMAL", "mtf_only": False}
 
 
 class ImagingRequestV1(StrictModel):
@@ -81,11 +81,18 @@ class ImagingRequestV1(StrictModel):
         True, description="Compute the diffraction quantities: the point spread function, Strehl ratio, MTF, diffraction-limited MTF "
         "and encircled energy. False: the geometric and wavefront quantities alone; the diffraction quantities are NOT_COMPUTED "
         "(reason NOT_REQUESTED), and a field without a wavefront states it as the full analysis does.")
+    mtf_only: bool = Field(
+        False, description="Of the diffraction quantities, compute the MTF and the diffraction-limited MTF alone, from pairs of pupil "
+        "points without a point spread function map: much cheaper, above all for a short list of frequencies_cyc_per_mm. The Strehl "
+        "ratio and the encircled radii are NOT_COMPUTED (reason NOT_REQUESTED). Where a pupil has no smooth map to its rays the "
+        "MTF still comes from the map, as in the full analysis. Not with include_psf_map or polychromatic_psf.")
 
     @model_validator(mode="after")
     def _values(self) -> ImagingRequestV1:
         if self.psf_samples % 2:
             raise ValueError("psf_samples must be even")
+        if self.mtf_only and (not self.diffraction or self.include_psf_map or self.polychromatic_psf):
+            raise ValueError("mtf_only needs diffraction true and computes no map: not with include_psf_map or polychromatic_psf")
         if self.include_psf_map and not self.diffraction:
             raise ValueError("include_psf_map needs the diffraction quantities (diffraction true)")
         if self.polychromatic and not self.diffraction:

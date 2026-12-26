@@ -59,8 +59,10 @@ Selection. With ``convergence`` false the analysis runs once, on ``launch_grid``
 value's convergence is ``NONE`` (not checked). With ``diffraction`` false the point spread function is not computed: the
 diffraction quantities are ``NOT_COMPUTED`` (reason ``NOT_REQUESTED``) and the geometric and wavefront quantities are those of
 the full analysis, with their states and reasons where a field lacks its wavefront or its geometric quantities (a thin
-ideal lens, a source's two polarization components that part). A request that keeps both at their defaults is the full
-analysis, and its settings do not name them. The arrays name default lines left out by the plane aperture
+ideal lens, a source's two polarization components that part). With ``mtf_only`` true no map is made: the MTF and the
+diffraction-limited MTF are the full analysis' own numbers from the pupil pairs, the Strehl ratio and the encircled radii are
+``NOT_COMPUTED`` (``NOT_REQUESTED``), and no map window or pitch qualifies the curves: only the phase step between neighbouring
+rays checks the pupil (a pupil without a smooth map still takes its MTF from the map, with every check). A request that keeps these at their defaults is the full analysis, and its settings do not name them. The arrays name default lines left out by the plane aperture
 (``omitted_fields``) and requests with no matching line (``unmatched_wavelengths``) where either occurs.
 
 With ``polychromatic`` true, the first selected source line sets a shared frame. The per-line curves above keep their own
@@ -195,6 +197,11 @@ DIFFRACTION_QUANTITIES = ("strehl_ratio", "mtf_tangential", "mtf_sagittal", "dif
                           "diffraction_limited_encircled_radius_80")
 #: The reason of a quantity the request leaves out.
 NOT_REQUESTED = "NOT_REQUESTED"
+#: Why the Strehl ratio and the encircled radii are left out with ``mtf_only``.
+MTF_ONLY_MESSAGE = "the request asks for the MTF alone (mtf_only true): no point spread function map is made"
+#: What the diffraction model of a field states when its MTF comes from its pupil with no map at all (``mtf_only``).
+ASSUMPTION_MAP_FREE = ("mtf_only: the MTF comes from the pupil alone and no point spread function map is made, so no map's window, "
+                       "its replicas at the rays' period or its sampling limit it")
 #: The convergence of a value whose discretization was not checked (``convergence`` false).
 NOT_CHECKED = Convergence(method=ConvergenceMethod.NONE)
 #: The request's selections at their defaults (the full analysis): the settings name a selection only when it narrows the
@@ -616,8 +623,9 @@ def _holds_between_rays(cell_of: Callable[[np.ndarray], np.ndarray], cells: np.n
 
 
 def _line_spread(level: _Level, result: dict[str, Any], request: ImagingRequestV1, plane: Any, frame: ImageFrame,
-                 half: float, samples: int, line_id: str) -> LineSpread:
-    """Debye line spreads with positions relative to one physical origin on every grid and at every wavelength."""
+                 half: float, samples: int, line_id: str, map_free: bool = False) -> LineSpread:
+    """Debye line spreads with positions relative to one physical origin on every grid and at every wavelength. ``map_free``: the
+    line's pupil alone where it has one, without a map (``mtf_only``)."""
 
     rays = level.rays
     evidence = {"line_id": line_id, "path_id": rays.path_id, "crossing_index": rays.crossing_index}
@@ -656,12 +664,21 @@ def _line_spread(level: _Level, result: dict[str, Any], request: ImagingRequestV
         cutoff_cyc_per_mm=cutoff, mtf_nyquist_cyc_per_mm=nyquist, neighbour_phase_step_rad=level.neighbour_phase,
         window_half_width_over_ray_period=period_share, kernel="vector" if level.vector else "scalar",
     )
-    if level.neighbour_phase > MAX_NEIGHBOUR_PHASE_RAD or period_share > ALIAS_SHARE:
+    if level.neighbour_phase > MAX_NEIGHBOUR_PHASE_RAD:
+        return failed("PUPIL_UNDERSAMPLED")
+    pupil = (result["pupil"] if aligned else level.pupil()) if map_free else None
+    if pupil is not None:
+        # (no map: no window repeats with the rays' spacing, and no map's sampling limits the frequencies)
+        for key in ("half_width_um", "samples", "mtf_nyquist_cyc_per_mm", "window_half_width_over_ray_period"):
+            del evidence[key]
+        evidence["transfer"] = PUPIL_PAIRS
+        return LineSpread(evidence, None, None, half, displacement, pupil, aspects=level.aspects)
+    if period_share > ALIAS_SHARE:
         return failed("PUPIL_UNDERSAMPLED")
     if nyquist < cutoff:
         return failed("PSF_UNDERSAMPLED")
-    coordinates = result["axis"]
-    image = result["psf"] if aligned else level.psf_map(coordinates)
+    coordinates = (np.arange(samples) - samples // 2) * pitch if map_free else result["axis"]
+    image = result["psf"] if aligned and not map_free else level.psf_map(coordinates)
     window = float(image.sum()) * pitch * pitch
     evidence["window_light_share"] = window
     if window < MIN_WINDOW_SHARE:
@@ -694,9 +711,11 @@ def _with_throughput(spread: LineSpread, level: _Level) -> LineSpread:
     return replace(spread, evidence=evidence, dc_mm2=None if "reason" in evidence else dc)
 
 
-def _field_result(level: _Level, request: ImagingRequestV1, half: float, samples: int, frequencies: np.ndarray, cutoff: float) -> dict[str, Any]:
+def _field_result(level: _Level, request: ImagingRequestV1, half: float, samples: int, frequencies: np.ndarray, cutoff: float,
+                  pupil: PupilField | None, with_map: bool = True) -> dict[str, Any]:
     """The diffraction and geometric quantities of one field at one ray grid, on a map of half width ``half`` (mm) chosen for the
-    cut-off frequency ``cutoff``."""
+    cut-off frequency ``cutoff``. ``pupil`` is the level's own (``_Level.pupil``). Without ``with_map`` the MTF comes from that pupil
+    alone and no map is made; with ``mtf_only`` a map serves the MTF only."""
 
     out: dict[str, Any] = {"spot_rms": level.spot_rms, "na": level.na, "count": level.count}
     if level.opd_waves is not None:
@@ -715,29 +734,33 @@ def _field_result(level: _Level, request: ImagingRequestV1, half: float, samples
     out["geometric_mtf"] = geo
     if "diffraction" in level.problems or not request.diffraction:
         return out
+    # the MTF: the autocorrelation of the pupil's field, which needs no map. Where the pupil has no smooth map, the Fourier transform of
+    # the map's line-spread functions with the light beyond the map (the map is normalized to unit integral over the whole plane, so
+    # what its samples leave of 1 is that light)
+    out["pupil"] = pupil
+    out["transfer"] = POINT_IMAGE_MAP if pupil is None else PUPIL_PAIRS
+    if pupil is not None:
+        out["mtf"], out["reference_mtf"] = (list(np.abs(transfer)) for transfer in pupil.transfer(frequencies))
+    if not with_map:
+        return out
     pitch = 2.0 * half / samples
     a = (np.arange(samples) - samples // 2) * pitch
     psf = level.psf_map(a)
     window = float(psf.sum()) * pitch * pitch
     out["window_share"] = window
+    out["psf"] = psf
+    out["axis"] = a
+    free = level.psf_map(a, with_phase=False)
+    for name, image in (("mtf", psf), ("reference_mtf", free)) if pupil is None else ():
+        out[name] = [np.abs(map_transfer(line * pitch * pitch, a, half, frequencies, aspect))
+                     for line, aspect in zip((image.sum(axis=0), image.sum(axis=1)), level.aspects, strict=True)]
+    if request.mtf_only:
+        return out
     peak_index = np.unravel_index(int(np.argmax(psf)), psf.shape)
     pa, pb, peak = _peak(level.psf_at, float(a[peak_index[1]]), float(a[peak_index[0]]), pitch)
     reference_peak = float(level.psf_at(np.zeros(1), np.zeros(1), with_phase=False)[0])
     out["strehl"] = peak / reference_peak
     out["peak_position"] = (pa, pb)
-    free = level.psf_map(a, with_phase=False)
-    out["psf"] = psf
-    out["axis"] = a
-    # the MTF: the autocorrelation of the pupil's field, which needs no map. Where the pupil has no smooth map, the Fourier transform of
-    # the map's line-spread functions with the light beyond the map (the map is normalized to unit integral over the whole plane, so
-    # what its samples leave of 1 is that light)
-    pupil = out["pupil"] = level.pupil()
-    out["transfer"] = POINT_IMAGE_MAP if pupil is None else PUPIL_PAIRS
-    if pupil is not None:
-        out["mtf"], out["reference_mtf"] = (list(np.abs(transfer)) for transfer in pupil.transfer(frequencies))
-    for name, image in (("mtf", psf), ("reference_mtf", free)) if pupil is None else ():
-        out[name] = [np.abs(map_transfer(line * pitch * pitch, a, half, frequencies, aspect))
-                     for line, aspect in zip((image.sum(axis=0), image.sum(axis=1)), level.aspects, strict=True)]
     # encircled energy around the peak (as a share of all the light), from the maps by cubic-spline interpolation; not on a map
     # that does not resolve the point spread function, whose spline is not the function's
     if not resolves_psf(samples / (4.0 * half), cutoff, window):
@@ -1334,16 +1357,21 @@ def _analyse_field(results: Any, monitor: str, request: ImagingRequestV1, plane:
         np.linspace(0.0, cutoff, MTF_STEPS + 1)
     # A map coarser than the cut-off's Nyquist pitch folds the transfer above ``2 nyquist - cutoff`` onto lower frequencies,
     # and its samples neither integrate nor interpolate the point spread function.
-    undersampled = nyquist < cutoff
-    resolved = frequencies <= min(nyquist, 2.0 * nyquist - cutoff)
-    results_by_level = [_field_result(lv, request, half, samples, frequencies, cutoff) for lv in levels]
+    # (the field's pupils, for the MTF without a map. With mtf_only and a pupil on every grid no map is made, and no map's sampling
+    # limits the frequencies)
+    pupils = [lv.pupil() if request.diffraction and not {"transfer", "diffraction"} & lv.problems.keys() else None for lv in levels]
+    map_free = request.mtf_only and all(pupil is not None for pupil in pupils)
+    undersampled = nyquist < cutoff and not map_free
+    resolved = np.ones(frequencies.shape, dtype=bool) if map_free else frequencies <= min(nyquist, 2.0 * nyquist - cutoff)
+    results_by_level = [_field_result(lv, request, half, samples, frequencies, cutoff, pupil, with_map=not map_free)
+                        for lv, pupil in zip(levels, pupils, strict=True)]
     coarse, fine = results_by_level[0], results_by_level[-1]
     if spectrum is not None:
         if spectrum.frame is None:
             spectrum.frame = ImageFrame(index, fine_level.reference, fine_level.axis, fine_level.tangential, fine_level.sagittal,
                                         fine_level.rays.crossing_index, fine_level.rays.route_surfaces, fine_level.beam, plane_record)
         spectrum.samples[index] = [
-            _line_spread(lv, result, request, plane, spectrum.frame, half, samples, prefix[:-1])
+            _line_spread(lv, result, request, plane, spectrum.frame, half, samples, prefix[:-1], map_free)
             for lv, result in zip(levels, results_by_level, strict=True)
         ]
         if spectrum.by_flux:
@@ -1412,22 +1440,24 @@ def _analyse_field(results: Any, monitor: str, request: ImagingRequestV1, plane:
     checks = [ValidityCheck(parameter="neighbour_phase_step_rad", maximum=MAX_NEIGHBOUR_PHASE_RAD, observed=_sig(fine_level.neighbour_phase),
                             within=fine_level.neighbour_phase <= MAX_NEIGHBOUR_PHASE_RAD)]
     period = fine_level.period
-    checks.append(ValidityCheck(parameter="window_half_width_over_ray_period", maximum=ALIAS_SHARE, observed=_sig(half / period) if math.isfinite(period) else 0.0,
-                                within=half <= ALIAS_SHARE * period))
     window = fine.get("window_share")
-    checks.append(ValidityCheck(parameter="window_light_share", minimum=MIN_WINDOW_SHARE, maximum=1.0 + WINDOW_SHARE_ROUNDOFF,
-                                observed=None if window is None else _sig(window),
-                                within=None if window is None else MIN_WINDOW_SHARE <= window <= 1.0 + WINDOW_SHARE_ROUNDOFF))
+    if not map_free:  # (without a map no window repeats with the rays' spacing, and none holds the light)
+        checks.append(ValidityCheck(parameter="window_half_width_over_ray_period", maximum=ALIAS_SHARE,
+                                    observed=_sig(half / period) if math.isfinite(period) else 0.0, within=half <= ALIAS_SHARE * period))
+        checks.append(ValidityCheck(parameter="window_light_share", minimum=MIN_WINDOW_SHARE, maximum=1.0 + WINDOW_SHARE_ROUNDOFF,
+                                    observed=None if window is None else _sig(window),
+                                    within=None if window is None else MIN_WINDOW_SHARE <= window <= 1.0 + WINDOW_SHARE_ROUNDOFF))
     checks.append(ValidityCheck(parameter="image_space_na", maximum=None if fine_level.vector else SCALAR_SINE_LIMIT, observed=_sig(fine_level.na), within=True))
     vector = fine_level.vector
     models.append(ModelBasis(model_id=diffraction_id, name=("vector" if vector else "scalar") + " Debye integral over the traced rays",
                              version=IMAGING_ANALYSIS_VERSION,
-                             assumptions=ASSUMPTIONS_DIFFRACTION + ((ASSUMPTION_ON_PLANE,) if fine_level.on_plane else ()) + (("unpolarized light: two orthogonal pupil polarizations, each carried as by an aplanatic lens, added in irradiance",)
+                             assumptions=ASSUMPTIONS_DIFFRACTION + ((ASSUMPTION_ON_PLANE,) if fine_level.on_plane else ())
+                             + ((ASSUMPTION_MAP_FREE,) if map_free else ()) + (("unpolarized light: two orthogonal pupil polarizations, each carried as by an aplanatic lens, added in irradiance",)
                                                                     if vector else ("scalar field: image-space sine at most the scalar limit",)),
                              validity=tuple(checks)))
     if problem is None and not checks[0].within:
         problem = "PUPIL_UNDERSAMPLED"
-    if problem is None and not checks[1].within:
+    if problem is None and not map_free and not checks[1].within:
         problem = "PUPIL_UNDERSAMPLED"
     # (a map coarser than the cut-off's Nyquist pitch does not resolve the point spread function: its spline, and so the
     # encircled energy, is not the function's. Its sums, the window share and the transfer below 2 nyquist - cutoff, stay
@@ -1435,7 +1465,7 @@ def _analyse_field(results: Any, monitor: str, request: ImagingRequestV1, plane:
     over_one = window is not None and window > 1.0 + WINDOW_SHARE_ROUNDOFF
     sums_exact = 2.0 * nyquist > cutoff and not over_one
     window_problem = problem is None and sums_exact and window is not None and window < MIN_WINDOW_SHARE
-    unresolved = not resolves_psf(nyquist, cutoff, window)
+    unresolved = not map_free and not resolves_psf(nyquist, cutoff, window)
     sampling_problem = problem is None and not window_problem and unresolved
     pitch_um = 2.0 * half / samples * MM_TO_UM
     sampling_message = "" if not unresolved else (f"the map's pitch {pitch_um:.3g} um does not resolve the point spread function (Nyquist {nyquist:.4g} cycles/mm "
@@ -1455,12 +1485,22 @@ def _analyse_field(results: Any, monitor: str, request: ImagingRequestV1, plane:
             add(name, name.replace("_", " "), None, None, basis=diffraction_id, reason=problem, message=message)
         arrays[f"{prefix}geometric_reason"] = problem
         return
-    add("strehl_ratio", "peak of the point spread function over that of the same rays without their phase", None, fine["strehl"], basis=diffraction_id,
-        convergence=evidence(coarse.get("strehl"), fine["strehl"], refine, RAY_TOLERANCE))
-    arrays[f"{prefix}psf"] = {"window_light_share": [_sig(res["window_share"]) if "window_share" in res else None for res in results_by_level], "half_width_um": _sig(half * MM_TO_UM),
-                              "samples": samples, "peak_um": [_sig(fine["peak_position"][0] * MM_TO_UM), _sig(fine["peak_position"][1] * MM_TO_UM)],
-                              "mtf_nyquist_cyc_per_mm": _sig(nyquist), "cutoff_cyc_per_mm": _sig(cutoff), "kernel": "vector" if vector else "scalar",
-                              "transfer": fine["transfer"]}
+    kernel = "vector" if vector else "scalar"
+    if request.mtf_only:
+        quantities.append(Quantity(quantity_id=prefix + "strehl_ratio", name="strehl ratio", scope=scope, state=QuantityState.NOT_COMPUTED,
+                                   reason=NOT_REQUESTED, message=MTF_ONLY_MESSAGE))
+        # (the map's record only where a map was made for the MTF: a pupil without a smooth map to its rays)
+        arrays[f"{prefix}psf"] = {"cutoff_cyc_per_mm": _sig(cutoff), "kernel": kernel, "transfer": fine["transfer"]} if map_free else {
+            "window_light_share": [_sig(res["window_share"]) if "window_share" in res else None for res in results_by_level],
+            "half_width_um": _sig(half * MM_TO_UM), "samples": samples, "mtf_nyquist_cyc_per_mm": _sig(nyquist), "cutoff_cyc_per_mm": _sig(cutoff),
+            "kernel": kernel, "transfer": fine["transfer"]}
+    else:
+        add("strehl_ratio", "peak of the point spread function over that of the same rays without their phase", None, fine["strehl"], basis=diffraction_id,
+            convergence=evidence(coarse.get("strehl"), fine["strehl"], refine, RAY_TOLERANCE))
+        arrays[f"{prefix}psf"] = {"window_light_share": [_sig(res["window_share"]) if "window_share" in res else None for res in results_by_level], "half_width_um": _sig(half * MM_TO_UM),
+                                  "samples": samples, "peak_um": [_sig(fine["peak_position"][0] * MM_TO_UM), _sig(fine["peak_position"][1] * MM_TO_UM)],
+                                  "mtf_nyquist_cyc_per_mm": _sig(nyquist), "cutoff_cyc_per_mm": _sig(cutoff), "kernel": kernel,
+                                  "transfer": fine["transfer"]}
     if request.include_psf_map:
         arrays[f"{prefix}psf"]["map_per_um2"] = _list(fine["psf"] / (MM_TO_UM * MM_TO_UM))
         arrays[f"{prefix}psf"]["axis_um"] = [_sig(float(v) * MM_TO_UM) for v in fine["axis"]]
@@ -1480,8 +1520,13 @@ def _analyse_field(results: Any, monitor: str, request: ImagingRequestV1, plane:
                 add(f"{name}_{direction}", f"{name.replace('_', ' ')}, {direction}", None, None, basis=diffraction_id, reason="PSF_UNDERSAMPLED",
                     message=sampling_message)
                 continue
-            add(f"{name}_{direction}", f"{name.replace('_', ' ')}, {direction} (null beyond the frequencies the map resolves)", None, None, basis=diffraction_id,
-                values_ref=array_key, convergence=refined(difference, MTF_TOLERANCE))
+            label = f"{name.replace('_', ' ')}, {direction}" + ("" if map_free else " (null beyond the frequencies the map resolves)")
+            add(f"{name}_{direction}", label, None, None, basis=diffraction_id, values_ref=array_key, convergence=refined(difference, MTF_TOLERANCE))
+    if request.mtf_only:
+        for name in ("encircled_radius_50", "encircled_radius_80", "diffraction_limited_encircled_radius_80"):
+            quantities.append(Quantity(quantity_id=prefix + name, name=name.replace("_", " "), scope=scope,
+                                       state=QuantityState.NOT_COMPUTED, reason=NOT_REQUESTED, message=MTF_ONLY_MESSAGE))
+        return
     for fraction in ENCIRCLED_FRACTIONS:
         percent = int(round(fraction * PERCENT))
         values = [res["encircled"]["radii"][fraction] if "encircled" in res else None for res in results_by_level]

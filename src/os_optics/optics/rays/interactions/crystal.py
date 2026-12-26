@@ -12,10 +12,11 @@ from numpy.typing import NDArray
 from ....config import NumericalConfig
 from ....errors import ErrorCode, Status, ValidationIssue, make_issue
 from ....math.exact_linalg import CArray, cmul, cvdot, power2
-from ....math.exact_trig import incidence_deg
+from ....math.exact_trig import exp_float, incidence_deg
 from ....math.vectors import dot
 from ....scene.model import EmitterG, InteractionG, Scene, SurfaceG, line_coherence_length_mm
-from ...gaussian import GState, apply_grating
+from ....units import NM_TO_MM
+from ...gaussian import GState, apply_grating, propagate
 from ...materials.coatings import CoatingCoefficients
 from ...materials.library import MaterialLibrary
 from ...polarization import crystal_interface, field_3d, fresnel, s_axis, uniaxial
@@ -23,7 +24,7 @@ from ...polarization.phases import PhaseValues, coated_interface
 from ...polarization.uniaxial import Crystal, Waves
 from ...surfaces import Hits
 from ..operations import PacketOperations, TraceAccounting
-from ..packet import _CrystalLeg, _Packet
+from ..packet import _CrystalLeg, _Packet, _Twin
 from ..records import (
     COATING_RANGE,
     MATERIAL_RANGE,
@@ -148,8 +149,9 @@ def twins_polarized(bounding: bool, accounting: TraceAccounting, pk: _Packet, su
     Above the line's negligible level the power behind the surface is out of model scope (``twins_mixed``). A surface
     that treats both polarizations alike (normal incidence on an isotropic interface, an unpolarized coating) mixes
     nothing; neither does a polarization-preserving one (a retarder: its phase delay mixes them only at a later
-    diattenuating surface, which this rule meets there). Whether the two waves still overlap there is not tested: two
-    waves a displacer has separated are taken as overlapping too."""
+    diattenuating surface, which this rule meets there). Two waves the first face after their split finds apart (a
+    displacer's separated beams, waves a prism's inclined face sends different ways: ``CrystalInteractions._twins_apart``) are
+    no longer twins and are traced as two beams; everywhere else the two are taken as overlapping."""
     if not pk.coherent_twin or bounding or not (diattenuation * pk.power0_W > accounting.negligible_level(pk)):
         return
     twins_mixed(accounting, pk, surf, what)
@@ -161,7 +163,8 @@ def twins_mixed(accounting: TraceAccounting, pk: _Packet, surf: SurfaceG, what: 
     fields added with a relative phase the trace does not carry (the two waves stay one coherent field: along the optic
     axis, or near it, their phase indices differ by about ``(n_o - n_e) theta^2``). Adding their powers is no bound of the
     light's: from here on the power is out of model scope (``power_scope``, an ``OUT_OF_MODEL_SCOPE`` issue). A face that
-    sends each wave into one wave of the next crystal (a Wollaston or Rochon prism in its own plane) mixes nothing."""
+    sends each wave into one wave of the next crystal (a Wollaston or Rochon prism in its own plane) mixes nothing; nor does one
+    that meets the two apart (``CrystalInteractions._twins_apart``)."""
     if surf.surface_id in pk.power_scope:
         return
     pk.power_scope = (*pk.power_scope, surf.surface_id)
@@ -175,6 +178,44 @@ def twins_mixed(accounting: TraceAccounting, pk: _Packet, surf: SurfaceG, what: 
         location=f"surface:{surf.surface_id}", path_id=pk.path_id, surface_ids=[surf.surface_id],
         suggested_action="align the crystals' optic axes with the plane of incidence (or across it) at this face, so that each "
                          "wave passes into one wave of the next crystal"))
+
+
+def overlap_bound(offset: float, radius_a: float, radius_b: float) -> float:
+    """At most how much two unit fields overlap (``|<u_a, u_b>|``) whose magnitudes are Gaussians ``exp(-|x - c|^2 / w(x)^2)``, of
+    radii ``w`` at most ``radius_a`` and ``radius_b`` along every direction, with centres ``offset`` apart: the overlap of their
+    magnitudes, which bounds that of the fields, is at most ``exp(-offset^2 / (radius_a^2 + radius_b^2))`` (for radii ``A``, ``B``
+    along two axes it is ``prod sqrt(2 A B / (A^2 + B^2)) exp(-offset^2 / (A^2 + B^2))``, every factor at most the bound's). It
+    holds alike for two footprints on one plane and for two plane-wave spectra over their tangential wave vectors."""
+    if radius_a <= 0.0 or radius_b <= 0.0:
+        return 1.0
+    return exp_float(-offset * offset / (radius_a * radius_a + radius_b * radius_b))
+
+
+def spectrum_spread(g: GState) -> float | None:
+    """The widest half width (1/e of the amplitude, in the trace's wave-vector units of ``k0 = 2 pi / lambda``) of the plane-wave
+    spectrum of the Gaussian beam ``g``, across its direction: ``2 / (k0 w0)`` = ``lambda / (pi w0)``, ``w0`` its smaller waist radius
+    (``None``: no valid state, or a beam of M^2 above 1, which is not one Gaussian)."""
+    if not g.valid or g.m2x != 1.0 or g.m2y != 1.0:
+        return None
+    waist = min(g.waist_radius("x"), g.waist_radius("y"))
+    return g.wavelength_nm * NM_TO_MM / (math.pi * waist) if waist > 0.0 else None
+
+
+def footprint_radius(g: GState, ray: Array, normal: Array) -> float | None:
+    """The largest radius (1/e^2) of the footprint the Gaussian beam ``g`` along ``ray`` leaves on a plane of unit ``normal``: its
+    larger radius across the ray, stretched by the plane's obliquity (``None``: no valid state, M^2 above 1, or a ray along the
+    plane)."""
+    if not g.valid or g.m2x != 1.0 or g.m2y != 1.0:
+        return None
+    cos_ray = abs(float(ray[0] * normal[0] + ray[1] * normal[1] + ray[2] * normal[2]))
+    return max(g.radius("x"), g.radius("y")) / cos_ray if cos_ray > 0.0 else None
+
+
+def _twin_of(other: _Packet, owner: _Packet, surf: SurfaceG, normal: Array, spread: float | None) -> _Twin:
+    """What ``owner``, one of two crystal waves ``surf`` split the light into, keeps of ``other``, the other one, for the next face."""
+    assert other.crystal is not None
+    return _Twin(surf.surface_id, other.medium, len(owner.lineage), other.o[0].copy(), other.d[0].copy(), other.crystal.wave[0].copy(),
+                 other.gstate, other.gaussian_error_mm, other.crystal.gaussian_error_per_mm, spread, normal[0].copy())
 
 
 @dataclass(eq=False)
@@ -344,6 +385,48 @@ class CrystalInteractions:
         if held is None or share > held.share:
             self.cross_terms[surf.surface_id] = _CrossTerm(share, aoi_deg)
 
+    def _within(self, g: GState, error_mm: float) -> bool:
+        """Whether the Gaussian state ``g`` of a crystal wave is valid and its reduced q error ``error_mm`` within
+        ``birefringent_gaussian_rel_tol`` of its reduced Rayleigh range (``crystal_gaussian``)."""
+        return g.valid and error_mm <= self.cfg.birefringent_gaussian_rel_tol * min(g.qx.imag, g.qy.imag) / g.n
+
+    def _twins_apart(self, pk: _Packet, twin: _Twin, point: Array, normal: Array) -> bool:
+        """``pk`` is one of two coherent crystal waves of the split ``twin`` records and meets the first face after it, in the crystal
+        both travel in: whether the two are apart there. Both ran straight from the split point, so the other one's chief ray meets
+        this face's plane at a known point, or not at all (it runs away from it). Two bounds of the overlap ``|<u_a, u_b>|`` of their
+        fields on the face, each from Gaussian magnitudes (``overlap_bound``): their footprints on the face (both Gaussian states,
+        the offset of the chief rays' points), and their plane-wave spectra over the face's tangential wave vector (the incident
+        beam's spread on the split face, ``spectrum_spread``, widened by each wave's obliquity to it, ``1 / |S . N|``; the offset of
+        the two waves' tangential wave vectors). Each wave the face sends on carries the two fields' cross term, at most that
+        overlap times the sum of their powers: where it is at most the line's negligible level the two are apart, and each goes on
+        as a beam of its own."""
+        n_hat, split_normal = normal[0], twin.normal
+        toward = float(dot(twin.ray, n_hat))
+        reach = float(dot(point - twin.point, n_hat)) / toward if toward > 0.0 else -1.0
+        if reach < 0.0:  # (the other wave runs away from this face: it does not meet it)
+            return True
+        # (each width widened by the stated error of one Gaussian index in a crystal, birefringent_gaussian_rel_tol)
+        margin = 1.0 + self.cfg.birefringent_gaussian_rel_tol
+        bound = 1.0
+        assert pk.crystal is not None
+        g_twin = propagate(twin.gstate, reach)
+        mine = footprint_radius(pk.gstate, pk.d[0], n_hat) if self._within(
+            pk.gstate, pk.gaussian_error_mm + (float(pk.length[0]) - pk.crystal.start_length) * pk.crystal.gaussian_error_per_mm) else None
+        theirs = footprint_radius(g_twin, twin.ray, n_hat) if self._within(
+            g_twin, twin.gaussian_error_mm + reach * twin.gaussian_error_per_mm) else None
+        if mine is not None and theirs is not None:
+            offset = point - (twin.point + reach * twin.ray)
+            bound = min(bound, overlap_bound(math.sqrt(float(dot(offset, offset))), margin * mine, margin * theirs))
+        if twin.spread is not None:
+            obliquity_mine = abs(float(dot(pk.d[0], split_normal)))
+            obliquity_theirs = abs(float(dot(twin.ray, split_normal)))
+            if obliquity_mine > 0.0 and obliquity_theirs > 0.0:
+                step = pk.crystal.wave[0] - twin.wave
+                tangential = step - float(dot(step, n_hat)) * n_hat
+                bound = min(bound, overlap_bound(math.sqrt(float(dot(tangential, tangential))), margin * twin.spread / obliquity_mine,
+                                                 margin * twin.spread / obliquity_theirs))
+        return bound * pk.power0_W <= self.accounting.negligible_level(pk)
+
     def _layer_interference(self, pk: _Packet, surf: SurfaceG, after: Crystal, normal: Array, kt: Array, s: Array) -> None:
         """Light that crossed a thin isotropic layer (an air gap, a cement) between two parallel bare crystal faces enters the second
         crystal at ``surf``: the trace follows its single passage, so the run states between what factors the layer's
@@ -442,6 +525,12 @@ class CrystalInteractions:
             pk.alive[:] = False
             return MATERIAL_RANGE
         normal = h.normal * (-1.0 if from_pos else 1.0)  # rows: toward the medium beyond the face
+        # (the first face after a split: two waves found apart here are two beams from here on)
+        twin, pk.twin = pk.twin, None
+        if (twin is not None and pk.coherent_twin and pk.crystal is not None and pk.medium == twin.medium
+                and len(pk.lineage) == twin.lineage_len and self._twins_apart(pk, twin, h.point[0], normal)):
+            pk.coherent_twin = False
+        incident_g = pk.gstate
         k_in = pk.d * pk.n if pk.crystal is None else pk.crystal.wave
         k_size = np.sqrt(dot(k_in, k_in))
         k_hat = k_in / k_size[:, None]
@@ -564,6 +653,9 @@ class CrystalInteractions:
                     if crystal is not None and w.mode is not None and shows(j)) >= 2
         if split and pk.coherent_twin:
             twins_mixed(self.accounting, pk, surf)
+        # (the other crystal wave of the split in the lead's medium: each records the other, for the next face)
+        twins: list[_Packet] = []
+        lead_medium = None if lead is None else goes_on[lead][2]
         # the other wave of the light that goes on: a branch of its own
         for k, (waves, jones, medium, crystal, n_iso, event) in enumerate(goes_on):
             if k == lead or not carries(jones):
@@ -581,6 +673,8 @@ class CrystalInteractions:
             if split:
                 child.coherent_twin = True
             child.lineage.append(f"{surf.surface_id}:{crystal_event(event, waves)}")
+            if split and crystal is not None and waves.mode is not None and shows(jones) and medium == lead_medium:
+                twins.append(child)
             if coated and not interfaces.delay_stated(inter, "transmission" if event == "refract" else "reflection"):
                 child.delays = (*child.delays, pass_delay(event))
             if self.paths.recorder is not None:
@@ -644,6 +738,9 @@ class CrystalInteractions:
         self.accounting.report_gaussian_state(pk, surf)
         self.paths.end_event(pk, event, float(aoi_deg[0]))
         pk.lineage.append(f"{surf.surface_id}:{crystal_event(event, waves)}")
+        if split and len(twins) == 1 and crystal is not None and waves.mode is not None:
+            spread = spectrum_spread(incident_g)
+            pk.twin, twins[0].twin = _twin_of(twins[0], pk, surf, normal, spread), _twin_of(pk, twins[0], surf, normal, spread)
         if coated and not interfaces.delay_stated(inter, "transmission" if event == "refract" else "reflection"):
             pk.delays = (*pk.delays, pass_delay(event))
         return ZERO_POWER if self.accounting.spent(pk) else None
