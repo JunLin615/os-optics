@@ -220,7 +220,7 @@ os-optics results ghosts run-focus --monitor focal_plane
 
 `results imaging` 给出像面上每个视场的点扩散函数、MTF 和环围能量。`results ghosts` 列出透镜和窗口
 表面反射形成的鬼像，并给出未列出鬼像光功率的上界。该上界按最坏情况估计：若系统含有许多大孔径面，它可能远高于实际光功率；
-`completeness.proven` 说明该上界是否已得到证明。它只追迹运行中的光束光源：在 `fields` 中指定样品发射或其他扩展发光体时，
+`completeness.proven` 说明该上界是否已得到证明。两者都只追迹运行中的光束光源（在 `fields` 中以其 `source.source_id` 指定）：在 `fields` 中指定样品发射或其他扩展发光体时，
 得到一个原因为 `FIELD_NOT_A_BEAM_SOURCE` 的 `NOT_APPLICABLE` 物理量。两条命令默认都输出 `opensci.analysis_result`
 JSON 文档，包含各物理量的状态、区间和收敛依据、模型有效性检查及完整性说明。
 

@@ -244,9 +244,12 @@ def _trace(request: dict[str, Any], wanted: set[str], parsed: GhostRequestV1, sc
 
 
 def _beam_sources(results: Any) -> dict[str, list[float]]:
-    """The run's beam sources (the components with a ``source``, which ``_trace`` traces again) and the wavelengths of their paths.
-    The paths of an extended emitter's sampled rays, a sample's emission among them, are the run's paths too: they are left out."""
-    beams = {component["instance_id"] for component in results.request["project"]["components"] if component.get("source") is not None}
+    """The run's beam sources (the ``source.source_id`` of each component with a ``source``: the id that its paths and the lowered
+    scene's sources carry, which ``_trace`` traces again, and which may differ from the component's instance id) and the
+    wavelengths of their paths. The paths of an extended emitter's sampled rays, a sample's emission among them, are the run's
+    paths too: they are left out."""
+    beams = {component["source"]["source_id"] for component in results.request["project"]["components"]
+             if component.get("source") is not None}
     lines: dict[str, list[float]] = {}
     for path in results.result.paths:
         if path.source_id not in beams:

@@ -856,6 +856,16 @@ def _selection_notes(results: Any, observation: ObservationResult, request: Imag
     return notes
 
 
+def beam_source_ids(results: Any) -> set[str]:
+    """The run's beam sources: the ``source.source_id`` of each component with a ``source``, the ids that its paths, the lowered
+    scene's sources and ``imaging_trace.trace_fields`` carry (``scene.lower._lower_source``), which may differ from the component's
+    instance id. These are the sources the analysis traces again (``trace_fields`` keeps the scene's sources and no emitter).
+    An extended emitter, a sample's emission among them, is not one, although its sampled rays are among the run's paths."""
+
+    return {component["source"]["source_id"] for component in results.request["project"]["components"]
+            if component.get("source") is not None}
+
+
 def _fields(results: Any, monitor: str, request: ImagingRequestV1) -> tuple[list[_Line], dict[tuple[str, float], str], list[str], dict[str, Any]]:
     """Lines to analyse, the strongest path of each at the plane, named non-beam sources and selection diagnostics."""
 
@@ -868,9 +878,11 @@ def _fields(results: Any, monitor: str, request: ImagingRequestV1) -> tuple[list
         power = beam.power_W or 0.0
         if key not in strongest or power > strongest[key]:
             strongest[key], preferred[key] = power, beam.path_id
+    beams = beam_source_ids(results)
     beam_sources: dict[str, dict[float, int]] = {}
-    for path in results.result.paths:  # the run's beam paths: its Gaussian sources' spectral lines (an extended emitter has none)
-        beam_sources.setdefault(path.source_id, {}).setdefault(path.wavelength_nm, path.spectral_index)
+    for path in results.result.paths:  # (an extended emitter's sampled rays are run paths too: not a beam source's lines)
+        if path.source_id in beams:
+            beam_sources.setdefault(path.source_id, {}).setdefault(path.wavelength_nm, path.spectral_index)
     wanted = list(request.fields) if request.fields is not None else sorted({source for source, _ in preferred})
     candidates = []
     refused = []

@@ -69,7 +69,7 @@ Offsets can be uneven and in any order. For one measurement at a fixed sampling,
 
 ## Many fields or a dense pupil
 
-One request names up to 32 `fields`. For more, omit `fields` to analyse every source of the run, or send several requests that
+One request names up to 32 `fields`. For more, omit `fields` to analyse every beam source of the run that reaches the plane, or send several requests that
 differ only in `fields`. State the wavelengths, weights and frequencies in each, then take the worst field over all of them.
 
 `launch_grid` goes up to 256. For the MTF at more pupil samples than that, or for hundreds of field directions, use

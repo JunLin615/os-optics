@@ -73,7 +73,7 @@ them, not for a chief ray. A position is traced again when any condition fails:
 `REUSE_NOT_REQUESTED` marks positions traced again because the request has `reuse_rays: false`.
 
 The test is conservative. A mount beside the beam that reaches into the slab forces a trace although no ray meets it. Without
-`fields`, sources that miss the plane or have no requested line are checked too, because what arrives decides which fields are analysed or listed as
+`fields`, beam sources that miss the plane or have no requested line are checked too (an extended emitter, a sample's emission among them, is not traced), because what arrives decides which fields are analysed or listed as
 omitted. If one field lies
 beside the area on purpose, name the others in `fields`.
 
