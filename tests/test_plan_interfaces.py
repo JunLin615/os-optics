@@ -3,17 +3,20 @@ height closure, fixation, supply, catalog binding, Project agreement and the lay
 
 from __future__ import annotations
 
+import copy
+
 import derive_helpers as h
 import pytest
-from mechanical_fixture import USER_FIXTURE, fixture_path
-from plan_helpers import (BOARD_300, MECHANICAL, THIN_POST, USER_MECHANICAL, WIDE_MOUNT, catalog, derive, finding, hardware,
+from mechanical_fixture import USER_FIXTURE, fixture_document, fixture_path
+from plan_helpers import (BOARD_300, MECHANICAL, MIRROR_MOUNT, THIN_POST, USER_MECHANICAL, WIDE_MOUNT, catalog, derive, finding, hardware,
                           hwp_plan, item_of)
 
 from os_optics import assembly_plan as ap
 from os_optics.assembly_plan.check import check_content
 from os_optics.assembly_plan.contract import AssemblyPlanErrorCode, AssemblyPlanRevisionV1, normalize_numbers
-from os_optics.assembly_plan.interfaces import plan_findings
-from os_optics.assembly_plan.mechanical import MechanicalSources
+from os_optics.assembly_plan.interfaces import frame_pose, plan_findings
+from os_optics.assembly_plan.kernel.geometry import q_conj, rotate
+from os_optics.assembly_plan.mechanical import MechanicalSources, canonical_mechanical_bytes, seal_mechanical_document
 
 
 def _rules(revision) -> set[tuple[str, str]]:
@@ -148,3 +151,77 @@ def test_board_change_without_recentre_reports_outside_parts(tmp_path):
     assert finding(moved, "PART_OUTSIDE_BREADBOARD") or finding(moved, "NO_FIXING_HOLE")
     fixed = plan.edit([{"op": "set_board", "opensci_sku": BOARD_300, "recentre": True}]).revision
     assert not finding(fixed, "PART_OUTSIDE_BREADBOARD") and catalog() is not None
+
+
+def test_a_keep_hole_move_past_the_slot_reports_the_slot_travel_exceeded(tmp_path):
+    plan = derive(tmp_path)
+    slot = next(r for r in plan.head.item("opt-1").placement.ranges if r.kind.value == "SLOT_TRAVEL")
+    axis = rotate(q_conj(frame_pose(plan.head).rotation), tuple(slot.axis_lab))  # the slot's direction in the design
+    within = plan.edit([{"op": "move_optic", "item_id": "opt-1", "delta_design_mm": [(slot.max - 1.0) * a for a in axis],
+                         "refix": "KEEP_HOLE"}]).revision
+    assert not finding(within, "RANGE_EXCEEDED") and not finding(within, "FIXATION_HOLE_INVALID")
+    plan.edit([{"op": "revert_to", "revision": 1}])
+    past = plan.edit([{"op": "move_optic", "item_id": "opt-1", "delta_design_mm": [(slot.max + 5.0) * a for a in axis],
+                       "refix": "KEEP_HOLE"}]).revision
+    exceeded = finding(past, "RANGE_EXCEEDED")
+    assert [(f.item_ids, f.details["range_id"], f.check.value) for f in exceeded] == [(("opt-1",), slot.range_id, "PLAN_LAYOUT")]
+    assert exceeded[0].details["slot_mm"] == [15.0, 35.0] and not 15.0 <= exceeded[0].details["along_mm"] <= 35.0
+    assert not finding(past, "FIXATION_HOLE_INVALID") and past.status.state.value == "HAS_ERRORS"
+    # NEAREST_HOLE re-fixes the holder instead
+    plan.edit([{"op": "revert_to", "revision": 1}])
+    refixed = plan.edit([{"op": "move_optic", "item_id": "opt-1", "delta_design_mm": [(slot.max + 5.0) * a for a in axis]}]).revision
+    assert not finding(refixed, "RANGE_EXCEEDED") and not finding(refixed, "FIXATION_HOLE_INVALID")
+
+
+#: Copies of the kinematic mirror mount whose front wall stands 15 mm proud of the seat: one with a recorded 20 mm clear
+#: aperture (clips the 45-degree beam), one with none (only the lenient check passes).
+NARROW_MIRROR_MOUNT = "OS-MECH-TEST-MIRROR-MOUNT-KIN-D25-NARROW"
+DEEP_MIRROR_MOUNT = "OS-MECH-TEST-MIRROR-MOUNT-KIN-D25-DEEP"
+
+
+@pytest.fixture(scope="module")
+def deep_mounts(tmp_path_factory) -> list[str]:
+    document = fixture_document()
+    base = next(i for i in document["identities"] if i["opensci_sku"] == MIRROR_MOUNT)
+    narrow, deep = copy.deepcopy(base), copy.deepcopy(base)
+    for mount, sku in ((narrow, NARROW_MIRROR_MOUNT), (deep, DEEP_MIRROR_MOUNT)):
+        mount["opensci_sku"] = sku
+        mount["holds"]["retainer_depth_mm"] = 15.0
+    narrow["holds"]["clear_aperture_mm"] = 20.0
+    narrow["basis"]["holds.clear_aperture_mm"] = "DATASHEET"
+    document["identities"] = sorted(document["identities"] + [narrow, deep], key=lambda i: i["opensci_sku"])
+    path = tmp_path_factory.mktemp("deep-mounts") / "mechanical.json"
+    path.write_bytes(canonical_mechanical_bytes(seal_mechanical_document(document)))
+    return [str(path)]
+
+
+def test_a_mount_swap_that_clips_the_oblique_beam_is_found_as_derive_finds_it(tmp_path, deep_mounts):
+    plan = derive(tmp_path, "folded", mechanical=deep_mounts)
+    mount = hardware(plan.head, "opt-1")["MOUNT"]  # the 45-degree fold mirror's mount
+    assert mount.identity.opensci_sku == MIRROR_MOUNT and plan.head.status.state.value == "READY"
+    swapped = plan.edit([{"op": "set_hardware", "item_id": mount.item_id, "opensci_sku": NARROW_MIRROR_MOUNT},
+                         {"op": "pin", "item_id": mount.item_id, "pinned": True}]).revision
+    clipped = finding(swapped, "BEAM_CLIPPED_AT_INCIDENCE")
+    assert [(f.item_ids, f.check.value, f.interface.value, f.severity.value) for f in clipped] == [
+        ((mount.item_id, "opt-1"), "PLAN_INTERFACES", "OPTIC_IN_MOUNT", "ERROR")]
+    details = clipped[0].details
+    assert details["incidence_deg"] == 45.0 and details["clearance_mm"] < 0.0 and details["assumed_mount_facts"] == []
+    # the original mount clears it again
+    back = plan.edit([{"op": "set_hardware", "item_id": mount.item_id, "opensci_sku": MIRROR_MOUNT}]).revision
+    assert not finding(back, "BEAM_CLIPPED_AT_INCIDENCE") and not finding(back, "OBLIQUE_CLEARANCE_UNVERIFIED")
+    # derive, held to the same (pinned) mount, refuses it for the same reason and the same largest clear incidence
+    plan.edit([{"op": "revert_to", "revision": swapped.revision}])
+    derived = ap.derive_plan(plan.project(), from_plan=plan.path, mechanical=deep_mounts, catalog=plan.catalog).revision
+    by_derive = finding(derived, "BEAM_CLIPPED_AT_INCIDENCE")
+    assert [f.check.value for f in by_derive] == ["DERIVE"]
+    assert by_derive[0].details["suggestion"]["max_incidence_deg"] == details["max_incidence_deg"]
+
+
+def test_an_oblique_clearance_on_an_assumed_aperture_is_unverified(tmp_path, deep_mounts):
+    plan = derive(tmp_path, "folded", mechanical=deep_mounts)
+    mount = hardware(plan.head, "opt-1")["MOUNT"]
+    swapped = plan.edit([{"op": "set_hardware", "item_id": mount.item_id, "opensci_sku": DEEP_MIRROR_MOUNT}]).revision
+    unverified = finding(swapped, "OBLIQUE_CLEARANCE_UNVERIFIED")
+    assert [(f.item_ids, f.check.value, f.severity.value) for f in unverified] == [((mount.item_id, "opt-1"), "PLAN_INTERFACES", "UNKNOWN")]
+    assert unverified[0].details["assumed_mount_facts"] == ["clear_aperture_mm"] and not finding(swapped, "BEAM_CLIPPED_AT_INCIDENCE")
+    assert swapped.status.state.value == "INCOMPLETE"
