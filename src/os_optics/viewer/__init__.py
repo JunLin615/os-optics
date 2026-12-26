@@ -62,7 +62,7 @@ from .snapshots import DEFAULT_HEIGHT, DEFAULT_VIEWS, DEFAULT_WIDTH, Shot, snaps
 
 if TYPE_CHECKING:
     from ..assembly_plan.mechanical.model import LoadedMechanicalDocument
-    from ..catalog.display_geometry import DisplayAssets
+    from .display_geometry import DisplayAssets
 
 SceneSource = ViewerScene | str | Path | Any
 

@@ -11,13 +11,21 @@ from .assembly import part_meshes
 from .model import ASSEMBLY_VIEW, ViewerScene, ViewMesh, ViewPart
 from .palette import class_table
 
+_GLASS_ALPHA = .55
+_GLASS_RGB = (.34, .72, .97)
+_HARDWARE_METALLIC = .32
+_SURFACE_ROUGHNESS = .32
+_SECTION_PLANE_TOLERANCE_MM = 1e-9
+_LENS_RADIAL_INTERVALS = 32
+
 
 def _mesh(key, shape, finish, rgb):
     appearance = glb.AppearanceV1(base_color_rgb=rgb, finish=finish)
     (points, triangles), = part_meshes(glb.part_glb_bytes(key, shape, appearance))
     glass = finish == glb.FinishV1.GLASS
-    return ViewMesh(points, triangles, rgb, .55 if glass else 1., finish.value,
-                    metallic=0. if glass else .32, roughness=.32, transmission=float(glass))
+    return ViewMesh(points, triangles, rgb, _GLASS_ALPHA if glass else 1., finish.value,
+                    metallic=0. if glass else _HARDWARE_METALLIC, roughness=_SURFACE_ROUGHNESS,
+                    transmission=float(glass))
 
 
 def _annulus(key, x0, x1, inner, outer, rgb, section):
@@ -27,9 +35,9 @@ def _annulus(key, x0, x1, inner, outer, rgb, section):
     if not section:
         return (shell,)
     # The native tessellation contains both meridians of the y=0 plane. Cut there only.
-    faces = shell.triangles[(shell.positions[shell.triangles, 1] >= -1e-9).all(axis=1)]
+    faces = shell.triangles[(shell.positions[shell.triangles, 1] >= -_SECTION_PLANE_TOLERANCE_MM).all(axis=1)]
     indices, remap = np.unique(faces.ravel(), return_inverse=True)
-    half = ViewMesh(shell.positions[indices], remap.reshape(-1, 3), rgb, 1., "BODY", metallic=.32)
+    half = ViewMesh(shell.positions[indices], remap.reshape(-1, 3), rgb, 1., "BODY", metallic=_HARDWARE_METALLIC)
     caps = []
     for lo, hi in ((inner, outer), (-outer, -inner)):
         points = np.array([(x0, 0., lo), (x1, 0., lo), (x1, 0., hi), (x0, 0., hi)])
@@ -73,11 +81,12 @@ def lens_tube_scene(tube: LensTubeIdentityV1, profile: LensProfile, *, optical_s
             meshes = _annulus(end, *interval, insert.inner_diameter_mm / 2, bore, colors["ADAPTER"].rgb, section)
             parts.append(ViewPart(end, "ADAPTER", "端件占位", None, meshes,
                                   {"depth_mm": insert.depth_mm, "inner_diameter_mm": insert.inner_diameter_mm}))
-    radii = sorted({i * lens.diameter_mm / 64 for i in range(33)} | {tube.ring_opening_mm / 2})
+    radii = sorted({i * lens.diameter_mm / (2 * _LENS_RADIAL_INTERVALS) for i in range(_LENS_RADIAL_INTERVALS + 1)}
+                   | {tube.ring_opening_mm / 2})
     contour = tuple((r, fit.origin_s_mm + surface.z_at(r))
                     for surface, rs in ((lens.front, radii), (lens.rear, reversed(radii))) for r in rs)
     glass = glb.FinishV1.GLASS
-    mesh = _mesh("optic", glb.tessellate_revolved((contour,), axis="x", finish=glass), glass, (.34, .72, .97))
+    mesh = _mesh("optic", glb.tessellate_revolved((contour,), axis="x", finish=glass), glass, _GLASS_RGB)
     parts.append(ViewPart("optic", "OPTIC", "透镜", optical_sku, (mesh,),
                           {"origin_s_mm": fit.origin_s_mm, "contact": fit.contact_status, "flipped": flipped}))
     low = np.array([0., -outer, -outer])

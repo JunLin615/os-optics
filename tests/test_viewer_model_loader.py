@@ -118,6 +118,24 @@ def test_rejects_inconsistent_catalog_manifest(changes, reference):
         loader._decode(mesh_archive(manifest_changes=changes), reference)
 
 
+def test_cad_process_uses_the_selected_reader_and_drops_trial_token(monkeypatch):
+    import subprocess
+    from types import SimpleNamespace
+
+    def read(argv, **options):
+        assert argv == ["configured-python", "-B", "-m", "opensci_display_geometry_tool.cad_reader",
+                        "--npz-stdout", "--catalog-stdin"]
+        assert "OPENSCI_DISPLAY_TRIAL_TOKEN" not in options["env"]
+        assert not options.get("shell") and options["input"] == SOURCE
+        assert options["timeout"] > 0 and options["stderr"] == subprocess.DEVNULL
+        return SimpleNamespace(returncode=0, stdout=b"reader response")
+
+    monkeypatch.setenv("OPENSCI_CAD_PYTHON", "configured-python")
+    monkeypatch.setenv("OPENSCI_DISPLAY_TRIAL_TOKEN", "test-only")
+    monkeypatch.setattr(subprocess, "run", read)
+    assert loader._worker("--catalog-stdin", payload=SOURCE) == b"reader response"
+
+
 def test_missing_worker_and_malformed_archive(monkeypatch):
     monkeypatch.delenv("OPENSCI_CAD_PYTHON", raising=False)
     with pytest.raises(ViewerInputError, match="OPENSCI_CAD_PYTHON"):

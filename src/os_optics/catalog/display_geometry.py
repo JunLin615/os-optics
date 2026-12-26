@@ -8,7 +8,6 @@ import re
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlsplit
 
 from .._vendor.shared_contracts.display_geometry import (
     DISPLAY_GEOMETRY_CATALOG_SCHEMA_VERSION_V2,
@@ -30,13 +29,21 @@ _INDEX_FILE = "index.v2"
 _DIGEST = re.compile(r"[a-f0-9]{64}")
 _INDEX_LIMIT = remote.MAX_MANIFEST_BYTES
 _MAX_TRIAL_CAD_BYTES = 256 * 1024 * 1024
+_MAX_APPEARANCE_BYTES = 4 * 1024 * 1024
+_INDEX_HEADER_BYTES = 65  # lowercase SHA-256 plus a newline
+_IGES_RECORD_BYTES = 80
+_IGES_SECTION_OFFSET = 72
+_HTTP_RETRYABLE = (408, 429)
+_HTTP_SERVER_ERRORS = range(500, 600)
+_HTTP_UNAVAILABLE = 503
+_HTTP_INVALID_DATA = 422
 _WITHDRAWN = (401, 403, 404, 410)
 _MIME = {"glb": "model/gltf-binary", "step": "model/step", "igs": "model/iges"}
 AssetRef = DisplayCadRefV2 | DisplayGeometryRefV1
 
 
 def _transient(status: int) -> bool:
-    return status in (408, 429) or 500 <= status < 600
+    return status in _HTTP_RETRYABLE or status in _HTTP_SERVER_ERRORS
 
 
 def _no_store(headers: dict[str, str]) -> bool:
@@ -64,8 +71,9 @@ def _verify_blob(data: bytes, ref: AssetRef, fmt: str) -> None:
         if not data.lstrip().startswith(b"ISO-10303-21;") or not data.rstrip().endswith(b"END-ISO-10303-21;"):
             raise ValueError("display STEP file has invalid framing")
     else:
-        end = data.rstrip(b"\r\n")[-80:]
-        if not re.fullmatch(rb"S {0,6}1", data[72:80]) or not re.fullmatch(rb"T {0,6}1", end[72:80]):
+        end = data.rstrip(b"\r\n")[-_IGES_RECORD_BYTES:]
+        section = slice(_IGES_SECTION_OFFSET, _IGES_RECORD_BYTES)
+        if not re.fullmatch(rb"S {0,6}1", data[section]) or not re.fullmatch(rb"T {0,6}1", end[section]):
             raise ValueError("display IGES file has invalid framing")
 
 
@@ -108,7 +116,7 @@ class DisplayAssets:
         if self._store is None:
             return None
         try:
-            record = read_bounded_file(self._store.root / _INDEX_FILE, _INDEX_LIMIT + 65)
+            record = read_bounded_file(self._store.root / _INDEX_FILE, _INDEX_LIMIT + _INDEX_HEADER_BYTES)
             digest, _, data = record.partition(b"\n")
             actual = sha256_hex(data)
             if digest != actual.encode("ascii"):
@@ -146,9 +154,9 @@ class DisplayAssets:
                 url, accept="application/json", limit=_INDEX_LIMIT, etag=etag, trial_token=self._token,
             )
         except OSError:
-            status, headers, data = 503, {}, b""
+            status, headers, data = _HTTP_UNAVAILABLE, {}, b""
         except ValueError:
-            status, headers, data = 422, {}, b""
+            status, headers, data = _HTTP_INVALID_DATA, {}, b""
         if status in (remote.HTTP_OK, remote.HTTP_NOT_MODIFIED) and _no_store(headers):
             self._disable_cache()
         if status == remote.HTTP_NOT_MODIFIED and cached is not None and headers.get("etag", etag) == etag:
@@ -208,7 +216,7 @@ class DisplayAssets:
         if self._store is not None:
             try:
                 with (self._store.root / _INDEX_FILE).open("rb") as index:
-                    active = index.read(65) == f"{self.index_sha256}\n".encode("ascii")
+                    active = index.read(_INDEX_HEADER_BYTES) == f"{self.index_sha256}\n".encode("ascii")
             except OSError:
                 active = False
             if not active:
@@ -277,7 +285,7 @@ def _local_appearance(path: str) -> dict[str, Any] | None:
     try:
         source = Path(path)
         if source.is_file():
-            hints = json.loads(read_bounded_file(source, 4 * 1024 * 1024))
+            hints = json.loads(read_bounded_file(source, _MAX_APPEARANCE_BYTES))
             if isinstance(hints, dict):
                 return hints
     except (OSError, ValueError, RecursionError):
@@ -312,7 +320,7 @@ def open_display_catalog(
         if not assets._fetch:
             assets.reason = "display trial requires explicit network access"
             return assets
-        if not remote._is_loopback(urlsplit(origin).hostname or ""):
+        if not remote.is_loopback_url(origin):
             assets.reason = "display trial requires a loopback service"
             return assets
         token = environ.get(ENV_DISPLAY_TRIAL_TOKEN, "")

@@ -5,18 +5,22 @@ from dataclasses import replace
 from math import cos, radians, sin
 
 import numpy as np
-from shapely import constrained_delaunay_triangles
-from shapely.geometry import LineString, Polygon, box
-from shapely.geometry.polygon import orient
 
 from ..assembly_plan import glb
 from ..assembly_plan.kernel.catalog import KernelCatalog
 from ..assembly_plan.kernel.lens_seat import LensProfile
-from .lens_tube import _annulus, lens_tube_scene
+from ..layout.sections import Polygon, box, right_edge_at, triangulated_sections
+from .lens_tube import _HARDWARE_METALLIC, _annulus, lens_tube_scene
 from .model import ASSEMBLY_VIEW, ViewerScene, ViewMesh, ViewPart
 from .palette import class_table
 
 _COLORS = class_table(ASSEMBLY_VIEW)
+_HOLE_MARKER_RGB = (.08, .09, .11)
+_LID_RGB_SCALE = 1.17
+_INSERTION_MM_DECIMALS = 9
+# Both the tube clamp and the iris use this fork screw symbol when head dimensions are unknown.
+_SYMBOLIC_HEAD_DIAMETER_RATIO = 1.5
+_SYMBOLIC_HEAD_RADIUS_RATIO = _SYMBOLIC_HEAD_DIAMETER_RATIO / 2
 _UP = np.array([0., 0., 1.])
 # Cylinder x (axial) becomes z, y remains transverse, z becomes -x.
 _VERTICAL = np.array([[0., 0., -1.], [0., 1., 0.], [1., 0., 0.]])
@@ -39,9 +43,9 @@ def _primitives(primitives, rgb, marker_count=0):
     shape = glb.tessellate(tuple(primitives), marker_primitives=marker_count)
     return tuple(
         ViewMesh(np.asarray(group.positions), np.asarray(group.indices).reshape(-1, 3),
-                 (.08, .09, .11) if finish is glb.FinishV1.DARK and marker_count else rgb,
+                 _HOLE_MARKER_RGB if finish is glb.FinishV1.DARK and marker_count else rgb,
                  1., finish.value, normals=np.asarray(group.normals),
-                 metallic=.32 if finish is glb.FinishV1.METAL else 0.)
+                 metallic=_HARDWARE_METALLIC if finish is glb.FinishV1.METAL else 0.)
         for finish, group in shape.groups.items()
     )
 
@@ -49,21 +53,17 @@ def _primitives(primitives, rgb, marker_count=0):
 def _extrude(profile, lo, hi, rgb):
     """Extrude a planar profile (including holes) along the third coordinate."""
     points, faces = [], []
-    for polygon in getattr(profile, "geoms", (profile,)):
-        if polygon.is_empty or polygon.geom_type != "Polygon":
-            continue
-        polygon = orient(polygon)
-        for triangle in constrained_delaunay_triangles(polygon).geoms:
-            rim = list(orient(triangle).exterior.coords)[:3]
+    for caps, rings in triangulated_sections(profile):
+        for rim in caps:
             i = len(points)
             points.extend((x, y, z) for z in (lo, hi) for x, y in rim)
             faces.extend(((i, i + 2, i + 1), (i + 3, i + 4, i + 5)))
-        for ring in (polygon.exterior, *polygon.interiors):
+        for ring in rings:
             for (ax, ay), (bx, by) in zip(ring.coords, ring.coords[1:]):
                 i = len(points)
                 points.extend(((ax, ay, lo), (bx, by, lo), (bx, by, hi), (ax, ay, hi)))
                 faces.extend(((i, i + 1, i + 2), (i, i + 2, i + 3)))
-    return ViewMesh(np.asarray(points), np.asarray(faces), rgb, 1., "BODY", metallic=.32)
+    return ViewMesh(np.asarray(points), np.asarray(faces), rgb, 1., "BODY", metallic=_HARDWARE_METALLIC)
 
 
 def _clamp_meshes(clamp, section):
@@ -103,12 +103,12 @@ def _clamp_meshes(clamp, section):
     cover = arch.intersection(box(side_min, centre, half_y, top))
     lower = arch.intersection(box(side_min, lip, half_y, centre))
     rgb = _COLORS["TUBE_CLAMP"].rgb
-    lid_rgb = tuple(channel * 1.17 for channel in rgb)
+    lid_rgb = tuple(channel * _LID_RGB_SCALE for channel in rgb)
     meshes = [
         _place(_extrude(cover, -half_x, half_x, lid_rgb), (0., 0., 0.), axial),
         _place(_extrude(lower, -half_x, half_x, rgb), (0., 0., 0.), axial),
     ]
-    half_foot = outline.intersection(LineString([(-half_y, lip), (half_y, lip)])).bounds[2]
+    half_foot = right_edge_at(outline, -half_y, half_y, lip)
     footprint = box(-half_x, 0. if section else -half_foot, half_x, half_foot)
     for z0, z1, radius in ((0., seat, clearance), (seat, lip, recess)):
         hole = Polygon([(radius * x, radius * y) for x, y in glb.UNIT_CIRCLE])
@@ -182,7 +182,7 @@ def tube_clamp_scene(plan, catalog: KernelCatalog, profile: LensProfile, *, sect
     )
     insertion = holder.height_mm - (post_top[2] - post.length_mm)
     parts.append(ViewPart("post", "POST", "支杆 · 顶柱已拆", plan.post_sku, post_meshes,
-                          {"top_stud": "REMOVED", "insertion_mm": round(float(insertion), 9)}))
+                          {"top_stud": "REMOVED", "insertion_mm": round(float(insertion), _INSERTION_MM_DECIMALS)}))
 
     screw_rgb = _COLORS["TRIAL_FASTENER"].rgb
     screw = (
@@ -228,8 +228,8 @@ def tube_clamp_scene(plan, catalog: KernelCatalog, profile: LensProfile, *, sect
     head_z = fork.fork.body.max_mm[2]
     m6 = (
         *_vertical_cylinder("board screw shaft", 0., head_z, 0., board_thread / 2, fork_rgb, False, hole, _IDENTITY),
-        *_vertical_cylinder("board screw head", head_z, head_z + board_thread / 2, 0., board_thread * .75,
-                            fork_rgb, False, hole, _IDENTITY),
+        *_vertical_cylinder("board screw head", head_z, head_z + board_thread / 2, 0.,
+                            board_thread * _SYMBOLIC_HEAD_RADIUS_RATIO, fork_rgb, False, hole, _IDENTITY),
     )
     parts.append(ViewPart("fork.screw", "OTHER_SUPPORT", f"{fork.fork.thread} 随附板孔螺钉 · 简模", None, m6,
                           {"hole_xy_mm": list(plan.hole_xy_mm), "head": "SYMBOLIC", "included": True}))

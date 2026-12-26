@@ -7,14 +7,15 @@ from math import cos, pi, radians, sin
 from typing import TYPE_CHECKING
 
 import numpy as np
-from shapely.geometry import Polygon, box
 
 from ..assembly_plan import glb
 from ..assembly_plan.kernel.catalog import KernelCatalog
+from ..layout.sections import Polygon, box
 from .model import ASSEMBLY_VIEW, ViewerScene, ViewPart
 from .tube_clamp import (
     _COLORS,
     _IDENTITY,
+    _SYMBOLIC_HEAD_DIAMETER_RATIO,
     _UP,
     _bounds,
     _extrude,
@@ -30,6 +31,10 @@ if TYPE_CHECKING:
 
 _M4_RADIUS = 2.
 _CIRCLE_SEGMENTS = 128
+_HOUSING_RGB = (.24, .25, .27)
+_STOP_RGB = (.13, .14, .15)
+_STOP_METALLIC = .16
+_STUD_RGB = (.49, .51, .54)
 # The sketch uses one thin annular stop at the nominal optical plane.
 _STOP_HALF_THICKNESS_MM = .15
 
@@ -71,12 +76,11 @@ def _iris_meshes(iris, p, optic, rotation, section):
     # Map extruded (y, z, x) to (x, y, z) before applying board rotation.
     axial = rotation @ np.roll(_IDENTITY, 1, axis=0)
     shell = tuple(
-        _place(_extrude(profile, lo, hi, (.24, .25, .27)), optic, axial)
+        _place(_extrude(profile, lo, hi, _HOUSING_RGB), optic, axial)
         for profile, lo, hi in profiles
     )
-    stop_mesh = _place(_extrude(stop, -_STOP_HALF_THICKNESS_MM, _STOP_HALF_THICKNESS_MM,
-                                (.13, .14, .15)), optic, axial)
-    return (*shell, replace(stop_mesh, material="DARK", metallic=.16))
+    stop_mesh = _place(_extrude(stop, -_STOP_HALF_THICKNESS_MM, _STOP_HALF_THICKNESS_MM, _STOP_RGB), optic, axial)
+    return (*shell, replace(stop_mesh, material="DARK", metallic=_STOP_METALLIC))
 
 
 def iris_scene(p: IrisPlacement, catalog: KernelCatalog, *, section: bool = False) -> ViewerScene:
@@ -115,9 +119,8 @@ def iris_scene(p: IrisPlacement, catalog: KernelCatalog, *, section: bool = Fals
         {"post_top_mm": post_top.tolist(), "insertion_mm": p.insertion_mm,
          "insertion_range_mm": list(p.insertion_range_mm)},
     )
-    stud_rgb = (.49, .51, .54)
     stud = _vertical_cylinder("M4 stud", bore_start, p.stud_projection_mm, 0., _M4_RADIUS,
-                              stud_rgb, section, post_top, rotation)
+                              _STUD_RGB, section, post_top, rotation)
     stud_part = ViewPart(
         "iris.stud", "TRIAL_FASTENER", "M4 短顶柱 · 装配假设", None, stud,
         {"thread": "M4", "length_mm": p.stud_length_mm, "projection_mm": p.stud_projection_mm,
@@ -152,7 +155,7 @@ def iris_scene(p: IrisPlacement, catalog: KernelCatalog, *, section: bool = Fals
     thread = float(fork.fork.thread[1:])
     head_z = fork.fork.screw_seat_height_mm or fork.fork.body.max_mm[2]
     head_height = fork.fork.screw_head_height_mm or thread / 2
-    head_radius = (fork.fork.screw_head_diameter_mm or thread * 1.5) / 2
+    head_radius = (fork.fork.screw_head_diameter_mm or thread * _SYMBOLIC_HEAD_DIAMETER_RATIO) / 2
     screw = (
         *_vertical_cylinder("board screw shaft", 0., head_z, 0., thread / 2, fork_rgb, False, hole, _IDENTITY),
         *_vertical_cylinder("board screw head", head_z, head_z + head_height, 0., head_radius,

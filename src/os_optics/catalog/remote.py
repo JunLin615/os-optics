@@ -17,7 +17,6 @@ device (loopback) only. These requests carry no credential.
 
 from __future__ import annotations
 
-import http.client
 import ipaddress
 import json
 import logging
@@ -27,6 +26,7 @@ import urllib.parse
 import urllib.request
 import zlib
 from dataclasses import dataclass
+from http.client import HTTPException
 from typing import Any
 
 from pydantic import ValidationError
@@ -179,6 +179,11 @@ def fetch_manifest(url: str, *, etag: str | None, timeout: float) -> ManifestRes
     return ManifestResponse(False, manifest, response_headers.get("etag"))
 
 
+def is_loopback_url(url: str) -> bool:
+    """Apply the catalog transport's local-host policy to a service URL."""
+    return _is_loopback(urllib.parse.urlsplit(url).hostname or "")
+
+
 def origin_of(url: str) -> str:
     """``scheme://host[:port]`` of a service URL (what a notice names), else the URL itself."""
 
@@ -279,7 +284,7 @@ def fetch_display(url: str, *, accept: str, limit: int, etag: str | None = None,
                   trial_token: str | None = None) -> tuple[int, dict[str, str], bytes]:
     """One bounded request. Error bodies, URLs and HTTP exception details stay out of diagnostics."""
 
-    loopback = _is_loopback(urllib.parse.urlsplit(url).hostname or "")
+    loopback = is_loopback_url(url)
     headers = {"User-Agent": USER_AGENT, "Accept": accept, "Accept-Encoding": "identity"}
     if trial_token is not None:
         if not loopback:
@@ -316,5 +321,5 @@ def fetch_display(url: str, *, accept: str, limit: int, etag: str | None = None,
     except urllib.error.HTTPError as exc:
         with exc:
             return exc.code, _display_headers(exc.headers), b""
-    except (OSError, http.client.HTTPException):
+    except (OSError, HTTPException):
         raise OSError("display service temporarily unreachable") from None

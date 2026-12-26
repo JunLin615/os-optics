@@ -7,28 +7,45 @@ import re
 from dataclasses import replace
 from hashlib import sha256
 from threading import Lock
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Protocol
 
 import numpy as np
 
 from .._vendor.shared_contracts.assembly_preview import parse_glb
 from .._vendor.shared_contracts.display_geometry import (
     DisplayCadRefV2,
+    DisplayGeometryCatalogV2,
     DisplayGeometryRefV1,
     DisplayGeometryStyleV1,
     display_glb_problems,
 )
 from ..assembly_plan.mechanical.model import OPENSCI_VERSION_PATTERN
-from .assembly import INDEX_TYPES, _accessor, _part_primitives
+from .assembly import FLOAT32, INDEX_TYPES, _accessor, _part_primitives
 from .model import ViewMesh
 from .optical import ViewerInputError
 
 if TYPE_CHECKING:
     from ..assembly_plan.contract import AssemblyPlanRevisionV1
     from ..assembly_plan.projection import ProjectionContext
-    from ..catalog.display_geometry import DisplayAssets
+
+
+class DisplayAssets(Protocol):
+    """The caller supplies an authorized index and reader. Scene construction never opens a catalog store."""
+
+    mechanical_version: str
+    mechanical_sha256: str
+    usage: str
+    catalog: DisplayGeometryCatalogV2 | None
+    reason: str
+    index_sha256: str | None
+
+    def read(self, ref: DisplayCadRefV2 | DisplayGeometryRefV1) -> bytes: ...
+
 
 BOUNDS_TOLERANCE_MM = 0.001
+_NORMAL_LENGTH_ATOL = 1e-4
+_DEFAULT_GLB_RGBA = (0.65, 0.65, 0.65, 1.0)
+_MAX_CAD_APPEARANCE_RANGES = 4096
 _SHA256 = re.compile(r"[0-9a-f]{64}")
 
 
@@ -98,7 +115,7 @@ def _check_accessor(document: dict, index: int, kind: str, components: tuple[int
     offset = accessor.get("byteOffset", 0)
     if any(type(n) is not int or n < 0 for n in (count, start, length, offset)):
         raise ValueError("invalid GLB buffer range")
-    size = np.dtype("<f4" if component == 5126 else INDEX_TYPES[component]).itemsize
+    size = np.dtype("<f4" if component == FLOAT32 else INDEX_TYPES[component]).itemsize
     if (view["buffer"] != 0 or "byteStride" in view or not count or (start + offset) % size
             or offset + count * width * size > length or start + length > document["buffers"][0]["byteLength"]):
         raise ValueError("GLB accessor exceeds its buffer view or uses an unsupported layout")
@@ -112,7 +129,8 @@ def _check_mesh(mesh: ViewMesh) -> None:
     if (triangles.ndim != 2 or triangles.shape[1] != 3 or not len(triangles)
             or not np.issubdtype(triangles.dtype, np.integer) or triangles.min() < 0 or triangles.max() >= len(positions)):
         raise ValueError("display mesh has invalid triangle indices")
-    if normals is not None and (normals.shape != positions.shape or not np.allclose(np.linalg.norm(normals, axis=1), 1, atol=1e-4)):
+    if normals is not None and (normals.shape != positions.shape
+                                or not np.allclose(np.linalg.norm(normals, axis=1), 1, atol=_NORMAL_LENGTH_ATOL)):
         raise ValueError("display mesh has invalid normals")
     if len(mesh.rgb) != 3 or any(not 0 <= v <= 1 for v in (*mesh.rgb, mesh.alpha, mesh.metallic, mesh.roughness)):
         raise ValueError("display mesh has invalid material values")
@@ -134,10 +152,10 @@ def _glb_meshes(data: bytes, ref: DisplayGeometryRefV1, styles: tuple[DisplayGeo
         primitives = document["meshes"][0]["primitives"]
         for primitive in primitives:
             attributes = primitive["attributes"]
-            _check_accessor(document, attributes["POSITION"], "VEC3", (5126,), 3)
+            _check_accessor(document, attributes["POSITION"], "VEC3", (FLOAT32,), 3)
             _check_accessor(document, primitive["indices"], "SCALAR", tuple(INDEX_TYPES), 1)
             if "NORMAL" in attributes:
-                _check_accessor(document, attributes["NORMAL"], "VEC3", (5126,), 3)
+                _check_accessor(document, attributes["NORMAL"], "VEC3", (FLOAT32,), 3)
         # Ignore an out-of-date style mapping for the entire asset.
         by_index = {style.primitive_index: style for style in styles}
         stale_styles = any(i >= len(primitives) for i in by_index)
@@ -153,9 +171,9 @@ def _glb_meshes(data: bytes, ref: DisplayGeometryRefV1, styles: tuple[DisplayGeo
             if style is not None:
                 rgba, metallic, roughness = style.base_color_rgba, style.metallic, style.roughness
             elif stale_styles:
-                rgba, metallic, roughness = (0.65, 0.65, 0.65, 1.0), 0.0, 0.5
+                rgba, metallic, roughness = _DEFAULT_GLB_RGBA, 0.0, 0.5
             else:
-                rgba = pbr.get("baseColorFactor", (0.65, 0.65, 0.65, 1.0))
+                rgba = pbr.get("baseColorFactor", _DEFAULT_GLB_RGBA)
                 metallic, roughness = pbr.get("metallicFactor", 0.0), pbr.get("roughnessFactor", 0.5)
             mesh = ViewMesh(positions, triangles, tuple(rgba[:3]), rgba[3], material.get("name", "GLB"),
                             normals=normals, metallic=metallic, roughness=roughness)
@@ -185,7 +203,7 @@ def _cad_appearance(mesh: ViewMesh, digest: str, hints: Any) -> ViewMesh:
     if not isinstance(item, dict):
         return mesh
     rows = item.get("ranges")
-    if not isinstance(rows, list) or not 0 < len(rows) <= min(len(mesh.triangles), 4096):
+    if not isinstance(rows, list) or not 0 < len(rows) <= min(len(mesh.triangles), _MAX_CAD_APPEARANCE_RANGES):
         return mesh
     previous = 0
     ranges = []

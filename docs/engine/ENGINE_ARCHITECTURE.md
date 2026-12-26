@@ -146,6 +146,20 @@ the bound base catalog. A dimension budget may use an identity without a collisi
 `INTERFACE_ONLY` snapshot records a local fit, skips system collision checks, excludes external Projects
 and cannot grant ordinary planning or purchasing eligibility.
 
+### Native display adapters
+
+The command line supplies an authorized reader to the [display resolver](../../src/os_optics/viewer/display_geometry.py).
+Only the catalog transport handles display HTTP requests and loopback checks. The resolver can synchronize
+access to a per-reader mesh cache with a lock. It never starts threads or selects a catalog release.
+The normal viewer consumes GLB or falls back to simplified meshes. For explicitly configured local CAD,
+the [native worker adapter](../../src/os_optics/viewer/cad_worker.py) starts the selected Python reader
+with a fixed module name and a timeout. It drops the display trial token. The mesh loader checks the
+returned arrays in memory. The solver needs neither this process nor a CAD installation.
+
+The [section helpers](../../src/os_optics/layout/sections.py) cut holes and triangulate oriented 2D
+profiles with Shapely. The viewer extrudes the caps and boundaries. Preview dimensions and faceting
+do not change the collision bodies of the synchronized mechanical release.
+
 ### Estimated rotation stops
 
 [Rotation seating](../../src/os_optics/assembly_plan/kernel/rotation_seat.py) applies when a `ROTATION` mount
@@ -243,7 +257,7 @@ snapshots (`Database model -> adapter -> Engineering*Snapshot -> engine`).
 | numpy | required, `>=2.3,<3` | vector math; shipped by Pyodide 314 (2.4.6) |
 | scipy | required, `>=1.16,<2` | interpolation (`PchipInterpolator`, `RegularGridInterpolator`); shipped by Pyodide (1.18.0) |
 | pydantic | required, `>=2.11,<3` | public contracts; Pyodide ships 2.12.5 + pydantic-core wasm |
-| shapely | required, `>=2.1,<3` | *only* `layout/` footprint / keepout polygon operations; Pyodide ships 2.1.2 |
+| shapely | required, `>=2.1,<3` | `layout/` handles footprints, keepouts and planar sections. Pyodide ships 2.1.2 |
 | networkx | not adopted | Pyodide's build depends on matplotlib; graph needs here are trees |
 | trimesh | not adopted | not in the Pyodide lock; the Engine's surfaces (analytic, and planar facets stated as vertices) are intersected with NumPy, so no Rtree/Embree question arises |
 

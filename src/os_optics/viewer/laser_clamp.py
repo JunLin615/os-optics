@@ -2,11 +2,10 @@
 from __future__ import annotations
 
 import numpy as np
-from shapely.geometry import Point, Polygon, box
-from shapely.ops import unary_union
 
 from ..assembly_plan import glb
 from ..assembly_plan.kernel.catalog import KernelCatalog
+from ..layout.sections import Polygon, box, cut_openings
 from .lens_tube import _annulus
 from .model import ASSEMBLY_VIEW, ViewerScene, ViewMarker, ViewPart
 from .palette import class_table
@@ -26,9 +25,24 @@ _UPPER = (.34, .35, .37)
 _METAL = (.56, .58, .62)
 _NYLON = (.94, .83, .61)
 _SOURCE = (.29, .52, .59)
+_NON_GRIPPABLE_SOURCE_RGB = (.39, .64, .71)
 _SPACER = (.62, .52, .76)
 _AXIAL_EXTRUSION = np.roll(_IDENTITY, 1, axis=0)
 _SHAFT_RADIUS = 2.4
+_NYLON_TIP_RADIUS_MM = 1.65
+_THUMB_HEAD_RADIUS_MM = 4.8
+# Schematic proportions of the ring, its foot and the radial screws.
+_RING_WALL_TO_BASE_THICKNESS = .8
+_CROWN_FLAT_DEPTH_TO_BASE_THICKNESS = .05
+_FOOT_HALF_WIDTH_TO_BASE_WIDTH = .3
+_FOOT_TOP_DROP_TO_BORE_RADIUS = .8
+_HEAD_LENGTH_TO_BASE_THICKNESS = .75
+# The adjuster bushing and the opening in the lower plate share one radius.
+_BUSHING_TO_KNOB_RADIUS = .72
+_BUSHING_DROP_TO_BASE_THICKNESS = .05
+_KNOB_RIM_HEIGHT_TO_RADIUS = .7
+_SHAFT_END_TO_SHAFT_RADIUS = .8
+_COLLAR_HEIGHT_TO_BASE_THICKNESS = .7
 
 
 def _disk(y, z, radius):
@@ -51,7 +65,7 @@ def _base_meshes(clamp, base, rotation, section):
     lower_holes = [*(_disk(x, 0., clamp.support_pilot_diameter_mm / 2)
                      for x in clamp.support_hole_x_mm),
                    _disk(clamp.centre_hole_x_mm, 0., clamp.lower_centre_bore_mm / 2),
-                   _disk(clamp.knob_x_mm, 0., .72 * clamp.knob_radius_mm)]
+                   _disk(clamp.knob_x_mm, 0., _BUSHING_TO_KNOB_RADIUS * clamp.knob_radius_mm)]
     upper_holes = [_disk(clamp.centre_hole_x_mm, 0., clamp.upper_centre_bore_mm / 2)]
     thickness = clamp.base_thickness_mm
     stack = clamp.base_stack_height_mm
@@ -65,7 +79,7 @@ def _base_meshes(clamp, base, rotation, section):
         (shoulder, stack, clamp.upper_passage_diameter_mm, upper_holes, _UPPER),
     ):
         holes = [*fixed, *(_disk(x, y, diameter / 2) for x, y in passage_centres)]
-        profile = _half(footprint.difference(unary_union(holes)), section)
+        profile = _half(cut_openings(footprint, holes), section)
         meshes.append(_place(_extrude(profile, lo, hi, rgb), base, rotation))
     end = box(-half_l - clamp.end_plate_thickness_mm, -half_w, -half_l, half_w)
     meshes.append(_place(_extrude(_half(end, section), 0., stack, _BODY), base, rotation))
@@ -77,10 +91,10 @@ def _ring_meshes(clamp, centre, rotation, section):
     # and axial band use the public dimensions.
     height = clamp.ring_axis_height_mm
     inner = clamp.ring_bore_diameter_mm / 2
-    outer = inner + .8 * clamp.base_thickness_mm
-    crown = outer - .05 * clamp.base_thickness_mm
-    foot_half = .3 * clamp.base_width_mm
-    foot = box(-foot_half, clamp.base_stack_height_mm - height, foot_half, -.8 * inner)
+    outer = inner + _RING_WALL_TO_BASE_THICKNESS * clamp.base_thickness_mm
+    crown = outer - _CROWN_FLAT_DEPTH_TO_BASE_THICKNESS * clamp.base_thickness_mm
+    foot_half = _FOOT_HALF_WIDTH_TO_BASE_WIDTH * clamp.base_width_mm
+    foot = box(-foot_half, clamp.base_stack_height_mm - height, foot_half, -_FOOT_TOP_DROP_TO_BORE_RADIUS * inner)
     outline = _disk(0., 0., outer).intersection(box(-outer, -outer, outer, crown)).union(foot)
     bore = _disk(0., 0., inner)
     shell = outline.difference(bore)
@@ -89,7 +103,7 @@ def _ring_meshes(clamp, centre, rotation, section):
         radial = np.array([y, z])
         tangent = np.array([-z, y]) * _SHAFT_RADIUS
         slots.append(Polygon([tangent, (outer + _SHAFT_RADIUS) * radial + tangent, (outer + _SHAFT_RADIUS) * radial - tangent, -tangent]))
-    drilled = shell.difference(unary_union(slots))
+    drilled = cut_openings(shell, slots)
     if section:
         visible = box(0., clamp.base_stack_height_mm - height, outer, crown)
         shell = shell.intersection(visible)
@@ -111,16 +125,16 @@ def _adjuster_meshes(clamp, base, rotation, section):
     shaft_r = radius / 2
     end = -drop + radius / 2
     shoulder = end + .1 * radius
-    bushing_top = -.05 * floor
+    bushing_top = -_BUSHING_DROP_TO_BASE_THICKNESS * floor
     # Split the knob and shaft where they share an axis. The lock collar
     # surrounds the shaft, with its outer radius and drop from the STEP.
     return tuple(mesh for key, low, high, inner, outer, rgb in (
         ("knob", -drop, end, 0., radius, _BODY),
-        ("knob rim", end, end + .7 * radius, shaft_r, radius, _BODY),
-        ("shaft end", end, shoulder, 0., .8 * shaft_r, _METAL),
+        ("knob rim", end, end + _KNOB_RIM_HEIGHT_TO_RADIUS * radius, shaft_r, radius, _BODY),
+        ("shaft end", end, shoulder, 0., _SHAFT_END_TO_SHAFT_RADIUS * shaft_r, _METAL),
         ("shaft", shoulder, clamp.base_stack_height_mm - floor, 0., shaft_r, _METAL),
-        ("lock collar", bushing_top - .7 * floor, bushing_top, shaft_r, radius, _UPPER),
-        ("bushing", bushing_top, floor, shaft_r, .72 * radius, _METAL),
+        ("lock collar", bushing_top - _COLLAR_HEIGHT_TO_BASE_THICKNESS * floor, bushing_top, shaft_r, radius, _UPPER),
+        ("bushing", bushing_top, floor, shaft_r, _BUSHING_TO_KNOB_RADIUS * radius, _METAL),
     ) for mesh in _vertical_cylinder(key, low, high, inner, outer, rgb, section, origin, rotation))
 
 
@@ -132,9 +146,9 @@ def _screw_meshes(contact, radial, axis, retraction, radius, base_head_radius, h
     neck = head - head_length
     return tuple(_place(mesh, contact, screw_rotation)
                  for key, lo, hi, r, rgb in (
-                     ("nylon contact", 0., 2., 1.65, _NYLON),
+                     ("nylon contact", 0., 2., _NYLON_TIP_RADIUS_MM, _NYLON),
                      ("screw shaft", 2., neck, _SHAFT_RADIUS, _METAL),
-                     ("thumb head", neck, head, 4.8, _BODY),
+                     ("thumb head", neck, head, _THUMB_HEAD_RADIUS_MM, _BODY),
                  )
                  for mesh in _annulus(key, lo, hi, 0., r, rgb, section))
 
@@ -154,7 +168,7 @@ def laser_clamp_scene(catalog: KernelCatalog, placement: dict, *, section: bool 
 
     housing = []
     for segment in sections:
-        rgb = _SOURCE if segment["grippable"] else (.39, .64, .71)
+        rgb = _SOURCE if segment["grippable"] else _NON_GRIPPABLE_SOURCE_RGB
         meshes = _annulus("housing", -segment["end_mm"], -segment["start_mm"], 0.,
                           segment["diameter_mm"] / 2, rgb, section)
         housing.extend(_place(mesh, front, rotation) for mesh in meshes)
@@ -174,7 +188,7 @@ def laser_clamp_scene(catalog: KernelCatalog, placement: dict, *, section: bool 
     ]
 
     head_radius = clamp.pose_max_mm[2] - clamp.ring_axis_height_mm
-    head_length = .75 * clamp.base_thickness_mm
+    head_length = _HEAD_LENGTH_TO_BASE_THICKNESS * clamp.base_thickness_mm
     contacts = np.asarray(p["contacts_mm"], dtype=float).reshape(2, 3, 3)
     for i, position in enumerate(p["ring_centres_mm"]):
         centre = np.asarray(position, dtype=float)

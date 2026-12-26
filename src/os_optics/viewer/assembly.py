@@ -31,12 +31,21 @@ from .palette import ASSEMBLY_CLASS_BY_CATEGORY, CHECK_STATUS_RGB, HIGHLIGHT_RGB
 
 if TYPE_CHECKING:
     from ..assembly_plan.mechanical.model import LoadedMechanicalDocument
-    from ..catalog.display_geometry import DisplayAssets
+    from .display_geometry import DisplayAssets
 
 MM_PER_M = 1000.0
 FLOAT32 = 5126
 INDEX_TYPES = {5121: "<u1", 5123: "<u2", 5125: "<u4"}
 TRIANGLES = 4
+# Screw head dimensions are multiples of the nominal thread diameter. Recognition
+# allows a wider range than the preview estimate used when dimensions are missing.
+_MAX_HEAD_DIAMETER_RATIO = 2.5
+_MAX_HEAD_HEIGHT_RATIO = 1.5
+_HEAD_TOLERANCE_FRACTION_OF_DIAMETER = 0.005
+_MIN_CAP_RIM_VERTICES = 12
+_ESTIMATED_HEAD_DIAMETER_RATIO = 1.65
+_ESTIMATED_HEAD_HEIGHT_RATIO = 0.97
+_ESTIMATED_HEAD_METALLIC = 0.8
 #: A design axis without one wavelength (a multi-line source): neutral grey, unlike every wavelength's display colour.
 DEFAULT_BEAM_RGB = (0.55, 0.58, 0.62)
 #: Worst-first order of a part's check status, and what a validation status / finding severity counts as.
@@ -118,9 +127,10 @@ def _screw_head_geometry(positions: np.ndarray, triangles: np.ndarray, nominal: 
         return False
     lo, hi = points.min(axis=0), points.max(axis=0)
     diameter_x, diameter_y, height = hi - lo
-    if not (nominal <= diameter_x <= 2.5 * nominal and 0 < height <= 1.5 * nominal):
+    if not (nominal <= diameter_x <= _MAX_HEAD_DIAMETER_RATIO * nominal
+            and 0 < height <= _MAX_HEAD_HEIGHT_RATIO * nominal):
         return False
-    tolerance = diameter_x * 0.005
+    tolerance = diameter_x * _HEAD_TOLERANCE_FRACTION_OF_DIAMETER
     if abs(diameter_x - diameter_y) > tolerance:
         return False
     radii = np.linalg.norm(points[:, :2] - (lo[:2] + hi[:2]) / 2, axis=1)
@@ -131,7 +141,8 @@ def _screw_head_geometry(positions: np.ndarray, triangles: np.ndarray, nominal: 
     if not np.all((rim | axis) & (bottom | top)):
         return False
     # Require both cap centres and a curved perimeter on each end. A square metal block or a round open tube is a body.
-    return all(np.any(end & axis) and len(np.unique(points[end & rim, :2], axis=0)) >= 12 for end in (bottom, top))
+    return all(np.any(end & axis) and len(np.unique(points[end & rim, :2], axis=0)) >= _MIN_CAP_RIM_VERTICES
+               for end in (bottom, top))
 
 
 def _fork_fastener_marker(
@@ -184,7 +195,7 @@ def _fork_fastener_marker(
         nominal = _metric_thread_diameter(fork.thread)
         if not math.isfinite(nominal) or nominal <= 0:
             return None, {}
-        diameter, height = 1.65 * nominal, 0.97 * nominal
+        diameter, height = _ESTIMATED_HEAD_DIAMETER_RATIO * nominal, _ESTIMATED_HEAD_HEIGHT_RATIO * nominal
 
     from ..assembly_plan.glb import Primitive, tessellate
 
@@ -200,7 +211,8 @@ def _fork_fastener_marker(
     group = tessellate((primitive,)).groups[FinishV1.METAL]
     color = rgb if rgb is not None else part.appearance.base_color_rgb
     return ViewMesh(np.asarray(group.positions) @ rotation + pose.position_mm, np.asarray(group.indices).reshape(-1, 3),
-                    color, 1.0, "metal", normals=np.asarray(group.normals) @ rotation, metallic=0.8), {
+                    color, 1.0, "metal", normals=np.asarray(group.normals) @ rotation,
+                    metallic=_ESTIMATED_HEAD_METALLIC), {
         "display_marker_source": "preview_estimate", "display_marker_base_mm": base.tolist(),
     }
 

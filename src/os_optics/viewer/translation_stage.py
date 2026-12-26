@@ -6,13 +6,13 @@ from dataclasses import replace
 from typing import TYPE_CHECKING
 
 import numpy as np
-from shapely.geometry import Point, Polygon
 
 from ..assembly_plan import glb
 from ..assembly_plan.contract import ItemRoleV1
 from ..assembly_plan.kernel.catalog import KernelCatalog
-from ..assembly_plan.kernel.translation_stage import _preview_envelopes
+from ..assembly_plan.kernel.translation_stage import _PAYLOAD_HALF_WIDTH_MM, _PAYLOAD_THICKNESS_MM, _preview_envelopes
 from ..assembly_plan.projection import design_bom_lines
+from ..layout.sections import Polygon, drill
 from .display_geometry import StaticDisplay, plan_display_binding
 from .model import ASSEMBLY_VIEW, ViewerScene, ViewMarker, ViewPart, quat_matrix
 from .optical import ViewerInputError
@@ -23,12 +23,42 @@ if TYPE_CHECKING:
     from .._vendor.shared_contracts.common.geometry import PoseV1
     from ..assembly_plan.contract import AssemblyPlanRevisionV1
     from ..assembly_plan.projection import ProjectionContext
-    from ..catalog.display_geometry import DisplayAssets
+    from .display_geometry import DisplayAssets
 
 _BASE = (.24, .28, .34)
 _SLIDES = ((.32, .43, .55), (.25, .42, .49), (.37, .42, .57))
 _STEEL = (.64, .70, .76)
 _PAYLOAD = (.24, .63, .62)
+_OBSTACLE_RGB = (.77, .20, .22)
+_PAYLOAD_SIZE_MM = (2 * _PAYLOAD_HALF_WIDTH_MM, 2 * _PAYLOAD_HALF_WIDTH_MM)
+_CLEARANCE_RADIUS_MM = 3.3
+_HOLE_QUADRANT_SEGMENTS = 12
+
+# Schematic dimensions for the base and the guide stack.
+_BASE_SIZE_MM = (66., 66.)
+_BASE_THICKNESS_MM = 8.
+_COUNTERBORE_RADIUS_MM = 5.4
+_DECK_SIZE_MM = (62., 62.)
+_GUIDE_HALF_LENGTH_MM = 29.
+_GUIDE_CENTRES_MM = (-20., 20.)
+_MICROMETER_STEM_BASE_MM = (-35., 0., 3.)
+_MICROMETER_STEM_LENGTH_MM = 10.
+_MICROMETER_BARREL_BASE_MM = (-48., 0., 3.)
+_MICROMETER_BARREL_LENGTH_MM = 13.
+_MICROMETER_BARREL_RADIUS_MM = 5.
+
+# Offsets from the vertical output face and dimensions of its support.
+_UPRIGHT_BACK_OFFSET_MM = 19.
+_UPRIGHT_GUIDE_OFFSET_MM = 14.
+_UPRIGHT_FOOT_DROP_MM = 38.
+_FOOT_EXTENSION_MM = 24.
+_BRACE_LENGTH_MM = 23.
+_BRACE_TOP_INSET_MM = 8.
+_BRACE_SIDE_INSET_MM = 5.
+_TAP_RADIUS_MM = 2.6
+_OUTPUT_THICKNESS_MM = 9.
+_VERTICAL_SHOE_DEPTH_MM = 10.
+_SHOE_HALF_LENGTH_MM = 15.
 _PREVIEW = "PREVIEW_SIMPLIFIED"
 STAGE_ONLY_NOTE = "PLAN_TRANSLATION_STAGE_ONLY"
 _MOTION_NOTE = "TRANSLATION_STAGE_MOTION_ESTIMATE"
@@ -38,6 +68,7 @@ _MOTION_TEXT = (
     "Their individual motion and spring deformation have not been measured in this preview."
 )
 _YAW_XY = ((1., 0.), (0., 1.), (-1., 0.), (0., -1.))
+_QUARTER_TURN_DEG = 90
 
 
 def _block(lo, hi):
@@ -50,8 +81,7 @@ def _plate(size, holes, radius, lo, hi, rgb):
     c = 2.
     profile = Polygon([(-u + c, -v), (u - c, -v), (u, -v + c), (u, v - c),
                        (u - c, v), (-u + c, v), (-u, v - c), (-u, -v + c)])
-    for centre in holes:
-        profile = profile.difference(Point(*centre).buffer(radius, quad_segs=12))
+    profile = drill(profile, holes, radius, _HOLE_QUADRANT_SEGMENTS)
     return _extrude(profile, lo, hi, rgb)
 
 
@@ -66,12 +96,15 @@ def _guide_meshes(direction, origin, rotation):
     transverse = np.cross(rotation[:, 2], along)
     frame = np.column_stack((along, transverse, rotation[:, 2]))
     blocks = [
-        glb.Primitive("BOX", "METAL", min_mm=(-29., side - 2., 0.), max_mm=(29., side + 2., 4.))
-        for side in (-20., 20.)
+        glb.Primitive("BOX", "METAL", min_mm=(-_GUIDE_HALF_LENGTH_MM, side - 2., 0.),
+                      max_mm=(_GUIDE_HALF_LENGTH_MM, side + 2., 4.))
+        for side in _GUIDE_CENTRES_MM
     ]
     blocks.extend((
-        glb.Primitive("CYLINDER", "METAL", axis="x", base_mm=(-35., 0., 3.), length_mm=10., radius_mm=3.),
-        glb.Primitive("CYLINDER", "METAL", axis="x", base_mm=(-48., 0., 3.), length_mm=13., radius_mm=5.),
+        glb.Primitive("CYLINDER", "METAL", axis="x", base_mm=_MICROMETER_STEM_BASE_MM,
+                      length_mm=_MICROMETER_STEM_LENGTH_MM, radius_mm=3.),
+        glb.Primitive("CYLINDER", "METAL", axis="x", base_mm=_MICROMETER_BARREL_BASE_MM,
+                      length_mm=_MICROMETER_BARREL_LENGTH_MM, radius_mm=_MICROMETER_BARREL_RADIUS_MM),
     ))
     return _boxes(blocks, origin, frame, _STEEL)
 
@@ -80,18 +113,19 @@ def _upright_meshes(origin, rotation, top, foot_z, size):
     """An L bracket under the vertical guide and two triangular side gussets."""
     width, height = size
     x, y, z = top
-    back_y = y - 19.
+    back_y = y - _UPRIGHT_BACK_OFFSET_MM
+    front_y = y - _UPRIGHT_GUIDE_OFFSET_MM
     bracket_top = z + height / 2
     bracket = [
-        _block((x - width / 2, back_y, foot_z), (x + width / 2, y - 14., bracket_top)),
-        _block((x - width / 2, back_y - 24., foot_z), (x + width / 2, y - 14., foot_z + 4.)),
+        _block((x - width / 2, back_y, foot_z), (x + width / 2, front_y, bracket_top)),
+        _block((x - width / 2, back_y - _FOOT_EXTENSION_MM, foot_z), (x + width / 2, front_y, foot_z + 4.)),
     ]
     # Extrude a profile in local YZ across X.
-    brace = _extrude(Polygon([(back_y - 23., foot_z + 4.), (back_y, foot_z + 4.),
-                              (back_y, bracket_top - 8.)]), -2., 2., _BASE)
+    brace = _extrude(Polygon([(back_y - _BRACE_LENGTH_MM, foot_z + 4.), (back_y, foot_z + 4.),
+                              (back_y, bracket_top - _BRACE_TOP_INSET_MM)]), -2., 2., _BASE)
     brace_frame = rotation[:, [1, 2, 0]]
     braces = tuple(_place(brace, origin + (x + side) * rotation[:, 0], brace_frame)
-                   for side in (-width / 2 + 5., width / 2 - 5.))
+                   for side in (-width / 2 + _BRACE_SIDE_INSET_MM, width / 2 - _BRACE_SIDE_INSET_MM))
     return _boxes(bracket, origin, rotation, _BASE) + braces
 
 
@@ -111,7 +145,7 @@ def translation_stage_scene(
     output = np.asarray(p["output_mm"], dtype=float)
     anchor = np.asarray(p["anchor_mm"], dtype=float)
     normal = np.asarray(p["normal"], dtype=float)
-    dx, dy = _YAW_XY[p["yaw_deg"] // 90]
+    dx, dy = _YAW_XY[p["yaw_deg"] // _QUARTER_TURN_DEG]
     u = np.array([dx, dy, 0.])
     rotation = np.column_stack((u, np.cross(_UP, u), _UP))
     face = np.column_stack((u, np.cross(normal, u), normal))
@@ -159,8 +193,8 @@ def translation_stage_scene(
     else:
         base_holes = stage.base_counterbores_uv_mm
         base_meshes = (
-            _plate((66., 66.), base_holes, 3.3, 0., 4., _BASE),
-            _plate((66., 66.), base_holes, 5.4, 4., 8., _BASE),
+            _plate(_BASE_SIZE_MM, base_holes, _CLEARANCE_RADIUS_MM, 0., 4., _BASE),
+            _plate(_BASE_SIZE_MM, base_holes, _COUNTERBORE_RADIUS_MM, 4., _BASE_THICKNESS_MM, _BASE),
         )
         parts = [
             ViewPart("base", "OTHER_SUPPORT", "固定位移台底座", p["stage_sku"],
@@ -171,8 +205,8 @@ def translation_stage_scene(
         horizontal_count = len(keys) - int(vertical)
         # When only the endpoints were surveyed, space the intermediate decks
         # between the base and the output (or the upright's foot) for this preview.
-        stack_top = reference[2] - 38. if vertical else reference[2]
-        step = (stack_top - 8.) / horizontal_count
+        stack_top = reference[2] - _UPRIGHT_FOOT_DROP_MM if vertical else reference[2]
+        step = (stack_top - _BASE_THICKNESS_MM) / horizontal_count
         parent = "base"
         for i, (key, direction) in enumerate(zip(keys, stage.guide_axes, strict=True)):
             carrier = base + np.asarray(offsets[parent], dtype=float)
@@ -182,10 +216,10 @@ def translation_stage_scene(
                 parts.append(ViewPart("upright", "OTHER_SUPPORT", "立式承板及斜撑", None,
                                       _upright_meshes(carrier, rotation, reference, stack_top, stage.output_size_mm),
                                       {"body_key": parent, "geometry": _PREVIEW}))
-                rail_origin = carrier + rotation @ reference - 14. * normal
+                rail_origin = carrier + rotation @ reference - _UPRIGHT_GUIDE_OFFSET_MM * normal
                 rail_frame = face
             else:
-                deck_z = 8. + i * step
+                deck_z = _BASE_THICKNESS_MM + i * step
                 rail_origin = carrier + deck_z * _UP
                 rail_frame = rotation
             parts.append(ViewPart(f"rail.{key}", "OTHER_SUPPORT", f"{key} 导轨与微分头", None,
@@ -199,21 +233,23 @@ def translation_stage_scene(
                 # for tessellation. The shallow recesses depict nominal taps.
                 taps_uv = (np.asarray(p["taps_mm"]) - output) @ face[:, :2]
                 size = stage.output_size_mm
-                skin = _plate(size, taps_uv, 2.6, -3., 0., rgb)
-                back = _plate(size, (), 0., -9., -3., rgb)
-                shoe_depth = 10. if vertical else reference[2] - deck_z - 4.
+                skin = _plate(size, taps_uv, _TAP_RADIUS_MM, -3., 0., rgb)
+                back = _plate(size, (), 0., -_OUTPUT_THICKNESS_MM, -3., rgb)
+                shoe_depth = _VERTICAL_SHOE_DEPTH_MM if vertical else reference[2] - deck_z - 4.
                 shoes = (
-                    _block((-15., side - 4., -shoe_depth), (15., side + 4., -9.))
+                    _block((-_SHOE_HALF_LENGTH_MM, side - 4., -shoe_depth),
+                           (_SHOE_HALF_LENGTH_MM, side + 4., -_OUTPUT_THICKNESS_MM))
                     if direction == "X" else
-                    _block((side - 4., -15., -shoe_depth), (side + 4., 15., -9.))
-                    for side in (-20., 20.)
+                    _block((side - 4., -_SHOE_HALF_LENGTH_MM, -shoe_depth),
+                           (side + 4., _SHOE_HALF_LENGTH_MM, -_OUTPUT_THICKNESS_MM))
+                    for side in _GUIDE_CENTRES_MM
                 )
                 meshes = (tuple(_place(mesh, output, face) for mesh in (back, skin))
                           + _boxes(shoes, output, face, _BASE))
                 facts["taps_mm"] = p["taps_mm"]
                 facts["output_mm"] = p["output_mm"]
             else:
-                deck = _plate((62., 62.), (), 0., deck_z + 4., deck_z + step, rgb)
+                deck = _plate(_DECK_SIZE_MM, (), 0., deck_z + 4., deck_z + step, rgb)
                 meshes = (_place(deck, moving, rotation),)
             parts.append(ViewPart(f"slide.{key}", "OTHER_SUPPORT", f"{key} 活动滑台", None, meshes, facts))
             parent = key
@@ -223,14 +259,14 @@ def translation_stage_scene(
     parent = keys[-1]
 
     holes_uv = (np.asarray(p["payload_holes_mm"]) - anchor) @ face[:, :2]
-    plate = _plate((50., 50.), holes_uv, 3.3, -8., 0., _PAYLOAD)
+    plate = _plate(_PAYLOAD_SIZE_MM, holes_uv, _CLEARANCE_RADIUS_MM, -_PAYLOAD_THICKNESS_MM, 0., _PAYLOAD)
     parts.append(ViewPart("payload", "OTHER_SUPPORT", "虚拟载荷板 · 50 × 50 × 8 mm", None,
                           (_place(plate, anchor, face),),
                           {"body_key": parent, "geometry": "PREVIEW_ASSUMPTION",
                            "anchor_mm": p["anchor_mm"], "holes_mm": p["payload_holes_mm"]}))
     for i, obstacle in enumerate(p.get("obstacles", ()), 1):
         lo, hi = obstacle["min_mm"], obstacle["max_mm"]
-        meshes = _boxes((_block(tuple(lo), tuple(hi)),), np.zeros(3), _IDENTITY, (.77, .20, .22))
+        meshes = _boxes((_block(tuple(lo), tuple(hi)),), np.zeros(3), _IDENTITY, _OBSTACLE_RGB)
         parts.append(ViewPart(f"obstacle.{i}", "OTHER_SUPPORT", f"固定障碍 {i}", None, meshes, dict(obstacle)))
 
     focus = _bounds(parts)

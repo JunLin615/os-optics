@@ -556,7 +556,6 @@ def _common(parser: argparse.ArgumentParser, *, revision: bool = True) -> None:
 
 def _write_iris_files(files: dict[Path, bytes]) -> None:
     """Stage each output beside its destination. Never replace a concurrent writer's file."""
-    import os
     from contextlib import ExitStack
     from tempfile import NamedTemporaryFile
 
@@ -571,7 +570,7 @@ def _write_iris_files(files: dict[Path, bytes]) -> None:
         created = []
         try:
             for path, temp in staged.items():
-                os.link(temp, path)
+                path.hardlink_to(temp)
                 created.append(path)
         except BaseException:
             for path in created:

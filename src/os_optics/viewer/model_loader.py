@@ -3,8 +3,6 @@
 from __future__ import annotations
 
 import json
-import os
-import subprocess
 from hashlib import sha256
 from io import BytesIO
 from pathlib import Path
@@ -14,31 +12,15 @@ import numpy as np
 
 from .._cad_format import local_cad_format
 from .._vendor.shared_contracts.display_geometry import DisplayCadRefV2
+from .cad_worker import local_cache_options, run as _worker
 from .model import ASSEMBLY_VIEW, ViewerScene, ViewMesh, ViewPart
 from .optical import ViewerInputError
 
 _UNITS = frozenset({"mm", "cm", "m", "in", "ft"})
 _ARRAYS = ("positions_mm", "triangles", "normals", "face_ends", "entity_ends", "cad_bounds_mm")
-
-
-def _worker(*args: str, payload: bytes | None = None) -> bytes:
-    python = os.environ.get("OPENSCI_CAD_PYTHON")
-    if not python:
-        raise ViewerInputError("CAD viewing requires OPENSCI_CAD_PYTHON and the optional CAD worker")
-    env = os.environ.copy()
-    env.pop("OPENSCI_DISPLAY_TRIAL_TOKEN", None)
-    try:
-        result = subprocess.run(
-            [python, "-B", "-m", "opensci_display_geometry_tool.cad_reader", "--npz-stdout", *args],
-            input=payload, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, env=env, timeout=120,
-        )
-    except (OSError, ValueError, subprocess.TimeoutExpired):
-        raise ViewerInputError("The configured CAD worker could not be run") from None
-    if result.returncode == 3 and payload is not None:
-        raise ViewerInputError("The CAD worker cannot import catalog IGES in memory on this host")
-    if result.returncode:
-        raise ViewerInputError("The CAD worker could not read or fully tessellate the model")
-    return result.stdout
+_CAD_NORMAL_LENGTH_ATOL = 1e-5
+_NEUTRAL_CAD_RGB = (0.58, 0.60, 0.63)
+_SHA256_HEX_LENGTH = 64
 
 
 def _mesh(arrays, prefix: str, body: dict, key: str, entity_count: int) -> ViewMesh:
@@ -49,7 +31,7 @@ def _mesh(arrays, prefix: str, body: dict, key: str, entity_count: int) -> ViewM
         or t.dtype.kind not in "iu" or t.ndim != 2 or t.shape[1] != 3 or not len(t)
         or t.min() < 0 or t.max() >= len(p) or t.max() > np.iinfo(np.uint32).max
         or not np.isfinite(p).all() or np.abs(p).max() > np.finfo(np.float32).max
-        or not np.allclose(np.linalg.norm(n, axis=1), 1.0, atol=1e-5)
+        or not np.allclose(np.linalg.norm(n, axis=1), 1.0, atol=_CAD_NORMAL_LENGTH_ATOL)
         or cad_bounds.dtype.kind != "f" or cad_bounds.shape != (2, 3)
         or not np.isfinite(cad_bounds).all() or np.any(cad_bounds[0] > cad_bounds[1])
     ):
@@ -68,7 +50,7 @@ def _mesh(arrays, prefix: str, body: dict, key: str, entity_count: int) -> ViewM
         raise ValueError("CAD mesh manifest disagrees with arrays")
     for array in (p, t, n):
         array.setflags(write=False)
-    return ViewMesh(p, t, (0.58, 0.60, 0.63), 1.0, "cad", normals=n)
+    return ViewMesh(p, t, _NEUTRAL_CAD_RGB, 1.0, "cad", normals=n)
 
 
 def _unique_members(pairs):
@@ -79,7 +61,7 @@ def _unique_members(pairs):
 
 
 def _digest(value) -> bool:
-    return isinstance(value, str) and len(value) == 64 and all(c in "0123456789abcdef" for c in value)
+    return isinstance(value, str) and len(value) == _SHA256_HEX_LENGTH and all(c in "0123456789abcdef" for c in value)
 
 
 def _decode(payload: bytes, ref: DisplayCadRefV2 | None = None) -> tuple[tuple[ViewMesh, ...], dict]:
@@ -132,9 +114,7 @@ def cad_view_scene(path: str | Path) -> ViewerScene:
     source_format = local_cad_format(path)
     if source_format is None:
         raise ViewerInputError("Expected a STEP, STP, IGS or IGES file")
-    cache = os.environ.get("OPENSCI_CAD_CACHE_DIR")
-    options = ("--cache-dir", cache) if cache else ()
-    meshes, info = _decode(_worker(*options, "--", str(path.absolute())))
+    meshes, info = _decode(_worker(*local_cache_options(), "--", str(path.absolute())))
     facts = {key: info[key] for key in ("source_unit", "source_sha256", "cache_hit")}
     facts["display_source"] = source_format
     notes = [{"code": "CAD_SOURCE", "text": f"Source unit: {info['source_unit']}. Display unit: mm."}]
