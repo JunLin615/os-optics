@@ -173,10 +173,16 @@ decision; neither has been done.
 - **Vertical optical axes in assembly plans** (#145; plan checks 1.2.0). The plan finding code `OPTICAL_AXIS_VERTICAL`
   (INFO, the whole plan, check `PLAN_LAYOUT`) lists the design items the plan does not mount whose optical axis stands
   vertical in the lab, as in a prescription imported along +Z, with the numbers of the `PROJECT_POSE` recipe for the
-  Project (`turn_axis`, `turn_angle_deg`, `turn_pivot_mm`, `translation_mm`). It changes no status, so an upright lens
+  Project (`turn_axis`, `turn_angle_deg`, `turn_pivot_mm`, `translation_mm`) and what that turn leaves behind
+  (`left_behind`: the declared system apertures, which stay perpendicular to design Z and are to be removed from the
+  turned Project, and the configurations that state poses of their own). It changes no status, so an upright lens
   stack stays `READY`, but `status.counts.info` and the finding list of such a plan grow by one when it is checked again.
   The messages of the placement findings are unchanged, so stored revisions still open. The documented recipe now turns
-  the free observation planes too and uses the mean of the component origins as an explicit pivot.
+  the free observation planes too, uses the mean of the component origins as an explicit pivot and removes the system
+  aperture. `project check` (and `project update`'s check) gains the advisory warning `SYSTEM_APERTURE_AXIS_MISMATCH`
+  (also in `capabilities` `check_warnings`): a declared system aperture that a Gaussian-beam field source does not
+  propagate along, as after such a turn, which the pupil analyses, the cold stop, prescription export and the thermal sweep
+  do not describe. A Project whose field sources propagate towards +Z, as every imported one, gets no new warning.
 
 ### Fixed
 

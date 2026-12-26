@@ -504,7 +504,13 @@ for a tabulated thin lens or a Faraday rotator also as an Engine issue in `issue
 trace, and the run reports them per element and surface. An input the simulation does not read -- a `selected_parameters` entry that is not an attenuator
 position, an entry of the Project's `materials` list -- is listed as `INPUT_NOT_SIMULATED` (`details.field`,
 `details.key`): the run's results are those of the Project without it, and its summary and manifest carry the same list
-(`inputs_not_simulated`). From Python:
+(`inputs_not_simulated`). A declared `system_aperture` (of the Project or of the configuration checked) that a Gaussian-beam
+field source does not propagate along -- its beam axis has a design Z component of at most `FIELD_AXIS_TOLERANCE`
+(`local/advisories.py`), as after a rigid turn of the design, which moves no system aperture -- is
+`SYSTEM_APERTURE_AXIS_MISMATCH` (location `system_aperture`; `details.source_ids`, `details.beam_axes`,
+`details.entrance_pupil_z_mm`, `details.object_conjugate`): the entrance pupil stays perpendicular to design Z, so the pupil
+analyses refuse such an infinite field and aim a finite one's rays along +Z regardless, and the cold stop, prescription
+export and thermal sweep read the same aperture; the run does not read it. From Python:
 `json_api.update_project(project, ops, {"expected_project_hash": h})`, `json_api.check_project(project)["warnings"]`,
 `json_api.run_freshness(project, "run")` and `load_run("run").targets()`. Tools built on these calls -- parameter
 sweeps, run comparisons, plots and reports --, engine-reproducible cases and the `optical-design` agent skill are in the separate
@@ -2242,7 +2248,13 @@ INFO `OPTICAL_AXIS_VERTICAL` (`_vertical_axis_findings`; `details.items`, the fi
 `optical_axis_lab`, and `items_total`), which changes no status. Its details carry the `PROJECT_POSE` recipe for the
 Project (`project_pose_turn`): a quarter turn about design X or Y, whichever the component origins spread along more (X on
 a tie), around the mean of the component origins (`turn_pivot_mm`), then the move `(0, 0, -H)` that puts their mean height
-at design z = 0. The recipe turns every component and every free observation plane, so the optics stay the same; the
+at design z = 0. The recipe turns every component and every free observation plane, so they keep their relative poses.
+A `transform` moves nothing else, so `details.left_behind` names what the turn leaves (the first `LEFT_BEHIND_LIST_MAX`
+of each list, with totals): `system_aperture_addresses`, every declared system aperture, whose entrance pupil the
+contract keeps perpendicular to design Z and centered on it, so no rigid turn can carry it (the recipe removes each with
+`set_value` `null`; the pupil analyses, the cold stop, prescription export and the thermal sweep stay with the upright
+Project), and `configuration_ids`, the configurations that state component or observation poses of their own. A turned
+Project that keeps its system aperture gets the check warning `SYSTEM_APERTURE_AXIS_MISMATCH`. The
 finding carries no op list because finding details are limited to `FINDING_DETAILS_MAX_BYTES` and
 `FINDING_DETAILS_MAX_DEPTH`. The messages of the finding rules are fixed: a stored revision with another message does not
 load, so new guidance comes as a new code with its own message. With no optic

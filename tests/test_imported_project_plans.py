@@ -253,6 +253,7 @@ def test_a_customer_table_of_any_accepted_size_derives_and_a_larger_one_is_refus
 
 
 VERTICAL = "OPTICAL_AXIS_VERTICAL"
+APERTURE = "SYSTEM_APERTURE_AXIS_MISMATCH"
 
 
 def _vertical(plan: str, catalog_file: str | None) -> list[dict]:
@@ -263,22 +264,25 @@ def _vertical(plan: str, catalog_file: str | None) -> list[dict]:
     return [f for f in revision["findings"] if f["code"] == VERTICAL]
 
 
-def _turn(project: Path, details: dict, out: Path) -> dict:
+def _turn(project: Path, details: dict, out: Path, *, remove_apertures: bool = True) -> tuple[dict, list[str]]:
     """The PROJECT_POSE recipe of docs/en/assembly-plan.md with the numbers of an OPTICAL_AXIS_VERTICAL finding: every
     component and every free observation plane, a quarter turn about ``turn_axis`` around ``turn_pivot_mm``, then the move
-    by ``translation_mm``; written to ``out`` with ``project update``."""
+    by ``translation_mm``, and each system aperture in ``left_behind`` removed (unless ``remove_apertures`` is false);
+    written to ``out`` with ``project update``. Returns the turned document and the codes of its check's warnings."""
 
     document = json.loads(project.read_text(encoding="utf-8"))
     ids = [c["instance_id"] for c in document["components"]]
     ids += [o["observation_id"] for o in document.get("observations", []) if o.get("device_instance_id") is None]
+    removals = [{"op": "set_value", "address": address, "value": None}
+                for address in details["left_behind"]["system_aperture_addresses"]] if remove_apertures else []
     ops = project.parent / f"{out.stem}.ops.json"
     ops.write_text(json.dumps([
         {"op": "transform", "selector": {"ids": ids}, "pivot": {"point_mm": details["turn_pivot_mm"]},
          "rotation": {"axis": details["turn_axis"], "angle_deg": details["turn_angle_deg"]}},
-        {"op": "transform", "selector": {"ids": ids}, "translation_mm": details["translation_mm"]}]), encoding="utf-8")
-    code, _ = run("project", "update", str(project), "--ops", str(ops), "-o", str(out), mechanical=False)
-    assert code == 0
-    return json.loads(out.read_text(encoding="utf-8"))
+        {"op": "transform", "selector": {"ids": ids}, "translation_mm": details["translation_mm"]}, *removals]), encoding="utf-8")
+    code, report = run("project", "update", str(project), "--ops", str(ops), "-o", str(out), mechanical=False)
+    assert code == 0 and report is not None
+    return json.loads(out.read_text(encoding="utf-8")), [w["code"] for w in report["warnings"]]
 
 
 def _image_distances(document: dict) -> list[float]:
@@ -308,7 +312,10 @@ def test_the_vertical_axis_finding_lays_keck_horizontal_at_the_beam_height(proje
     assert details["items_total"] == 4 and details["changes"] == ["PROJECT_POSE"] and details["beam_height_mm"] == 125
     assert details["turn_axis"] == [1, 0, 0] and details["turn_angle_deg"] == 90
     assert details["turn_pivot_mm"][2] == pytest.approx(height) and details["translation_mm"] == [0, 0, pytest.approx(-height)]
-    turned = _turn(project, details, tmp_path / "turned.project.json")
+    assert details["left_behind"] == {"system_aperture_addresses": ["system_aperture"], "system_apertures_total": 1,
+                                      "configuration_ids": [], "configurations_total": 0}
+    turned, warnings = _turn(project, details, tmp_path / "turned.project.json")
+    assert "system_aperture" not in turned and APERTURE not in warnings
     assert sum(c["nominal_pose"]["position_mm"][2] for c in turned["components"]) == pytest.approx(0.0, abs=1e-5)
     for c in turned["components"]:
         assert abs(c["nominal_pose"]["position_mm"][2]) < 10.0  # the axis at design z = 0 (the sources' 8 mm field offset)
@@ -337,8 +344,63 @@ def test_an_upright_imported_lens_stack_reports_its_vertical_axis_and_stays_read
     upright = {c["instance_id"] for c in document["components"] if c["instance_id"] != "SRC2"}  # SRC2: the field source
     assert details["items_total"] == len(upright) and all(entry["optical_axis_lab"] == [0, 0, 1] for entry in details["items"])
     assert details["turn_axis"] == [0, 1, 0]
-    turned = _turn(project, details, tmp_path / "turned.project.json")
+    assert details["left_behind"]["system_aperture_addresses"] == ["system_aperture"]
+    turned, warnings = _turn(project, details, tmp_path / "turned.project.json")
     assert _image_distances(turned) == pytest.approx(_image_distances(document))
+    assert "system_aperture" not in turned and APERTURE not in warnings
     code, again = run("assembly", "plan", "derive", str(tmp_path / "turned.project.json"), "--from", plan, catalog=catalog_file)
     assert code == 0 and again["status"] == "READY" and codes(again) == Counter(), again
     assert not _vertical(plan, catalog_file)
+
+
+@pytest.mark.parametrize("case", ["kingslake", "5000548a"])
+def test_a_turn_that_keeps_the_system_aperture_is_not_silently_valid(case, projects, tmp_path):
+    """#145: a system aperture puts the entrance pupil perpendicular to design Z, and a transform does not move it. The
+    finding lists it in left_behind; a turned Project that keeps it is still accepted, but its check warns
+    SYSTEM_APERTURE_AXIS_MISMATCH, naming the field sources that no longer propagate along +Z, where the upright Project
+    has no such warning. Removing it, as the recipe does, leaves no warning, and the pupil trace then says plainly that
+    there is no system aperture instead of tracing a turned design against an upright pupil."""
+    from os_optics.local import json_api, trace_system_pupil
+
+    project, catalog_file, _ = projects[case]
+    document = json.loads(project.read_text(encoding="utf-8"))
+    assert document["system_aperture"]
+    assert APERTURE not in [w["code"] for w in json_api.check_project(document)["warnings"]]
+    plan = (tmp_path / "plan").as_posix()
+    code, _ = run("assembly", "plan", "derive", str(project), "--out", plan, catalog=catalog_file)
+    assert code == 0
+    (vertical,) = _vertical(plan, catalog_file)
+    kept, warnings = _turn(project, vertical["details"], tmp_path / "kept.project.json", remove_apertures=False)
+    assert kept["system_aperture"] == document["system_aperture"] and warnings.count(APERTURE) == 1
+    (warning,) = [w for w in json_api.check_project(kept)["warnings"] if w["code"] == APERTURE]
+    assert warning["location"] == "system_aperture" and warning["details"]["source_ids"] == ["SRC1", "SRC2"]
+    assert all(abs(axis[2]) < 1e-9 for axis in warning["details"]["beam_axes"])
+    assert warning["details"]["entrance_pupil_z_mm"] == document["system_aperture"]["entrance_pupil_z_mm"]
+    removed, warnings = _turn(project, vertical["details"], tmp_path / "removed.project.json")
+    assert "system_aperture" not in removed and APERTURE not in warnings
+    pupil_catalog = load_public_catalog(Path(catalog_file))
+    with pytest.raises(ValueError, match="no declared system aperture"):
+        trace_system_pupil(removed, source_id="SRC1", catalog=pupil_catalog)
+
+
+def test_the_vertical_axis_finding_of_a_project_with_configurations_names_what_the_turn_leaves(projects, tmp_path):
+    """#145: the zoom lens declares a system aperture of its own and in two of its three configurations, and those two
+    state component poses of their own: left_behind names the three apertures and the two configurations. With the
+    apertures kept, every configuration's check warns SYSTEM_APERTURE_AXIS_MISMATCH (config-2 inherits the Project's);
+    with them removed, none does."""
+    from os_optics.local import json_api
+
+    project, catalog_file, _ = projects["zoom"]
+    plan = (tmp_path / "plan").as_posix()
+    code, _ = run("assembly", "plan", "derive", str(project), "--out", plan, catalog=catalog_file)
+    assert code == 0
+    (vertical,) = _vertical(plan, catalog_file)
+    assert vertical["details"]["left_behind"] == {
+        "system_aperture_addresses": ["system_aperture", "configurations/config-1/system_aperture",
+                                      "configurations/config-3/system_aperture"],
+        "system_apertures_total": 3, "configuration_ids": ["config-1", "config-3"], "configurations_total": 2}
+    kept, _ = _turn(project, vertical["details"], tmp_path / "kept.project.json", remove_apertures=False)
+    flagged = [w["configuration_id"] for w in json_api.check_project(kept)["warnings"] if w["code"] == APERTURE]
+    assert flagged == ["config-1", "config-2", "config-3"]
+    removed, warnings = _turn(project, vertical["details"], tmp_path / "removed.project.json")
+    assert APERTURE not in warnings and all("system_aperture" not in c for c in removed["configurations"])

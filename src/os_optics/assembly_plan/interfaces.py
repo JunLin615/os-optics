@@ -21,8 +21,8 @@ supply and agreement with its Project, recomputed on every write and every ``pla
   declared body, else its origin, below the board top (``PLACEMENT_BELOW_BOARD``), its origin outside the board
   rectangle, a light source excepted (``PLACEMENT_OUTSIDE_BOARD``), or above the mechanical policy's highest beam height
   (``PLACEMENT_ABOVE_HEIGHT_RANGE``), each with the changes that can clear it (``details.changes``); the same items whose
-  optical axis is vertical in the lab (``OPTICAL_AXIS_VERTICAL``, INFO, the whole plan, with the Project ops that lay the
-  design horizontal at the beam height).
+  optical axis is vertical in the lab (``OPTICAL_AXIS_VERTICAL``, INFO, the whole plan, with the numbers of the
+  ``PROJECT_POSE`` recipe that lays the design horizontal at the beam height, and what that turn leaves behind).
 * PLAN_SUPPLY: an optic OpenSci supplies unmounted (``OPENSCI_SUPPLIED_UNMOUNTED``), an item nobody supplies
   (``UNRESOLVED_SUPPLY``).
 * PLAN_OPTICS: each optic and component placed where its Project puts it through the plan frame, and the same design
@@ -579,6 +579,9 @@ def _placement_findings(content: AssemblyPlanContentV1, board: KBoard | None, ch
 #: The vertical items an OPTICAL_AXIS_VERTICAL finding lists (``items_total`` counts them all); the list stays within the
 #: finding details' size limit.
 VERTICAL_ITEM_LIST_MAX = 16
+#: The system aperture addresses and the configurations each list of an OPTICAL_AXIS_VERTICAL finding's ``left_behind``
+#: names (its totals count them all).
+LEFT_BEHIND_LIST_MAX = 8
 
 
 def project_pose_turn(project: Any) -> dict[str, Any]:
@@ -587,14 +590,29 @@ def project_pose_turn(project: Any) -> dict[str, Any]:
     ``turn_axis`` (X or Y) the component origins are spread along most, X on a tie, so that spread stays horizontal, with
     the mean of the component origins as ``turn_pivot_mm``; then a move by ``translation_mm`` ``(0, 0, -H)``, ``H`` the
     pivot's height, which puts the mean height of the origins at design z = 0, where the plan puts the beam height. Both
-    apply to every component and every observation plane not attached to a component (an attached one follows it), so
-    the optics of the design do not change."""
+    apply to every component and every observation plane not attached to a component (an attached one follows it).
+
+    A ``transform`` moves those poses and nothing else, so the recipe also names what it leaves behind (``left_behind``,
+    each list the first ``LEFT_BEHIND_LIST_MAX``, with its total): ``system_aperture_addresses``, the Project addresses of
+    every declared system aperture (``system_aperture``, ``configurations/<id>/system_aperture``), whose entrance pupil
+    the contract keeps perpendicular to design Z, so no turn can carry it: the turned Project removes each (``set_value``
+    ``null``), and the pupil analyses, the cold stop, prescription export and the thermal sweep stay with the upright
+    Project (``project check`` warns ``SYSTEM_APERTURE_AXIS_MISMATCH`` while one is left); and ``configuration_ids``, the
+    configurations that state component or observation poses of their own, which keep them (turn those by the same rigid
+    motion too, or plan the upright Project)."""
 
     origins = [tuple(float(v) for v in c.nominal_pose.position_mm) for c in project.components]
     spread = [max(p[k] for p in origins) - min(p[k] for p in origins) for k in (0, 1)]
     turn_axis = [0.0, 1.0, 0.0] if spread[1] > spread[0] + PLACEMENT_TOLERANCE_MM else [1.0, 0.0, 0.0]
     pivot = [sum(p[k] for p in origins) / len(origins) for k in range(3)]
-    return {"turn_axis": turn_axis, "turn_angle_deg": 90.0, "turn_pivot_mm": pivot, "translation_mm": [0.0, 0.0, -pivot[2]]}
+    configurations = tuple(getattr(project, "configurations", None) or ())
+    apertures = (["system_aperture"] if getattr(project, "system_aperture", None) is not None else []) + [
+        f"configurations/{c.configuration_id}/system_aperture" for c in configurations if c.system_aperture is not None]
+    posed = [c.configuration_id for c in configurations if c.component_poses or c.observation_poses]
+    left = {"system_aperture_addresses": apertures[:LEFT_BEHIND_LIST_MAX], "system_apertures_total": len(apertures),
+            "configuration_ids": posed[:LEFT_BEHIND_LIST_MAX], "configurations_total": len(posed)}
+    return {"turn_axis": turn_axis, "turn_angle_deg": 90.0, "turn_pivot_mm": pivot, "translation_mm": [0.0, 0.0, -pivot[2]],
+            "left_behind": left}
 
 
 def _vertical_axis_findings(content: AssemblyPlanContentV1, chains: list[ResolvedChain], context: Any) -> list[FindingV1]:

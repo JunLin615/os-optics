@@ -182,10 +182,10 @@ _PLAN_RULES: dict[PlanFindingCodeV1, FindingRule] = {
         "Declare the model's frame, or a unit's ports, in the Project and derive again with --from."),
     _F.OPTICAL_AXIS_VERTICAL: _rule(
         _S.INFO, (0,), None, (_C.PLAN_LAYOUT,),
-        "The optical axis of these design items is vertical in the lab (details.items), as for a prescription imported along "
-        "+Z. To lay the design horizontal at the beam height, turn every component and free observation plane in the Project "
-        "a quarter turn about details.turn_axis around details.turn_pivot_mm, move them by details.translation_mm (os-optics "
-        "project update, op transform), derive with --from."),
+        "The optical axis of these design items is vertical in the lab (details.items). To lay it horizontal at the beam "
+        "height, turn every component and free observation plane a quarter turn about details.turn_axis around "
+        "details.turn_pivot_mm and move them by details.translation_mm (os-optics project update, op transform). No turn "
+        "moves what details.left_behind lists: remove its system apertures."),
 }
 
 _ISSUE_SEVERITY: dict[LocalValidationStatusV1, FindingSeverityV1] = {
