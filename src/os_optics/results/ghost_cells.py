@@ -31,7 +31,10 @@ entered whole: a lost cell, a cell that may pass beside the surface the path mee
 first (``may_meet``), or that surface at another point (``may_cross_before``). The light takes the ray model of the trace: diffraction at an aperture's edge is not part of it.
 
 Where a cell's light starts and ends also bounds what it may meet. Behind a surface it met, every ray of a cell starts on that
-surface's support; where every hit on the surface ahead lies inside its support, every ray goes straight on to it. A support lies
+surface's support; where every hit on the surface ahead lies inside its support, every ray goes straight on to it. A sphere's
+support is its cap: within the reach of the cap's axis and above the equator, which bounds it too where the reach exceeds the
+radius. A hit ``e`` from the centre hit lies at least the centre hit's height less ``e`` above the equator; where that may be
+below it, a ray may miss the cap and go on, so its leg is not bounded by the surface (``Meeting.advance`` inf). A support lies
 in the cylinder of its reach ``r`` about the surface's own axis, over its extent ``2 h`` along it, so along a unit axis at the
 angle ``gamma`` to that one it spans at most ``h |cos gamma| + r sin gamma`` about the cylinder's centre (``_span``). A straight
 way never leaves the range its two ends span along an axis, so a ray that starts within one span and ends within another does
@@ -90,7 +93,7 @@ class Meeting:
     e: Array
     psi: Array
     delta: Array
-    advance: Array  # how far ahead of the centre hit, along the centre ray, the cell's hits may lie
+    advance: Array  # how far ahead of the centre hit, along the centre ray, the cell's hits may lie (inf: some ray may miss it)
     placed: Mask
     aperture_room: Array  # how far inside the clear aperture the centre hit lies (negative: outside)
     support_room: Array  # the same for the surface's support (clear aperture and mount ring)
@@ -276,13 +279,18 @@ def meet(cells: LightCells, surf: SurfaceG, cfg: NumericalConfig) -> Meeting:
     angle = _angle(cells.d, h.normal)
     bend = bending(surf)
     e, psi, holds = _spread(angle, cells.b, delta, bend)
+    advance = _advance(angle, np.where(holds, e, 0.0), bend)
     if surf.geometry == "sphere":
         rho = np.sqrt(h.u * h.u + h.v * h.v)
-        clear, support = surf.aperture_radius - rho, surf.aperture_radius + surf.mount_margin - rho
+        # (the support ends at the equator too, where the reach exceeds the radius: a hit ``e`` away from one at the height
+        # ``axial`` above the equator lies at least ``axial - e`` above it; a ray whose hit may lie below misses the cap and
+        # goes on, so its leg does not end there)
+        axial = dot(np.where(hit[:, None], h.point, surf.center) - surf.center, surf.cap_axis)
+        clear, support = surf.aperture_radius - rho, np.minimum(surf.aperture_radius + surf.mount_margin - rho, axial)
+        advance = np.where(axial < np.where(holds, e, 0.0), np.inf, advance)
     else:
         clear, support = _room(surf.aperture, h.u, h.v), _room(support_of(surf), h.u, h.v)
-    return Meeting(t, h.point, h.normal, angle, e, psi, delta,
-                   _advance(angle, np.where(holds, e, 0.0), bend), hit & holds, clear, support)
+    return Meeting(t, h.point, h.normal, angle, e, psi, delta, advance, hit & holds, clear, support)
 
 
 def _axis_extent(surf: SurfaceG, reach: float) -> tuple[Array, Array, float, float]:

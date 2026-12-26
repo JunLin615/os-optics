@@ -3373,7 +3373,8 @@ way of its rays, and the light it scatters is bounded over the longest. A piece'
 leave the path the trace follows is entered whole (`OFF_PATH`): a cell that may pass beside the surface, meet another surface's clear aperture first, meet the surface it left again, be
 totally reflected where the chief ray is refracted (or the other way round), or whose rays the bounds above no longer hold together. Whether a cell may meet another surface first is
 also decided by where its light starts and ends: behind a surface it met, every ray starts on that surface's support, and where every hit on the surface ahead lies inside its support
-every ray goes straight on to it. The support of a surface lies in the cylinder of its reach about its own axis, over its extent along that axis, so along any axis it spans at most
+every ray goes straight on to it. A sphere's support is its cap, which the equator bounds too where the reach (clear aperture and mount ring) exceeds the radius: a cell
+whose hits may lie below the equator has rays that may miss the cap and go on, so it neither ends on the sphere nor has a leg the sphere bounds. The support of a surface lies in the cylinder of its reach about its own axis, over its extent along that axis, so along any axis it spans at most
 `h |cos γ| + r sin γ` about that cylinder's centre (`h` half the extent, `r` the reach, `γ` the angle between the axes); and a straight way never leaves the range its two ends span
 along an axis. So a cell does not meet a surface whose clear aperture lies, along that surface's own axis, wholly beyond the spans of both the surface its light starts on and the
 surface it ends on, or wholly beyond the first where every ray goes on away from it. Light inside a lens thus is not said to meet the faces of the lenses close before and behind it,
