@@ -198,6 +198,11 @@ of yours under a run-file name in `--out-dir` stops it with exit 64 and stays un
 includes a modulator pattern file (`.npy`) of yours there, also one an earlier run read and
 listed: a run whose pattern of that name has other content stops with exit 64.
 
+Exit 70 is an internal error of os-optics: the printed JSON has the code `INTERNAL_ERROR` and
+the exception's type, and the traceback goes to standard error. A program that calls os-optics
+through the JSON API (`json_api.call_method`) gets the same code and type in the reply instead
+of a Python exception. Report it with `os-optics feedback submit --category PROBLEM`.
+
 The read command `results targets` exits 0 when it answers, including an unmet target.
 `results freshness` uses 0 for `CURRENT`, 1 for `HISTORICAL` and 2 for `UNDETERMINED`.
 Read structured assessments to decide a scientific task's result; command completion

@@ -164,6 +164,9 @@ decision; neither has been done.
   reports its own changed items (#295). Plan refusals repeat `--plan-id` and `--tolerance`, and notes quote the commands
   they name (#293).
 - Exporting a lens with a rectangular clear aperture returns a refusal report instead of raising `TypeError` (#355).
+- Every JSON API method answers an exception it does not document as `INTERNAL_ERROR` with the exception's `type`
+  (through `json_api.call_method`; `run_results` and `configurations_comparison` also when called directly), as the
+  command line's exit 70 does, instead of raising it to the host (#45).
 - The `cavity` and `thermal` rows of `os-optics capabilities` name the `pattern_files` and `pattern_dir` arguments their
   entry points take (#416). A grating order's groove path adds its three components in index order, the same bits on
   every Python, as its description says; the built-in `sum` compensated them from Python 3.12 (#413).
