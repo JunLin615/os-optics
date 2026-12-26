@@ -141,6 +141,12 @@ CLI_EXIT_STDLIB = {"traceback"}
 # (``secrets``) so a handle issued before the runtime started again is never taken for a new one. Neither enters a number.
 PREPARED_MODULE = "local/prepared.py"
 PREPARED_IMPORTS = {"threading", "secrets"}
+# ``results/modulator_field.py`` keeps the latest MODULATOR_FIELD normalization weights across analyses (``_SharedWeights``,
+# at most ``SHARED_WEIGHTS_BYTES``, least recently used first out): a lock (``threading``) orders the calls a threaded host
+# makes on that store (no thread is started). The weights are a function of their key alone (arguments and sampling
+# settings) and read-only, so a held one and a fresh one are the same numbers.
+MODULATOR_FIELD_MODULE = "results/modulator_field.py"
+MODULATOR_FIELD_IMPORTS = {"threading"}
 
 
 def _catalog_allowance(rel: str) -> set[str]:
@@ -169,6 +175,7 @@ def test_no_forbidden_imports(path):
     forbidden = forbidden - RUN_MONITOR_IMPORTS if rel == RUN_MONITOR else forbidden
     forbidden = forbidden - MONITOR_PROVIDERS_IMPORTS if rel == MONITOR_PROVIDERS else forbidden
     forbidden = forbidden - PREPARED_IMPORTS if rel == PREPARED_MODULE else forbidden
+    forbidden = forbidden - MODULATOR_FIELD_IMPORTS if rel == MODULATOR_FIELD_MODULE else forbidden
     forbidden = forbidden - _catalog_allowance(rel)
     bad = _imports(ast.parse(path.read_text(encoding="utf-8"))) & forbidden
     assert not bad, f"{path.name} imports forbidden modules: {sorted(bad)}"
@@ -205,6 +212,7 @@ def test_only_declared_third_party_dependencies_are_imported():
         permitted |= MONITOR_PROVIDERS_IMPORTS if rel == MONITOR_PROVIDERS else set()
         permitted |= CLI_EXIT_STDLIB if rel == CLI_EXIT_MODULE else set()
         permitted |= PREPARED_IMPORTS if rel == PREPARED_MODULE else set()
+        permitted |= MODULATOR_FIELD_IMPORTS if rel == MODULATOR_FIELD_MODULE else set()
         permitted |= _catalog_allowance(rel)
         extra = _imports(ast.parse(path.read_text(encoding="utf-8"))) - permitted
         assert not extra, f"{path.relative_to(SRC)} imports undeclared modules {sorted(extra)}"

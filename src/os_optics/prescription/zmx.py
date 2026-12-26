@@ -342,19 +342,12 @@ def _check_end(block: _Block, *, image: bool = False, warnings: list[ImportWarni
         raise block["SURF"].unsupported("defines a profiled object or image")
 
 
-def _section(block: _Block, unit: str, face: bool, warnings: list[ImportWarning]) -> dict:
-    """The rectangle (``SQAP``) and the decentre (``OBDC``) of the clear aperture of a mirror or a plane in air, as ``IrSurface``
-    fields. ``face``: the surface is a lens face, whose native clear aperture is a circle about its vertex."""
+def _section(block: _Block, unit: str) -> dict:
+    """The rectangle (``SQAP``) and the decentre (``OBDC``) of the clear aperture of a mirror, a plane in air or a lens face, as
+    ``IrSurface`` fields."""
 
     square, decentre = block.get("SQAP"), block.get("OBDC")
     moved = decentre is not None and any(decentre.number(i) for i in range(len(decentre.args)))
-    if moved and face:
-        raise decentre.unsupported("decentres the clear aperture of a lens face; that is read on a mirror or an aperture in air. Export this "  # type: ignore[union-attr]
-                                   "surface with a centred aperture")
-    if square is not None and face:
-        warnings.append(ImportWarning("APERTURE_SHAPE_NOT_MODELLED", "SQAP states a rectangular aperture on a lens face. The "
-                                      "circle of its semi-diameter is used, so light in the circle beside the rectangle passes", square.where))
-        return {}
     if square is not None and ("CLAP" in block or "FLAP" in block):
         raise square.unsupported("conflicts with a second aperture record")
     if moved and square is None and "CLAP" not in block and "FLAP" not in block:
@@ -621,10 +614,13 @@ def _surface(block: _Block, unit: str, warnings: list[ImportWarning], *, inciden
         raise block["OEMA"].unsupported("requires a physical optical surface")
     if clear <= 0 and not automatic:
         raise refuse(E.VALUE_INVALID, "the optical surface requires a positive clear semi-diameter", diam.where)
-    section = _section(block, unit, not mirror and (material is not None or incident_glass), warnings)
+    section = _section(block, unit)
     if section:
-        # the section's own size and place, not the beam's distance from the vertex or a round blank's edge, bound the mirror
-        clear, profile, mechanical, automatic = section.pop("clear_semi_diameter_mm", clear), None, None, False
+        clear, automatic = section.pop("clear_semi_diameter_mm", clear), False
+        if mirror or not (material is not None or incident_glass):
+            # the section's own size and place, not the beam's distance from the vertex or a round blank's edge, bound the mirror
+            profile, mechanical = None, None
+        # (a lens face keeps its round body, DIAM and MEMA, around the part of it that passes light)
     return IrSurface(where.surface, where, clear, **section, radius_mm=radius, conic=block["CONI"].number() if "CONI" in block else None,
                      aspheric_mm=asphere, sag=sag, diffractive=diffractive, thickness_mm=_distance(block.require("DISZ"), unit), material=material,
                      profile_semi_diameter_mm=profile, profile_location=block.get("OEMA", diam).where if profile is not None else None,

@@ -185,9 +185,6 @@ class _Surface:
         centre = tuple(ir.to_mm(mods[k].scalar(), unit) if k in mods else Decimal(0) for k in ('ADX', 'ADY'))
         if any(centre):
             section['aperture_center_mm'] = centre
-        if section and not mirror and not inert:
-            raise mods[next(k for k in _SECTION if k in mods)].unsupported('a rectangular or decentred clear aperture is read on a mirror or an '
-                                                                           'aperture in air')
         bounded = 'CIR' in mods or 'clear_half_widths_mm' in section
         if any(centre) and not bounded:
             raise refuse(E.FIELD_MISSING, 'ADX and ADY move an aperture: give it with CIR or REX and REY', location)
@@ -204,6 +201,8 @@ class _Surface:
         edge = ir.to_mm(mods['EDGE'].scalar(), unit) if 'EDGE' in mods else None
         if edge is not None and edge < clear:
             raise refuse(E.EDGE_INVALID, 'CIR EDG is smaller than the clear radius', mods['EDGE'].location)
+        if edge is not None and section and not mirror and not inert and edge < ir.IrSurface('', location, clear, **section).clear_reach_mm:
+            raise refuse(E.EDGE_INVALID, 'CIR EDG does not reach the edge of the decentred or rectangular clear aperture', mods['EDGE'].location)
         profile = [k for k in mods if k in {'SPH', 'CON', 'ASP'}]
         if len(profile) > 1:
             raise refuse(E.ROW_INVALID, 'Conflicting surface profiles', mods[profile[-1]].location)

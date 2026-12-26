@@ -126,6 +126,10 @@ os-optics results freshness run --project project.json
 对应的额定值目标保持 `INDETERMINATE`。`LIGHT_HELD_IN_LENS` 表示追迹未跟随的光以超过临界角的角度射到透镜表面，
 或在下一次反射前两次穿过同一表面；提示会列出透镜的各个表面和角度。减小该透镜处的光束尺寸或入射角即可得到上界。
 `CLOSED_RETURN_NOT_BOUNDED` 会列出光可能循环经过的表面。
+引擎无法为其内部折返给出上界的实心元件也会在此列出，原因见 `solid_fold_reasons`：例如 `SEVERAL_BODY_MEDIA`
+（胶合复合棱镜或格兰棱镜）、`CRYSTAL_BODY` 或 `NOT_ONE_CONVEX_BODY`（L 形、U 形或 V 形实心元件，或同一元件中的两块平板）。
+各表面依次排成一列的实心元件（胶合平板叠层、沃拉斯顿或罗雄棱镜）保留其上界；若该列中的平面彼此倾斜，
+引擎尚未证明这些上界涵盖全部内部折返（issue #420）。
 
 光束旁边的元件可能把一部分光转到有功率额定值的表面上。该表面的曝光结果会在 `turned_light` 中列出这部分光，
 包括使其转向的表面（`turned_at`）以及它在该处可能产生的最大辐照度。这个上界较宽，因此即使到达的光很少，
@@ -164,6 +168,10 @@ JSON 摘要在 `exit_contract` 中注明所用规则。无法修改命令行的�
 你的其他文件以及运行旁的 `project.json` 都会保留。运行不会覆盖不是由它写入的文件：`--out-dir` 中
 与运行文件同名的用户文件会使运行以退出码 64 停止，该文件保持不变。这也包括你放在那里的调制器图案文件
 （`.npy`），即使之前的运行读取并列出了它：同名图案内容不同的运行会以退出码 64 停止。
+
+退出码 70 表示 os-optics 内部错误：打印的 JSON 中代码为 `INTERNAL_ERROR`，并给出异常类型，回溯信息写到标准错误。
+通过 JSON API（`json_api.call_method`）调用 os-optics 的程序会在回复中得到同样的代码和类型，而不是 Python 异常。
+请用 `os-optics feedback submit --category PROBLEM` 报告此类错误。
 
 `results targets` 成功返回时退出码为 0，即使目标未满足；`results freshness` 的退出码
 0、1、2 分别表示 `CURRENT`、`HISTORICAL`、`UNDETERMINED`。科学任务是否完成应依据结构化

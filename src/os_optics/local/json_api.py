@@ -421,7 +421,7 @@ from .artifacts import (
 from .catalog import StoredCatalog, _validation_message, catalog_resolution_status, load_project, load_public_catalog
 from .catalog import install_catalog as _install_catalog
 from .advisories import WARNING_CODES, configuration_warnings, project_warnings
-from .api_registry import ApiRegistry, _binary, call_registered
+from .api_registry import INTERNAL_ERROR as INTERNAL_ERROR, ApiRegistry, _binary, call_registered, internal_error_reply
 from .catalog_update import update_project_catalog as _update_project_catalog
 from .compile import model_fidelity
 from .errors import LocalRunError, LocalRunErrorCode, LocalRunProblem
@@ -517,7 +517,8 @@ def call_method(method: str, params: Any = None, *, file_map: Any = None, data: 
     ``(reply, files)``, the JSON-safe reply and the bytes it carries (``None`` when none). ``params``: the method's
     parameters by name; ``file_map`` / ``data``: the ``{file name: bytes}`` map / raw bytes for the parameter the method
     declares for them (``API_METHODS[method].file_map`` / ``.data``). An unknown method gives the error code
-    ``METHOD_NOT_IN_RUNTIME``, parameters that do not fit it ``INPUT_INVALID`` (``os_optics.local.api_registry``)."""
+    ``METHOD_NOT_IN_RUNTIME``, parameters that do not fit it ``INPUT_INVALID``, an exception the method raises that none of
+    its refusals documents ``INTERNAL_ERROR`` with the exception's class as ``type`` (``os_optics.local.api_registry``)."""
 
     return call_registered(API_METHODS, method, params, file_map=file_map, data=data)
 
@@ -2590,8 +2591,7 @@ RESULT_QUERY_FIELDS = {
 EXPORT_MEDIA_TYPES = {"csv": "text/csv", "jsonl": "application/jsonl", "json": "application/json", "npz": "application/octet-stream"}
 #: The JSON type of a query value (``None`` = absent), checked before the query runs; ``crossing_index``, ``min_rays``,
 #: ``offset`` and ``limit`` are checked where they are read. What a query raises after that on run files that verify is
-#: not the caller's: ``INTERNAL_ERROR``.
-INTERNAL_ERROR = "INTERNAL_ERROR"
+#: not the caller's: ``INTERNAL_ERROR`` (``os_optics.local.api_registry``), as is any exception no query documents.
 _TEXT_FIELDS = ("monitor", "path", "element", "source_id", "reference", "export_kind", "format", "device")
 _NUMBER_FIELDS = ("wavelength_nm", "half_extent_mm", "samples")
 
@@ -2737,13 +2737,12 @@ def run_results(files: Any, query: Any = None) -> dict[str, Any]:
     except (TypeError, ValueError, KeyError, AttributeError, RecursionError) as exc:
         if results is not None and results.integrity_problems == ():
             # (the files verify and every query value has its type: the failure is os-optics's own)
-            reply = _drawing_error(INTERNAL_ERROR, f"os-optics failed with an internal error ({type(exc).__name__}: {exc}); "
-                                                   "report it with the query you sent")
-            reply["error"]["type"] = type(exc).__name__
-            return reply
+            return internal_error_reply(exc, "run_results")
         if isinstance(exc, (AttributeError, RecursionError)):  # run files of an unexpected structure (not verified)
             return _drawing_error("RUN_NOT_READABLE", f"the run files have an unexpected structure ({type(exc).__name__})")
         return _drawing_error(RESULTS_QUERY_INVALID, f"invalid query value: {type(exc).__name__}: {exc}")
+    except Exception as exc:  # (any other exception, on files that verify or not: os-optics's own)
+        return internal_error_reply(exc, "run_results")
     return {"ok": True, "query": dict(query), "result": result}
 
 
@@ -2756,7 +2755,8 @@ def configurations_comparison(files: Any, paraxial: Any = None) -> dict[str, Any
     its in-memory files (``run_project``'s ``files``): ``{"ok": True, **AnalysisResultV1}``. ``paraxial`` (optional): a
     paraxial request (``{"components": [...], "wavelength_nm": W}``, as ``paraxial_analysis`` takes it) evaluated in each
     configuration (``efl_mm``, ``bfl_mm``). Files that are not a run of configurations give ``{"ok": False, "error":
-    {"code": "CONFIGURATIONS_RUN_INVALID", ...}}``."""
+    {"code": "CONFIGURATIONS_RUN_INVALID", ...}}``; an exception no refusal documents gives ``INTERNAL_ERROR`` with its
+    ``type``."""
 
     files, error = _file_map(files, RUN_FILES_SHAPE, bytes_only=False)
     if error is not None:
@@ -2772,6 +2772,8 @@ def configurations_comparison(files: Any, paraxial: Any = None) -> dict[str, Any
         return _error(exc.problems)
     except (KeyError, TypeError, ValueError, OSError, RecursionError) as exc:
         return _drawing_error(CONFIGURATIONS_RUN_INVALID, f"the run files cannot be read ({type(exc).__name__})")
+    except Exception as exc:  # (any other exception: os-optics's own)
+        return internal_error_reply(exc, "configurations_comparison")
     return {"ok": True, **comparison.model_dump(mode="json", by_alias=True)}
 
 

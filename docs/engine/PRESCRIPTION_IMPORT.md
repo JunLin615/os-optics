@@ -96,7 +96,9 @@ The entrance pupil is the unfolded one when only plane mirrors are tilted before
 
 A mirror can use a rectangle of its surface, or a part beside its vertex: `SQAP` and `OBDC` in `.zmx`, `REX`, `REY`, `ADX` and `ADY` in `.seq`, a special aperture in `.len`. Such a mirror becomes one reflecting face (`SURFACE_SET`) with that clear aperture, placed at the parent's vertex. Light beside the section passes, as it does beside a cut segment, where the round body of a centred mirror would block it. The face carries no substrate. Its design body is the box around the section, and the assembly check uses that box. The report's `clear_aperture` gives the centre and half widths.
 
-The same apertures are read on a plane in air, the stop included. The plate is then drawn about the opening's own centre with a 2% rim (`STOP_PLATE_SIZED`), and light beyond the plate passes. A round stop without a stated rim gets the same small plate when the design contains sections, because a wide plate would stand in another leg. With a sectioned stop the declared pupil is not checked against the stop (`APERTURE_NOT_SAMPLED`), and without a stated pupil size the Project has no system aperture. On a lens face a decentred aperture is refused and a rectangle is replaced by its circle (`APERTURE_SHAPE_NOT_MODELLED`). A hole in a section and rectangular obscurations are refused.
+The same apertures are read on a plane in air, the stop included. The plate is then drawn about the opening's own centre with a 2% rim (`STOP_PLATE_SIZED`), and light beyond the plate passes. A round stop without a stated rim gets the same small plate when the design contains sections, because a wide plate would stand in another leg. With a sectioned stop the declared pupil is not checked against the stop (`APERTURE_NOT_SAMPLED`), and without a stated pupil size the Project has no system aperture. A hole in a section and rectangular obscurations are refused.
+
+On a lens face the same records state the part of the face that passes light (`SQAP`, `OBDC` with `CLAP`; `REX`, `REY`, `ADX`, `ADY`; a special aperture; the CSV columns below). The element keeps its round body about the axis, and only the clear aperture changes: the native face carries the rectangle or the circle beside its vertex, and light that meets the face outside it is stopped there. The body reaches at least the farthest point of every face's clear aperture, rounded up to 10⁻⁶ mm. A mechanical semi-diameter, `CIR EDG` or, in `.len`, the face's `AP` radius that ends the face inside that point is refused (`EDGE_INVALID`). The two halves of a cemented interface must state the same aperture. A decentred aperture leads the light off the axis, so the import then follows each field's chief ray as for a section of a mirror, while a rectangle about the vertex keeps the light on the axis. When such a face clips the declared pupil, which is a circle on the axis, the import states it (`APERTURE_NOT_SAMPLED`) and does not refuse the file. The [tests](../../tests/test_prescription_lens_face_apertures.py) read one singlet in all four formats and compare the native trace of a grid of rays across the pupil with a separate Snell trace: every ray stops at the face whose aperture it misses, and the others land on the image plane within 10⁻⁹ mm of the reference. An export of such a face is refused by name (`SURFACE_TYPE_UNREPRESENTABLE`).
 
 The [tests](../../tests/test_prescription_off_axis_apertures.py) import an off-axis three-mirror telescope and the four-mirror telescope of US patent 8,011,793 and compare every field's image point with a separate sequential trace to 10⁻⁷ mm. In first-order analysis a section counts as its parent mirror.
 
@@ -224,7 +226,7 @@ One row per surface, in the order light meets them. Header names are not case-se
 | `diffraction_order` | no | the traced order of a `DIFFRACTIVE` surface; blank: 1 |
 | `relief_design_nm`, `relief_depth_um`, `relief_levels` | no | the relief of a `DIFFRACTIVE` surface: the vacuum wavelength it is blazed for or its depth, and its number of steps |
 | `comment` | no | free text, not imported |
-| `half_width_x`, `half_width_y` | no | half widths of a rectangular clear aperture, on a mirror or an aperture stop in air |
+| `half_width_x`, `half_width_y` | no | half widths of a rectangular clear aperture, on a mirror, a lens face or an aperture stop in air |
 | `aperture_decenter_x`, `aperture_decenter_y` | no | the centre of that surface's clear aperture (round or rectangular) from its vertex: an [off-axis section](#off-axis-sections) |
 | `hole_semi_diameter` | no | radius of a mirror's central hole |
 | `decenter_x`, `decenter_y`, `tilt_x`, `tilt_y`, `tilt_z`, `tilts_first` | no | the move of a `COORDBRK` row (see below), refused on other rows unless blank or zero |
@@ -596,7 +598,7 @@ or coating is narrowed to the part all of them cover; the report's `wavelength_b
 These are refused with an `UNSUPPORTED_FEATURE` error naming the row:
 
 - decentres and tilts between two faces of one element;
-- a decentred clear aperture on a lens face, and an elliptical one on any surface;
+- an elliptical clear aperture on any surface, and a rectangular or decentred one on a plane in air that is no aperture stop;
 - mirrors in glass;
 - non-sequential surfaces, gradient-index media, gratings, holograms, ideal paraxial surfaces, and a diffractive phase on a
   mirror or with air on both sides;

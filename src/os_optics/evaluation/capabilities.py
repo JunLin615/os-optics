@@ -335,7 +335,7 @@ ANALYSES: tuple[Capability, ...] = (
                command="os-optics results detector [RUN --monitor ID | --field FILE] --detector FILE", request_schema="detector-model",
                controls=("interference_wavelength_tol_nm",), method="Pixel integration with the stated detector model."),
     Capability("cavity", LOCAL, ANALYSIS, "The modes, stability and injection of a linear cavity of a Project.",
-               entry_point="os_optics.local.cavity_analysis(project, request, catalog=None), or "
+               entry_point="os_optics.local.cavity_analysis(project, request, catalog=None, pattern_files=None, pattern_dir=None), or "
                            "os_optics.results.RunResults.cavity(request, catalog=None)",
                command="os-optics project cavity PROJECT --request FILE, or os-optics results cavity RUN --request FILE",
                controls=("gaussian_scope_divergence_rad", "gaussian_max_w_over_radius", "negligible_power_fraction"),
@@ -347,7 +347,7 @@ ANALYSES: tuple[Capability, ...] = (
                method="Paraxial ray-transfer matrices."),
     Capability("thermal", LOCAL, ANALYSIS, "A design at stated temperatures: the expanded Project, its first-order numbers and "
                "defocus, and its requirements at each one.",
-               entry_point="os_optics.local.thermal_sweep(project, request, catalog=None), or "
+               entry_point="os_optics.local.thermal_sweep(project, request, catalog=None, pattern_files=None, pattern_dir=None), or "
                            "os_optics.local.project_at_temperature(project, temperature_c, expansion, catalog=None)",
                command="os-optics project thermal PROJECT --request FILE", request_schema="thermal-sweep-request",
                method="Linear expansion of elements and mount distances, indices at the temperature, paraxial ray-transfer matrices."),

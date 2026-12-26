@@ -148,6 +148,11 @@ stays `INDETERMINATE`. `LIGHT_HELD_IN_LENS` means that light left out of the tra
 lens face beyond the critical angle or passes a face twice before its next reflection; the
 notice gives the lens faces and the angles. Reduce the beam or its angle at that lens to
 obtain a bound. `CLOSED_RETURN_NOT_BOUNDED` names the surfaces the light can circulate through.
+A solid whose internal folds the engine cannot bound is named there too, with the reason in
+`solid_fold_reasons`: for example `SEVERAL_BODY_MEDIA` (a cemented compound prism or a Glan prism),
+`CRYSTAL_BODY` or `NOT_ONE_CONVEX_BODY` (an L, U or chevron-shaped body, or two plates in one element).
+Solids whose faces stand in a row (a cemented stack, a Wollaston or Rochon prism) keep their bounds; for
+tilted planes in such a row, the engine has not yet shown that those bounds hold every internal fold (issue #420).
 
 An element beside a beam can turn part of it onto a rated surface. That surface's exposure lists the light
 in `turned_light`, with the surfaces that turn it (`turned_at`) and the most irradiance it can bring there. The
@@ -194,6 +199,11 @@ with exit 130 and leaves `run_stopped.json` in place of the run; your other file
 of yours under a run-file name in `--out-dir` stops it with exit 64 and stays unchanged. This
 includes a modulator pattern file (`.npy`) of yours there, also one an earlier run read and
 listed: a run whose pattern of that name has other content stops with exit 64.
+
+Exit 70 is an internal error of os-optics: the printed JSON has the code `INTERNAL_ERROR` and
+the exception's type, and the traceback goes to standard error. A program that calls os-optics
+through the JSON API (`json_api.call_method`) gets the same code and type in the reply instead
+of a Python exception. Report it with `os-optics feedback submit --category PROBLEM`.
 
 The read command `results targets` exits 0 when it answers, including an unmet target.
 `results freshness` uses 0 for `CURRENT`, 1 for `HISTORICAL` and 2 for `UNDETERMINED`.

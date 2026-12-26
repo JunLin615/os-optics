@@ -2013,7 +2013,11 @@ before the Project has a complete run.
 `json_api.capabilities()["json_api_methods"]` lists its methods, and `json_api.call_method(method, params, file_map=...,
 data=...)` calls one by name with its parameters as a JSON object (the files or bytes a method takes go in `file_map` /
 `data`; the reply's files come back beside it): the entry point for a local host that is not a Python program.
-An unknown method answers `METHOD_NOT_IN_RUNTIME`, parameters that do not fit it `INPUT_INVALID`.
+An unknown method answers `METHOD_NOT_IN_RUNTIME`, parameters that do not fit it `INPUT_INVALID`. An exception a method
+raises that no refusal of it documents answers `INTERNAL_ERROR` (`{"ok": false, "error": {"code": "INTERNAL_ERROR", "type",
+"problems": [{"code", "message"}]}}`, `type` the exception's class), the JSON counterpart of the command line's exit 70;
+`run_results` and `configurations_comparison` answer it so when called directly too. An interrupt (`KeyboardInterrupt`,
+`SystemExit`) is not caught.
 
 ## Compose systems from reusable layouts
 
@@ -2680,7 +2684,8 @@ os-optics (an exception no command documents, on input that is good: JSON `{"sta
 "INTERNAL_ERROR", "type", "message"}}` on stdout with the exception's class as `type`, the traceback on stderr), 130
 Ctrl-C. A `results` / `export` command that fails on a run directory that does not verify answers `RUN_NOT_READABLE`
 (64) with the `project verify` command to run; `json_api.run_results` with `verify` true answers `INTERNAL_ERROR` for a
-failure on files that verify, and refuses a query value of the wrong JSON type by name (`RESULTS_QUERY_INVALID`).
+failure on files that verify, and refuses a query value of the wrong JSON type by name (`RESULTS_QUERY_INVALID`); an
+exception no query documents answers `INTERNAL_ERROR` on files verified or not.
 
 The "never raises" guarantee above applies to the `validate()` / `validate_json()` entry points: physical and
 contract-validation outcomes are always represented by the `ValidationResult` model, never raised as exceptions.
