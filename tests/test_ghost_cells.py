@@ -38,6 +38,7 @@ from os_optics.results import ghost_cells as cells_of
 from os_optics.results import load_run
 from os_optics.results.ghost_trace import GhostTracer
 from os_optics.scene.lower import lower_scene
+from os_optics.scene.model import ApertureG
 from test_ghosts import LINE, NBK7, _ghost_project, _nbk7, _prescription
 
 WL = 587.5618
@@ -476,6 +477,87 @@ def test_the_span_of_a_face_along_an_axis_holds_every_point_of_its_support():
                 assert low <= along.min() and along.max() <= high
                 if k == 0 and surf.geometry != "sag":  # (on its own axis it is no wider than the face's own extent there)
                     assert high - low <= along.max() - along.min() + 1e-3
+
+def _rotated(surf, turn: np.ndarray, pivot: np.ndarray):
+    """``surf`` turned by the rotation matrix ``turn`` about ``pivot``."""
+    point, way = (lambda p: pivot + turn @ (p - pivot)), (lambda v: turn @ v)
+    return replace(surf, origin=point(surf.origin), normal=way(surf.normal), u_axis=way(surf.u_axis), v_axis=way(surf.v_axis),
+                   center=point(surf.center), cap_axis=way(surf.cap_axis))
+
+
+def test_the_span_of_a_face_tilted_a_hair_from_the_axis_holds_every_point_of_its_support():
+    """Faces tilted 1e-10 to 1e-5 rad from the axis they are projected on (two faces of a lens a hair out of parallel): the cosine
+    of such a tilt rounds to 1, so the sine has to come from the axes themselves, not from it; a mount ring 10.5 mm out moves by
+    up to 1e-4 mm along the axis."""
+    rng = np.random.default_rng(17)
+    for text in (_prescription(RADIUS, -RADIUS, THICKNESS, 27.0, SEMI), _aspheric(), _pair()):
+        surfaces, cfg = _scene(text)
+        for surf in surfaces.values():
+            if surf.interaction.kind == "observe":
+                continue
+            reach = cells_of._reach(surf)
+            count = 2000
+            phi = rng.uniform(0.0, 2.0 * math.pi, count)
+            rho = reach * (1.0 - 1e-12) * np.where(np.arange(count) < count // 2, 1.0, np.sqrt(rng.random(count)))
+            o = np.stack([np.full(count, -300.0), rho * np.cos(phi), rho * np.sin(phi)], axis=1)
+            h = intersect(surf, o, np.tile([1.0, 0.0, 0.0], (count, 1)), cfg)
+            found = h.point[np.isfinite(h.t)]
+            assert found.shape[0] > count // 2
+            for tilt in (1e-10, 1e-9, 3e-9, 1e-8, 1e-7, 1e-6, 1e-5):
+                c, s = math.cos(tilt), math.sin(tilt)
+                about = rng.uniform(0.0, 2.0 * math.pi)  # (the tilt about an axis at this angle in the y-z plane)
+                k = np.array([0.0, math.cos(about), math.sin(about)])
+                cross = np.array([[0.0, -k[2], k[1]], [k[2], 0.0, -k[0]], [-k[1], k[0], 0.0]])
+                turn = c * np.eye(3) + s * cross + (1.0 - c) * np.outer(k, k)
+                pivot = rng.uniform(-5.0, 5.0, 3)
+                tilted = _rotated(surf, turn, pivot)
+                points = pivot + (found - pivot) @ turn.T
+                for axis in (np.array([1.0, 0.0, 0.0]), np.array([-1.0, 0.0, 0.0])):
+                    anchor = rng.uniform(-20.0, 20.0, 3)
+                    low, high = cells_of._span(tilted, anchor, axis, cfg)
+                    along = dot(points - anchor, np.broadcast_to(axis, points.shape))
+                    assert low <= along.min() and along.max() <= high, (surf.surface_id, tilt)
+
+
+def test_light_inside_a_lens_that_goes_beyond_the_face_ahead_is_not_cleared_by_where_that_face_ends():
+    """A cell inside the first lens of the pair, starting on its flat front face and turned 0.5 rad outward, so that some of its
+    rays pass beyond the rear face's mount ring and go on straight: those rays do not end on the rear face, so the rear face's
+    span does not clear the plane beside the lens (0.5 mm beyond its ring) that some of them meet first, though the spans of both
+    faces lie wholly below that plane along its axis."""
+    surfaces, cfg = _scene(_pair())
+    front, rear = surfaces["LENS/L1-S1"], surfaces["LENS/L1-S2"]
+    x0 = float(front.origin[0])
+    side = replace(front, surface_id="SIDE/S", owner_id="SIDE", origin=np.array([x0 + 3.0, 0.0, 11.0]), normal=np.array([0.0, 0.0, 1.0]),
+                   u_axis=np.array([1.0, 0.0, 0.0]), v_axis=np.array([0.0, 1.0, 0.0]), aperture=ApertureG("circle", 10.0), mount_margin=0.0,
+                   walls=(), profile_edge=None, flange_z=None, outline=None)
+    turn = 0.5
+    cells = cells_of.LightCells(np.array([[x0, 0.0, 6.5]]), np.array([[math.cos(turn), 0.0, math.sin(turn)]]), np.array([4.0]),
+                                np.array([0.01]), np.array([1.0]), np.array([1.0]), front, on_start=True)
+    met = cells_of.meet(cells, rear, cfg)
+    ending = met.placed & (met.support_room >= np.where(met.placed, met.e, 0.0))
+    length = np.where(met.placed, met.t + met.advance, np.inf)
+    assert not ending[0]
+    # rays drawn inside the cell, starting on the front face within its ring; the rear face (R -20 mm, its vertex 5 mm behind the
+    # front's) written out here, its ring 10.5 mm from the axis
+    count = 20000
+    o, d = _drawn(np.random.default_rng(29), cells.rows(np.zeros(count, dtype=np.intp)))
+    o[:, 0] = x0
+    on_front = o[:, 1] ** 2 + o[:, 2] ** 2 <= MOUNT * MOUNT
+    rel = o - np.array([x0 - 15.0, 0.0, 0.0])
+    b = np.sum(rel * d, axis=1)
+    out = -b + np.sqrt(b * b - (np.sum(rel * rel, axis=1) - 400.0))  # (from inside the sphere, the way out)
+    exit_point = o + out[:, None] * d
+    on_rear = exit_point[:, 1] ** 2 + exit_point[:, 2] ** 2 <= MOUNT * MOUNT
+    t_side = (11.0 - o[:, 2]) / d[:, 2]
+    hit = o + t_side[:, None] * d
+    in_side = (hit[:, 0] - x0 - 3.0) ** 2 + hit[:, 1] ** 2 <= 100.0
+    within = dot(hit - cells.o, np.broadcast_to(cells.d[0], hit.shape)) <= length[0]
+    first = on_front & in_side & within & (~on_rear | (t_side < out))
+    assert first.sum() > 20
+    assert bool(cells_of.may_meet(cells, side, length, cfg, rear, ending)[0])
+    # (were every ray to end on the rear face, the spans of the two faces would clear it)
+    assert not bool(cells_of.may_meet(cells, side, length, cfg, rear, np.array([True]))[0])
+
 
 def test_no_ray_of_a_cell_starting_on_a_face_meets_a_face_it_is_said_to_miss():
     """Cells and rays drawn inside them along a ghost of the pair: into the first lens, reflected at its rear face and at its front

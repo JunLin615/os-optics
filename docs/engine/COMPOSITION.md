@@ -262,7 +262,12 @@ interface ports (`interfaces`: `point_mm`, `direction`, `wavelength_band_nm`, `a
 as the Project component it became, `null` once that component is deleted) in the Project's design frame at the
 instance's current placement, so after a transform of the whole instance they are where the instance now is; a composed
 module's nested instances report theirs through both placements. `workspace record WS RUN_DIR` records a
-run made elsewhere (for example in a browser host) when it ran on this exact Project.
+run made elsewhere (for example in a browser host) when it ran on this exact Project, or on one of its configurations
+(`configured(id)`: `RUN_DIR` is `configurations/<id>/` of a run of the configurations). Such a validation's freshness
+is that configuration's: `CURRENT` while the configuration's Project hash and Engine input hash are the ones it ran on,
+so editing another configuration leaves it current; after an edit it is compared with the configuration that still has
+the physics it ran on (a target edit alone gives `TARGETS_CHANGED`), and it is `HISTORICAL` with `PHYSICS_CHANGED`
+once no configuration has that physics.
 
 The local trace budget (512 paths, 2048 trace steps, 64 interactions per path) is part of the Engine input and is the
 same for composed systems: a system whose light needs more paths reports the incomplete evaluation (affected targets
