@@ -175,6 +175,12 @@ _PLAN_RULES: dict[PlanFindingCodeV1, FindingRule] = {
         "puts the Project's design +Z axis along lab height. Turn the design in the Project (os-optics project update, op "
         "transform) so its optical axis is horizontal. When details.changes lists BEAM_HEIGHT, a lower --beam-height-mm also "
         "brings it down."),
+    _F.OPTICAL_AXIS_VERTICAL: _rule(
+        _S.INFO, (0,), None, (_C.PLAN_LAYOUT,),
+        "The optical axis of these design items is vertical in the lab (details.items), as for a prescription imported along "
+        "+Z. To lay the design horizontal at the beam height, turn every component and free observation plane in the Project "
+        "a quarter turn about details.turn_axis around details.turn_pivot_mm, move them by details.translation_mm (os-optics "
+        "project update, op transform), derive with --from."),
 }
 
 _ISSUE_SEVERITY: dict[LocalValidationStatusV1, FindingSeverityV1] = {

@@ -2224,8 +2224,16 @@ judge the origin: where the item stands and where the beam passes. Light sources
 other non-source origin with the edge margin after a recentring `set_board`; `CUSTOMER_TABLE` when a table of
 `MAX_TABLE_SIZE_MM` a side does (`customer_table_min_size_mm` is a size that derive lays the design out on: with
 hardware it counts the reserved envelopes and one hole pitch, because the holders stand on the holes);
-`BEAM_HEIGHT` when a height within the policy range clears it without causing the opposite finding. The messages of the
-finding rules are fixed: a stored revision with another message does not load. With no optic
+`BEAM_HEIGHT` when a height within the policy range clears it without causing the opposite finding. The same design
+items whose optical axis (local +Z) is vertical in the lab within the policy's `horizontal_tolerance` give one plan-wide
+INFO `OPTICAL_AXIS_VERTICAL` (`_vertical_axis_findings`; `details.items`, the first `VERTICAL_ITEM_LIST_MAX` with their
+`optical_axis_lab`, and `items_total`), which changes no status. Its details carry the `PROJECT_POSE` recipe for the
+Project (`project_pose_turn`): a quarter turn about design X or Y, whichever the component origins spread along more (X on
+a tie), around the mean of the component origins (`turn_pivot_mm`), then the move `(0, 0, -H)` that puts their mean height
+at design z = 0. The recipe turns every component and every free observation plane, so the optics stay the same; the
+finding carries no op list because finding details are limited to `FINDING_DETAILS_MAX_BYTES` and
+`FINDING_DETAILS_MAX_DEPTH`. The messages of the finding rules are fixed: a stored revision with another message does not
+load, so new guidance comes as a new code with its own message. With no optic
 to mount, `derive` sizes and centres the board on the XY span of the non-source origins, using all origins only when
 every part is a light source. On the anchor-only path, an explicit `--beam-height-mm` outside the mechanical policy's
 inclusive range is refused before writing a revision (`PROJECT_REJECTED`, with the requested and supported heights).

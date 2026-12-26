@@ -252,27 +252,93 @@ def test_a_customer_table_of_any_accepted_size_derives_and_a_larger_one_is_refus
     assert code == 65 and edited["error"]["details"]["location"] == "customer_table.size", edited
 
 
-def test_the_documented_project_pose_recipe_lays_keck_horizontal_at_the_beam_height(projects, tmp_path):
-    """#145: the PROJECT_POSE recipe of docs/en/assembly-plan.md -- a quarter turn about the axis the components are spread
-    along, pivot selection_centroid, then a translation by minus the mean origin height -- puts Keck's origins at the beam
-    height: no PLACEMENT_ABOVE_HEIGHT_RANGE remains, and PLACEMENT_BELOW_BOARD only for the bodies of its mirrors, metres
-    in diameter (#141), beside the span off the board."""
+VERTICAL = "OPTICAL_AXIS_VERTICAL"
+
+
+def _vertical(plan: str, catalog_file: str | None) -> list[dict]:
+    """The OPTICAL_AXIS_VERTICAL findings of a plan's head, from ``show --json`` (INFO, so not in the summary)."""
+
+    code, revision = run("assembly", "plan", "show", plan, "--json", catalog=catalog_file)
+    assert code in (0, 1) and revision is not None
+    return [f for f in revision["findings"] if f["code"] == VERTICAL]
+
+
+def _turn(project: Path, details: dict, out: Path) -> dict:
+    """The PROJECT_POSE recipe of docs/en/assembly-plan.md with the numbers of an OPTICAL_AXIS_VERTICAL finding: every
+    component and every free observation plane, a quarter turn about ``turn_axis`` around ``turn_pivot_mm``, then the move
+    by ``translation_mm``; written to ``out`` with ``project update``."""
+
+    document = json.loads(project.read_text(encoding="utf-8"))
+    ids = [c["instance_id"] for c in document["components"]]
+    ids += [o["observation_id"] for o in document.get("observations", []) if o.get("device_instance_id") is None]
+    ops = project.parent / f"{out.stem}.ops.json"
+    ops.write_text(json.dumps([
+        {"op": "transform", "selector": {"ids": ids}, "pivot": {"point_mm": details["turn_pivot_mm"]},
+         "rotation": {"axis": details["turn_axis"], "angle_deg": details["turn_angle_deg"]}},
+        {"op": "transform", "selector": {"ids": ids}, "translation_mm": details["translation_mm"]}]), encoding="utf-8")
+    code, _ = run("project", "update", str(project), "--ops", str(ops), "-o", str(out), mechanical=False)
+    assert code == 0
+    return json.loads(out.read_text(encoding="utf-8"))
+
+
+def _image_distances(document: dict) -> list[float]:
+    """The distance of each component origin from the free image plane: a rigid move of both keeps them."""
+
+    (image,) = [o for o in document["observations"] if o.get("device_instance_id") is None]
+    at = image["pose"]["position_mm"]
+    return [sum((a - b) ** 2 for a, b in zip(c["nominal_pose"]["position_mm"], at, strict=True)) ** 0.5
+            for c in document["components"]]
+
+
+def test_the_vertical_axis_finding_lays_keck_horizontal_at_the_beam_height(projects, tmp_path):
+    """#145: Keck's origins stand up to 17 m high along design +Z. The OPTICAL_AXIS_VERTICAL finding names its four
+    components and gives the PROJECT_POSE recipe: a quarter turn about X, the axis its sources stand off along, around the
+    mean of the origins, then a move by minus their mean height. After it no PLACEMENT_ABOVE_HEIGHT_RANGE remains, and
+    PLACEMENT_BELOW_BOARD only for the bodies of its mirrors, metres in diameter (#141), beside the span off the board."""
     project, catalog_file, _ = projects["keck"]
-    components = json.loads(project.read_text(encoding="utf-8"))["components"]
-    ids = [c["instance_id"] for c in components]
-    height = sum(c["nominal_pose"]["position_mm"][2] for c in components) / len(components)
+    document = json.loads(project.read_text(encoding="utf-8"))
+    height = sum(c["nominal_pose"]["position_mm"][2] for c in document["components"]) / len(document["components"])
     plan = (tmp_path / "plan").as_posix()
     code, derived = run("assembly", "plan", "derive", str(project), "--out", plan, catalog=catalog_file)
     assert code == 1 and codes(derived)[ABOVE] == 2 and codes(derived)[BELOW] == 2
-    ops = tmp_path / "turn.json"
-    ops.write_text(json.dumps([
-        {"op": "transform", "selector": {"ids": ids}, "rotation": {"axis": [1, 0, 0], "angle_deg": 90}, "pivot": "selection_centroid"},
-        {"op": "transform", "selector": {"ids": ids}, "translation_mm": [0, 0, -height]}]), encoding="utf-8")
-    turned = tmp_path / "turned.project.json"
-    code, _ = run("project", "update", str(project), "--ops", str(ops), "-o", str(turned), mechanical=False)
-    assert code == 0
-    for c in json.loads(turned.read_text(encoding="utf-8"))["components"]:
+    (vertical,) = _vertical(plan, catalog_file)
+    details = vertical["details"]
+    assert vertical["severity"] == "INFO" and vertical["item_ids"] == [] and vertical["check"] == "PLAN_LAYOUT"
+    assert [entry["item_id"] for entry in details["items"]] == ["cmp-1", "cmp-2", "cmp-3", "cmp-4"]
+    assert details["items_total"] == 4 and details["changes"] == ["PROJECT_POSE"] and details["beam_height_mm"] == 125
+    assert details["turn_axis"] == [1, 0, 0] and details["turn_angle_deg"] == 90
+    assert details["turn_pivot_mm"][2] == pytest.approx(height) and details["translation_mm"] == [0, 0, pytest.approx(-height)]
+    turned = _turn(project, details, tmp_path / "turned.project.json")
+    assert sum(c["nominal_pose"]["position_mm"][2] for c in turned["components"]) == pytest.approx(0.0, abs=1e-5)
+    for c in turned["components"]:
         assert abs(c["nominal_pose"]["position_mm"][2]) < 10.0  # the axis at design z = 0 (the sources' 8 mm field offset)
-    code, again = run("assembly", "plan", "derive", str(turned), "--from", plan, catalog=catalog_file)
+    assert _image_distances(turned) == pytest.approx(_image_distances(document))  # the image plane turned with them
+    code, again = run("assembly", "plan", "derive", str(tmp_path / "turned.project.json"), "--from", plan, catalog=catalog_file)
     assert code == 1 and again["status"] == "HAS_ERRORS", again
     assert set(codes(again)) == {OUTSIDE, BELOW} and codes(again)[BELOW] == 2
+    assert not _vertical(plan, catalog_file)
+
+
+@pytest.mark.parametrize("case", ["kingslake", "5000548a"])
+def test_an_upright_imported_lens_stack_reports_its_vertical_axis_and_stays_ready(case, projects, tmp_path):
+    """#145: an imported lens stack stands upright on the board with no placement finding. The plan states it with the
+    INFO OPTICAL_AXIS_VERTICAL, which changes no status; derive, show and check give it the same id. Its recipe turns the
+    stack about Y, the axis its field source stands off along, and the plan derived from the turned Project is READY
+    without it, its axis horizontal at the beam height."""
+    project, catalog_file, _ = projects[case]
+    document = json.loads(project.read_text(encoding="utf-8"))
+    plan = (tmp_path / "plan").as_posix()
+    code, derived = run("assembly", "plan", "derive", str(project), "--out", plan, catalog=catalog_file)
+    assert code == 0 and derived["status"] == "READY" and codes(derived) == Counter(), derived
+    (vertical,) = _vertical(plan, catalog_file)
+    code, checked = run("assembly", "plan", "check", plan, "--json", catalog=catalog_file)
+    assert code == 0 and [f["finding_id"] for f in checked["findings"] if f["code"] == VERTICAL] == [vertical["finding_id"]]
+    details = vertical["details"]
+    upright = {c["instance_id"] for c in document["components"] if c["instance_id"] != "SRC2"}  # SRC2: the field source
+    assert details["items_total"] == len(upright) and all(entry["optical_axis_lab"] == [0, 0, 1] for entry in details["items"])
+    assert details["turn_axis"] == [0, 1, 0]
+    turned = _turn(project, details, tmp_path / "turned.project.json")
+    assert _image_distances(turned) == pytest.approx(_image_distances(document))
+    code, again = run("assembly", "plan", "derive", str(tmp_path / "turned.project.json"), "--from", plan, catalog=catalog_file)
+    assert code == 0 and again["status"] == "READY" and codes(again) == Counter(), again
+    assert not _vertical(plan, catalog_file)

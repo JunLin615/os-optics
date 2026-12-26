@@ -152,6 +152,13 @@ decision; neither has been done.
   and the JSON surface takes `pattern_files`.
 - **Assembly plans.** `derive --from PLAN` keeps the recorded derive settings (`--no-inherit` to drop them) (#288);
   `os-optics view PLAN --catalog FILE` (#294); the purchase BOM report states `plan_status` and `findings` (#297).
+- **Vertical optical axes in assembly plans** (#145; plan checks 1.2.0). The plan finding code `OPTICAL_AXIS_VERTICAL`
+  (INFO, the whole plan, check `PLAN_LAYOUT`) lists the design items the plan does not mount whose optical axis stands
+  vertical in the lab, as in a prescription imported along +Z, with the numbers of the `PROJECT_POSE` recipe for the
+  Project (`turn_axis`, `turn_angle_deg`, `turn_pivot_mm`, `translation_mm`). It changes no status, so an upright lens
+  stack stays `READY`, but `status.counts.info` and the finding list of such a plan grow by one when it is checked again.
+  The messages of the placement findings are unchanged, so stored revisions still open. The documented recipe now turns
+  the free observation planes too and uses the mean of the component origins as an explicit pivot.
 
 ### Fixed
 

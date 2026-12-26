@@ -67,7 +67,8 @@ not assemble. `resolve` and hosted previews and drawings are retired (exit 67,
 recovery `USE_LOCAL_PLAN`). Branch on these codes: `PLACEMENT_BELOW_BOARD` (error),
 `PLACEMENT_OUTSIDE_BOARD`, `PLACEMENT_ABOVE_HEIGHT_RANGE` (warnings): a design item's
 declared body (below) or origin against the board; act on `details.changes` (`PROJECT_POSE`,
-`BEAM_HEIGHT`, `BOARD`, `CUSTOMER_TABLE`), which lists only what can clear the finding. `CONFIGURATION_NOT_SELECTED`: a Project with configurations
+`BEAM_HEIGHT`, `BOARD`, `CUSTOMER_TABLE`), which lists only what can clear the finding. `OPTICAL_AXIS_VERTICAL` (info,
+in `show --json`): parts whose optical axis stands vertical; its details give the `PROJECT_POSE` turn and move. `CONFIGURATION_NOT_SELECTED`: a Project with configurations
 is planned on its base geometry; plan one configuration from
 `RUN_DIR/configurations/ID/project.json` with `--run RUN_DIR/configurations/ID` (run the
 derive's `next_argv` without a shell, or `next_commands[shell]`; replace only `RUN_DIR` /

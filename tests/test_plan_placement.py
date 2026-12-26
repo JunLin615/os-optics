@@ -177,7 +177,7 @@ def test_kingslake_import_in_bounds_has_no_placement_finding(tmp_path, projects)
     project = json.loads(projects["kingslake"].read_text(encoding="utf-8"))
     default = derive(project, tmp_path / "plan", KINGSLAKE[1], plan_id="ap-kingslake").revision
     assert default.status.state.value == "READY" and not placement(default.findings)
-    assert default.status.counts.model_dump() == {"error": 0, "unknown": 0, "warning": 0, "info": 7}
+    assert default.status.counts.model_dump() == {"error": 0, "unknown": 0, "warning": 0, "info": 8}  # with OPTICAL_AXIS_VERTICAL
     assert board_sku(default) == BOARD_150 and default.frame.translation_mm[2] == 125
     # the board choice of before (only the smallest board allowed) gives the same decisions
     limited = derive(project, tmp_path / "limited", KINGSLAKE[1], plan_id="ap-kingslake", max_board_size_mm=(150, 150)).revision
@@ -192,6 +192,7 @@ def test_reference_plan_light_source_beside_board_has_no_placement_finding(tmp_p
     assert not placement(revision.findings)
     assert revision.status.state.value == "READY"
     assert all(f.severity.value == "INFO" for f in revision.findings)
+    assert not [f for f in revision.findings if f.code is PlanFindingCodeV1.OPTICAL_AXIS_VERTICAL]  # its axis is horizontal
 
 
 # ------------------------------------------------------------------------------------------------ the levers
@@ -290,6 +291,36 @@ def test_placement_rules_follow_the_finding_rules(code):
         make_finding(code, ("cmp-1",), check=FindingCheckV1.PLAN_LAYOUT, source=FindingSourceV1.CHECK)
     with pytest.raises(ValueError):
         make_finding(code, ("cmp-1", "brd-1"), check=FindingCheckV1.PLAN_INTERFACES, source=FindingSourceV1.CHECK)
+
+
+def test_the_vertical_axis_rule_is_a_plan_wide_info_finding_of_the_layout_check():
+    code = PlanFindingCodeV1.OPTICAL_AXIS_VERTICAL
+    finding = make_finding(code, (), check=FindingCheckV1.PLAN_LAYOUT, source=FindingSourceV1.CHECK,
+                           details={"items": [{"item_id": "cmp-1", "optical_axis_lab": [0.0, 0.0, 1.0]}], "items_total": 1})
+    assert finding_problems(finding) == [] and finding.severity.value == "INFO" and finding.item_ids == ()
+    for name in ("details.items", "details.turn_axis", "details.turn_pivot_mm", "details.translation_mm", "--from"):
+        assert name in FINDING_RULES[code].message
+    with pytest.raises(ValueError):
+        make_finding(code, ("cmp-1",), check=FindingCheckV1.PLAN_LAYOUT, source=FindingSourceV1.CHECK)
+    with pytest.raises(ValueError):
+        make_finding(code, (), check=FindingCheckV1.PLAN_INTERFACES, source=FindingSourceV1.CHECK)
+
+
+def test_a_vertical_axis_beyond_the_horizontal_tolerance_is_not_reported(tmp_path):
+    """Only an axis within the policy's horizontal tolerance of lab height is vertical: Keck's mirrors tilted by 1 deg
+    about X are not reported, and turned by a quarter turn neither are its sources."""
+
+    keck = imported(*KECK)
+    tilted = update_project(keck, [{"op": "transform", "selector": {"ids": ["M1", "M2"]}, "pivot": "frame_origin",
+                                    "rotation": {"axis": [1, 0, 0], "angle_deg": 1}}]).project
+    revision = derive(tilted, tmp_path / "plan", KECK[1]).revision
+    (vertical,) = [f for f in revision.findings if f.code is PlanFindingCodeV1.OPTICAL_AXIS_VERTICAL]
+    assert [entry["item_id"] for entry in vertical.details["items"]] == ["cmp-1", "cmp-2"]  # the sources only
+    names = [c.instance_id for c in keck.components]
+    turned = update_project(keck, [{"op": "transform", "selector": {"ids": names}, "pivot": "frame_origin",
+                                    "rotation": {"axis": [1, 0, 0], "angle_deg": -90}}]).project
+    revision = derive(turned, tmp_path / "turned", KECK[1]).revision
+    assert not [f for f in revision.findings if f.code is PlanFindingCodeV1.OPTICAL_AXIS_VERTICAL]
 
 
 def test_recentring_an_anchor_only_plan_keeps_its_lens_centred(tmp_path):
