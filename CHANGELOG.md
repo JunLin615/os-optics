@@ -116,8 +116,9 @@ decision; neither has been done.
   holder's slot travel gives `RANGE_EXCEEDED` (was `FIXATION_HOLE_INVALID` / `NOT_ON_SLOT`). So a plan that passed may now
   report errors.
 - **Prescription import.** `.zmx` `OBDC`, `SQAP` and `SQOB` are read on surfaces instead of being skipped as
-  `SYSTEM_SETTING_NOT_MODELLED` (`SQAP` on a lens face gives `APERTURE_SHAPE_NOT_MODELLED`; a non-zero `OBDC` there and
-  `SQOB` are refused) (#307, #310). `.len` `AP r` without `CHK` off the stop is accepted with `APERTURE_NOT_CHECKED` (#308).
+  `SYSTEM_SETTING_NOT_MODELLED` (`SQOB` is refused) (#307, #310). `.len` `AP r` without `CHK` off the stop is accepted with
+  `APERTURE_NOT_CHECKED` (#308). `SQAP` on a lens face is now its rectangular clear aperture, so light in the circle of the
+  face's semi-diameter beside the rectangle is stopped (it passed with `APERTURE_SHAPE_NOT_MODELLED` before) (#57).
 - **Customer tables** (#289). A table with a side above 32 000 mm is refused (`MAX_TABLE_SIZE_MM`); larger tables that
   failed now derive.
 - **Samples named as fields** (#385, #393). A sample's emission named in `fields` of `results ghosts`, `results imaging` or
@@ -137,6 +138,9 @@ decision; neither has been done.
 - **SFR on pixels** (#299). A sensor-imaging request with `detector` reports `sfr` per field.
 - **Tilted and off-axis prescriptions** (#307, #308, #310, #312). Coordinate breaks, mirrors, decentres, tilts and off-axis
   sections import from `.zmx`, `.seq`, `.len` and the CSV table.
+- **Apertures on lens faces** (#57). A rectangular clear aperture or one beside the vertex on a lens face imports from
+  `.zmx` (`SQAP`, `OBDC`), `.seq` (`REX`, `REY`, `ADX`, `ADY`), `.len` (a special aperture) and the CSV table; the lens
+  keeps its round body and passes light only through that part of the face.
 - **Media** (#350, #353). A source may lie inside an element (`medium`), and lens files with an object or image space other
   than air import.
 - **Glass search** (#322). `catalog materials --nd MIN MAX --vd MIN MAX`; every material shows `n_d` and `v_d`.
