@@ -74,6 +74,9 @@ STOPPED_KINDS = (SINK_PATH_LIMIT, SINK_INTERACTION_LIMIT)
 MOST_FOLLOWED = 32
 #: The most pieces of one stop's light left at the floor; past it the stop may reach any plane.
 MOST_DROPPED = 4096
+#: The pieces the stops of one source line leave at the floor together leave out at most the line's negligible level
+#: over this (an eighth; the floor of one stop's piece is that share over its line's stops and ``MOST_DROPPED``).
+DROPPED_LEVEL_DIVISOR = 8.0
 
 
 def _scatters(scene: Scene, library: MaterialLibrary, media: Iterable[str]) -> bool:
@@ -164,7 +167,7 @@ def stop_charges(trace: TraceOutput, scene: Scene, library: MaterialLibrary, cfg
             if stop.leaves is not None:
                 ball = _leaving(reach, stop, ball[1], extent * stop.far_field_rad)
             if math.isfinite(ball[1]):
-                floor = level / (8.0 * counts[key] * MOST_DROPPED * stop.power_W)
+                floor = level / (DROPPED_LEVEL_DIVISOR * counts[key] * MOST_DROPPED * stop.power_W)
                 planes = reach.beam_reach(stop.wavelength_nm, ball[0], ball[1], stop.direction, extent * stop.far_field_rad, stop.medium,
                                           floor, MOST_DROPPED)
         reached.append((stop, planes))

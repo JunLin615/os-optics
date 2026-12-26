@@ -218,6 +218,9 @@ decision; neither has been done.
 
 - `scripts/dev_wheel.py` builds a wheel from any commit or working tree, with a build record for downstream repositories
   (#276, #281).
+- The checks of `tests/test_hygiene.py` pass again on main: the quarter turn of the `PROJECT_POSE` recipe, the decimals of a
+  `SYSTEM_APERTURE_AXIS_MISMATCH` warning's beam axes and the floor share of followed stopped light are named, documented
+  module constants, and the degree of an aperture moment is added without the built-in `sum`. No result changes.
 
 ## 0.19.0
 

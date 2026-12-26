@@ -69,6 +69,8 @@ SYSTEM_APERTURE_AXIS_MISMATCH = "SYSTEM_APERTURE_AXIS_MISMATCH"
 #: The largest design Z component of a field source's beam axis that does not count as propagating towards increasing
 #: design Z (a quarter turn leaves a rounding residue near zero).
 FIELD_AXIS_TOLERANCE = 1e-9
+#: Decimals of the beam axes a ``SYSTEM_APERTURE_AXIS_MISMATCH`` warning states (``details.beam_axes``).
+BEAM_AXIS_DECIMALS = 12
 #: The codes of a requirement that cannot be read as written (``lowering.target_problems``).
 TARGET_PROBLEM_CODES = ("TARGET_INVALID", "TARGET_PARAMETER_INVALID", "UNKNOWN_SOURCE_REFERENCE")
 WARNING_CODES = (*TARGET_PROBLEM_CODES, TARGET_UNIT_MISMATCH, SOURCE_WAVELENGTH_OUTSIDE_COMPONENT_BAND, FRAME_SYMMETRY_DERIVED,
@@ -239,7 +241,7 @@ def _aperture_warnings(project: Any) -> list[dict[str, Any]]:
             continue
         axis = rotate(tuple(float(v) for v in component.nominal_pose.quaternion_wxyz), (0.0, 0.0, 1.0))
         if axis[2] <= FIELD_AXIS_TOLERANCE:
-            off.append((component.instance_id, [round(float(v), 12) + 0.0 for v in axis]))
+            off.append((component.instance_id, [round(float(v), BEAM_AXIS_DECIMALS) + 0.0 for v in axis]))
     if not off:
         return []
     names = ", ".join(source_id for source_id, _ in off)
