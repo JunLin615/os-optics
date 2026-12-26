@@ -175,6 +175,7 @@ class KMount(KMember):
     mount_kind: MountKindV1
     holds: MountHoldsV1
     post_thread: str  # the bottom tapped hole the post stud enters
+    compatible_post_skus: tuple[str, ...] | None = None
     post_fastening: str | None = None
     fastening_options: tuple[str, ...] = (PostFasteningV1.PLAIN_STUD.value,)
     centre_height_mm: float
@@ -187,6 +188,10 @@ class KMount(KMember):
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "mount_kind", MountKindV1(self.mount_kind))  # (the kernel compares kinds by identity)
+
+    def accepts_post(self, post: KPost) -> bool:
+        return post.top_thread == self.post_thread and (
+            self.compatible_post_skus is None or post.identity in self.compatible_post_skus)
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -305,6 +310,8 @@ class OpticMechanicsV1:
     color_rgb: tuple[float, float, float]
     #: a mirror with a curved surface (concave, off-axis parabolic): optical power, so it is kept in a linked group
     curved: bool = False
+    #: A catalog-supported bare parallel plate. A bounding cylinder alone cannot establish this.
+    bare_parallel_plate: bool = False
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "shape", OpticShapeV1(self.shape))  # (the kernel compares shapes by identity)
@@ -449,6 +456,7 @@ def view_of(identity: MechanicalIdentityBaseV1, publisher: str = "OPENSCI") -> K
         assert identity.post_thread is not None  # Validated ordinary mount.
         fastening, options = _fastening(o.value for o in identity.post_fastening)
         return KMount(**common, mount_kind=identity.mount_kind, holds=identity.holds, post_thread=identity.post_thread,
+                      compatible_post_skus=identity.compatible_post_skus,
                       post_fastening=fastening, fastening_options=options, centre_height_mm=identity.centre_height_mm,
                       seat_stop_x_mm=identity.seat_stop_x_mm, cube_seat=identity.cube_seat, lens_seat=identity.lens_seat, envelope=identity.envelope, mechanisms=tuple(identity.mechanisms))
     if isinstance(identity, BreadboardIdentityV1):

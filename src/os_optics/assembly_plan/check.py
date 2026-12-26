@@ -37,6 +37,8 @@ from .contract import (AssemblyPlanContentV1, AssemblyPlanError, AssemblyPlanRev
 from .findings import finding_from_layout_issue, make_finding, merge_findings
 from .interfaces import plan_findings
 from .kernel.models import RESOLVER_KERNEL_VERSION
+from .kernel.rotation_seat import assumed_stop
+from .mechanical.model import MountIdentityV1
 
 #: The version of the plan-level checks (``CheckedWithV1.plan_checks_version``).
 PLAN_CHECKS_VERSION = "1.2.0"
@@ -128,6 +130,7 @@ def _assumption_items(content: AssemblyPlanContentV1, context: Any) -> list[str]
         if item.role.value in ("FORK_CLAMP", "POST_HOLDER", "MOUNT"):
             profile = context.mechanical.identity(item.identity.opensci_sku)
             if profile and (getattr(profile, "cube_seat", None) is not None or getattr(profile, "lens_seat", None) is not None
+                            or (isinstance(profile, MountIdentityV1) and assumed_stop(profile))
                             or (item.role.value != "MOUNT" and "PREVIEW_ASSUMPTION" in profile.basis.values())):
                 out.append(item.item_id)
                 continue

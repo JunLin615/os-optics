@@ -47,6 +47,7 @@ from types import MappingProxyType
 from typing import Annotated, Any, ClassVar, Literal, Union
 
 from pydantic import ConfigDict, Field, StrictBool, StringConstraints, ValidationError, field_validator, model_validator
+from pydantic.json_schema import SkipJsonSchema
 
 from ..._vendor.shared_contracts.base import OmitAbsentFields, StrictContractModel
 from ..._vendor.shared_contracts.common.frozen_string_map import FrozenStringMap
@@ -124,6 +125,9 @@ UnitInterval = Annotated[float, Field(ge=0, le=1, strict=True)]
 Vector3 = tuple[Finite, Finite, Finite]
 Thread = Annotated[str, StringConstraints(strict=True, min_length=1, max_length=MAX_THREAD_CHARS, pattern=THREAD_PATTERN)]
 IdentitySku = Annotated[str, StringConstraints(strict=True, min_length=1, max_length=MAX_SKU_CHARS, pattern=ANY_SKU_PATTERN)]
+OpenSciPostSku = Annotated[str, StringConstraints(strict=True, max_length=MAX_SKU_CHARS, pattern=OPENSCI_SKU_PATTERN)]
+CompatiblePostSkus = Annotated[tuple[OpenSciPostSku, ...], Field(min_length=1, max_length=MAX_IDENTITIES,
+                                                                json_schema_extra={"uniqueItems": True})]
 MechanicalVersion = Annotated[str, StringConstraints(strict=True, min_length=1, max_length=MAX_VERSION_CHARS)]
 OpenSciMechanicalVersion = Annotated[str, StringConstraints(strict=True, pattern=OPENSCI_VERSION_PATTERN)]
 DisplayName = Annotated[str, StringConstraints(strict=True, min_length=1, max_length=MAX_NAME_CHARS, pattern=DISPLAY_NAME_PATTERN)]
@@ -919,6 +923,7 @@ class MountIdentityV1(MechanicalIdentityBaseV1):
     """
 
     KIND: ClassVar[MechanicalKindV1] = MechanicalKindV1.MOUNT
+    _omit_when_none = (*MechanicalIdentityBaseV1._omit_when_none, "compatible_post_skus")
 
     model_config = ConfigDict(json_schema_extra={
         "if": {
@@ -936,6 +941,9 @@ class MountIdentityV1(MechanicalIdentityBaseV1):
     mount_kind: MountKindV1
     holds: MountHoldsV1 | None = None
     post_thread: Thread | None = None
+    compatible_post_skus: CompatiblePostSkus | SkipJsonSchema[None] = Field(
+        default_factory=lambda: None,
+        description="Schema 1.3 only. Sorted post identities permitted for this mount. Does not certify thread depth.")
     post_fastening: tuple[PostFasteningV1, ...] = ()
     centre_height_mm: Positive | None = None
     seat_stop_x_mm: Finite | None = None
@@ -972,6 +980,12 @@ class MountIdentityV1(MechanicalIdentityBaseV1):
 
     @model_validator(mode="after")
     def _mount_rules(self) -> MountIdentityV1:
+        if "compatible_post_skus" in self.model_fields_set:
+            allowed = self.compatible_post_skus
+            if not allowed or tuple(sorted(set(allowed))) != allowed:
+                raise ValueError("compatible_post_skus must be non-empty, sorted and unique")
+            if self.profile.kind != "SINGLE" or self.post_thread is None:
+                raise ValueError("compatible_post_skus requires a SINGLE mount with a post_thread")
         if self.rotation_reference is not None:
             self._validate_rotation_reference()
             return self
@@ -1725,7 +1739,9 @@ class PublicMechanicalCatalogV1(StrictContractModel):
             "publisher": {"const": "OPENSCI"},
             "identities": {"items": {"required": ["collision"], "properties": {"collision": {"type": "object"}}}},
         }},
-        "else": {"properties": {"identities": {"items": {"not": {"required": ["collision"]}}}}},
+        "else": {"properties": {"identities": {"items": {"not": {"anyOf": [
+            {"required": ["collision"]}, {"required": ["compatible_post_skus"]},
+        ]}}}}},
     })
 
     schema_id: Literal["opensci.public_mechanical_catalog"] = Field(alias="schema")
@@ -1741,6 +1757,9 @@ class PublicMechanicalCatalogV1(StrictContractModel):
     def _document_rules(self) -> PublicMechanicalCatalogV1:
         if self.schema_version == "1.3":
             self._validate_collision()
+            self._validate_compatible_posts()
+        elif any("compatible_post_skus" in i.model_fields_set for i in self.identities):
+            raise ValueError("compatible_post_skus requires mechanical schema 1.3")
         elif any("collision" in i.model_fields_set for i in self.identities):
             raise ValueError("collision requires mechanical schema 1.3")
         if self.schema_version == "1.0" and any(
@@ -1818,6 +1837,18 @@ class PublicMechanicalCatalogV1(StrictContractModel):
         elif self.policy is not None:
             raise ValueError("a USER document carries no policy (the OpenSci policy applies)")
         return self
+
+    def _validate_compatible_posts(self) -> None:
+        posts = {p.opensci_sku: p for p in self.identities if isinstance(p, PostIdentityV1)}
+        for mount in self.identities:
+            if not isinstance(mount, MountIdentityV1) or mount.compatible_post_skus is None:
+                continue
+            for sku in mount.compatible_post_skus:
+                post = posts.get(sku)
+                if (post is None or post.profile.kind != "SINGLE" or post.top_thread != mount.post_thread
+                        or post.collision is None or post.collision.mode != "solid"):
+                    raise ValueError(f"{mount.opensci_sku} compatible_post_skus requires solid SINGLE POST identities "
+                                     f"with matching top_thread in this document, got {sku}")
 
     def _validate_collision(self) -> None:
         """Only ordinary static supports can participate in placement. All other rows stay visible for inspection."""

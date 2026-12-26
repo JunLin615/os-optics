@@ -457,6 +457,8 @@ def _key_facts(identity) -> dict:
     if payload["kind"] == "MOUNT":
         if "rotation_reference" in payload:
             return {key: payload[key] for key in ("mount_kind", "centre_height_mm", "envelope", "rotation_reference")}
+        if "compatible_post_skus" in payload:
+            facts["compatible_post_skus"] = payload["compatible_post_skus"]
         holds = payload.get("holds")
         if holds is not None:
             facts["holds"] = f"{holds['shape']} {holds['size_mm']:g} mm"

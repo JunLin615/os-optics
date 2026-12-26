@@ -104,6 +104,7 @@ from .catalog import (
     ResolverPolicyV1,
 )
 from .assemble import collision_bodies, holder_bodies as placed_holder_bodies, optic_origin_in_mount
+from . import rotation_seat
 from .lens_seat import WARNING_CODE, WARNING_MESSAGE, lens_seat_details
 from .cube_seat import cube_contact_datums, cube_seat_details
 from .geometry import (
@@ -640,6 +641,8 @@ def mount_incompatibility(optic: OpticRequest, mount: KMount, posts: Sequence[KP
         return "OPTIC_TOO_THICK"
     if mech.transmissive and not holds.transmissive:
         return "NO_CLEAR_APERTURE"
+    if rotation_seat.assumed_stop(mount) and not rotation_seat.eligible(optic):
+        return rotation_seat.PLATE_REQUIRED
     if mount.lens_seat is not None:
         reason, _ = lens_seat_details(mount.lens_seat, mech, optic.lens_profile, flipped=lens_flipped)
         if reason:
@@ -648,7 +651,10 @@ def mount_incompatibility(optic: OpticRequest, mount: KMount, posts: Sequence[KP
         reason, _ = cube_seat_details(mount, mech, cube_rotation or optic.rotation_design, optic.ports)
         if reason:
             return reason
-    if not any(p.top_thread == mount.post_thread for p in posts):
+    if (mount.compatible_post_skus is not None and optic.pins is not None and optic.pins.post is not None
+            and optic.pins.post not in mount.compatible_post_skus):
+        return "POST_NOT_COMPATIBLE"
+    if not any(mount.accepts_post(p) for p in posts):
         return "NO_POST_FOR_INTERFACE"
     if (incidence is not None and policy is not None and mech.shape is not OpticShapeV1.CUBE
             and oblique_status(optic, mount, incidence, policy, lens_flipped=lens_flipped) == "CLIPPED"):
@@ -732,7 +738,7 @@ def _stack_pairs(mount: KMount, catalog: KernelCatalog, pins: ChainPins | None =
     """The (post, holder) pairs that fit ``mount``: the post's stud enters its post interface and the holder clamps
     the post's diameter; ``pins`` keeps only a plan's pinned post / holder."""
 
-    posts = [p for p in catalog.posts if p.top_thread == mount.post_thread
+    posts = [p for p in catalog.posts if mount.accepts_post(p)
              and (pins is None or pins.post is None or p.identity == pins.post)]
     holders = [h for h in catalog.holders if pins is None or pins.holder is None or h.identity == pins.holder]
     candidates = []
@@ -1847,7 +1853,8 @@ def _mount_geometry_sig(mount: KMount) -> tuple:
     """Every mount fact the layout depends on: two mounts equal here realize identically (only their adjusters and
     identity differ), so a layout failure of one is a layout failure of the other."""
 
-    return (mount.collision, mount.envelope.min_mm, mount.envelope.max_mm, mount.centre_height_mm, mount.seat_stop_x_mm, mount.post_thread, mount.cube_seat, mount.lens_seat)
+    return (mount.collision, mount.envelope.min_mm, mount.envelope.max_mm, mount.centre_height_mm,
+            mount.seat_stop_x_mm, mount.post_thread, mount.compatible_post_skus, mount.cube_seat, mount.lens_seat)
 
 
 def _plate_tilt_cosine(policy: ResolverPolicyV1) -> float:
@@ -4341,7 +4348,7 @@ def _assemble(
     optic_poses: dict[str, Pose] = {}
     assumptions: set[str] = set()
     cube_checks: list[CheckV2] = []
-    lens_checks: list[CheckV2] = []
+    seat_checks: list[CheckV2] = []
     order = 2
     board_top_world = board_pose.compose(Pose((0.0, 0.0, board.thickness_mm)))
     for index, plan in enumerate(plans):
@@ -4368,8 +4375,12 @@ def _assemble(
                 _, details = lens_seat_details(mount.lens_seat, mech, req.lens_profile)
                 seat_optic = Pose((0.0, 0.0, details["shoulder_contact_z_mm"]))
                 assumptions.add(f"{key}.mount.lens_seat")
-                lens_checks.append(CheckV2(WARNING_CODE, "NOT_RUN", WARNING_MESSAGE,
+                seat_checks.append(CheckV2(WARNING_CODE, "NOT_RUN", WARNING_MESSAGE,
                                            {"instance_id": req.instance_id, **details}))
+            elif rotation_seat.assumed_stop(mount):
+                assumptions.add(f"{key}.mount.seat_stop_x_mm")
+                seat_checks.append(CheckV2(rotation_seat.WARNING_CODE, "NOT_RUN", rotation_seat.WARNING_MESSAGE,
+                                          {"instance_id": req.instance_id, **rotation_seat.details(mount, mech)}))
             seat_mount = _pose_in(mount_pose, optic_pose.compose(seat_optic))
         holder_depth = stack.depth
         bodies = layout.bodies
@@ -4495,7 +4506,7 @@ def _assemble(
         checks += (*cube_checks,
                    CheckV2("CUBE_SEAT_PHYSICAL_FIT", "NOT_RUN", "physical contact, alignment and locking are unverified"),
                    CheckV2("MOUNT_BEAM_CLEARANCE", "NOT_RUN", "clearance through the cube mounts is unverified"))
-    checks += tuple(lens_checks)
+    checks += tuple(seat_checks)
     externals_out = tuple({"instance_id": e.instance_id, "position_mm": list(external_poses[e.instance_id].position)} for e in request.externals
                           if e.role == "source")
     decision = BoardDecisionV2(board, (0.0, 0.0), (board.size_x_mm, board.size_y_mm), (round(fx0, 6), round(fy0, 6)), (round(fx1, 6), round(fy1, 6)),
@@ -4716,6 +4727,10 @@ def resolve_optic_chain(optic: OpticRequest, catalog: KernelCatalog, *, beam_hei
                               {"assumed_mount_facts": list(oblique_basis(optic, mount, incidence))}))
         else:
             checks = (CheckV2("MOUNT_HOLDS_OPTIC", "PASS", "the optic meets the recorded mount constraints"),)
+        if rotation_seat.assumed_stop(mount):
+            assumptions.append("mount.seat_stop_x_mm")
+            checks += (CheckV2(rotation_seat.WARNING_CODE, "NOT_RUN", rotation_seat.WARNING_MESSAGE,
+                               rotation_seat.details(mount, mech)),)
         checks += (
             CheckV2("HEIGHT_CLOSURE", "PASS", "the optical axis height is closed by the holder height, post length, mount "
                     "axis height and insertion depth"),
