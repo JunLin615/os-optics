@@ -357,7 +357,11 @@ def _sync(args: argparse.Namespace) -> int:
     document = report.as_dict()
     if args.release is None or args.mechanical_release is not None:
         document["mechanical"] = sync_mechanical(args.mechanical_release)
-        document["display_geometry"] = sync_display_geometry(document["mechanical"])
+        if args.mechanical_release is None:
+            document["display_geometry"] = sync_display_geometry(document["mechanical"])
+        else:
+            # Restoring one named document must not initiate an unrelated display-index request.
+            document["display_geometry"] = {"outcome": "SKIPPED", "reason": "explicit mechanical release"}
     _out(document)
     if not report.state.usable_active:
         return NOT_READY  # never a success that leaves no usable catalog

@@ -206,6 +206,7 @@ def test_a_plan_can_fetch_its_retained_release_without_switching_the_default(onl
         code, report = _cli(*requested)
         block = report["mechanical"]
         assert code == 0 and block["outcome"] == outcome and block["active"] == NEXT_VERSION
+        assert report["display_geometry"]["outcome"] == "SKIPPED"
         assert block["mechanical_version"] == OPENSCI_VERSION and block["sha256"] == stub.state.mechanical_entries[1]["sha256"]
         assert online.release_file(OPENSCI_VERSION).read_bytes() == OPENSCI_BYTES
     assert _mechanical_paths(stub).count(f"/api/v1/catalog/mechanical/{OPENSCI_VERSION}.json") == 1

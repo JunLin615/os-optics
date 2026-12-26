@@ -37,6 +37,8 @@
 os-optics catalog sync --mechanical-release m1.0123456789ab
 ```
 
+恢复指定版本时会跳过可选的显示索引。需要显示几何时，可通过 Viewer 获取。
+
 清单中须仍有指定版本。命令保存该版本，保留已启用的机械目录，仅在本机尚未启用机械目录时才启用它。命令还会校验已启用的光学目录文件，损坏时重新下载同一版本。在新设备上，命令也会下载当前光学目录。输出中 `mechanical.mechanical_version` 是请求的版本，`mechanical.active` 是默认版本。无法取得指定版本或校验失败时，命令退出码为 1。可以同时传入光学目录的 `--release VERSION`。单独指定光学目录版本不影响机械目录。
 
 使用静态镜像时，将 `OPENSCI_MECHANICAL_CATALOG_URL` 设为机械清单的 HTTPS 地址。清单的 `release_path_template` 从站点根目录开始，含一个 `{mechanical_version}`。例如，`https://example.org/parts/manifest.json` 可使用 `/parts/releases/{mechanical_version}.json`。只配置光学清单文件的镜像地址时，不会请求机械目录。仅本机地址支持明文 HTTP。
