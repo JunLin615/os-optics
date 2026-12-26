@@ -24,8 +24,10 @@ Closed paths inside one optical solid are not searched here (groups of one owner
 internal folds (a prism's or a cube's, total internal reflection there included) are bounded by
 ``validation/solid_folds.py``: their certified closed walks add to the open paths' count (``ReturnGains.loops``), and a fold
 solid without a certified sum joins this screen's cycles with no series (``resonance._gains_at``: the screen's answer is
-then ``POTENTIAL_RETURN``, never ``COMPLETED_NO_RETURN``; a screen that reached its work limit stays ``INCOMPLETE``). Not
-screened (their surfaces keep the pair and open-path bounds): solids with a crystal body, non-convex or curved faces. Light
+then ``POTENTIAL_RETURN``, never ``COMPLETED_NO_RETURN``; a screen that reached its work limit stays ``INCOMPLETE``). A solid
+that analysis does not take (two or more media, a crystal, a non-convex body, a curved face off one axis) whose faces may close
+a fold joins the cycles the same way (``solid_folds._classified``); rows of planes and lens bodies about one axis keep the pair
+and open-path bounds. Light
 total internal reflection holds in a lens body is ``validation/lens_bodies.py``'s. This
 is not a general refractive trapping solver.
 
