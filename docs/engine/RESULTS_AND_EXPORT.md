@@ -706,6 +706,19 @@ not cover goes on with the coating's values at the nearest stated point. Its pow
 at, `validity` the data's range, the value asked for and `within` false, both with `code` `COATING_OUT_OF_RANGE`; the
 surface is also in `power_out_of_scope_at`. Positions, directions and beam sizes there are the model's values.
 
+**A coating met beyond its single design point.** A coating published for one design angle (a metallic, dielectric
+high-reflector, anti-reflection or beamsplitter coating) or for single design wavelengths, met beyond the tolerance in force,
+is a model-scope finding (`COATING_AOI_OUTSIDE_RANGE`, `COATING_WAVELENGTH_OUTSIDE_BANDS`) whose `details.design_point`
+states `assumed: HELD_AT_NEAREST_STATED_POINT`: the Engine computed with the coefficients published at that point. Every
+number the finding qualifies -- a target's `value`, the plane's `total_power_W`, an arrival's powers and polarization, a
+line's power, a reading, an analysis quantity -- then carries, beside the failed check of the value the light met, an
+`assumed` entry `HELD_AT_NEAREST_STATED_POINT` at the check's surface with the published point the coefficients were read
+at (`value`, in the check's `unit`) and the finding's `code`. Light between two of a coating's single design wavelengths
+is not held: the Engine interpolates the coating's values between them, so that finding states no `assumed` and the
+numbers carry its checks only. An interference coating beyond its edge-shift limit, a filter and a published model's
+band (`MODEL_WAVELENGTH_OUTSIDE_BAND`, which touches every kind of quantity) carry their checks only. The plane and the
+target stay `OUT_OF_MODEL_SCOPE` and `INDETERMINATE`.
+
 ## Power on a plane where beams of one source arrive
 
 **What `power_W` adds.** `power_W` and `ObservationResult.total_power_W` add the powers of the beams that arrive on the plane: Pa + Pb. The

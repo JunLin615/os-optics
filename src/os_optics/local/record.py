@@ -82,15 +82,18 @@ def target_row_bases(target, scope_issues=()) -> dict:
     or their rows; a row without its checks (a record's) stands for one check of its code at its element. Of a finding's
     checks the row keeps those whose light the target reads (``validity_reach``: the wavelength, angle or intercepted rays
     its own beams met the element at); a finding that does not say per check (a run of an earlier Engine), or whose checks
-    name none of the target's light, gives all of its checks."""
+    name none of the target's light, gives all of its checks. A finding at a coating's single design point whose coefficient
+    the Engine held there adds that stand-in beside its checks (``validity.held_assumptions``: ``HELD_AT_NEAREST_STATED_POINT``
+    with the point it was read at)."""
 
     from ..contracts.basis import ValidityCheck, ValueBasis, merge_bases
     from ..errors.status import ValueKind
     from ..results.basis import basis_of
+    from .validity import held_assumptions
 
     entry = basis_of(target, "value")
     if target.value is not None:
-        checks = []
+        checks, assumed = [], []
         for issue in scope_issues:
             row = issue.as_dict() if hasattr(issue, "as_dict") else (issue.model_dump(mode="json") if hasattr(issue, "model_dump") else issue)
             if target.target_id in (row.get("affected_target_ids") or ()):
@@ -100,8 +103,9 @@ def target_row_bases(target, scope_issues=()) -> dict:
                     stated = [c for c, light in zip(stated, reach, strict=True)
                               if target.target_id in (light.get("affected_target_ids") or ())] or stated
                 checks += stated or [ValidityCheck(parameter=row["code"].lower(), within=False, at=(row["instance_id"],), code=row["code"])]
+                assumed += [a for a in held_assumptions(row, stated) if a not in assumed]
         if checks:
-            entry = merge_bases(entry, ValueBasis(kind=ValueKind.ESTIMATE, validity=tuple(checks)), monotone=None)
+            entry = merge_bases(entry, ValueBasis(kind=ValueKind.ESTIMATE, validity=tuple(checks), assumed=tuple(assumed)), monotone=None)
     return {"value_basis": {"value": entry.model_dump(mode="json")}} if entry is not None else {}
 
 

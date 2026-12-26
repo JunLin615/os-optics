@@ -1828,7 +1828,10 @@ the 3D view as its real body. A Project made only of declared models needs no ca
   `details.design_point`: `quantity` (`angle_of_incidence_deg` / `wavelength_nm`), `design_values`, `observed`, for an
   angle its `reading` (`AIR_EQUIVALENT` / `INCIDENT_MEDIUM`), `tolerance_deg` / `tolerance_rel`, the `setting` that
   holds it and its `source` (`PROJECT` / `ENGINE_DEFAULT`), the `coating_kind`, and `assumed:
-  HELD_AT_NEAREST_STATED_POINT` where the run used the coefficient published at the point.
+  HELD_AT_NEAREST_STATED_POINT` where the run used the coefficient published at the point (not for light between two
+  of a coating's single wavelengths, whose values the Engine interpolates). The numbers a coating finding with
+  `assumed` qualifies state that stand-in in their `value_basis` (`RESULTS_AND_EXPORT.md`, a coating met beyond its
+  single design point).
 * A reflecting surface (`traced: REFLECTED`) that states no `coating_id` is an ideal reflector: reflectance 1 for both
   polarizations, reflection phases π (s) and 0 (p). The run summary's `element_models` row lists such surfaces in
   `ideal_reflectors`; the light behind them carries no coating loss. A splitting surface with the same medium on both
