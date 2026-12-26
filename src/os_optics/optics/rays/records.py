@@ -325,6 +325,9 @@ class ArrivalRecord:
     # The per-ray optical path lengths are defined (False after an ideal thin lens, a Faraday rotator or a grating, whose
     # per-ray OPL is not modelled).
     ray_opl_defined: bool = True
+    # The chief ray's thin-element optical path (mm, ``_Packet.thin_path``): with ``opl_mm`` an estimate of its optical path
+    # where ``ray_opl_defined`` is false.
+    thin_path_mm: float = 0.0
     source_e1: Array = field(default_factory=lambda: np.zeros(3))
     source_e2: Array = field(default_factory=lambda: np.zeros(3))
     # The chief ray's group optical path (sum of n_g x length, mm; None: a medium's group index is not available), its group-

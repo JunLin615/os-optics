@@ -731,7 +731,12 @@ interferometer the arms meet those coatings differently, so:
   phases (a splitter's reflection pi/2 from its transmission, a mirror's (pi, 0), a bare interface's Fresnel phases): each carries
   `value_basis` of kind `ESTIMATE` with `UNSTATED_PHASE_AS_INTERFACE` and the passes that leave the phase open, in the form
   `<surface_id>:<event>:<side>`. Where such a pass also states no optical path (an ideal or tabulated thin lens, a Faraday rotator, a
-  grating) they have no value (`PHASE_UNDEFINED`) and `phase_statement` names the passes.
+  grating) the pair's `phase_difference_rad` and `combined_power_collinear_W` are stated on the thin-element path (a lens's paraxial
+  `-n h^2 / 2f` at the chief ray's height, nothing for the others, no substrate path) with `THIN_ELEMENT_PATH` and those passes in their
+  entry, `optical_path_difference_mm` has no value (the error of any estimate of it has no bound) and `phase_statement` names the
+  passes; the phase may be any, so the range below is the statement. Behind a modulator beam of open phase they have no value
+  (`PHASE_UNDEFINED`), and so does the plane's `CoherentSuperposition.total_power_W` behind any of these elements (its arrivals
+  state no optical path).
 - The degree of coherence and the fringe visibility keep their values, within `coherence_factor_min` / `coherence_factor_max`. Where a
   differing pass bounds no group delay they are stated at no added delay there (`value_basis`: `UNSTATED_GROUP_DELAY_ZERO` with the passes);
   where a pass of open phase meets a beam mixing s and p, the polarization overlap and the visibilities are on the default phases

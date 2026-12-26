@@ -1769,7 +1769,8 @@ def _measure(
         if val is None:
             st = r.status if r.status in (Status.OUT_OF_MODEL_SCOPE, Status.NOT_APPLICABLE) else Status.UNKNOWN
             # (reached with mutually incoherent beams too: the difference is formed before that verdict, and has no other reason to be absent)
-            if m in OPTICAL_PATH_PAIR_METRICS and {ErrorCode.PHASE_UNDEFINED.value, ErrorCode.INCOHERENT_SOURCES.value} & set(r.issue_codes):
+            if m in OPTICAL_PATH_PAIR_METRICS and ({ErrorCode.PHASE_UNDEFINED.value, ErrorCode.INCOHERENT_SOURCES.value} & set(r.issue_codes)
+                                                   or _thin_element_phase(r)):
                 return MetricValue(None, unit, Status.UNKNOWN, tuple(sorted({*r.issue_codes, ErrorCode.PHASE_UNDEFINED.value})),
                                    "the optical path difference of the two beams has no value: one beam crosses an ideal or tabulated thin "
                                    "lens, a Faraday rotator or a diffraction grating, whose model states no optical path, and the other does not; "
@@ -1860,6 +1861,13 @@ COHERENCE_SUBJECTS = {
     "fringe_visibility": "the visibility over the plane is", "fringe_visibility_peak": "the local visibility is",
     "peak_irradiance_W_per_mm2": "the peak irradiance is",
 }
+
+
+def _thin_element_phase(r: InterferenceResult) -> bool:
+    """Whether the pair's phase difference is estimated on the thin-element path (``THIN_ELEMENT_PATH`` in its entry): a pass
+    one beam makes and the other does not states no optical path, so their optical path difference has no value."""
+    entry = (r.value_basis or {}).get("phase_difference_rad")
+    return entry is not None and any(a.input is AssumedInput.THIN_ELEMENT_PATH for a in entry.assumed)
 
 
 def _full_coherence_assumed(r: InterferenceResult) -> bool:

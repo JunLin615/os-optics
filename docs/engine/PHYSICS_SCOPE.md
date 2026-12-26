@@ -1588,8 +1588,14 @@ coatings state exactly the default phases gives the same power (`tests/test_boun
 `phase_difference_rad` follows the same rule without a bound: where a pass one beam makes and the other does not has no
 stated phase at the line (an element without a thickness, a coating without a stated phase, bounded or not), it is the
 value at the default phases with that entry, and a target on it is reported and not decided; where such a pass also
-states no optical path (`path_open`: an ideal or tabulated thin lens, a Faraday rotator, a grating) it is None
-(`PHASE_UNDEFINED`, informational, `phase_statement` naming the passes). Passes both make alike cancel, and a coating pass
+states no optical path (`path_open`: an ideal or tabulated thin lens, a Faraday rotator, a grating) the optical path
+difference is None -- the element's own path is not modelled, and the error of any estimate of it has no bound -- and the
+phase difference and the combined power are stated on the thin-element path (a lens's paraxial `-n h^2 / 2f` at the chief
+ray's height, nothing for a rotator or a grating, no substrate path) with an `ESTIMATE` entry naming the passes
+(`THIN_ELEMENT_PATH`), beside the combined power's range over every phase, the statement of the estimate's bound; behind a
+modulator beam of open phase they are None (`PHASE_UNDEFINED`, informational, `phase_statement` naming the passes); the
+plane's coherent sum reads the arrivals, which state no optical path behind any of these elements, and keeps no value there
+(reference: `tests/test_thin_element_phase_estimate.py`). Passes both make alike cancel, and a coating pass
 that states its phase (record `…#phase`) keeps the value without an entry (reference: `tests/test_phase_difference_open.py`).
 The fringe period and spatial overlap are geometry and do not depend on it. An oblique coating of unstated phase also
 changes the polarization of a beam that meets it in a state mixing s and p (its s and p phases differ by an unstated
