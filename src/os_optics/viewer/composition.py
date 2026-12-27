@@ -21,6 +21,7 @@ from .tube_clamp import _bounds, _place, _primitives
 
 _BOARD = (0.18, 0.19, 0.22)
 _BODY = (0.36, 0.54, 0.62)
+_ASSUMED_SLEEVE = (0.72, 0.67, 0.57)
 
 
 def _project_parts(identity, row, group):
@@ -97,6 +98,16 @@ def composition_scene(planner, snapshot, *, display=None):
         name = key + ".clamp"
         parts[name] = ViewPart(name, "OTHER_SUPPORT", "Laser clamp", group["sku"], tuple(body))
     for name, row in rows.items():
+        if sleeve := row.get("sleeve"):
+            pose = row["pose"]
+            shell = glb.Primitive("CYLINDER", "METAL", base_mm=(0., 0., 0.), axis="x",
+                                  length_mm=sleeve["length_mm"], radius_mm=sleeve["outer_diameter_mm"] / 2,
+                                  inner_radius_mm=sleeve["inner_diameter_mm"] / 2)
+            meshes = tuple(_place(m, pose["position_mm"], quat_matrix(pose["quaternion_wxyz"]))
+                           for m in _primitives([shell], _ASSUMED_SLEEVE))
+            parts[name] = ViewPart(name, "CUSTOMER_SUPPLIED", "Centering sleeve (assumed)", None, meshes,
+                                   dict(display_source="PREVIEW_ASSUMPTION", sleeve=sleeve, **pose))
+            continue
         if "receiver" in row:
             parts[name] = receiver_part(row)
             continue

@@ -50,6 +50,21 @@ def _load(choice):
     return choice["receiver"]
 
 
+def test_blocked_stage_reports_the_original_choice_and_the_obstacle(table):
+    from os_optics.assembly_plan.composition_feedback import blockers
+
+    planner, request, _ = table
+    x, y, _ = planner.solve(request)["groups"]["table"]["placement"]["base_mm"]
+    request["obstacles_mm"] = [[0, 0, 1, 1, 1, 2], [x, y, 1, x + 1, y + 1, 2]]
+    with pytest.raises(TrialError, match="FIXED_LAYOUT_REJECTED") as err:
+        planner.solve(request)
+    failure, = err.value.details["failures"]
+    assert failure["reason"] == "STAGE_ENVELOPE_OBSTACLE"
+    assert failure["choice_index"] == 0
+    assert failure["details"] == {"obstacle": "keepout-1", "obstacle_group": None}
+    assert blockers(err.value.code, err.value.details)["conflicting_items"] == {"keepout-1": 1}
+
+
 def test_empty_plate_and_supported_camera_replay_independently(table):
     p, request, choice = table
     before = p.solve(request)

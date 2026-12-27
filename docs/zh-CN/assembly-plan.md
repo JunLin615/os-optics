@@ -450,6 +450,17 @@ os-optics assembly plan compose reopen bound.json --plan PLAN
 `--geometry-only` 单独核算固定座和适用的平片接口。共板请求须在 `approve` 中列出 `GEOMETRY_ONLY`。
 这种几何预演不改变装配服务和采购资格。分别报告名义摆位、几何预演、空架、单件检查与实物验收状态。
 
+裸平片小于旋转座标称直径时，`compose list --plan PLAN --instance ID --geometry-only` 还可返回
+`centering_sleeve`。检查 `fit.sleeve`、挡肩、插深、径向压边和通光余量。只有获准时才保留该
+`choice` 并批准 `GEOMETRY_ONLY` 和 `ASSUMED_CENTERING_SLEEVE`。自备套单列且无目录料号。
+预演按名义零间隙定位，加工、轴向夹持、同步旋转、锁紧和全程净空仍待核验。
+
+新组合快照采用 1.1。重开 1.0 时沿用原搜索顺序和碰撞规则，编辑时保留历史修订。需要跨组合版本
+只读复核时，管理员可将 `OPENSCI_ASSEMBLY_ARCHIVE` 设为可信清单的绝对路径。文件为原始
+`assembly_catalog` 描述符组成的 JSON 数组，须同时保留与摘要匹配的缓存。只有 `compose reopen`
+和 `view --composition` 可按原摘要选择归档。当前光学与机械发布必须匹配。归档预览使用简模。
+新求解使用当前组合目录。
+
 ```json
 {
   "board_sku": "BOARD-SKU",
@@ -570,6 +581,16 @@ os-optics assembly plan alternatives PLAN --instance ID --fixations
 受阻组可提前到与其冲突的未锁组之前，找到可行顺序就停止。所有顺序保留原选择、授权和固定孔，
 共用显式指定的 `budget`。核对 `search.orders` 和原始失败记录。耗尽预算时仍可能有未试的方案。
 省略 `order_budget` 时沿用原单一顺序。
+
+每种顺序下，求解器会穿插试用不同的已授权构型和各组备选。前序相同且已失败时，改变后续零件无法
+修复这一处失败。此类组合计入 `skipped`，不再消耗尝试次数。成功看 `search`，失败看 `error.details`。
+已开始的顺序满足 `allowed = attempts + skipped + untested`。失败项的 `choice_index` 是该组输入选项
+从零开始的序号。指定位置的台体或载荷受阻时，可查看首个阻挡件。`ATTEMPT_LIMIT` 表示实际尝试次数
+用尽，`ORDER_LIMIT` 表示排布顺序数用尽，待试顺序另看 `pending_orders`。`EXHAUSTIVE` 只覆盖已试
+顺序下给定的选择，`OPTIMAL` 表示评分达到下界。省略 `budget` 时不另设组合次数限制。
+
+有同心圆底座尺寸证据的直立杆座，在方框相交后按底座圆形复核。旋钮、压叉、其他外形及缺证据的
+底座仍按各自包络检查。位移台运动仍检查扫过的空间。
 
 若换座被拒，`details.reason` 中的 `NOT_IN_BASE_CATALOG` 表示常规目录无此型号，
 可再查组合目录。`COLLISION_PROFILE_NOT_SOLID` 表示常规支撑缺少可用的实体碰撞数据。

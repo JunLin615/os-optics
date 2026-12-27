@@ -2147,6 +2147,15 @@ The [composition feedback](../../src/os_optics/assembly_plan/composition_feedbac
 to native owners. Opting into bounded reordering retries competing groups with fresh occupancy ledgers.
 [Ordering tests](../../tests/test_composition_support.py) cover explicit holes, approvals, lock precedence and
 budget exhaustion. Reordering stays outside the default path so recorded single-order snapshots still replay.
+For version 1.1 [placement search](../../src/os_optics/assembly_plan/placement_search.py) interleaves choices
+and skips the product of trailing groups after a failed prefix. [Search tests](../../tests/test_placement_search.py)
+compare surviving combinations with enumeration. Old revisions replay with their original geometry and traversal.
+The [assembly catalog](../../src/os_optics/catalog/assembly_catalog.py) checks approved offline descriptors
+against the active release pair before replay. New solves always use the selected current inputs.
+The [sleeve preview](../../src/os_optics/assembly_plan/centering_sleeve.py) derives an assumed radial sleeve
+from the actual plate and rotary seat, requiring explicit approval for a geometry study and customer hardware.
+The [base checks](../../tests/test_stepped_base_collision.py) cover circular post feet, side controls and
+unverified shapes. Stage screening reports the first blocking obstacle for a specified placement.
 For fixed jaws the [contact evaluator](../../src/os_optics/assembly_plan/component_interface.py) binds an
 optional full-mount axial gauge to the exact reviewed jaw angles and disc setting. The
 [opening check](../../src/os_optics/assembly_plan/composition_openings.py) only screens complete axial visits.

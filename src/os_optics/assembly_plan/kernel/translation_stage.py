@@ -149,10 +149,18 @@ def payload_box(center, normal, yaw, bounds) -> _Box:
     return tuple(map(min, a, b)), tuple(map(max, a, b))
 
 
-def _overlaps(box: _Box, obstacles: list[_Box]) -> bool:
+class StageObstacle(ValueError):
+    """Keep the first blocking input index without adding user-supplied labels to the kernel."""
+
+    def __init__(self, reason: str, index: int):
+        super().__init__(reason)
+        self.index = index
+
+
+def _first_overlap(box: _Box, obstacles: list[_Box]) -> int | None:
     lo, hi = box
-    return any(all(a < d and c < b for a, b, c, d in zip(lo, hi, other_lo, other_hi))
-               for other_lo, other_hi in obstacles)
+    return next((i for i, (other_lo, other_hi) in enumerate(obstacles)
+                 if all(a < d and c < b for a, b, c, d in zip(lo, hi, other_lo, other_hi))), None)
 
 
 def _sweep_box(start: _Box, end: _Box) -> _Box:
@@ -187,10 +195,12 @@ def _check_payload(board, centers, normal, obstacles, yaw, bounds):
     # Distinct cardinal guides make each world coordinate monotone over the move.
     if _outside_board(start, board) or _outside_board(target, board):
         raise ValueError("BOARD_EDGE")
-    if _overlaps(start, obstacles) or _overlaps(target, obstacles):
-        raise ValueError("PAYLOAD_COLLISION")
-    if any(_overlaps(_sweep_box(a, b), obstacles) for a, b in zip(boxes, boxes[1:])):
-        raise ValueError("PATH_COLLISION")
+    for box in (start, target):
+        if (index := _first_overlap(box, obstacles)) is not None:
+            raise StageObstacle("PAYLOAD_COLLISION", index)
+    for a, b in zip(boxes, boxes[1:]):
+        if (index := _first_overlap(_sweep_box(a, b), obstacles)) is not None:
+            raise StageObstacle("PATH_COLLISION", index)
 
 
 # T25 preview dimensions only. The embedded collision envelope is checked separately.
@@ -266,7 +276,7 @@ def _preview_risks(stage, board, base, yaw, path, obstacles):
         boxes = [(_add(origin, local_lo), _add(origin, local_hi)) for origin in origins]
         for left, right in zip(boxes, boxes[1:]):
             swept = _sweep_box(left, right)
-            if _overlaps(swept, obstacles):
+            if _first_overlap(swept, obstacles) is not None:
                 risks.add(f"OBSTACLE:{part_id}")
             if _outside_board(swept, board) or swept[0][2] < 0:
                 risks.add(f"BOARD:{part_id}")
@@ -288,8 +298,8 @@ def _screen_stage(bounds, base, yaw, path, board, obstacles):
                              (_add(low, end[key]), _add(high, end[key])))
             if _outside_board(box, board):
                 raise ValueError("STAGE_ENVELOPE_BOARD_EDGE")
-            if _overlaps(box, obstacles):
-                raise ValueError("STAGE_ENVELOPE_OBSTACLE")
+            if (index := _first_overlap(box, obstacles)) is not None:
+                raise StageObstacle("STAGE_ENVELOPE_OBSTACLE", index)
 
 
 def place_translation_stage(catalog: KernelCatalog, /, **req) -> dict:

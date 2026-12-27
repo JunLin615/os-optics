@@ -7,7 +7,7 @@ from ._preview_pose import pose
 from .collision import CollisionGeometry
 from .component_trials import TrialError
 from .composition_openings import opening_checks
-from .kernel.assemble import board_pose
+from .kernel.assemble import board_pose, placed_bodies, round_footprint
 from .kernel.geometry import Pose, YawBox, is_yaw_only, overlap_depth, q_conj, rotate, segment_box_hit, sub
 from .kernel.resolve import _hole_xy
 from .part_settings import neutral_box, separated, within
@@ -36,12 +36,12 @@ def outer(bounds, frame):
     return [f(values) for f in (min, max) for values in zip(*vertices, strict=True)]
 
 
-def _geometry(owner, profile, frame):
+def _geometry(owner, profile, frame, foot=None):
     if not profile or profile["mode"] == "unverified":
         return "unverified", []
     if profile["mode"] == "solid" and is_yaw_only(frame.rotation):
         model = CollisionGeometry.model_validate(profile)
-        return "solid", [YawBox(owner, *b.extent(), frame, b.kind == "cylinder") for b in model.bodies]
+        return "solid", placed_bodies(model, owner, frame, foot)
     bounds = outer(profile["bounds_mm"], frame)
     return "screen", [YawBox(owner, tuple(bounds[:3]), tuple(bounds[3:]), _ZERO)]
 
@@ -66,7 +66,12 @@ def _through_bore(frame, radius, box, start, end):
 
 
 class Layout:
-    def __init__(self, planner, board, request):
+    def __init__(self, planner, board, request, *, legacy=False):
+        self.legacy = legacy
+        catalog = getattr(planner, "catalog", None)
+        self.feet = {} if legacy or catalog is None else {
+            holder.identity: foot for holder in catalog.holders if (foot := round_footprint(holder))
+        }
         self.board = board
         self.identities = planner.identities
         self.settings = getattr(planner, "part_settings", {})
@@ -253,9 +258,12 @@ class Layout:
     ):
         if name in self.rows or (self.group and parent not in self.rows):
             raise TrialError("INVALID_COMPOSITION_PARENT", item=name, parent=parent)
+        foot = None
         if profile is None:
             profile = self.identities.get(sku, {}).get("collision")
-        mode, bodies = _geometry(name, profile, frame)
+            if role == "POST_HOLDER" and not moving_frames:
+                foot = self.feet.get(sku)
+        mode, bodies = _geometry(name, profile, frame, foot)
         settings = self.settings.get(sku)
         if settings and mode == "solid":
             refined = neutral_box(self.identities[sku], settings, name, frame, profile, moving_frames)

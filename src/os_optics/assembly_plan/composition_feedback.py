@@ -23,6 +23,8 @@ def blockers(reason, details, revision=None):
         counts[code] += 1
         if code == "INTER_GROUP_COLLISION":
             hits.update(cause["items"])
+        if "obstacle_group" in cause:
+            hits[cause["obstacle"]] += 1
         if code == "BOARD_HOLE_OCCUPIED" and "owner" in cause:
             hits[cause["owner"]] += 1
     result = dict(causes=dict(counts))
@@ -63,6 +65,8 @@ def _conflicts(failures):
                     yield failure["group"], other.partition(".")[0]
             elif code == "BOARD_HOLE_OCCUPIED" and "owner" in cause:
                 yield failure["group"], cause["owner"]
+            elif cause.get("obstacle_group"):
+                yield failure["group"], cause["obstacle_group"]
 
 
 def retry_orders(request, groups, solve):
@@ -74,6 +78,8 @@ def retry_orders(request, groups, solve):
     queue, seen = [first], {first}
     history, failures = [], []
     tried = 0
+    prior_skipped = 0
+    coverage = {}
     remaining = request.get("budget")
     while queue and len(history) < request["order_budget"] and remaining != 0:
         order = queue.pop(0)
@@ -87,9 +93,15 @@ def retry_orders(request, groups, solve):
             if remaining is not None:
                 remaining -= count
             history.append(dict(order=list(order), attempts=count, reason=exc.code))
+            if "skipped" in exc.details:
+                prior_skipped += exc.details["skipped"]
+                history[-1].update(skipped=exc.details["skipped"], untested=exc.details["untested"])
+                coverage = dict(allowed=tried + prior_skipped + exc.details["untested"],
+                                skipped=prior_skipped, untested=exc.details["untested"],
+                                stop_reason=exc.details["stop_reason"], budget_exhausted=exc.details["budget_exhausted"])
             failures.extend(exc.details["failures"])
             if exc.code == "SEARCH_BUDGET_EXHAUSTED":
-                raise TrialError(exc.code, attempts=tried, orders=history, failures=failures) from exc
+                raise TrialError(exc.code, attempts=tried, orders=history, failures=failures, **coverage) from exc
             for blocked, owner in _conflicts(exc.details["failures"]):
                 if owner not in by_id or by_id[blocked].get("locked") or by_id[owner].get("locked"):
                     continue
@@ -103,8 +115,15 @@ def retry_orders(request, groups, solve):
             continue
         search = result["search"]
         history.append(dict(order=list(order), attempts=search["attempts"]))
-        search.update(orders=history, attempts=tried + search["attempts"], allowed=tried + search["allowed"],
+        if "skipped" in search:
+            history[-1].update(skipped=search["skipped"], untested=search["untested"])
+            search["skipped"] += prior_skipped
+        search.update(orders=history, attempts=tried + search["attempts"],
+                      allowed=tried + prior_skipped + search["allowed"],
                       failures=failures + search["failures"])
         return result
     reason = "SEARCH_BUDGET_EXHAUSTED" if queue else history[-1]["reason"]
-    raise TrialError(reason, attempts=tried, orders=history, failures=failures)
+    if coverage and queue:
+        coverage.update(stop_reason="ATTEMPT_LIMIT" if remaining == 0 else "ORDER_LIMIT",
+                        budget_exhausted=True, pending_orders=len(queue))
+    raise TrialError(reason, attempts=tried, orders=history, failures=failures, **coverage)

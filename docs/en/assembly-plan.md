@@ -488,6 +488,20 @@ and on `compose list --instance ID`. A composition requires `GEOMETRY_ONLY` in `
 It carries no purchase or installation eligibility. Keep geometry results separate from nominal
 placements, empty fixtures, local component checks and physical acceptance.
 
+For an undersized bare parallel plate, `compose list --plan PLAN --instance ID --geometry-only`
+can also propose a `centering_sleeve` in a rotation mount. Check `fit.sleeve`, the seat stop, insertion,
+radial overlap and usable aperture. Keep the returned `choice` and approve both `GEOMETRY_ONLY`
+and `ASSUMED_CENTERING_SLEEVE` only if authorized. The customer-supplied sleeve has no catalog SKU.
+The preview assumes zero nominal clearance. Manufacture, axial capture, rotation coupling, locking
+and the swept assembly still need verification.
+
+New compositions use snapshot version 1.1. Reopening a 1.0 result preserves the original placement
+order and collision rules. Editing it keeps the original revisions. For offline review across library
+updates an operator can set `OPENSCI_ASSEMBLY_ARCHIVE` to the absolute path of a JSON array of trusted
+`assembly_catalog` manifest entries. Each entry needs its original cached bytes. Only `compose reopen`
+and `view --composition` select an archived descriptor by digest. The active optical and mechanical
+releases must still match. An archived view uses simplified geometry. New solves use the current inputs.
+
 ```json
 {
   "board_sku": "BOARD-SKU",
@@ -638,6 +652,19 @@ integer to try additional placement orders. The first order counts. A failed gro
 blocking group. The search stops at the first viable order. Each order retains the original choices,
 approvals and fixed holes. All orders share `budget` when set. Read `search.orders` and the original failures.
 Exhaustion leaves alternatives untested. Omitting `order_budget` preserves the original single order.
+
+Within one order the solver interleaves different authorized fixtures and tries alternatives across groups.
+When a placement fails, later groups cannot repair that same failed prefix. Their combinations count as
+`skipped` and consume no further attempts. Read `search` on success or `error.details` on failure.
+`allowed = attempts + skipped + untested` covers the orders started. A failure's zero-based `choice_index`
+refers to the submitted group. A fixed stage or payload obstruction can identify its first blocking item.
+`ATTEMPT_LIMIT` and `ORDER_LIMIT` leave work open. Check `pending_orders` separately.
+`EXHAUSTIVE` covers the submitted choices for the orders tried. `OPTIMAL` reaches the score lower bound.
+Neither verifies physical fit. With no `budget` the solver imposes no additional combination limit.
+
+For upright round post holders with a documented concentric foot the solver checks circular separation
+of that base after the box test. Knobs, forks, other bodies and unknown footprints retain their own checks.
+Stage motion still uses swept envelopes.
 
 For rejected mount swaps, `details.reason` distinguishes `NOT_IN_BASE_CATALOG` (inspect the composition
 catalog too) from `COLLISION_PROFILE_NOT_SOLID` (no usable solid collision profile for this ordinary chain).

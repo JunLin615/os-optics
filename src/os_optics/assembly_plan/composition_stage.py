@@ -5,6 +5,7 @@ from math import dist
 from .component_trials import TrialError
 from .composition_layout import envelope, read_pose, yaw, outer
 from .kernel.geometry import Pose, q_conj, rotate, sub
+from .kernel.translation_stage import StageObstacle
 from .stage_payload import solve_stage
 
 
@@ -76,7 +77,13 @@ def stage(planner, state, spec, choice):
         if "target_anchor_mm" in choice:
             options["target_anchor_mm"] = choice["target_anchor_mm"]
         options = {"select": options}
-    result = solve_stage(planner.mechanical, options, adapter=adapter)
+    try:
+        result = solve_stage(planner.mechanical, options, adapter=adapter)
+    except StageObstacle as exc:
+        if state.legacy:
+            raise
+        owner, _, box = state.boxes[exc.index]
+        raise TrialError(str(exc), obstacle=box.owner, obstacle_group=owner) from exc
     p = result["placement"]
     sku = p["stage_sku"]
     state.claim(key, p["holes"])

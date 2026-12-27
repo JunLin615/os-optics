@@ -96,6 +96,11 @@ def stage_fields(choice, *extra):
 
 
 def place(planner, state, spec, choice):
+    if spec["kind"] == "centering_sleeve":
+        from .centering_sleeve import place as sleeve
+
+        fields(choice, "instance", "grid", "support")
+        return sleeve(planner, state, spec, choice)
     if spec["kind"].startswith("reference_"):
         from .composition_reference import place as reference
 

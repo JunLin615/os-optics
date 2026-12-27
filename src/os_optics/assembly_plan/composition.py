@@ -14,6 +14,7 @@ from .composition_layout import Layout
 from .kernel.catalog import KBoard, KernelCatalog, KMount, KPost
 from .mechanical import MechanicalSources
 from .part_settings import read_settings
+from .placement_search import PlacementSearch, progress
 from .workflow import open_plan
 
 LIBRARY = "opensci.assembly_plan.composition_inputs"
@@ -277,7 +278,7 @@ class CompositionPlanner:
                 if target and target["role"] != "observation":
                     rows[name]["project_target"] = target["role"]
         if instance is not None:
-            return screen(self, rows, instance, geometry_only=geometry_only)
+            return screen(self, rows, instance, geometry_only=geometry_only, sku=sku)
         if geometry_only:
             raise TrialError("PROJECT_INSTANCE_REQUIRED")
         result = dict(bindings=dict(self.pins), recipes=rows)
@@ -288,6 +289,10 @@ class CompositionPlanner:
     def _place(self, state, choice):
         name = choice["recipe"]
         spec = self.recipes.get(name)
+        if spec is None and name.startswith("centering-sleeve:"):
+            from .centering_sleeve import specification
+
+            spec = specification(self, name)
         if not spec:
             raise TrialError("UNKNOWN_RECIPE", recipe=name)
         loaded = "project_seat" in choice
@@ -307,7 +312,7 @@ class CompositionPlanner:
         if missing:
             raise TrialError("APPROVAL_REQUIRED", actions=missing)
         if not loaded and "GEOMETRY_ONLY" in choice.get("approve", []) and (
-            "instance" not in choice or spec["kind"] not in ("post", "fixed_lens")
+            "instance" not in choice or spec["kind"] not in ("post", "fixed_lens", "centering_sleeve")
         ):
             raise TrialError("GEOMETRY_PREVIEW_REQUIRES_PROJECT_OPTIC")
         try:
@@ -335,7 +340,7 @@ class CompositionPlanner:
             **result,
         )
 
-    def _solve(self, request, locks):
+    def _solve(self, request, locks, *, legacy=False):
         request = parse_object(encode(request))
         groups = _validate(request)
         if request.get("base_digest") != self.pins.get("base_digest"):
@@ -349,13 +354,17 @@ class CompositionPlanner:
             raise TrialError("BOARD_AND_GROUPS_REQUIRED")
         if not locks.keys() <= {g["id"] for g in groups}:
             raise TrialError("LOCKED_GROUP_REMOVED")
+
+        def attempt(order, budget):
+            return self._try_order(request, locks, board, order, budget, legacy=legacy)
+
         if "order_budget" in request:
             from .composition_feedback import retry_orders
 
-            return retry_orders(request, groups, lambda order, budget: self._try_order(request, locks, board, order, budget))
-        return self._try_order(request, locks, board, groups, request.get("budget"))
+            return retry_orders(request, groups, attempt)
+        return attempt(groups, request.get("budget"))
 
-    def _try_order(self, request, locks, board, groups, budget):
+    def _try_order(self, request, locks, board, groups, budget, *, legacy=False):
         from .composition_stage import detector_offsets
 
         options = []
@@ -377,13 +386,15 @@ class CompositionPlanner:
         best = None
         failures = []
         tried = 0
-        for sequence in product(*options):
+        trials = None if legacy else PlacementSearch(options)
+        choice_indices = {id(c): i for group in groups for i, c in enumerate(group["choices"])}
+        for sequence in (product(*options) if legacy else trials):
             if tried == budget:
                 break
             tried += 1
             start = prefix if cached else 0
             state = (deepcopy(cached, {id(x): x for x in (cached.identities, cached.board, cached.project)})
-                     if cached else Layout(self, board, request))
+                     if cached else Layout(self, board, request, legacy=legacy))
             try:
                 for i, (g, c) in enumerate(zip(groups[start:], sequence[start:], strict=True), start):
                     if i == prefix and prefix and cached is None:
@@ -398,11 +409,12 @@ class CompositionPlanner:
                     if targets and state.group in targets:
                         detector_offsets(state, {state.group: targets[state.group]})
             except (TrialError, ValueError) as error:
-                failures.append(
-                    dict(
-                        group=state.group, recipe=c["recipe"], reason=str(error), details=getattr(error, "details", {})
-                    )
-                )
+                failure = dict(group=state.group, recipe=c["recipe"], reason=str(error),
+                               details=getattr(error, "details", {}))
+                if trials is not None:
+                    trials.reject(i)
+                    failure.update(choice_index=choice_indices[id(c)], skipped=trials.span - 1)
+                failures.append(failure)
                 continue
             distances = [row["distance_mm"] for row in detector_offsets(state, targets).values()]
             score = (len(state.risks), max(distances, default=0), sum(distances))
@@ -410,13 +422,18 @@ class CompositionPlanner:
                 best, best_score = state, score
             if not any(score):
                 break
+        optimal = best is not None and not any(best_score)
+        if legacy:
+            stats = dict(attempts=tried, allowed=total, budget_exhausted=not optimal and tried < total)
+        else:
+            stats = progress(total, tried, trials.skipped, optimal=optimal)
         if not best:
             reason = (
                 "SEARCH_BUDGET_EXHAUSTED"
-                if tried < total
+                if stats["budget_exhausted"]
                 else ("FIXED_LAYOUT_REJECTED" if total == 1 else "NO_ALLOWED_LAYOUT")
             )
-            raise TrialError(reason, attempts=tried, failures=failures)
+            raise TrialError(reason, failures=failures, **(dict(attempts=tried) if legacy else stats))
         output = best.export()
         if targets:
             output["screening"]["detector_offsets"] = detector_offsets(best, targets)
@@ -426,13 +443,11 @@ class CompositionPlanner:
             output["screening"]["receivers"] = report(best)
         return dict(
             request=request,
-            search=dict(
-                attempts=tried, allowed=total, failures=failures, budget_exhausted=bool(any(best_score) and tried < total)
-            ),
+            search=dict(failures=failures, **stats),
             **output,
         )
 
-    def _replay(self, requests):
+    def _replay(self, requests, *, legacy_count=0):
         if self.path is not None:
             self._bind()
         history, locks = [], {}
@@ -441,11 +456,12 @@ class CompositionPlanner:
                 raise TrialError("INVALID_COMPOSITION_REQUEST")
             if locks and history and request.get("board_sku") != history[-1]["request"]["board_sku"]:
                 raise TrialError("BOARD_LOCKED")
-            result = self._solve(request, locks)
+            legacy = index <= legacy_count
+            result = self._solve(request, locks, legacy=legacy)
             locks = {g["id"]: result["groups"][g["id"]] for g in request["groups"] if g.get("locked")}
             snapshot = dict(
                 schema=SCHEMA,
-                schema_version="1.0",
+                schema_version="1.0" if legacy else "1.1",
                 status="INCOMPLETE",
                 physical_fit="UNVERIFIED",
                 bindings=dict(self.pins),
@@ -453,6 +469,8 @@ class CompositionPlanner:
                 history=list(history),
                 **result,
             )
+            if legacy_count and not legacy:
+                snapshot["legacy_revisions"] = legacy_count
             snapshot["digest"] = digest(snapshot)
             history.append(dict(request=result["request"], digest=snapshot["digest"]))
         return parse_object(encode(snapshot))
@@ -460,10 +478,21 @@ class CompositionPlanner:
     def solve(self, request):
         return self._replay([request])
 
+    @staticmethod
+    def _legacy_count(snapshot):
+        # Old snapshots seal the exact product traversal, failed attempts and box geometry.
+        # New edits retain the original chain of digests and switch only the new step.
+        if snapshot["schema_version"] == "1.0":
+            return len(snapshot["history"]) + 1
+        count = snapshot.get("legacy_revisions", 0)
+        if type(count) is not int or not 0 <= count <= len(snapshot["history"]):
+            raise TrialError("STALE_OR_INCONSISTENT_COMPOSITION")
+        return count
+
     def reopen(self, snapshot):
         try:
             sources = [row["request"] for row in snapshot["history"]] + [snapshot["request"]]
-            checked = self._replay(sources)
+            checked = self._replay(sources, legacy_count=self._legacy_count(snapshot))
             if encode(checked) == encode(snapshot):
                 return checked
         except (ValueError, TypeError, KeyError):
@@ -473,7 +502,8 @@ class CompositionPlanner:
     def edit(self, snapshot, request, *, expected_base):
         if self.reopen(snapshot)["digest"] != expected_base:
             raise TrialError("STALE_COMPOSITION_REVISION")
-        return self._replay([row["request"] for row in snapshot["history"]] + [snapshot["request"], request])
+        return self._replay([row["request"] for row in snapshot["history"]] + [snapshot["request"], request],
+                            legacy_count=self._legacy_count(snapshot))
 
     def scene(self, snapshot, *, display=None):
         from ..viewer.composition import composition_scene

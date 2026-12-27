@@ -51,7 +51,7 @@ def land(planner, state, choice, parts, position, place):
     return best[1]
 
 
-def screen(planner, rows, instance, *, geometry_only=False):
+def screen(planner, rows, instance, *, geometry_only=False, sku=None):
     """Probe one free target on an isolated board per candidate. Never persist an approval or an edit."""
     from .composition_feedback import blockers
 
@@ -118,6 +118,10 @@ def screen(planner, rows, instance, *, geometry_only=False):
                                          "post_reselected", "post_fit") if k in result},
             )
             break
+    if geometry_only and base.rows[item]["role"] == "OPTIC":
+        from .centering_sleeve import suggest
+
+        suggest(planner, base, item, sku, matches, rejected)
     for failure in rejected.values():
         failure["diagnosis"] = blockers(failure["reason"], failure["details"], revision)
     geometry = planner.native[1].optic_mechanics(revision.item(item))

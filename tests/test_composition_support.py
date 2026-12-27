@@ -132,12 +132,16 @@ def test_retry_releases_a_greedy_hole_and_obeys_locks_and_budget(package, monkey
         with pytest.raises(TrialError, match="SEARCH_BUDGET_EXHAUSTED") as error:
             planner.solve(dict(base, **patch))
         assert error.value.details["attempts"] == 1
+        assert error.value.details["stop_reason"] == ("ATTEMPT_LIMIT" if "budget" in patch else "ORDER_LIMIT")
+        assert error.value.details["pending_orders"] == 1
+        assert error.value.details["untested"] == 0
     with pytest.raises(TrialError, match="INVALID_ORDER_BUDGET"):
         planner.solve(dict(base, order_budget=True))
     allowed = dict(base, order_budget=2, budget=2)
     result = planner.solve(allowed)
     assert planner.reopen(result) == result and result["request"] == allowed
     assert result["search"]["attempts"] == 2
+    assert result["search"]["allowed"] == 2 and result["search"]["skipped"] == 0
     assert [o["order"] for o in result["search"]["orders"]] == [["first", "second"], ["second", "first"]]
     assert result["groups"]["first"]["grid"] == [6, 6] and result["groups"]["second"]["grid"] == [6, 5]
     for first in (dict(flexible, locked=True), dict(fixed, id="first")):

@@ -90,6 +90,12 @@ then reopen the snapshot and check the parent link, occupied holes, substitution
 Report `screening.refinements` separately. A close envelope contact still needs verification.
 Inspect `diagnosis.base_supports` for neighbours that could move within the user's constraints.
 For competing groups, an explicit `order_budget` permits bounded retries in a different order.
+Include materially different fixtures and stage orientations among the authorized choices. Inspect
+`choice_index`, the blocking item and `search.stop_reason` before changing a limit. An attempt cap
+can leave choices open. An order cap can leave other group orders open even when `untested` is zero.
+With permission to try a custom centering sleeve on an undersized bare plate, check
+`compose list --plan PLAN --instance ID --geometry-only`. Review the aperture, radial engagement
+and `requires`. Report the sleeve separately and keep coupling, retention and travel unverified.
 After changing the base, refresh the choices, digest and all shared checks before comparing designs.
 Keep the original plan and the trial result separate. If a bare optic is orderable without mounting,
 an explicit `--geometry-only` search can check local fit. It cannot change availability or supply.
