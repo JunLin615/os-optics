@@ -398,14 +398,20 @@ def test_modules_of_this_repository_behind_a_hub_run_the_tests_written_for_them(
     assert plan.legs[ci_plan.PRIMARY]["mode"] == "full" or f"tests/{test}.py" in plan.focused
 
 
-def test_a_physics_module_runs_the_tests_of_its_domain_that_enter_through_a_hub():
-    files = {**SMALL, "src/os_optics/optics/polarization/faraday.py": "def rotate():\n    return 1\n",
-             "tests/test_faraday_rotator.py": "def test_cli_run():\n    pass\n",
-             ci_plan.WEIGHTS: json.dumps({**json.loads(SMALL[ci_plan.WEIGHTS]), "tests/test_faraday_rotator.py": 9})}
+@pytest.mark.parametrize("module, test", [
+    ("optics/polarization/faraday.py", "test_faraday_rotator"),
+    ("results/dark_cells.py", "test_sensor_imaging_search"),
+    ("validation/lens_bodies.py", "test_exposure_bound_references"),
+    ("validation/stopped_light.py", "test_stopped_light_reach"),
+])
+def test_a_physics_module_runs_the_tests_of_its_domain_that_enter_through_a_hub(module, test):
+    source, target = f"src/os_optics/{module}", f"tests/{test}.py"
+    files = {**SMALL, source: "def compute():\n    return 1\n",
+             target: "def test_cli_run():\n    pass\n",
+             ci_plan.WEIGHTS: json.dumps({**json.loads(SMALL[ci_plan.WEIGHTS]), target: 9})}
     tree = ci_plan.Tree.from_files(files)
-    assert "tests/test_faraday_rotator.py" in ci_plan.plan_changes(
-        [("M", "src/os_optics/optics/polarization/faraday.py")], tree).focused
-    assert "tests/test_faraday_rotator.py" not in ci_plan.plan_changes([("M", "src/os_optics/other.py")], tree).focused
+    assert target in ci_plan.plan_changes([("M", source)], tree).focused
+    assert target not in ci_plan.plan_changes([("M", "src/os_optics/other.py")], tree).focused
 
 
 def test_the_anchors_and_domains_name_tests_and_sources_of_this_repository():
