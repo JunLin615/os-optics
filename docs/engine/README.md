@@ -2193,7 +2193,7 @@ encode the grid as `1-4-20` and the holder mate as `1-4-20-GRID25.4`. The
 board replacements, revision history, JSON API refusals and the drawing package.
 
 `edit` applies operations as one new revision or writes nothing: `move_optic`, `adjust` (within a declared range),
-`set_hardware` (another `OS-MECH-*` or your own `USER-MECH-*` identity), `set_fixation`, `set_board`, `set_supply`,
+`set_hardware` (another `OS-MECH-*` or your own `USER-MECH-*` identity), `set_fixation`, `set_frame`, `set_board`, `set_supply`,
 `set_purchase`, `set_mounting`, `rederive_chain`, `pin`, `declare_envelope` / `remove_envelope` (space reserved for a
 part of yours known only by its size), `rebind_catalogs` and `revert_to`. A derivation finding stays with its item
 through `set_purchase` and `pin`, and `revert_to` restores the target revision's. `rebind_catalogs` evaluates a
@@ -2217,6 +2217,16 @@ So a `set_hardware` swap to a mount that clips a fold mirror's beam is found at 
 its fixing hole but whose slot does not reach it (`move_optic` with `refix` `KEEP_HOLE`, or `set_fixation` on a hole too
 near or too far) gives `RANGE_EXCEEDED` of the optic with the slot-travel `range_id`, `slot_mm` and `along_mm`, in place
 of `FIXATION_HOLE_INVALID` (which keeps the holes off the grid, off the fork's centreline or shared).
+
+The [board search](../en/assembly-plan.md#search-alternative-board-frames) applies `set_frame` independently
+to the original Project for each absolute frame. The kernel keeps hardware identities pinned, backtracks
+over shared fixations and reserves holes common to all alternatives in a group. The regular edit check
+rejects new errors and unknowns. Composition then checks a separate ledger for each combination. The score
+orders unsupported optics, base unknowns and warnings, unverified bodies, screening risks, maximum and total
+requested detector offsets, then maximum component or observation displacement. The selected edit is applied
+to a copy of the verified journal and the snapshot is replayed before publication to the new local folder.
+The nominal incidence test uses the transverse direction to distinguish roundoff at parallel incidence from
+a small physical tilt whose dot product rounds to one.
 A retained DOF the hardware does not deliver states the kernel's reason as it is (`DofNotDeliveredReasonV1`, derive's
 `DOF_REASONS`): `NOT_COMBINABLE_WITH_OTHER_DOFS` when a mount ranked after the chosen one delivers it but no compatible
 mount delivers it with the optic's other retained DOFs (was stated as `NO_COMPATIBLE_HARDWARE`, with the kernel's reason

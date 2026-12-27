@@ -80,6 +80,14 @@ then reopen the snapshot and check the parent link, occupied holes, substitution
 Keep the original plan and the trial result separate. If a bare optic is orderable without mounting,
 an explicit `--geometry-only` search can check local fit. It cannot change availability or supply.
 
+For a lens seat or disc, authorize a post change with `RESELECT_POST` separately from a holder
+change with `RESELECT_SUPPORT`. A rejected candidate at one frame may work at another. When the
+user allows a rigid move, use `assembly plan compose optimize --plan PLAN --request search.json --out NEW`.
+Build the request from the pinned composition and allowed absolute frames. Protect required base holes
+with `keep_fixations`. Reopen `NEW/composition.json` against `NEW/plan`. Check `truncated`, each group’s
+scope, remaining detector offsets and aperture warnings. Report nominal axis checks, assumed housing,
+sensor attachment and physical verification separately.
+
 To [share board holes and space](docs/en/assembly-plan.md#compose-a-shared-board), use the synchronized
 choices with `--plan PLAN` and the listed `bindings.base_digest`. Keep user constraints locked,
 authorize only explicit substitutions and use `require_board` to require a board path. Read the scope

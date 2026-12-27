@@ -106,3 +106,21 @@ def test_negative_axis_shoulder_rounding_and_occupied_set(solve):
     assert solve(origin_mm=[7, 137.5, 87], **request)["depth_mm"] == 90
     with pytest.raises(ValueError, match="NO_FREE_HOLE_PAIR"):
         solve(origin_mm=[6.99999999999999, 137.5, 87], **request)
+
+
+def test_alignment_is_bounded_and_rechecked_against_the_clamp(trial, solve):  # noqa: F811
+    from os_optics.assembly_plan.kernel.laser_clamp import grid_offsets
+
+    catalog = KernelCatalog.from_sources(MechanicalSources.of(_bytes(trial)))
+    board, clamp = catalog.member(BOARD), catalog.member(SKU).laser_clamp
+    request = dict(sections=[land(0, 10, 40, False), land(10, 150, 40), land(150, 160, 40, False)])
+    origin, axis = (283, 143, 87), (1, 0, 0)
+    args = (board, clamp, origin, axis, request)
+    assert not list(grid_offsets(*args, 5))
+    expected = [[6, 5], [9, 5]]
+    assert not list(grid_offsets(*args, 50, holes=expected[::-1]))
+    options = list(grid_offsets(*args, 6, holes=expected))
+    assert options and options[0][0] == pytest.approx((0, -5.5))
+    for (dx, dy), pair in options:
+        assert solve(origin_mm=[origin[0]+dx, origin[1]+dy, 87], holes=pair)["holes"] == expected
+    assert not list(grid_offsets(board, clamp, origin, (0.6, 0.8, 0), request, 50))

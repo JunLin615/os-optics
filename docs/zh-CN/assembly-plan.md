@@ -178,6 +178,7 @@ os-optics assembly plan check plan --mechanical mechanical.json --json
 | `adjust` | 在声明的某个范围内移动光学元件（`range_id`、`delta`） |
 | `set_hardware` | 替换镜架、立杆、杆座或压板（`opensci_sku`，OS-MECH 或 USER-MECH） |
 | `set_fixation` | 将一体叉座或独立压板固定到另一个面包板孔（`hole: [i, j]`） |
+| `set_frame` | 用绝对平移 `translation_mm`、偏航角 `yaw_deg` 重排整板。避开 `occupied` 孔，保持 `keep_fixations` 中固定件的孔位。 |
 | `set_board` | 替换面包板（`opensci_sku` 或 `customer_table`），`recentre` 使布局居中 |
 | `set_supply` | 条目的供应方：`OPENSCI` 或 `CUSTOMER_OWNED` |
 | `set_purchase` | 是否购买条目、数量及备件数 |
@@ -442,6 +443,7 @@ os-optics assembly plan compose reopen bound.json --plan PLAN
 `choice`，把 `requires` 中确实获准的操作写入 `approve`。无匹配时查 `rejected`。预筛不改计划。
 成功的组合会给原实例增加支撑，保留原料号、位姿和已有支撑。省略 `grid` 可搜索压叉可达的孔位，
 给定孔位后不得移动。明确允许 `RESELECT_SUPPORT` 才能为镜座和圆片接口改选杆座，或为套筒和光阑改选支杆及杆座。
+镜座和圆片接口另用 `RESELECT_POST` 授权换杆。换杆后重新核对螺柱、杆端、插深和碰撞体，在 `post_fit` 复核假设。
 套筒和光阑靠近板边时，逐孔核算压叉实际朝向、肩部和已知螺钉头的占地，越界的朝向仍会被拒绝。
 
 可订购但目录未提供装配的裸片，可用 `component solve` 或 `compose list --instance ID` 加
@@ -484,6 +486,34 @@ os-optics assembly plan compose reopen bound.json --plan PLAN
 放置前撤掉原镜架的试片和压圈。
 
 退出码 0 只说明完成试算，状态仍为 `INCOMPLETE`，禁止导出采购清单。静态碰撞、光学性能、螺纹啮合、承载与实物安装分别核实。
+
+### 整板联合优化
+
+先完成普通方案的检查，再用它的摘要绑定组合请求。优化会在新目录保存方案分支。它不继承其他组合快照的锁，
+请重新列明要保留的各组、获准动作、孔位和可选构型。假设已有 `request.json`，其中 `source` 组指定了一种
+允许使用的夹架构型和光源 `instance`，可运行下列命令。
+
+```bash
+jq '{composition: (. + {check_openings:true}), frame_budget:12,
+     align_source:{group:"source",radius_mm:8}}' request.json > search.json
+os-optics assembly plan compose optimize --plan PLAN --request search.json --out NEW
+os-optics assembly plan check NEW/plan
+os-optics assembly plan compose reopen NEW/composition.json --plan NEW/plan
+os-optics view NEW/plan --composition NEW/composition.json --fetch-display
+```
+
+- 省略 `align_source` 时只尝试给定基准。指定后，按两只夹架底脚和夹持范围，在每个基准的给定半径内寻找 XY 平移。
+  光源外壳和垫柱假设需单独授权。
+- `frames` 默认使用当前基准。也可逐项指定绝对平移 `translation_mm` 和偏航角 `yaw_deg`。单项的
+  `clear_fixations` 为组合附件腾出指定孔。外层 `keep_fixations` 用底座的一体叉座或独立压板 ID 保留固定孔。
+  此操作暂不移动已绑定的原生位移台、独立保留包络或多孔固定。
+- 在 `composition` 里给出位移台组名到观察面 ID 的映射 `stage_targets`，例如 `{"receiver":"image"}`。
+  用多个选项列出可用位移台方案。风险相同的组合先比较最远端距离，再比较距离之和。
+  `screening.detector_offsets` 返回每块转接板外表面基准到目标的板坐标差。载具和实际探测头仍需单独验收。
+- 组合内 `check_openings` 启用已支持开口的名义光轴检查。同时阅读 `screening.openings` 和告警。
+  分束板横移的近似会影响偏心判断。余量为正只能说明名义轴线通过，整束通光仍需验证。
+- `NEW/optimization.json` 记录每次尝试、评分或拒绝原因及选中的零基序号。`frame_budget` 限制尝试的基准数，
+  `composition.budget` 限制每个基准试用的组合数。检查 `truncated`。结论限于实际搜索的候选，组合保留试装状态。
 
 ## 手动位移台试摆
 

@@ -53,6 +53,10 @@ def command(args):
         outputs = {}
         if args.action == "list":
             result = planner.candidates(args.sku, instance=args.instance, geometry_only=args.geometry_only)
+        elif args.action == "optimize":
+            from .cli_assembly_plan import write_proposal
+
+            result = write_proposal(planner, parse_object(Path(args.request).read_bytes()), args.out)
         else:
             if args.action in ("edit", "reopen"):
                 saved = parse_object(Path(args.snapshot).read_bytes())
@@ -104,13 +108,17 @@ def register(add):
         "Compute an offline trial extension. No purchase or publication output.",
     )
     actions = root.add_subparsers(dest="action", required=True)
-    for action in ("list", "solve", "edit", "reopen"):
+    for action in ("list", "solve", "edit", "reopen", "optimize"):
         p = actions.add_parser(action)
         p.add_argument("--library", help="override the synchronized choices with a reviewed file")
         p.add_argument("--library-sha256", help="independent digest required with --library")
         p.add_argument("--mechanical", help="mechanical catalog file (default active)")
         p.add_argument("--catalog", help="optical catalog file (default active)")
-        p.add_argument("--plan", help="existing ordinary assembly plan directory")
+        p.add_argument("--plan", required=action == "optimize", help="existing ordinary assembly plan directory")
+        if action == "optimize":
+            p.add_argument("--request", required=True, help="bounded frame search and composition choices")
+            p.add_argument("--out", required=True, help="new proposal directory including a replayed plan and snapshot")
+            continue
         if action == "list":
             p.add_argument("--sku")
             p.add_argument("--instance", help="screen choices for an existing target in --plan without changing it")

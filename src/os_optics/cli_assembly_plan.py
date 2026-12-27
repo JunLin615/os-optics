@@ -571,6 +571,30 @@ def _common(parser: argparse.ArgumentParser, *, revision: bool = True) -> None:
         parser.add_argument("--revision", type=int, metavar="N", help="the revision to use (default: the head)")
 
 
+def write_proposal(planner, request, out):
+    """Stage a replayed proposal beside its requested destination."""
+    from tempfile import TemporaryDirectory
+
+    from .assembly_plan.board_bundle import stage_proposal
+    from .assembly_plan.board_search import optimize
+    from .assembly_plan.component_trials import TrialError
+
+    if planner.path is None:
+        raise TrialError("BASE_PLAN_REQUIRED")
+    destination = Path(out).absolute()
+    if destination.exists() or destination.is_symlink() or Path(planner.path).resolve() in destination.resolve().parents:
+        raise TrialError("NEW_OUTPUT_DIRECTORY_REQUIRED")
+    report, snapshot = optimize(planner, request)
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    with TemporaryDirectory(dir=destination.parent) as temporary:
+        folder = Path(temporary) / "proposal"
+        stage_proposal(planner, report, snapshot, request, folder)
+        if destination.exists() or destination.is_symlink():
+            raise TrialError("NEW_OUTPUT_DIRECTORY_REQUIRED")
+        folder.rename(destination)
+    return report
+
+
 def _write_iris_files(files: dict[Path, bytes]) -> None:
     """Stage each output beside its destination. Never replace a concurrent writer's file."""
     from contextlib import ExitStack

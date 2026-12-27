@@ -185,6 +185,7 @@ A finding whose part rests on a conservative profile of the mechanical catalog h
 | `adjust` | moves an optic within one of its declared ranges (`range_id`, `delta`) |
 | `set_hardware` | replaces a mount, post, holder or clamp (`opensci_sku`, OS-MECH or USER-MECH) |
 | `set_fixation` | moves the integrated base or separate clamp to another fixing hole (`hole: [i, j]`) |
+| `set_frame` | sets absolute `translation_mm` and `yaw_deg` for the whole design. Refit existing hardware around `occupied` holes and preserve the fixing item IDs in `keep_fixations`. |
 | `set_board` | replaces the board (`opensci_sku` or `customer_table`), `recentre` to centre the layout on it |
 | `set_supply` | `OPENSCI` or `CUSTOMER_OWNED` for an item |
 | `set_purchase` | whether an item is bought, its quantity and its spare units |
@@ -476,6 +477,8 @@ Copy the returned `board_sku` and `bindings.base_digest` to the request. In a gr
 the original item to the added support once and retains the SKU, pose and other chains. Omit `grid`
 to search reachable holes. An explicit hole is binding. `RESELECT_SUPPORT` permits another compatible
 holder for a seated lens or disc, or another post and holder for a tube or iris.
+For a lens seat or disc, `RESELECT_POST` separately permits a post change. Review the new post,
+insertion and assumptions in `post_fit`. A different post must still pass the stud and end checks.
 For an iris or tube near the board edge, the solver checks the oriented fork at each reachable hole,
 including its shoulder and any known screw head. Keep an explicit hole fixed if it is a design constraint.
 
@@ -533,6 +536,39 @@ the carrier's sample optic and retainer. It follows the selected stage position.
 
 Exit 0 means the preview ran. The status remains `INCOMPLETE`, with no purchase export. Static clearance, optical
 performance, thread engagement, load capacity and actual installation require their own evidence.
+
+### Search alternative board frames
+
+Start with a checked ordinary plan and a composition request bound to its digest. Optimization creates a
+new branch. It does not edit or inherit locks from an earlier composition snapshot. Supply all required
+groups, approved actions, hole constraints and allowed choices again. For example, given a request
+containing a single permitted clamp choice in group `source` with an explicit source `instance`:
+
+```bash
+jq '{composition: (. + {check_openings:true}), frame_budget:12,
+     align_source:{group:"source",radius_mm:8}}' request.json > search.json
+os-optics assembly plan compose optimize --plan PLAN --request search.json --out NEW
+os-optics assembly plan check NEW/plan
+os-optics assembly plan compose reopen NEW/composition.json --plan NEW/plan
+os-optics view NEW/plan --composition NEW/composition.json --fetch-display
+```
+
+- Omit `align_source` to try only the supplied frames. Otherwise the search samples XY shifts for both
+  clamp feet within the specified radius of each frame. Approve the housing and spacers separately.
+- `frames` defaults to the current frame. Each entry gives absolute `translation_mm` and `yaw_deg`.
+  Add `clear_fixations` to free selected grid holes for overlays. In the outer object, `keep_fixations`
+  lists fixing holder or clamp IDs whose holes cannot change. An existing native stage, independent
+  reserved envelope or multi-hole fixation cannot be moved by this operation.
+- In `composition`, set `stage_targets` to a mapping such as `{"receiver":"image"}` from stage group to
+  observation ID. Offer stage alternatives as choices. Among equally screened combinations the search
+  minimizes the worst adapter distance, then the sum. `screening.detector_offsets` gives the remaining
+  board XYZ vector from each outer adapter face. A carrier and detector still need separate verification.
+- `check_openings` in the composition enables nominal axis checks for supported apertures.
+  Read `screening.openings` together with the warnings. An off-centre ray may reflect the assembly
+  approximation of a plate splitter. A positive margin does not establish full-beam clearance.
+- `NEW/optimization.json` records the attempts, their scores or rejection reasons and the selected
+  zero-based index. `frame_budget` limits frames, `composition.budget` limits combinations per frame.
+  Check `truncated`. Failure describes only the sampled alternatives. The result remains a trial.
 
 ## Manual translation stage trial
 

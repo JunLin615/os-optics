@@ -155,6 +155,42 @@ def _support(clamp, height, diameter):
     return side, gap - radius - clamp.lower_entry_diameter_mm / 2
 
 
+def grid_offsets(board, clamp, origin, axis, request, radius, *, holes=None):
+    """Suggest rigid XY offsets to each reachable foot pair at the current source pose.
+
+    Project onto each allowed axial grip interval. Sample the nearest point and
+    centre as well as its ends. The ordinary clamp solver still checks every fit.
+    """
+    if abs(axis[2]) > _AXIS_TOLERANCE or abs(hypot(*axis[:2]) - 1) > _AXIS_TOLERANCE:
+        raise ValueError("HORIZONTAL_UNIT_AXIS_REQUIRED")
+    first, second = clamp.support_hole_x_mm
+    stride = [(second - first) * v / board.pitch_mm for v in axis[:2]]
+    if any(abs(v - round(v)) * board.pitch_mm > _ALIGNMENT_MM for v in stride):
+        return
+    if holes is not None:
+        if not isinstance(holes, list) or len(holes) != 2:
+            raise ValueError("NO_FREE_HOLE_PAIR")
+        holes = [_hole(ij, board) for ij in holes]
+    offset = request.get("emission_depth_mm", 0)
+    spans = _housing(request["sections"], offset)
+    windows = _grip_windows(clamp, spans, request.get("insertion_end", "FRONT"))
+    nx, ny = board.hole_count
+    for i in range(nx):
+        for j in range(ny):
+            second_grid = i + round(stride[0]), j + round(stride[1])
+            if not (0 <= second_grid[0] < nx and 0 <= second_grid[1] < ny):
+                continue
+            if holes is not None and holes != [(i, j), second_grid]:
+                continue
+            delta = [v - origin[k] - (first + offset) * axis[k] for k, v in enumerate(_hole_xy(board, i, j))]
+            projected = -sum(v * axis[k] for k, v in enumerate(delta))
+            for lo, hi, _ in windows:
+                for depth in (min(hi, max(lo, projected)), (lo + hi) / 2, lo, hi):
+                    shift = tuple(v + depth * axis[k] for k, v in enumerate(delta))
+                    if hypot(*shift) <= radius + _ALIGNMENT_MM:
+                        yield shift, ((i, j), second_grid)
+
+
 def place_laser_clamp(catalog: KernelCatalog, *, clamp_sku, board_sku, origin_mm, axis,
                       sections=None, emission_depth_mm=0, spacer_height_mm=_DEFAULT_SPACER_HEIGHT_MM,
                       spacer_diameter_mm=_DEFAULT_SPACER_DIAMETER_MM, holes=None, occupied=(),
