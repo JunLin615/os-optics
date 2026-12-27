@@ -26,6 +26,8 @@ from .optics import mechanics_of
 from .part_settings import assess
 from .project_fit import with_holder
 
+_MINOR_DIAMETER_REDUCTION_PER_PITCH = 1.08253175473
+
 
 class _Seat(StrictContractModel):
     optical_skus: tuple[str, ...] = Field(min_length=1)
@@ -93,7 +95,7 @@ def thread_entry(seat, diameter_mm, settings):
     """Compute basic internal minor diameters, never substitute the most favorable thread version."""
     options = []
     for major in seat.thread_options_mm:
-        minor = major - 1.08253175473 * seat.pitch_mm
+        minor = major - _MINOR_DIAMETER_REDUCTION_PER_PITCH * seat.pitch_mm
         decision = assess(minor - diameter_mm, settings, "entry_diameter_mm")
         options.append(dict(major_mm=major, basic_minor_mm=minor, selected=major == seat.ring_outer_mm, **decision))
     if not any(x["selected"] and x["status"] != "EXCEEDS_LIMIT" for x in options):

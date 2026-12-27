@@ -10,6 +10,8 @@ from .component_trials import TrialError
 from .kernel.geometry import YawBox, overlap_depth
 from .mechanical.model import Finite, NonNegative
 
+_LIMIT_ROUNDOFF_MM = 1e-12
+
 
 class PartSettings(StrictContractModel):
     basis: Literal["PREVIEW_ASSUMPTION", "CAD_DERIVED", "DATASHEET"]
@@ -48,7 +50,7 @@ def read_settings(document, identities):
 
 def within(shortfall, limit):
     """Keep a decimal boundary inclusive despite binary subtraction. Zero is always strict."""
-    return shortfall <= limit or (limit > 0 and isclose(shortfall, limit, rel_tol=0, abs_tol=1e-12))
+    return shortfall <= limit or (limit > 0 and isclose(shortfall, limit, rel_tol=0, abs_tol=_LIMIT_ROUNDOFF_MM))
 
 
 def assess(gap, settings, field):

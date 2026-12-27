@@ -21,6 +21,11 @@ from .palette import ASSEMBLY_CLASS_BY_CATEGORY, class_table
 from .tube_clamp import _extrude, _place, _primitives
 
 _TRIAL_POSE_ATOL = 1e-6
+# Body finish as (RGB, metallic, roughness).
+_SCREEN_FINISH = ((.94, .93, .89), 0., .92)
+_DETECTOR_FINISH = ((.14, .16, .19), .52, .4)
+_SENSOR_RGB = (.23, .65, .72)
+_SENSOR_METALLIC = .18
 
 
 def receiver_part(row):
@@ -29,9 +34,9 @@ def receiver_part(row):
     screen = receiver["kind"] == "SCREEN"
     y, z, x = (length / 2 for length in receiver["size_mm"])
     shell = glb.Primitive("BOX", "BODY", min_mm=(-x, -y, -z), max_mm=(x, y, z))
-    case_rgb = (.94, .93, .89) if screen else (.14, .16, .19)
+    case_rgb, metallic, roughness = _SCREEN_FINISH if screen else _DETECTOR_FINISH
     body, = _primitives([shell], case_rgb)
-    meshes = [replace(body, metallic=0. if screen else .52, roughness=.92 if screen else .4)]
+    meshes = [replace(body, metallic=metallic, roughness=roughness)]
     if not screen:
         # Split the exact front plane into frame and sensor. A decal would flicker or move the focal surface.
         keep = body.normals[body.triangles[:, 0], 0] != -1
@@ -42,12 +47,12 @@ def receiver_part(row):
             u, v = (length / 2 for length in receiver["active_size_mm"])
             active = box(-u, -v, u, v)
         frame = box(-y, -z, y, z).difference(active)
-        for profile, finish, rgb in ((frame, "BODY", case_rgb), (active, "SENSOR", (.23, .65, .72))):
+        for profile, finish, rgb in ((frame, "BODY", case_rgb), (active, "SENSOR", _SENSOR_RGB)):
             points = [(-x, u, v) for caps, _ in triangulated_sections(profile) for tri in caps for u, v in reversed(tri)]
             if points:
                 meshes.append(ViewMesh(np.asarray(points), np.arange(len(points)).reshape(-1, 3), rgb, 1., finish,
                                        normals=np.tile((-1., 0., 0.), (len(points), 1)),
-                                       metallic=.52 if finish == "BODY" else .18))
+                                       metallic=metallic if finish == "BODY" else _SENSOR_METALLIC))
     rotation = quat_matrix(pose["quaternion_wxyz"])
     placed = tuple(_place(m, pose["position_mm"], rotation) for m in meshes)
     label = f"{receiver['observation']} · {receiver['kind']} (assumed)"
