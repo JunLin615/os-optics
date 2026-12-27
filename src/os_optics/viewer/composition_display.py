@@ -179,7 +179,8 @@ def static_part(planner, assets, row, group, board_sku, hardware=()):
     poses = _body_poses(row, group, identity)
     if not poses:
         return None, {"display_fallback": "incomplete solved body poses"}
-    bodies, fallback = assets.select_bodies(sku, tuple(poses))
+    pin = planner.pins["library_sha256"] if planner.sources.identity(sku) is None else None
+    bodies, fallback = assets.select_bodies(sku, tuple(poses), assembly_sha256=pin)
     if not bodies:
         return None, fallback
     placed = ()

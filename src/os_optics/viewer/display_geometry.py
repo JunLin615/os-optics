@@ -258,9 +258,14 @@ class StaticDisplay:
         return bodies.get("base", ((), fallback))
 
     def select_bodies(
-        self, sku: str, chain: tuple[str, ...],
+        self, sku: str, chain: tuple[str, ...], *, assembly_sha256: str | None = None,
     ) -> tuple[_DisplayBodies, dict[str, Any]]:
         """Return one mesh group per required body, or a diagnostic for the whole item."""
+        # An extension can change independently of the mechanical document. Check
+        # its parent digest even before reusing an in-scene selection or decoded GLB.
+        catalog = self.display.catalog
+        if assembly_sha256 is not None and catalog is not None and catalog.assembly_sha256 != assembly_sha256:
+            return {}, {"display_fallback": "display index does not match the assembly catalog"}
         key = (sku, chain)
         if key not in self.selections:
             self.selections[key] = self._select(sku, chain)

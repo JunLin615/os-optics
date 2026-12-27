@@ -147,6 +147,8 @@ Use `os-optics view --part SKU --fetch-display` for the reference pose of one sy
 For an actual placement use `os-optics view PLAN --fetch-display` or add `--composition SNAPSHOT`
 to replay a saved composition. Omit PLAN for a standalone composition. Select **Realistic** for
 component finishes and **Save PNG** for the current view. Check the reported sources and fallbacks.
+If the display index and the assembly catalog differ, run `os-optics catalog sync`. Parts added
+by the assembly catalog use simplified geometry until the display index matches that exact document.
 Parametric models and estimated finishes are for preview only. Use the assembly checks for fit.
 Offline HTML requires separate export rights.
 

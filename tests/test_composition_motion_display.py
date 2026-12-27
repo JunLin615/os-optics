@@ -16,8 +16,8 @@ class Bodies:
         self.mesh = ViewMesh(np.array([[2., 0., 0.], [3., 0., 0.], [2., 1., 0.]]), np.array([[0, 1, 2]]),
                              (.3, .4, .5), 1., "body", normals=np.tile([1., 0., 0.], (3, 1)))
 
-    def select_bodies(self, sku, chain):
-        assert sku == "SKU" and chain == self.keys
+    def select_bodies(self, sku, chain, *, assembly_sha256):
+        assert sku == "SKU" and chain == self.keys and assembly_sha256 == "a" * 64
         return {k: ((self.mesh,), dict(display_source="GLB", display_body_key=k, display_fidelity="F2_VENDOR_VISUAL",
                                        display_sha256=f"file-{k}")) for k in chain}, {}
 
@@ -28,7 +28,8 @@ def _pose(x=0., y=0., z=0., *, rotated=False):
 
 
 def _place(role, data, assets, pose, group, **row):
-    planner = SimpleNamespace(identities={"SKU": data})
+    planner = SimpleNamespace(identities={"SKU": data}, sources=SimpleNamespace(identity=lambda sku: None),
+                              pins={"library_sha256": "a" * 64})
     placement = dict(id="instance", sku="SKU", role=role, pose=pose, **row)
     return static_part(planner, assets, placement, group, "board")
 

@@ -235,6 +235,8 @@ os-optics assembly plan draw plan --out drawing             # 你的设计的装
 
 ### 可选显示几何
 
+正式查看和内部试用都请求 V2 展示索引。对组合目录新增的料号，Viewer 还会核对展示索引中的组合目录 SHA-256，离线查看时同样校验。摘要缺失或过期时，该件保留简模，不请求其模型。原机械目录的零件仍可正常加载。运行 `os-optics catalog sync` 可刷新目录。
+
 先用 `os-optics catalog mechanical list` 找到料号。运行 `os-optics view --part SKU --fetch-display` 可单独查看该件的参考位姿，普通件和同步的组合件共用这个入口。此时没有安装或配合结论。多刚体模型缺少任意必需刚体时，整件回退到目录简模。只有碰撞边界时，页面注明仅显示包围盒。写实模式按料号分别统计 CAD 模型和参数化预览，点选零件可查看来源和保真度。
 
 ```bash

@@ -25,7 +25,7 @@ from test_plan_fork_clamp import derive as derive_fork
 
 
 class Assets:
-    def __init__(self, binding, parts, data, *, usage="customer_cache", styles=()):
+    def __init__(self, binding, parts, data, *, usage="customer_cache", styles=(), assembly_sha256=None):
         self.mechanical_version, self.mechanical_sha256 = binding
         self.usage = usage
         self.reason = "cached display index"
@@ -33,7 +33,7 @@ class Assets:
         self.catalog = DisplayGeometryCatalogV2.model_validate({
             "schema": "opensci.display_geometry.catalog", "schema_version": "2.0", "usage": usage,
             "mechanical_version": self.mechanical_version, "mechanical_sha256": self.mechanical_sha256,
-            "parts": parts, "styles": styles,
+            "parts": parts, "styles": styles, "assembly_sha256": assembly_sha256,
         })
         self.data = data
         self.reads = []

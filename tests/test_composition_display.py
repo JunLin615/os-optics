@@ -81,6 +81,32 @@ def test_composed_scene_uses_real_optic_and_pinned_hardware(tmp_path, package):
     assert baseline == saved == planner.reopen(saved)
 
 
+@pytest.mark.parametrize("pin", ["missing", "child", "parent"])
+def test_only_added_parts_require_the_complete_assembly_digest(tmp_path, package, pin):
+    planner = _planner(tmp_path, package)
+    saved = planner.solve(_proposal(planner))
+    by_id = {p["id"]: p["sku"] for p in saved["design_bom"]["parts"]}
+    holder, mount = by_id["extra.holder"], by_id["extra.mount"]
+    appearance = AppearanceV1(base_color_rgb=(.1, .2, .5), finish="METAL")
+    base, original = _glb(holder, appearance)
+    extra, added = _glb(mount, appearance, size=(5., 10., 20.))
+    parts = sorted([_entry(holder, base), _entry(mount, extra)], key=lambda p: p["opensci_sku"])
+    parent = saved["bindings"]["library_sha256"]
+    child = planner.trials[mount].candidates()["bindings"]["library_sha256"]
+    assert child != parent
+    digest = {"missing": None, "child": child, "parent": parent}[pin]
+    assets = Assets(_binding(planner.native[0]), parts, {base["sha256"]: original, extra["sha256"]: added},
+                    assembly_sha256=digest)
+    scene = planner.scene(saved, display=assets)
+    assert _part(scene, "extra.holder").facts["display_source"] == "GLB"
+    if pin == "parent":
+        # The intentionally simple box can be read but cannot represent the replacement retaining ring.
+        assert extra["sha256"] in assets.reads
+    else:
+        assert assets.reads == [base["sha256"]]
+        assert "assembly" in _part(scene, "extra.mount").facts["display_fallback"]
+
+
 def test_cli_replays_before_fetch_and_separates_export(publication, tmp_path, monkeypatch):
     publication.install()
     path, snapshot = tmp_path / "request.json", tmp_path / "saved.json"

@@ -112,7 +112,7 @@
       "sha256": "7d1bbc805722a9f6e6db44563c2416e8ba6b6b3b5fd16f0ecea86f4b1ac3d81c"
     },
     "shared_contracts/display_geometry/catalog_v2.py": {
-      "sha256": "1f475730b76bf6350dce9f2cd85485c170ebf87041ddf04e2e32496c9c7e3857"
+      "sha256": "8f283f5fcd13ac014fffe5a4e82163094bb8b968057a8a2907f19793bd6a4056"
     },
     "shared_contracts/optical_design/__init__.py": {
       "sha256": "d955a3350f217e15174cdd2a315d9aac529967aa6e539d7fe3b4a4626a9f4134"

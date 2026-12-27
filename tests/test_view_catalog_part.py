@@ -9,7 +9,7 @@ from test_mechanical_store_sync import _cli
 from test_viewer_display_geometry import Assets, _entry, _glb
 
 from os_optics._vendor.shared_contracts.assembly_preview import AppearanceV1
-from os_optics.catalog import display_geometry
+from os_optics.catalog import display_geometry, remote
 from os_optics.cli import main
 from os_optics.viewer.catalog_part import catalog_part_scene
 from os_optics.viewer.display_geometry import StaticDisplay
@@ -24,7 +24,8 @@ def test_catalog_view_checks_identity_and_export_rights(publication, monkeypatch
         calls.append(kwargs)
         if kwargs["usage"] == "internal_trial":
             return Assets((publication.version, publication.entry["mechanical_sha256"]),
-                          [_entry(MOUNT, ref)], {ref["sha256"]: data}, usage="internal_trial")
+                          [_entry(MOUNT, ref)], {ref["sha256"]: data}, usage="internal_trial",
+                          assembly_sha256=publication.entry["sha256"])
 
     monkeypatch.setattr(display_geometry, "open_display_catalog", open_catalog)
     monkeypatch.setenv(display_geometry.ENV_DISPLAY_TRIAL_TOKEN, "x" * 40)
@@ -42,6 +43,40 @@ def test_catalog_view_checks_identity_and_export_rights(publication, monkeypatch
     assert _cli(*args, "--write-html", str(html))[0] == 0
     assert ref["sha256"] not in html.read_text()
     assert [call["usage"] for call in calls] == ["internal_trial", "export"]
+
+
+def test_cached_reference_cannot_cross_an_assembly_only_update(publication, monkeypatch, tmp_path):
+    # Only the additional SKU's parent document changes. The mechanical catalog and nested library stay identical.
+    p = publication
+    ref, data = _glb(MOUNT, AppearanceV1(base_color_rgb=(.3, .2, .1), finish="METAL"))
+    initial = p.entry["sha256"]
+    index = Assets((p.version, p.entry["mechanical_sha256"]), [_entry(MOUNT, ref)], {},
+                   assembly_sha256=initial).catalog.model_dump_json(by_alias=True).encode()
+    downloads = []
+
+    def fetch(url, **kwargs):
+        assert kwargs["trial_token"] is None
+        if url.endswith(".glb"):
+            downloads.append(url)
+            return 200, {"content-type": "model/gltf-binary"}, data
+        assert url.endswith(".json?schema_version=2.0")
+        return 200, {"content-type": "application/json"}, index
+
+    def source(name, *args):
+        path = tmp_path / name
+        assert _cli("view", "--part", MOUNT, *args, "--snapshot", str(path), "--views", "iso", "--size", "320x240")[0] == 0
+        summary = json.loads((path / "scene_summary.json").read_bytes())
+        assert summary["identity"]["assembly_sha256"] == p.entry["sha256"]
+        part, = [p for items in summary["parts_by_class"].values() for p in items]
+        return part["display_source"]
+
+    monkeypatch.setattr(remote, "fetch_display", fetch)
+    p.install()
+    assert source("online", "--fetch-display") == source("offline") == "GLB"
+    p.publish(p.data + b"\n")
+    assert p.install()["sha256"] != initial
+    assert source("changed") == source("refresh", "--fetch-display") == "CATALOG_PRIMITIVES"
+    assert len(downloads) == 1
 
 
 def test_neutral_body_chain_is_independent_and_atomic():

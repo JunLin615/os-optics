@@ -11,7 +11,7 @@ from typing import Annotated, Any, Literal
 from pydantic import ConfigDict, Field, StringConstraints, model_serializer, model_validator
 
 from ..assembly_preview.scene import OpenSciSku
-from ..base import StrictContractModel
+from ..base import OmitAbsentFields, StrictContractModel
 from ..common.hashes import Sha256Digest
 from . import MAX_LODS, DisplayFidelityV1, DisplayGeometryRefV1
 from .catalog import (
@@ -167,7 +167,8 @@ def _v2_cache_policy_schema(usage: DisplayGeometryUsageV1, cacheable: bool) -> d
     return policy
 
 
-class DisplayGeometryCatalogV2(StrictContractModel):
+class DisplayGeometryCatalogV2(OmitAbsentFields, StrictContractModel):
+    _omit_when_none = ("assembly_sha256",)
     model_config = ConfigDict(json_schema_extra={"allOf": [
         _v2_cache_policy_schema(DisplayGeometryUsageV1.INTERNAL_TRIAL, False),
         _v2_cache_policy_schema(DisplayGeometryUsageV1.CUSTOMER_CACHE, True),
@@ -178,6 +179,9 @@ class DisplayGeometryCatalogV2(StrictContractModel):
     usage: DisplayGeometryUsageV1
     mechanical_version: _MechanicalVersion
     mechanical_sha256: Sha256Digest = Field(description="SHA-256 of the raw published mechanical document bytes.")
+    assembly_sha256: Sha256Digest | None = Field(
+        default=None, description="SHA-256 of the synchronized assembly catalog for its additional SKUs.",
+    )
     parts: tuple[DisplayGeometryCatalogPartV2, ...] = Field(json_schema_extra={"uniqueItems": True})
     styles: tuple[DisplayGeometryStyleV1, ...] = Field(default=(), json_schema_extra={"uniqueItems": True})
 

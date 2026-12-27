@@ -242,6 +242,8 @@ If the edit cannot be applied, the commands derive the drawn Project into a sepa
 
 ### Optional display geometry
 
+The Viewer requests a V2 display index for both customer and internal views. An additional SKU from the synchronized assembly catalog requires the exact SHA-256 of that catalog in the display index, even offline. If the digest is missing or stale, the Viewer uses simplified geometry for that SKU without requesting its asset. Ordinary mechanical catalog parts remain eligible. Run `os-optics catalog sync` to refresh the catalogs.
+
 Find a SKU with `os-optics catalog mechanical list`. Run `os-optics view --part SKU --fetch-display` to inspect its reference pose. This also works for synchronized composition parts. There is no placement or fit check in this view. A missing required body sends the entire part back to its catalog primitives. If only the collision bounds are available, the preview labels the envelope. Realistic mode counts CAD models and parametric previews separately by SKU. Select a part to inspect its source and fidelity.
 
 ```bash

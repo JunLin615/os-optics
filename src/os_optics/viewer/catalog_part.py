@@ -26,7 +26,7 @@ def catalog_part_scene(row, *, display: StaticDisplay | None = None, assembly_sh
     """Use all bodies at the shared reference pose or fall back for the entire part."""
     sku, kind = row["opensci_sku"], row["kind"]
     chain = _reference_chain(row)
-    bodies, fallback = display.select_bodies(sku, chain) if display is not None else ({}, {})
+    bodies, fallback = ({}, {}) if display is None else display.select_bodies(sku, chain, assembly_sha256=assembly_sha256)
     category = {"MOUNT": "OPTIC_MOUNT", "TRANSLATION_STAGE": "ADJUSTMENT_STAGE"}.get(kind, kind)
     part_class = ASSEMBLY_CLASS_BY_CATEGORY.get(category, "OTHER_SUPPORT")
     label = row["display_name"]

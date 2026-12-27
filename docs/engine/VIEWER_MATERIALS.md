@@ -163,6 +163,10 @@ view, software snapshots, optical properties, project, collision checks and BOM 
 
 For a verified plan or composition, the display index binds finishes to a GLB digest and primitive index.
 The base plan and its overlay share one resolver for the exact mechanical version and document digest.
+An identity contributed by the synchronized assembly catalog also requires the V2 display index's
+`assembly_sha256` to match the digest of the complete assembly document. In a composition this is
+`bindings.library_sha256` from the planner. Check it before any blob download or cached mesh reuse.
+A missing or stale assembly digest leaves ordinary mechanical identities eligible.
 The Viewer applies the resolved surface properties and transforms normals with each body. A displayed
 hardware substitution must agree with the selected assembly. Ambiguous matches keep their simplified
 geometry. Only simplified hardware uses category-based estimates. Check highlights take precedence.
