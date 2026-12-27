@@ -1,9 +1,30 @@
 """Real stage payloads use the shared board ledger and a separate namespace for output taps."""
 
+from math import dist
+
 from .component_trials import TrialError
 from .composition_layout import envelope, read_pose, yaw, outer
 from .kernel.geometry import Pose
 from .stage_payload import solve_stage
+
+
+def detector_offsets(state, targets):
+    """Measured from each outer adapter face to the named observation, in board axes."""
+    if not targets:
+        return {}
+    offsets = {}
+    for group, key in sorted(targets.items()):
+        adapter = state.results[group].get("adapter")
+        face = adapter.get("outer_face_mm") if isinstance(adapter, dict) else None
+        if face is None:
+            raise TrialError("DETECTOR_ADAPTER_REQUIRED", group=group)
+        if key not in state.observation_points:
+            raise TrialError("UNKNOWN_OBSERVATION", group=group, observation=key)
+        point = state.observation_points[key]
+        offsets[group] = dict(observation=key, target_mm=point, outer_face_mm=face,
+                              offset_mm=[a - b for a, b in zip(point, face, strict=True)],
+                              distance_mm=dist(point, face), detector_attachment="UNVERIFIED")
+    return offsets
 
 
 def stage(planner, state, spec, choice):

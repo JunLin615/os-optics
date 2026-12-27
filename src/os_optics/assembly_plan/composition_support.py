@@ -116,9 +116,14 @@ def micro(planner, state, spec, choice):
         position = shift.compose(read_pose(poses["OPTIC_MOUNT"])).position
 
         def fit(current, parts, depth):
+            conversion = None
+            if parts["post_sku"] != req["post_sku"]:
+                from .composition_posts import reselect_micro
+
+                conversion = reselect_micro(planner, spec, req, parts["post_sku"])
             return land(
                 planner, current, choice, parts, position[:2],
-                lambda draft, grid: _micro_at(planner, draft, spec, original, shift, grid, item, parts, depth),
+                lambda draft, grid: _micro_at(planner, draft, spec, original, shift, grid, item, parts, depth, conversion),
             )
 
         return with_holder(planner, state, choice, dict(req, fork_sku=req["clamp_sku"]), position[2], fit)
@@ -136,7 +141,7 @@ def micro(planner, state, spec, choice):
     return _micro_at(planner, state, spec, original, shift, hole)
 
 
-def _micro_at(planner, state, spec, original, shift, hole, item=None, parts=None, depth=None):
+def _micro_at(planner, state, spec, original, shift, hole, item=None, parts=None, depth=None, conversion=None):
     req = original["case"]["request"]
     result = original["result"]
     bom = result["design_bom"]
@@ -145,7 +150,12 @@ def _micro_at(planner, state, spec, original, shift, hole, item=None, parts=None
         depth = result["insertion_depth_mm"]
     stem = shift.compose(read_pose(poses["POST"])).position
     stud = req["stud"]
-    profile = adjusted_post(planner.identities[req["post_sku"]], stud["mount_insert_mm"], stud["mount_thread"])
+    stud_fit = result["stud_fit"]
+    if conversion is None:
+        profile = adjusted_post(planner.identities[req["post_sku"]], stud["mount_insert_mm"], stud["mount_thread"])
+    else:
+        profile, margin = conversion
+        stud_fit = dict(stud_fit, post_mark_margin_mm=margin)
     rod, top = support(
         planner,
         state,
@@ -180,7 +190,7 @@ def _micro_at(planner, state, spec, original, shift, hole, item=None, parts=None
     return dict(
         scope="GEOMETRY_ONLY" if original.get("geometry_only") else "NOMINAL",
         seat=result["seat"],
-        stud_fit=result["stud_fit"],
+        stud_fit=stud_fit,
         grid=hole,
         insertion_mm=depth,
         **(dict(target=item, optical_sku=req["optic"]["sku"], external_project=original["external_project"],
@@ -258,10 +268,12 @@ def _accessory_at(planner, state, plan, target):
     axis = Pose(top.position, q)
     key = state.group
     if iris:
-        parent = state.add(key + ".iris", p["iris_sku"], "IRIS_DIAPHRAGM", axis, rod, opening_mm=p["opening_diameter_mm"])
+        parent = state.add(key + ".iris", p["iris_sku"], "IRIS_DIAPHRAGM", axis, rod,
+                           opening_mm=p["opening_diameter_mm"], opening=(target, p))
     else:
-        clamp = state.add(key + ".clamp", p["clamp_sku"], "TUBE_CLAMP", axis, rod)
-        parent = state.add(key + ".tube", p["tube_sku"], "LENS_TUBE", Pose(tuple(p["tube_start_mm"]), q), clamp)
+        clamp = state.add(key + ".clamp", p["clamp_sku"], "TUBE_CLAMP", axis, rod, opening=(target, p))
+        parent = state.add(key + ".tube", p["tube_sku"], "LENS_TUBE", Pose(tuple(p["tube_start_mm"]), q), clamp,
+                           opening=(target, p))
     if target:
         state.bind(target, parent)
     elif not iris:

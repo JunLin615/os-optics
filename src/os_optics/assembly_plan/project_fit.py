@@ -2,6 +2,7 @@
 
 from copy import deepcopy
 from decimal import Decimal
+from itertools import product
 
 from . import component_interface
 from .component_project import catalog_optic
@@ -43,29 +44,38 @@ def bind_project(entry, case, project, instance, optical, *, geometry_only=False
 
 
 def with_holder(planner, state, choice, parts, top_z_mm, place):
-    """Keep the reviewed post and fork. Only an approved substitution may change the holder."""
+    """Keep the fork. Substituting the holder and substituting the post need separate approvals."""
     from .component_trials import TrialError
     from .composition_support import support_pair
 
     catalog = planner.catalog
-    post = catalog.member(parts["post_sku"])
+    original = catalog.member(parts["post_sku"])
     reference = catalog.member(parts["holder_sku"])
     fork = catalog.member(parts["fork_sku"])
-    reselect = "RESELECT_SUPPORT" in choice.get("approve", [])
+    change_holder = "RESELECT_SUPPORT" in choice.get("approve", [])
+    change_post = "RESELECT_POST" in choice.get("approve", [])
+    reselect = change_holder or change_post
     holders = [reference]
-    if reselect:
+    if change_holder:
         holders.extend(sorted(
             (h for h in catalog.holders if h.identity != reference.identity),
             key=lambda h: (abs(h.height_mm - reference.height_mm), h.identity),
         ))
+    posts = [original]
+    if change_post:
+        posts.extend(sorted(
+            (p for p in catalog.posts if p.identity != original.identity and p.diameter_mm == original.diameter_mm),
+            key=lambda p: (abs(p.length_mm - original.length_mm), p.identity),
+        ))
     failures = []
-    for holder in holders:
+    for post, holder in product(posts, holders):
         depth = holder.height_mm + post.length_mm - top_z_mm
-        if support_pair(post, holder, fork, state.board, depth) is None:
+        pair = support_pair(post, holder, fork, state.board, depth)
+        if pair is None:
             if not reselect:
                 raise TrialError("INCOMPATIBLE_SUPPORT", holder=holder.identity, insertion_mm=depth)
             continue
-        actual = dict(parts, holder_sku=holder.identity)
+        actual = dict(parts, holder_sku=holder.identity, post_sku=post.identity)
         if "insertion_mm" in actual:
             actual["insertion_mm"] = depth
         draft = deepcopy(state, {id(x): x for x in (state.identities, state.board, state.project)}) if reselect else state
@@ -74,12 +84,29 @@ def with_holder(planner, state, choice, parts, top_z_mm, place):
         except TrialError as error:
             if not reselect:
                 raise
-            failures.append(dict(holder=holder.identity, reason=error.code, details=error.details))
+            failure = dict(holder=holder.identity, reason=error.code, details=error.details)
+            if change_post:
+                failure.update(post=post.identity)
+            failures.append(failure)
             continue
         if reselect:
             state.__dict__.update(draft.__dict__)
+        if change_post:
+            result.update(post_sku=post.identity, reference_post_sku=original.identity,
+                          post_reselected=post.identity != original.identity)
+            if post.identity != original.identity:
+                result["post_fit"] = dict(
+                    length_mm=post.length_mm, diameter_mm=post.diameter_mm, top_z_mm=top_z_mm,
+                    top_relief_mm=post.top_relief_mm, bottom_relief_mm=post.bottom_relief_mm,
+                    insertion_range_mm=[pair.insertion_min_mm, pair.insertion_max_mm],
+                    upper_thread_marked_depth_mm=post.upper_thread_marked_depth_mm,
+                    upper_effective_thread_depth_mm=post.upper_effective_thread_depth_mm,
+                    assumptions=["POST_END_EQUIVALENCE_ASSUMED"], physical_fit="UNVERIFIED",
+                )
         return dict(result, holder_sku=holder.identity, reference_holder_sku=reference.identity,
                     holder_reselected=holder.identity != reference.identity)
+    if change_post:
+        raise TrialError("NO_COMPATIBLE_SUPPORT", top_z_mm=top_z_mm, failures=failures)
     raise TrialError("NO_COMPATIBLE_HOLDER", top_z_mm=top_z_mm, failures=failures)
 
 
@@ -88,6 +115,7 @@ def place(planner, state, spec, choice):
     from .component_trials import TrialError
     from .composition_layout import read_pose
     from .composition_mounts import finish_post, post_joint
+    from .composition_posts import reselect_joint
     from .composition_support import support
     from .composition_target import align, land
     from .kernel import OPTIC_CHAIN_ROTATION, Pose
@@ -118,15 +146,19 @@ def place(planner, state, spec, choice):
     optic = Pose((x - pin["centre_offset_mm"], y, z), OPTIC_CHAIN_ROTATION)
     transform = align(read_pose(joint).compose(optic), read_pose(state.rows[item]["pose"]))
     position = transform.position[:2]
-    profile = joint.pop("post_collision")
 
     def install(layout, parts, depth):
+        selected = dict(joint)
+        if parts["post_sku"] != spec["support"]["post_sku"]:
+            selected = reselect_joint(planner, spec, joint, parts["post_sku"])
+        profile = selected.pop("post_collision")
+
         def seat(draft, grid):
             rod, top = support(
                 planner, draft, parts, grid, position, depth, profile=profile, post_rotation=transform.rotation,
             )
             draft.hardware([dict(purpose="BOARD_FASTENING_SCREW", thread=draft.board.thread, quantity=1)])
-            details = finish_post(draft, spec, joint, snapshot, rod, top, target=item)
+            details = finish_post(draft, spec, selected, snapshot, rod, top, target=item)
             if pin.get("geometry_only"):
                 details.update(scope="GEOMETRY_ONLY", geometry_only=True, opensci_mounting=pin["opensci_mounting"])
             return dict(details, grid=grid, insertion_mm=depth, target=item, external_project=pin,

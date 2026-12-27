@@ -31,8 +31,12 @@ def _validate(request):
         "obstacles_mm",
         "budget",
         "base_digest",
+        "check_openings",
+        "stage_targets",
     }:
         raise TrialError("INVALID_COMPOSITION_REQUEST")
+    if type(request.get("check_openings", False)) is not bool:
+        raise TrialError("INVALID_OPENING_CHECK")
     groups = request.get("groups")
     if not isinstance(groups, list) or not isinstance(request.get("board_sku"), str):
         raise TrialError("BOARD_AND_GROUPS_REQUIRED")
@@ -71,6 +75,10 @@ def _validate(request):
                 or any(not isinstance(a, str) for a in c.get("approve", []))
             ):
                 raise TrialError("INVALID_CHOICE")
+    targets = request.get("stage_targets", {})
+    if (not isinstance(targets, dict) or targets.keys() - names
+            or any(not isinstance(v, str) or not v for v in targets.values())):
+        raise TrialError("INVALID_STAGE_TARGETS")
     return sorted(groups, key=lambda g: (not g.get("locked"), len(g["choices"])))
 
 
@@ -269,6 +277,8 @@ class CompositionPlanner:
         )
 
     def _solve(self, request, locks):
+        from .composition_stage import detector_offsets
+
         request = parse_object(encode(request))
         groups = _validate(request)
         if request.get("base_digest") != self.pins.get("base_digest"):
@@ -291,6 +301,11 @@ class CompositionPlanner:
                     raise TrialError("LOCKED_GROUP_CHANGED", group=g["id"])
             options.append(choices)
         total = prod(map(len, options))
+        targets = request.get("stage_targets")
+        # Reuse only the invariant leading groups. Every alternative receives a private ledger.
+        prefix = next((i for i, choices in enumerate(options) if len(choices) > 1), 0)
+        cached = None
+        best_score = None
         best = None
         failures = []
         tried = 0
@@ -298,9 +313,13 @@ class CompositionPlanner:
             if tried == request.get("budget", total):
                 break
             tried += 1
-            state = Layout(self, board, request)
+            start = prefix if cached else 0
+            state = (deepcopy(cached, {id(x): x for x in (cached.identities, cached.board, cached.project)})
+                     if cached else Layout(self, board, request))
             try:
-                for g, c in zip(groups, sequence, strict=True):
+                for i, (g, c) in enumerate(zip(groups[start:], sequence[start:], strict=True), start):
+                    if i == prefix and prefix and cached is None:
+                        cached = deepcopy(state, {id(x): x for x in (state.identities, state.board, state.project)})
                     state.group = g["id"]
                     self._place(state, c)
                     solved = state.results[state.group]
@@ -308,6 +327,8 @@ class CompositionPlanner:
                         raise TrialError("MISSING_CONNECTION_INPUT", scope=solved["scope"], missing=solved["missing"])
                     if state.group in locks and digest(state.results[state.group]) != digest(locks[state.group]):
                         raise TrialError("LOCKED_PLACEMENT_CHANGED")
+                    if targets and state.group in targets:
+                        detector_offsets(state, {state.group: targets[state.group]})
             except (TrialError, ValueError) as error:
                 failures.append(
                     dict(
@@ -315,9 +336,11 @@ class CompositionPlanner:
                     )
                 )
                 continue
-            if best is None or len(state.risks) < len(best.risks):
-                best = state
-            if not state.risks:
+            distances = [row["distance_mm"] for row in detector_offsets(state, targets).values()]
+            score = (len(state.risks), max(distances, default=0), sum(distances))
+            if best is None or score < best_score:
+                best, best_score = state, score
+            if not any(score):
                 break
         if not best:
             reason = (
@@ -326,12 +349,15 @@ class CompositionPlanner:
                 else ("FIXED_LAYOUT_REJECTED" if total == 1 else "NO_ALLOWED_LAYOUT")
             )
             raise TrialError(reason, attempts=tried, failures=failures)
+        output = best.export()
+        if targets:
+            output["screening"]["detector_offsets"] = detector_offsets(best, targets)
         return dict(
             request=request,
             search=dict(
-                attempts=tried, allowed=total, failures=failures, budget_exhausted=bool(best.risks and tried < total)
+                attempts=tried, allowed=total, failures=failures, budget_exhausted=bool(any(best_score) and tried < total)
             ),
-            **best.export(),
+            **output,
         )
 
     def _replay(self, requests):

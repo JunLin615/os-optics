@@ -78,6 +78,8 @@ def screen(planner, rows, instance, *, geometry_only=False):
         options = [actions]
         if row["kind"] in ("post", "fixed_lens", "iris", "lens_tube", "tube_clamp"):
             options.append([*actions, "RESELECT_SUPPORT"])
+        if row["kind"] in ("post", "fixed_lens"):
+            options.extend(([*actions, "RESELECT_POST"], [*actions, "RESELECT_SUPPORT", "RESELECT_POST"]))
         for required in options:
             probe = Layout(planner, board, {})
             probe.group = "candidate"
@@ -88,6 +90,10 @@ def screen(planner, rows, instance, *, geometry_only=False):
                     raise TrialError("MISSING_CONNECTION_INPUT", scope=result["scope"])
             except ValueError as error:
                 rejected[name] = dict(sku=row["sku"], reason=str(error), details=getattr(error, "details", {}))
+                # A different post cannot repair a refused optic, an unreviewed jaw position or a bad datum.
+                if (row["kind"] in ("post", "fixed_lens") and "RESELECT_SUPPORT" in required
+                        and str(error) != "NO_COMPATIBLE_HOLDER"):
+                    break
                 continue
             rejected.pop(name, None)
             matches[name] = dict(
@@ -95,7 +101,8 @@ def screen(planner, rows, instance, *, geometry_only=False):
                 choice=dict(recipe=name, instance=instance), risks=probe.risks,
                 holes=[list(h) for h, owner in probe.holes.items() if owner == probe.group],
                 **{k: result[k] for k in ("seat", "fit", "placement", "limits", "unverified", "holder_sku",
-                                         "holder_reselected", "insertion_mm") if k in result},
+                                         "holder_reselected", "insertion_mm", "post_sku", "reference_post_sku",
+                                         "post_reselected", "post_fit") if k in result},
             )
             break
     return dict(

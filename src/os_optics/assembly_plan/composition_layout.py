@@ -6,6 +6,7 @@ from math import cos, hypot, radians, sin
 from ._preview_pose import pose
 from .collision import CollisionGeometry
 from .component_trials import TrialError
+from .composition_openings import opening_checks
 from .kernel.assemble import board_pose
 from .kernel.geometry import Pose, YawBox, is_yaw_only, overlap_depth, q_conj, rotate, segment_box_hit, sub
 from .kernel.resolve import _hole_xy
@@ -76,8 +77,10 @@ class Layout:
         self.removed = []
         self.boxes = []
         self.risks = []
+        self.openings = [] if request.get("check_openings") else None
         self.beams = []
         self.project = None
+        self.observation_points = {}
         self.results = {}
         self.board_id = "board"
         self.group = None
@@ -101,8 +104,11 @@ class Layout:
         self.project = context.project.payload()
         for component in self.project["components"]:
             component["nominal_pose"] = coordinates(transform.compose(read_pose(component["nominal_pose"])))
-        for obs in self.project["observations"]:
-            obs["pose"] = coordinates(transform.compose(read_pose(obs["pose"])))
+        for obs, plane in zip(self.project["observations"], context.project.observations, strict=True):
+            point = context.project.observation_design_pose(plane).position_mm
+            self.observation_points[plane.observation_id] = list(transform.apply(point))
+            if plane.device_instance_id is None:
+                obs["pose"] = coordinates(transform.compose(read_pose(obs["pose"])))
         for path in context.beam_axes:
             self.beams.extend(
                 (path.path_key, transform.apply(a), transform.apply(b), path.through[i:i + 2] if path.through else ())
@@ -178,12 +184,12 @@ class Layout:
         row["parent"] = parent
         self.joints.append(dict(child=item, parent=parent, relation=row["role"], group=self.group))
 
-    def _check(self, mode, box, *, target=None, bore=None):
+    def _check(self, mode, box, *, target=None, bore=None, checks=None):
         if self.group is not None:
             lo, hi = box.bounds[:3], box.bounds[3:]
             if min(lo[0], lo[1], self.board.size_x_mm - hi[0], self.board.size_y_mm - hi[1]) < -_CONTACT_MM:
                 raise TrialError("BOARD_EDGE", item=box.owner, bounds_mm=box.bounds)
-            for key, start, end, ends in self.beams:
+            for index, (key, start, end, ends) in enumerate(self.beams):
                 if segment_box_hit(start, end, box) is not None:
                     if target is not None and target in ends:
                         continue
@@ -193,6 +199,12 @@ class Layout:
                             continue
                     if mode == "solid":
                         raise TrialError("BEAM_AXIS_OBSTRUCTED", item=box.owner, beam=key)
+                    if checks and index in checks:
+                        check = checks[index]
+                        self.openings.append(dict(item=box.owner, beam=key, **check))
+                        if check["risk"]:
+                            self.risks.append(dict(code=check["risk"], item=box.owner, beam=key, segment=index))
+                        continue
                     self.risks.append(dict(code="BEAM_ENVELOPE_OVERLAP", item=box.owner, beam=key))
             for group, other_mode, other in self.boxes:
                 if group == self.group:
@@ -205,7 +217,9 @@ class Layout:
                     self.risks.append(dict(code="ENVELOPE_OVERLAP", **pair))
         self.boxes.append((self.group, mode, box))
 
-    def add(self, name, sku, role, frame, parent, *, profile=None, moving_frames=(), quantity=1, bore=None, **extra):
+    def add(
+        self, name, sku, role, frame, parent, *, profile=None, moving_frames=(), quantity=1, bore=None, opening=None, **extra
+    ):
         if name in self.rows or (self.group and parent not in self.rows):
             raise TrialError("INVALID_COMPOSITION_PARENT", item=name, parent=parent)
         if profile is None:
@@ -216,9 +230,17 @@ class Layout:
             lo = tuple(map(min, zip(*(b[:3] for b in boxes))))
             hi = tuple(map(max, zip(*(b[3:] for b in boxes))))
             mode, bodies = "screen", [YawBox(name, lo, hi, _ZERO)]
+        checks = None
+        if (self.openings is not None and opening and opening[0] and mode == "screen" and not moving_frames
+                and role in ("IRIS_DIAPHRAGM", "LENS_TUBE", "TUBE_CLAMP")):
+            target, placement = opening
+            instance = self.rows[target]["project_instance"]
+            part = self.identities[sku]
+            if instance and part["kind"] == role and profile == part["collision"]:
+                checks = opening_checks(self.beams, instance, part, placement, frame)
         if role != "BREADBOARD":
             for body in bodies:
-                self._check(mode, body, bore=bore)
+                self._check(mode, body, bore=bore, checks=checks)
         self.rows[name] = dict(
             id=name,
             sku=sku,
@@ -264,5 +286,6 @@ class Layout:
                 beam_segments=len(self.beams),
                 unverified=[row["id"] for row in parts if row["collision"] == "unverified"],
                 limits=["INTERNAL_FITS_AS_REPORTED", "NO_SWEPT_VOLUME", "NO_OPTICAL_REVALIDATION"],
+                **({"openings": self.openings} if self.openings is not None else {}),
             ),
         )
