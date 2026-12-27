@@ -72,11 +72,21 @@ After `os-optics catalog sync`, browse `os-optics catalog mechanical list` and i
 their conditions with `os-optics assembly plan compose list --sku SKU`. The ordinary support solver
 uses the mechanical release alone. An empty mount says nothing about the fit of a given optic.
 
+Start with the required functions and locks for each instance. Leave room for multi-hole supports
+and sensitive adjustments before committing flexible forks. `--max-board-size-mm` sets a limit only.
+Use `catalog mechanical list --optic-diameter MM` for round mounts, including nominal jaw ranges.
+Verify contact and the assembly route separately. Use `assembly plan alternatives PLAN --instance ID`
+with `--mount SKU` or `--fixations` to compare checked base edits. Inspect actual range axes and modes.
+A slot can allow coarse travel without fine adjustment. A fixed support cannot deliver tip and tilt.
+
 Before reporting an unsupported catalog optic, check `support_search.instances` in the plan summary.
 Run `os-optics assembly plan compose list --plan PLAN --instance ID` for each unmounted target.
 Inspect `recipes` and `rejected`. Each returned `choice` uses the existing instance. Review `requires`
 with the user before putting allowed actions in `choice.approve`. Solve with the same `--plan PLAN`,
 then reopen the snapshot and check the parent link, occupied holes, substitutions and risks.
+Inspect `diagnosis.base_supports` for neighbours that could move within the user's constraints.
+For competing groups, an explicit `order_budget` permits bounded retries in a different order.
+After changing the base, refresh the choices, digest and all shared checks before comparing designs.
 Keep the original plan and the trial result separate. If a bare optic is orderable without mounting,
 an explicit `--geometry-only` search can check local fit. It cannot change availability or supply.
 

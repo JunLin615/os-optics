@@ -2140,6 +2140,18 @@ local plan and its checks do that -- and ships the parts for you to assemble.
 
 ### 1. Plan the assembly on this computer
 
+The agent chooses target functions and allowed changes. [Support alternatives](../../src/os_optics/assembly_plan/alternatives.py)
+evaluate ordinary edits from the same base and report replayable operations. Only the caller can apply them.
+The [tests](../../tests/test_plan_alternatives.py) cover unchanged history, replay, pins and interference.
+The [composition feedback](../../src/os_optics/assembly_plan/composition_feedback.py) resolves nested conflicts
+to native owners. Opting into bounded reordering retries competing groups with fresh occupancy ledgers.
+[Ordering tests](../../tests/test_composition_support.py) cover explicit holes, approvals, lock precedence and
+budget exhaustion. Reordering stays outside the default path so recorded single-order snapshots still replay.
+For fixed jaws the [contact evaluator](../../src/os_optics/assembly_plan/component_interface.py) binds an
+optional full-mount axial gauge to the exact reviewed jaw angles and disc setting. The
+[opening check](../../src/os_optics/assembly_plan/composition_openings.py) only screens complete axial visits.
+Missing data retain the conservative envelope. The gauge cannot approve a load, thread engagement or motion.
+
 ```bash
 os-optics catalog sync                                       # the optical and, when offered, the mechanical catalog
 os-optics assembly plan derive project.json --out plan       # a mount, post, holder and board hole for each optic

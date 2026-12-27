@@ -537,6 +537,39 @@ the carrier's sample optic and retainer. It follows the selected stage position.
 Exit 0 means the preview ran. The status remains `INCOMPLETE`, with no purchase export. Static clearance, optical
 performance, thread engagement, load capacity and actual installation require their own evidence.
 
+### Compare supports before editing
+
+```bash
+os-optics catalog mechanical list --optic-diameter 25
+os-optics assembly plan alternatives PLAN --instance ID --mount SKU
+os-optics assembly plan alternatives PLAN --instance ID --fixations
+```
+
+The diameter screen covers round seats with their stated tolerances, nominal jaw ranges and reference diameters.
+It does not check contact, thickness or availability. The narrower `--holds-size` filter still reads the nominal
+`holds.size_mm` field. Inspect `catalog mechanical show SKU` for a composition-only route before swapping hardware.
+
+For an ordinary supported optic, compare the current chain with other reachable holes or repeat `--mount`
+to try named replacements and refit their supports. Each proposal runs the ordinary edit checks independently
+at `base_digest`. Inspect the proposed hardware, holes and `ranges` including axes, limits and adjustment modes.
+Preserve user restrictions on holes and parts. To accept one proposal, save its `ops` as a JSON array and run
+`assembly plan edit PLAN --ops OPS.json --expect-base DIGEST --require-check`. Verify `result_digest`.
+Query and replay overlays again. The comparison covers the base only.
+
+For an unsupported instance, read `optic_dimensions` and the `diagnosis` on each rejected choice.
+`base_supports` links interfering parts to their instances and fixing holes. Nested counts measure failed
+trials, including repeated parts. For a group conflict, set `order_budget` in the composition to a positive
+integer to try additional placement orders. The first order counts. A failed group can precede an unlocked
+blocking group. The search stops at the first viable order. Each order retains the original choices,
+approvals and fixed holes. All orders share `budget` when set. Read `search.orders` and the original failures.
+Exhaustion leaves alternatives untested. Omitting `order_budget` preserves the original single order.
+
+For rejected mount swaps, `details.reason` distinguishes `NOT_IN_BASE_CATALOG` (inspect the composition
+catalog too) from `COLLISION_PROFILE_NOT_SOLID` (no usable solid collision profile for this ordinary chain).
+With `check_openings`, a self-centering mount can use a full-mount axial gauge only at the reviewed diameter,
+thickness, shoulder and jaw angles. Off-center and oblique axes retain risks. Missing evidence keeps the
+envelope check. Axis clearance does not establish clearance of the full beam or retention of the optic.
+
 ### Search alternative board frames
 
 Start with a checked ordinary plan and a composition request bound to its digest. Optimization creates a

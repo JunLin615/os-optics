@@ -487,6 +487,35 @@ os-optics assembly plan compose reopen bound.json --plan PLAN
 
 退出码 0 只说明完成试算，状态仍为 `INCOMPLETE`，禁止导出采购清单。静态碰撞、光学性能、螺纹啮合、承载与实物安装分别核实。
 
+### 编辑前比较支撑方案
+
+```bash
+os-optics catalog mechanical list --optic-diameter 25
+os-optics assembly plan alternatives PLAN --instance ID --mount SKU
+os-optics assembly plan alternatives PLAN --instance ID --fixations
+```
+
+按直径初筛会检查圆片座标称尺寸及公差、自定心架额定范围和参考座直径。接触、厚度与装配资格需另核。
+`--holds-size` 仍按 `holds.size_mm` 标称值过滤。换座前用 `catalog mechanical show SKU` 核对该件是否只能用于组合。
+
+对已经用普通链固定的实例，可比较其他可达孔，或重复指定 `--mount` 试换镜架并重配支撑。每个候选都从同一
+`base_digest` 独立执行普通编辑检查。核对候选硬件、孔位和 `ranges` 的方向、上下限与调节方式。
+保留用户指定的孔和料号。采纳一项时将该项 `ops` 数组存为文件，执行
+`assembly plan edit PLAN --ops OPS.json --expect-base DIGEST --require-check`，核对 `result_digest`。
+这一步只检查普通方案，随后须重新查组合并复算。
+
+对仅定位的实例，查 `optic_dimensions` 和每个被拒选择的 `diagnosis`。
+`base_supports` 将冲突件关联到光学实例及固定孔，计数为各次失败中出现的次数，同一件可能重复。
+组间冲突时，可在组合请求中用正整数 `order_budget` 指定最多尝试的排布顺序数，含初始顺序。
+受阻组可提前到与其冲突的未锁组之前，找到可行顺序就停止。所有顺序保留原选择、授权和固定孔，
+共用显式指定的 `budget`。核对 `search.orders` 和原始失败记录。耗尽预算时仍可能有未试的方案。
+省略 `order_budget` 时沿用原单一顺序。
+
+若换座被拒，`details.reason` 中的 `NOT_IN_BASE_CATALOG` 表示常规目录无此型号，
+可再查组合目录。`COLLISION_PROFILE_NOT_SOLID` 表示常规支撑缺少可用的实体碰撞数据。
+启用 `check_openings` 后，自定心架仅在目录提供整架同轴量规证据、直径、厚度、肩位和爪角匹配时
+采用实测净孔。偏心与斜入保留风险。未给出依据时仍按外包络检查。轴线通过不代表整束通过或夹持已验证。
+
 ### 整板联合优化
 
 先完成普通方案的检查，再用它的摘要绑定组合请求。优化会在新目录保存方案分支。它不继承其他组合快照的锁，
