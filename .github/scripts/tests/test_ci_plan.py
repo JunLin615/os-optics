@@ -117,7 +117,7 @@ def write(repo: Path, files: dict[str, str | None]) -> None:
             path.unlink()
         else:
             path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text(text, encoding="utf-8")
+            path.write_text(text, encoding="utf-8", newline="\n")
 
 
 def commit(repo: Path) -> str:
@@ -374,7 +374,7 @@ def this_repository():
 def test_every_numerical_module_is_in_the_shared_core_or_in_a_physics_domain():
     source = SCRIPT.parents[2] / "src" / "os_optics"
     prefixes = tuple(prefix for _, domain, _ in ci_plan.DOMAINS for prefix in domain)
-    numerical = [str(path.relative_to(source.parents[1])) for package in (
+    numerical = [path.relative_to(source.parents[1]).as_posix() for package in (
         "optics", "math", "scene", "validation", "results", "diffraction", "evaluation", "network", "control", "layout",
         "optical_solids") for path in (source / package).rglob("*.py") if path.name != "__init__.py"]
     assert not [p for p in numerical if not ci_plan._under(p, ci_plan.SHARED_CORE) and not p.startswith(prefixes)]
@@ -398,20 +398,26 @@ def test_modules_of_this_repository_behind_a_hub_run_the_tests_written_for_them(
     assert plan.legs[ci_plan.PRIMARY]["mode"] == "full" or f"tests/{test}.py" in plan.focused
 
 
-def test_a_physics_module_runs_the_tests_of_its_domain_that_enter_through_a_hub():
-    files = {**SMALL, "src/os_optics/optics/polarization/faraday.py": "def rotate():\n    return 1\n",
-             "tests/test_faraday_rotator.py": "def test_cli_run():\n    pass\n",
-             ci_plan.WEIGHTS: json.dumps({**json.loads(SMALL[ci_plan.WEIGHTS]), "tests/test_faraday_rotator.py": 9})}
+@pytest.mark.parametrize("module, test", [
+    ("optics/polarization/faraday.py", "test_faraday_rotator"),
+    ("results/dark_cells.py", "test_sensor_imaging_search"),
+    ("validation/lens_bodies.py", "test_exposure_bound_references"),
+    ("validation/stopped_light.py", "test_stopped_light_reach"),
+])
+def test_a_physics_module_runs_the_tests_of_its_domain_that_enter_through_a_hub(module, test):
+    source, target = f"src/os_optics/{module}", f"tests/{test}.py"
+    files = {**SMALL, source: "def compute():\n    return 1\n",
+             target: "def test_cli_run():\n    pass\n",
+             ci_plan.WEIGHTS: json.dumps({**json.loads(SMALL[ci_plan.WEIGHTS]), target: 9})}
     tree = ci_plan.Tree.from_files(files)
-    assert "tests/test_faraday_rotator.py" in ci_plan.plan_changes(
-        [("M", "src/os_optics/optics/polarization/faraday.py")], tree).focused
-    assert "tests/test_faraday_rotator.py" not in ci_plan.plan_changes([("M", "src/os_optics/other.py")], tree).focused
+    assert target in ci_plan.plan_changes([("M", source)], tree).focused
+    assert target not in ci_plan.plan_changes([("M", "src/os_optics/other.py")], tree).focused
 
 
 def test_the_anchors_and_domains_name_tests_and_sources_of_this_repository():
     root = SCRIPT.parents[2]
     tests = [path.name for path in (root / "tests").glob("test_*.py")]
-    sources = [str(path.relative_to(root)) for path in (root / "src").rglob("*.py")]
+    sources = [path.relative_to(root).as_posix() for path in (root / "src").rglob("*.py")]
     assert not [path for path in ci_plan.ANCHOR_TESTS if not (root / path).is_file()]
     for name, prefixes, pattern in ci_plan.DOMAINS:
         assert any(re.search(pattern, test) for test in tests), name

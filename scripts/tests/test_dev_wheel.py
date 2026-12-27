@@ -29,7 +29,7 @@ def clone(tmp_path, monkeypatch):
     package.mkdir(parents=True)
     for path, text in ((package / "_version.py", VERSION_TEXT), (package / "a.py", "A = 1\n"), (package / "b.py", "B = 1\n"),
                        (root / ".gitignore", "*.log\n")):
-        path.write_text(text, encoding="utf-8")
+        path.write_text(text, encoding="utf-8", newline="\n")
     _git(root, "init", "-q", "-b", "main")
     _git(root, "config", "user.email", "test@example.invalid")
     _git(root, "config", "user.name", "test")
