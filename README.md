@@ -21,6 +21,7 @@
 </p>
 
 <p align="center">
+  <a href="#autonomous-lens-design-demo">Demo</a> ·
   <a href="#quick-start">Quick Start</a> ·
   <a href="#why-os-optics">Why OS Optics</a> ·
   <a href="#visual-gallery">Gallery</a> ·
@@ -45,6 +46,14 @@
 ```bash
 python -m pip install os-optics
 ```
+
+## Autonomous Lens Design Demo
+
+Here is a real unattended run of [OS Optics Agent](https://github.com/JunLin615/os-optics-agent) on DeepSeek-V4.1-Flash. I gave it one prompt ("design a 50mm f/0.95 full-frame night portrait lens") and let it run for 2 hours 17 minutes (455 steps) with no follow-up input. The video below is the full screen recording sped up, nothing cut out. It ended up with a 50.008mm lens, working f/0.962, 0.958 on-axis MTF at 30 lp/mm (11 powered elements, 2 aspheres).
+
+https://github.com/user-attachments/assets/9081eb76-cf13-4343-8220-0d26016303f2
+
+Full 2h 17m uncut 1x recording: [YouTube](https://youtu.be/BfJN_tkO39Q) · More runs & technical reports: [os-optics.org](https://os-optics.org)
 
 | Package / Repo | Where | Role |
 | --- | --- | --- |
