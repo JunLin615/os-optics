@@ -15,11 +15,11 @@ from .kernel import (
     OPTIC_CHAIN_ROTATION, AssemblyRealizationV2, AssemblyResolutionRefusal, AssemblyResolutionRequestV2,
     ChainPins, KernelCatalog, KMount, KPost, OpticMechanicsV1, OpticRequest, mount_incompatibility, resolve_assembly,
 )
-from .kernel.lens_seat import TOLERANCE_MM, WARNING_CODE, LensProfile, LensSurface, lens_profile_of
+from .kernel.lens_seat import TOLERANCE_MM, WARNING_CODE, LensProfile, LensSurface, lens_profile_of, lens_seat_details
 from .mechanical import MechanicalSources
 from .mechanical.model import Positive, VisualPrimitiveV1
 from .optics import TRANSMISSIVE_COLOR, mechanics_of, mounted_by_opensci
-from .request import public_ports
+from .request import chain_optic, public_ports
 
 #: The slope used by _bevel_gap is valid only for this bevel.
 _RING_BEVEL_DEG = 45
@@ -150,6 +150,24 @@ def _bevel_gap(front: LensSurface, face: float, ring: _RingGeometry) -> float:
     return min(front.z_at(r) - face + land - r for r in probes)
 
 
+def bind_project(case, project, instance, optical, *, geometry_only=False):
+    """Substitute only the Project lens. The trial still owns the ring, stud and support configuration."""
+    from .component_project import catalog_optic
+    from .component_trials import TrialError
+
+    component, product, pin = catalog_optic(project, instance, optical, lens=True, geometry_only=geometry_only)
+    optic = chain_optic(component, product)
+    if optic.mechanics.category != "LENS":
+        raise TrialError("LENS_REQUIRED")
+    source = "geometry_only" if geometry_only else "catalog"
+    request = dict(case["request"], optic=dict(source=source, sku=product.optical_sku))
+    # The reference conditions may describe a synthetic test disc. Keep them with the reference, not the new lens.
+    conditions = ["PROJECT_CATALOG_LENS", "NOMINAL_CONTACT"]
+    if geometry_only:
+        conditions.append("GEOMETRY_ONLY")
+    return dict(case, request=request, conditions=conditions, project_lens=optic, project_pin=pin), pin
+
+
 def _optic(choice: _Lens | _Flat, optical: bytes, pins: ChainPins) -> OpticRequest:
     if isinstance(choice, _Flat):
         d, t = choice.diameter_mm, choice.thickness_mm
@@ -190,6 +208,8 @@ def _bom(assembly: AssemblyRealizationV2, post: KPost, req: _Request) -> dict:
 
 def solve(mechanical: bytes, optical: bytes, entry: dict, case: dict, request: dict) -> dict:
     """Solve with pinned hardware in a private catalog view. Never modify ordinary candidate eligibility."""
+    from .component_trials import TrialError
+
     req = _Request.model_validate(request)
     facts = _Evidence.model_validate(case.get("evidence"))
     if entry.get("kind") != "fixed_lens" or request != case.get("request"):
@@ -203,8 +223,25 @@ def solve(mechanical: bytes, optical: bytes, entry: dict, case: dict, request: d
     measured = replace(measured, compatible_post_skus=(changed.identity,))
     local = replace(catalog, mounts=(measured,), posts=(changed,))
     pins = ChainPins(mount.identity, changed.identity, req.holder_sku, req.clamp_sku)
-    optic = _optic(req.optic, optical, pins)
+    project_lens = case.get("project_lens")
+    if project_lens is None:
+        optic = _optic(req.optic, optical, pins)
+    else:
+        source = "geometry_only" if case["project_pin"].get("geometry_only") else "catalog"
+        if (not isinstance(project_lens, OpticRequest) or req.optic.source != source
+                or req.optic.sku != project_lens.optical_sku):
+            raise ValueError("PROJECT_CATALOG_LENS_REQUIRED")
+        # Keep orientation and retained DOFs. A component trial has no original board transform.
+        optic = replace(project_lens, position_design=(0., 0., 0.), pins=pins)
     if reason := mount_incompatibility(optic, measured, local.posts):
+        if project_lens is not None:
+            if reason == "SIZE_MISMATCH":
+                raise TrialError(reason, required=measured.lens_seat.trial_diameter_mm, actual=optic.mechanics.size_mm)
+            if reason == "OPTIC_TOO_THICK":
+                contact, details = lens_seat_details(measured.lens_seat, optic.mechanics, optic.lens_profile)
+                if contact == reason:
+                    raise TrialError(reason, **{k: details[k] for k in ("required_mm", "limit_mm", "remaining_mm")})
+            raise TrialError(reason)
         raise ValueError(reason)
     try:
         assembly = resolve_assembly(AssemblyResolutionRequestV2((optic,), beam_height_mm=req.beam_height_mm), local)
@@ -219,6 +256,8 @@ def solve(mechanical: bytes, optical: bytes, entry: dict, case: dict, request: d
         raise ValueError("UNSUPPORTED_LENS_CONTACT")
     gap = _bevel_gap(optic.lens_profile.front, seat["front_contact_z_mm"], ring)
     if gap < -TOLERANCE_MM:
+        if project_lens is not None:
+            raise TrialError("BEVEL_INTERFERENCE", bevel_gap_mm=gap)
         raise ValueError("BEVEL_INTERFERENCE")
     aperture = seat["clear_aperture_mm"]
     seat.update(kernel_land_limit_mm=aperture, clear_aperture_mm=min(aperture, measured.holds.clear_aperture_mm),
@@ -231,7 +270,7 @@ def solve(mechanical: bytes, optical: bytes, entry: dict, case: dict, request: d
     return dict(status="INCOMPLETE", geometry_status="NOMINAL_ONLY", optical_path_status="UNVERIFIED",
                 physical_fit="UNVERIFIED", optical_clearance="NOT_RUN", seat=seat, stud_fit=stud_fit,
                 beam_height_mm=chain.beam_height_mm, insertion_depth_mm=chain.insertion_depth_mm,
-                board_hole=list(chain.hole), frame="ASSEMBLY_WORLD", poses=poses,
+                board_hole=list(chain.hole), frame="LOCAL_TRIAL" if project_lens is not None else "ASSEMBLY_WORLD", poses=poses,
                 assumptions=["NOMINAL_COAXIAL_CONTACT", "REPLACEMENT_STUD", req.optic.source.upper()],
                 limits=["ENTRANCE_AND_LOCKING", "EFFECTIVE_THREAD_DEPTH", "FULL_BODY_INTERFERENCE",
                         "OPTICAL_CLEARANCE"],

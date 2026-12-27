@@ -24,7 +24,7 @@ from .kernel import (AssemblyResolutionRefusal, ChainPins, DofResultV2, KBoard, 
 from .kernel.catalog import KClamp, KLensTube, KTubeClamp
 from .kernel.lens_seat import LensProfile
 from .kernel.tube_clamp import TubePlacement, TubeRequest, locate, support_candidates
-from .kernel.tube_contact import fork_contact
+from .kernel.tube_contact import fork_contact, fork_on_board
 from .kernel.assemble import ChainPoses, chain_poses
 from .kernel.geometry import IDENTITY, Pose, Quat, Vec3, rotate, snap_vec, unit, yaw_quaternion
 
@@ -208,9 +208,6 @@ def place_tube_chain(request: TubeRequest, catalog: KernelCatalog, profile: Lens
     g = fork.fork
     if not same_board_thread(board.thread, g.thread):
         raise ValueError("BOARD_FASTENER_MISMATCH")
-    radius = math.hypot(g.body.max_mm[0] - g.body.min_mm[0], g.body.max_mm[1] - g.body.min_mm[1])
-    if min(x, y, board.size_x_mm - x, board.size_y_mm - y) < radius:
-        raise ValueError("BOARD_EDGE_CLEARANCE_UNCONFIRMED")
     if request.hole is not None and request.hole in request.occupied:
         raise ValueError("BOARD_HOLE_OCCUPIED")
     nx, ny = board.hole_count
@@ -219,15 +216,19 @@ def place_tube_chain(request: TubeRequest, catalog: KernelCatalog, profile: Lens
         raise ValueError("INVALID_OCCUPIED_HOLES")
     holes = (request.hole,) if request.hole is not None else board_holes(board)
     options = []
+    overhang = False
     for hole in holes:
         if hole in taken or hole[0] >= nx or hole[1] >= ny:
             continue
         hx, hy = hole_xy(board, *hole)
         distance = math.hypot(hx - x, hy - y)
         if g.slot_start_mm - SLOT_TOLERANCE_MM <= distance <= g.slot_end_mm + SLOT_TOLERANCE_MM:
+            if not fork_on_board(board, fork, (x, y), (hx, hy)):
+                overhang = True
+                continue
             options.append((abs(distance - (g.slot_start_mm + g.slot_end_mm) / 2), hole, hx, hy))
     if not options:
-        raise ValueError("NO_REACHABLE_FREE_HOLE")
+        raise ValueError("BOARD_EDGE_CLEARANCE_UNCONFIRMED" if overhang else "NO_REACHABLE_FREE_HOLE")
     options.sort()
     reason = None
     for post, holder, depth, reach, gap in support_candidates(request, catalog, jaw, fork, top):

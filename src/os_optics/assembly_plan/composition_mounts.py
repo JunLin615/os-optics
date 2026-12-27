@@ -36,7 +36,7 @@ def _body_profile(item):
     return envelope([-x, -y, -z, x, y, z])
 
 
-def _mount(state, spec, snapshot, parent, frame):
+def _mount(state, spec, snapshot, parent, frame, *, target=None):
     result = snapshot["result"]
     details = dict(local_digest=snapshot["digest"], unverified=result.get("unverified", []))
     placement = result.get("placement")
@@ -67,8 +67,13 @@ def _mount(state, spec, snapshot, parent, frame):
             details["unverified"] = [*details["unverified"], "VIRTUAL_PLANE_ONLY"]
     # A moving carrier can tilt out of the fixed base's box. Use their union for cross-group screening.
     frames = [read_pose(p) for p in details.get("body_poses", {}).values()]
-    name = state.add(state.group + ".mount", spec["sku"], "MOUNT", base, parent, moving_frames=frames)
+    aperture = result.get("fit", {}).get("clear_aperture_mm")
+    bore = (target, aperture / 2) if target and aperture else None
+    name = state.add(state.group + ".mount", spec["sku"], "MOUNT", base, parent, moving_frames=frames, bore=bore)
     world = [dict(b, **coordinates(frame.compose(read_pose(b)))) for b in bodies]
+    if target is not None:
+        state.bind(target, name)
+        world = [b for b in world if b["role"] != "FLAT_DISC"]
     for i, b in enumerate(world):
         if b["role"] in ("FLAT_DISC", "VIRTUAL_CUBE", "TRIAL_OPTIC"):
             state.add(
@@ -96,22 +101,29 @@ def _post_base(planner, state, spec, choice, profile):
     return rod, top
 
 
-def on_post(planner, state, spec, choice):
+def post_joint(planner, spec):
     args = spec["joint"]
     if (
         args["identity"] != planner.identities[spec["sku"]]
         or args["post"] != planner.identities[spec["support"]["post_sku"]]
     ):
         raise TrialError("JOINT_IDENTITY_MISMATCH")
-    joint = solve_joint(**args)
-    rod, top = _post_base(planner, state, spec, choice, joint.pop("post_collision"))
+    return solve_joint(**args)
+
+
+def finish_post(state, spec, joint, local, rod, top, *, target=None):
     state.hardware(joint["accessories"], joint["removed"])
-    local = _local(planner, spec)
     if "REPLACEMENT_RING" in spec.get("requires", []) or "REPLACEMENT_PAIR" in spec.get("requires", []):
         state.hardware(removed=[dict(role="SUPPLIED_RING", quantity=1)])
-    details = _mount(state, spec, local, rod, top.compose(read_pose(joint)))
+    details = _mount(state, spec, local, rod, top.compose(read_pose(joint)), target=target)
     # A datum alignment or diagnostic trial is never a confirmed mechanical connection.
     return dict(scope=joint["connection"], joint=joint, missing=spec["missing"], **details)
+
+
+def on_post(planner, state, spec, choice):
+    joint = post_joint(planner, spec)
+    rod, top = _post_base(planner, state, spec, choice, joint.pop("post_collision"))
+    return finish_post(state, spec, joint, _local(planner, spec), rod, top)
 
 
 def empty_mount(planner, state, spec, choice):

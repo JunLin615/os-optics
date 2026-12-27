@@ -162,6 +162,10 @@ class CompositionPlanner:
         self.native = None
         self.path = plan
         if plan is not None:
+            # Parse the same pinned bytes once for the native plan and every candidate on its board.
+            self.optical = load_public_catalog(optical)
+            for trial in dict.fromkeys(self.trials.values()):
+                trial._optical = self.optical
             self._bind()
 
     def _bind(self):
@@ -187,7 +191,9 @@ class CompositionPlanner:
             raise TrialError("COMPONENT_NOT_LISTED", sku=sku, remedy="Check assembly plan compose list --sku SKU.")
         return self.trials[sku]
 
-    def candidates(self, sku=None):
+    def candidates(self, sku=None, *, instance=None, geometry_only=False):
+        from .composition_target import screen
+
         rows = {}
         for name, spec in self.recipes.items():
             if sku is not None and sku not in (spec["sku"], spec.get("payload")):
@@ -217,6 +223,20 @@ class CompositionPlanner:
                 from .composition_reference import SCOPE
 
                 rows[name].update(scope=SCOPE, reference=deepcopy(spec["reference"]))
+            elif spec["kind"] in ("post", "fixed_lens", "iris", "laser_clamp", "lens_tube", "tube_clamp"):
+                engine = self.trials.get(spec["sku"])
+                try:
+                    target = engine.project_target(spec["sku"], spec["case"]) if engine and "case" in spec else None
+                except TrialError as exc:
+                    if exc.code not in ("BLOCKED_OPTICAL_PATH", "OUTSIDE_CLAMP_DIAMETER_RANGE"):
+                        raise
+                    continue
+                if target and target["role"] != "observation":
+                    rows[name]["project_target"] = target["role"]
+        if instance is not None:
+            return screen(self, rows, instance, geometry_only=geometry_only)
+        if geometry_only:
+            raise TrialError("PROJECT_INSTANCE_REQUIRED")
         return dict(bindings=dict(self.pins), recipes=rows)
 
     def _place(self, state, choice):
@@ -229,15 +249,22 @@ class CompositionPlanner:
         missing = sorted(set(spec.get("requires", [])) - set(choice.get("approve", [])))
         if missing:
             raise TrialError("APPROVAL_REQUIRED", actions=missing)
+        if "GEOMETRY_ONLY" in choice.get("approve", []) and (
+            "instance" not in choice or spec["kind"] not in ("post", "fixed_lens")
+        ):
+            raise TrialError("GEOMETRY_PREVIEW_REQUIRES_PROJECT_OPTIC")
         try:
             result = place(self, state, deepcopy(spec), choice)
         except (TypeError, KeyError, AttributeError, StopIteration) as exc:
             raise TrialError("INVALID_RECIPE_INPUT", recipe=name) from exc
+        metadata = dict(conditions=spec.get("conditions", []))
+        if "instance" in choice and spec["kind"] in ("post", "fixed_lens", "iris", "lens_tube", "tube_clamp"):
+            metadata = dict(reference={k: spec[k] for k in ("conditions", "parameters", "support") if k in spec})
         state.results[state.group] = dict(
             choice=choice,
             sku=spec["sku"],
             limits=spec.get("limits", []),
-            conditions=spec.get("conditions", []),
+            **metadata,
             **result,
         )
 

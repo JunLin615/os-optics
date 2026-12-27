@@ -1,13 +1,13 @@
 """One board, immutable native supports and the resource ledger for a single layout attempt."""
 
 from itertools import pairwise, product
-from math import cos, radians, sin
+from math import cos, hypot, radians, sin
 
 from ._preview_pose import pose
 from .collision import CollisionGeometry
 from .component_trials import TrialError
 from .kernel.assemble import board_pose
-from .kernel.geometry import Pose, YawBox, is_yaw_only, overlap_depth, segment_box_hit
+from .kernel.geometry import Pose, YawBox, is_yaw_only, overlap_depth, q_conj, rotate, segment_box_hit, sub
 from .kernel.resolve import _hole_xy
 
 _CONTACT_MM = 1e-6
@@ -47,6 +47,21 @@ def envelope(bounds):
     return {"mode": "screen", "bounds_mm": bounds}
 
 
+def _through_bore(frame, radius, box, start, end):
+    """Only waive a box hit when the axis stays inside the clear circular bore throughout its axial slab."""
+    inv = q_conj(frame.rotation)
+    a, b = (rotate(inv, sub(p, frame.position)) for p in (start, end))
+    z = [rotate(inv, sub(p, frame.position))[2] for p in product(*zip(box.bounds[:3], box.bounds[3:]))]
+    if abs(a[2] - b[2]) < _CONTACT_MM:
+        return False
+    # The norm of a line segment is convex. Its maximum is attained at an endpoint.
+    for edge in (min(z), max(z)):
+        t = min(1.0, max(0.0, (edge - a[2]) / (b[2] - a[2])))
+        if hypot(*(a[i] + t * (b[i] - a[i]) for i in (0, 1))) >= radius - _CONTACT_MM:
+            return False
+    return True
+
+
 class Layout:
     def __init__(self, planner, board, request):
         self.board = board
@@ -54,6 +69,7 @@ class Layout:
         self.rows = {}
         self.holes = {}
         self.targets = {}
+        self.anchors = set()
         self.joints = []
         self.extras = []
         self.unattached = []
@@ -89,7 +105,8 @@ class Layout:
             obs["pose"] = coordinates(transform.compose(read_pose(obs["pose"])))
         for path in context.beam_axes:
             self.beams.extend(
-                (path.path_key, transform.apply(a), transform.apply(b)) for a, b in pairwise(path.points_design_mm)
+                (path.path_key, transform.apply(a), transform.apply(b), path.through[i:i + 2] if path.through else ())
+                for i, (a, b) in enumerate(pairwise(path.points_design_mm))
             )
         for item in revision.items:
             placement = item.placement
@@ -117,6 +134,8 @@ class Layout:
             )
             if item.design_instance_id:
                 self.targets[item.design_instance_id] = item.item_id
+                if item.role.value == "COMPONENT" or (item.mounting and item.mounting.value == "ANCHOR"):
+                    self.anchors.add(item.item_id)
             if placement.fixation:
                 self.claim(item.item_id, placement.fixation.board_holes)
         self.joints.extend(link.model_dump(mode="json", exclude_none=True) for link in revision.links)
@@ -138,13 +157,40 @@ class Layout:
                 raise TrialError("BOARD_HOLE_OCCUPIED", hole=ij, owner=self.holes[key], attempted=owner)
             self.holes[key] = owner
 
-    def _check(self, mode, box):
+    def target(self, instance, role="OPTIC"):
+        """Reserve an existing anchor for this group, retaining its world pose and quantity."""
+        item = self.targets.get(instance) if isinstance(instance, str) else None
+        if not item or self.project is None or self.rows[item]["role"] != role:
+            raise TrialError("PROJECT_TARGET_REQUIRED", instance=instance, role=role)
+        if item not in self.anchors or self.rows[item]["parent"] is not None:
+            raise TrialError("PROJECT_TARGET_UNAVAILABLE", instance=instance)
+        self.anchors.remove(item)
+        own = [(mode, b) for _, mode, b in self.boxes if b.owner == item]
+        self.boxes = [entry for entry in self.boxes if entry[2].owner != item]
+        for mode, box in own:
+            self._check(mode, box, target=instance)
+        return item
+
+    def bind(self, item, parent):
+        row = self.rows[item]
+        if not self.group or self.rows[parent]["group"] != self.group or row["parent"] is not None:
+            raise TrialError("INVALID_COMPOSITION_PARENT", item=item, parent=parent)
+        row["parent"] = parent
+        self.joints.append(dict(child=item, parent=parent, relation=row["role"], group=self.group))
+
+    def _check(self, mode, box, *, target=None, bore=None):
         if self.group is not None:
             lo, hi = box.bounds[:3], box.bounds[3:]
             if min(lo[0], lo[1], self.board.size_x_mm - hi[0], self.board.size_y_mm - hi[1]) < -_CONTACT_MM:
                 raise TrialError("BOARD_EDGE", item=box.owner, bounds_mm=box.bounds)
-            for key, start, end in self.beams:
+            for key, start, end, ends in self.beams:
                 if segment_box_hit(start, end, box) is not None:
+                    if target is not None and target in ends:
+                        continue
+                    if bore is not None:
+                        row = self.rows[bore[0]]
+                        if row["project_instance"] in ends and _through_bore(read_pose(row["pose"]), bore[1], box, start, end):
+                            continue
                     if mode == "solid":
                         raise TrialError("BEAM_AXIS_OBSTRUCTED", item=box.owner, beam=key)
                     self.risks.append(dict(code="BEAM_ENVELOPE_OVERLAP", item=box.owner, beam=key))
@@ -159,7 +205,7 @@ class Layout:
                     self.risks.append(dict(code="ENVELOPE_OVERLAP", **pair))
         self.boxes.append((self.group, mode, box))
 
-    def add(self, name, sku, role, frame, parent, *, profile=None, moving_frames=(), quantity=1, **extra):
+    def add(self, name, sku, role, frame, parent, *, profile=None, moving_frames=(), quantity=1, bore=None, **extra):
         if name in self.rows or (self.group and parent not in self.rows):
             raise TrialError("INVALID_COMPOSITION_PARENT", item=name, parent=parent)
         if profile is None:
@@ -172,7 +218,7 @@ class Layout:
             mode, bodies = "screen", [YawBox(name, lo, hi, _ZERO)]
         if role != "BREADBOARD":
             for body in bodies:
-                self._check(mode, body)
+                self._check(mode, body, bore=bore)
         self.rows[name] = dict(
             id=name,
             sku=sku,

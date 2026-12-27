@@ -12,7 +12,7 @@ from .catalog import KBoard, KClamp, KernelCatalog
 from .geometry import AXIS_NORM_TOL
 from .resolve import _hole_xy
 from .tube_clamp import Pair, Positive, Vector
-from .tube_contact import fork_contact
+from .tube_contact import fork_contact, fork_on_board
 
 Hole = tuple[StrictInt, StrictInt]
 
@@ -91,9 +91,7 @@ def _reachable_holes(request: IrisRequest, board: KBoard, fork: KClamp):
     g = fork.fork
     x, y, _ = request.origin_mm
     nx, ny = board.hole_count
-    radius = max(g.shoulder_diameter_mm / 2,
-                 math.hypot(g.body.max_mm[0] - g.body.min_mm[0], g.body.max_mm[1] - g.body.min_mm[1]))
-    if board.thread != g.thread or min(x, y, board.size_x_mm - x, board.size_y_mm - y) < radius:
+    if board.thread != g.thread:
         return []
     if g.screw_head_diameter_mm is not None and g.screw_head_diameter_mm <= g.slot_width_mm:
         return []
@@ -107,7 +105,8 @@ def _reachable_holes(request: IrisRequest, board: KBoard, fork: KClamp):
         hx, hy = _hole_xy(board, *hole)
         distance = math.hypot(hx - x, hy - y)
         if (distance > _SLOT_TOLERANCE_MM
-                and g.slot_start_mm - _SLOT_TOLERANCE_MM <= distance <= g.slot_end_mm + _SLOT_TOLERANCE_MM):
+                and g.slot_start_mm - _SLOT_TOLERANCE_MM <= distance <= g.slot_end_mm + _SLOT_TOLERANCE_MM
+                and fork_on_board(board, fork, (x, y), (hx, hy))):
             options.append((abs(distance - middle), hole, (hx, hy)))
     return sorted(options)
 

@@ -21,6 +21,7 @@ ACCESSORIES = {
     "tube_clamp": "TUBE_CLAMP",
 }
 KINDS = (*MOUNTS, *ACCESSORIES, "fixed_lens", *component_interface.KINDS)
+_PROJECT_LENS = ("fixed_lens", "lens_tube", "tube_clamp")
 
 
 class TrialError(ValueError):
@@ -119,10 +120,10 @@ def _same(left, right):
     return _matches(left, right) and _matches(right, left)
 
 
-def _same_beam(reference, design, delta):
+def _same_beam(reference, design, delta, yaw=None):
     """Clear-edge exclusions depend on the source, incidence and coupon relative to the free plane."""
     from ..local.catalog import load_project
-    from .kernel.geometry import PREVIEW_POSITION_TOL_MM
+    from .kernel.geometry import AXIS_NORM_TOL, PREVIEW_POSITION_TOL_MM, q_mul, rotate
 
     a, b = load_project(reference).payload(), design.payload()
     for doc in (a, b):
@@ -133,6 +134,12 @@ def _same_beam(reference, design, delta):
     for left, right in zip(a["components"], b["components"], strict=True):
         origin = left["nominal_pose"].pop("position_mm")
         shifted = right["nominal_pose"].pop("position_mm")
+        if yaw is not None:
+            origin = rotate(yaw, origin)
+            a_q = q_mul(yaw, left["nominal_pose"].pop("quaternion_wxyz"))
+            b_q = right["nominal_pose"].pop("quaternion_wxyz")
+            if min(dist(a_q, b_q), dist(a_q, [-v for v in b_q])) > AXIS_NORM_TOL:
+                return False
         if dist([x + dx for x, dx in zip(origin, delta, strict=True)], shifted) > PREVIEW_POSITION_TOL_MM:
             return False
     return _same(a, b)
@@ -166,6 +173,12 @@ def _refusal(entry, case):
 
 def _target(kind, case):
     """Show the datum an external Project must supply without including the rest of the model."""
+    if kind in _PROJECT_LENS:
+        return dict(role="lens", instance_required=True, source="catalog")
+    if kind in component_interface.PROJECT_KINDS:
+        return dict(role="optic", instance_required=True, source="catalog")
+    if kind == "screen_spot":
+        return dict(role="observation", instance_required=True, beam_mm_required=True, place_required=True)
     if kind in MOUNTS:
         key = case["request"]["instance_id"]
         obs = next(o for o in case["project"]["observations"] if o["observation_id"] == key)
@@ -177,11 +190,23 @@ def _target(kind, case):
     return None
 
 
-def _bind_project(entry, case, project, instance):
-    """Re-anchor a mount at a free observation. Preserve the measured local configuration and orientation."""
+def _bind_project(entry, case, project, instance, optical=None, *, geometry_only=False):
+    """Resolve the selected Project datum while keeping the reviewed hardware fixed."""
     from ..local.catalog import load_project
     from .translation_stage_plan import _digest
 
+    if entry["kind"] == "fixed_lens":
+        from .component_micro import bind_project
+
+        return bind_project(case, project, instance, optical, geometry_only=geometry_only)
+    if entry["kind"] in ("iris", "lens_tube", "tube_clamp"):
+        from .component_accessory import bind_project
+
+        return bind_project(entry, case, project, instance, optical)
+    if entry["kind"] in component_interface.PROJECT_KINDS:
+        from .project_fit import bind_project
+
+        return bind_project(entry, case, project, instance, optical, geometry_only=geometry_only)
     target = _target(entry["kind"], case)
     if target is None:
         raise TrialError("COMPONENT_HAS_NO_PROJECT_TARGET")
@@ -196,11 +221,24 @@ def _bind_project(entry, case, project, instance):
         obs = next((o for o in design.observations if o.observation_id == key), None)
         if obs is None or obs.device_instance_id is not None:
             raise TrialError("FREE_OBSERVATION_REQUIRED", instance=key)
-        delta = [a - b for a, b in zip(obs.pose.position_mm, target["pose"]["position_mm"], strict=True)]
-        if entry["kind"] == "clear_edge" and not _same_beam(case["project"], design, delta):
-            raise TrialError("CLEAR_EDGE_REFERENCE_BEAM_MISMATCH", case_id=case["id"])
+        from .kernel.geometry import AXIS_NORM_TOL, IDENTITY, is_yaw_only, q_conj, q_mul, q_normalize, rotate
+
         request = bound["request"]
         request["instance_id"] = key
+        prior = target["pose"]
+        origin = prior["position_mm"]
+        yaw = q_normalize(q_mul(obs.pose.unit_quaternion(), q_conj(prior["quaternion_wxyz"])))
+        if is_yaw_only(yaw) and abs(yaw[3]) > AXIS_NORM_TOL:
+            # Rotate the entire reviewed fixture. All internal yaw/pitch and evidence remain unchanged.
+            origin = rotate(yaw, origin)
+            request["position_mm"] = list(rotate(yaw, request.get("position_mm", [0, 0, 0])))
+            request["quaternion_wxyz"] = list(q_normalize(q_mul(yaw, request.get("quaternion_wxyz", IDENTITY))))
+            pin["yaw_quaternion_wxyz"] = list(yaw)
+        else:
+            yaw = None
+        delta = [a - b for a, b in zip(obs.pose.position_mm, origin, strict=True)]
+        if entry["kind"] == "clear_edge" and not _same_beam(case["project"], design, delta, yaw):
+            raise TrialError("CLEAR_EDGE_REFERENCE_BEAM_MISMATCH", case_id=case["id"])
         request["position_mm"] = [a + b for a, b in zip(request.get("position_mm", [0, 0, 0]), delta, strict=True)]
         bound["project_sha256"] = pin["project_sha256"]
         pin["translation_mm"] = delta
@@ -284,16 +322,18 @@ class ComponentTrials:
                 c for c in entry["cases"] if not _refusal(entry, c) and _matches(c["request"], match.get("request", {}))
             ]
             if cases:
-                rows.append(
-                    dict(
-                        sku=sku,
-                        kind=entry["kind"],
-                        name=part["display_name"],
-                        name_zh_cn=part.get("display_name_zh_cn"),
-                        collision=part["collision"]["mode"],
-                        case_ids=[c["id"] for c in cases],
-                    )
+                row = dict(
+                    sku=sku,
+                    kind=entry["kind"],
+                    name=part["display_name"],
+                    name_zh_cn=part.get("display_name_zh_cn"),
+                    collision=part["collision"]["mode"],
+                    case_ids=[c["id"] for c in cases],
                 )
+                if target := _target(entry["kind"], cases[0]):
+                    # Reference poses and default IDs can vary per case. Show those in inspect().
+                    row["project_target"] = {k: v for k, v in target.items() if k not in ("instance", "pose")}
+                rows.append(row)
         return {"scope": self._scope, "bindings": dict(self._pins), "count": len(rows), "candidates": rows}
 
     def inspect(self, sku, case_id=None):
@@ -343,16 +383,27 @@ class ComponentTrials:
         _, case = self._select(sku, case_id)
         return deepcopy((case["request"], case.get("project")))
 
+    def project_target(self, sku, case_id):
+        """Describe the required Project datum, if supported by this selectable case."""
+        entry, case = self._select(sku, case_id)
+        return deepcopy(_target(entry["kind"], case))
+
     def solve(
         self, sku: str, case_id: str, *, request: dict | None = None, project=None, instance=None,
-        place: bool = False, thickness_mm: float | None = None,
+        place: bool = False, thickness_mm: float | None = None, geometry_only: bool = False,
         endpoint_mm=None, spot_yz_mm=None, beam_mm: float | None = None,
     ):
         entry, case = self._select(sku, case_id)
         original = case
+        if type(geometry_only) is not bool or (
+            geometry_only and (project is None or entry["kind"] not in ("fixed_lens", *component_interface.PROJECT_KINDS))
+        ):
+            raise TrialError("GEOMETRY_PREVIEW_REQUIRES_PROJECT_OPTIC")
         if type(place) is not bool or (place and self._scope != component_interface.SCOPE):
             raise TrialError("INTERFACE_LIBRARY_REQUIRED")
         if thickness_mm is not None:
+            if project is not None:
+                raise TrialError("PROJECT_THICKNESS_CONFLICT")
             if not place:
                 raise TrialError("LOCAL_PLACEMENT_REQUIRED")
             case = component_interface.with_thickness(entry["kind"], case, thickness_mm)
@@ -366,6 +417,20 @@ class ComponentTrials:
             case = dict(case, request={**case["request"], **effective})
         if request is not None and not isinstance(request, dict):
             raise TrialError("EXPECTED_OBJECT")
+        bound, target = case, None
+        if project is not None and entry["kind"] == "screen_spot":
+            from .component_screen import bind_screen
+
+            if not place or beam_mm is None or endpoint_mm is not None:
+                raise TrialError("PROJECT_SCREEN_REQUIRES_BEAM_AND_DERIVED_ENDPOINT")
+            bound, target = bind_screen(case, project, instance, spot_yz_mm)
+            case = bound
+        elif project is not None:
+            bound, target = _bind_project(entry, case, project, instance, self._optical, geometry_only=geometry_only)
+            if entry["kind"] in (*_PROJECT_LENS, "iris", *component_interface.PROJECT_KINDS):
+                case = bound
+        elif instance is not None:
+            raise TrialError("PROJECT_REQUIRED")
         if request is not None and not _same(request, case["request"]):
             changed = sorted(
                 k
@@ -373,16 +438,16 @@ class ComponentTrials:
                 if k not in request or k not in case["request"] or not _same(request[k], case["request"][k])
             )
             raise TrialError("COMPONENT_REQUEST_CONFLICT", sku=sku, case_id=case_id, fields=changed)
-        bound, target = case, None
-        if project is not None:
-            bound, target = _bind_project(entry, case, project, instance)
-        elif instance is not None:
-            raise TrialError("PROJECT_REQUIRED")
         if self._scope == component_interface.SCOPE:
-            result = component_interface.solve(entry, bound, self._stages, place=place)
+            optic = target if entry["kind"] in component_interface.PROJECT_KINDS else None
+            result = component_interface.solve(entry, bound, self._stages, place=place, optic=optic)
+            if target and entry["kind"] == "screen_spot":
+                from .component_screen import project_screen
+
+                project_screen(result, target)
         else:
             result = _dispatch(self._mechanical, self._optical, entry, bound)
-        if target and entry["kind"] in ("iris", "laser_clamp"):
+        if target and entry["kind"] == "laser_clamp":
             prior = _dispatch(self._mechanical, self._optical, entry, case)
             if not _same(result["placement"], prior["placement"]):
                 raise TrialError("PROJECT_CHANGES_REVIEWED_PLACEMENT")
@@ -407,7 +472,10 @@ class ComponentTrials:
             "purchase_bom": [],
         }
         if case is not original:
-            snapshot["case"]["reference"] = dict(request=original["request"], conditions=original["conditions"])
+            snapshot["case"]["reference"] = dict(request=original["request"], conditions=original.get("conditions", []))
+        if geometry_only:
+            snapshot["geometry_only"] = True
+            result.update(geometry_only=True, opensci_mounting=target["opensci_mounting"])
         return deepcopy({**snapshot, "digest": sha256(encode(snapshot)).hexdigest()})
 
     def reopen(self, saved: dict, *, project=None):
@@ -428,16 +496,19 @@ class ComponentTrials:
         screen = {}
         if place:
             kind = self._get(saved["sku"])["kind"]
-            if kind in component_interface.VARIABLE_THICKNESS:
+            if kind in component_interface.VARIABLE_THICKNESS and binding is None:
                 thickness = request.get("thickness_mm")
             if kind == "screen_spot" and "reference" in saved["case"]:
                 screen = {key: request.get(key) for key in ("endpoint_mm", "spot_yz_mm", "beam_mm")}
+                if binding:
+                    screen.pop("endpoint_mm")
         fresh = self.solve(
             saved["sku"],
             saved["case"].get("id"),
             project=project,
             instance=binding.get("instance") if binding else None,
             place=place,
+            geometry_only=saved.get("geometry_only", False),
             thickness_mm=thickness,
             **screen,
         )

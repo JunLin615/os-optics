@@ -52,7 +52,7 @@ def command(args):
         )
         outputs = {}
         if args.action == "list":
-            result = planner.candidates(args.sku)
+            result = planner.candidates(args.sku, instance=args.instance, geometry_only=args.geometry_only)
         else:
             if args.action in ("edit", "reopen"):
                 saved = parse_object(Path(args.snapshot).read_bytes())
@@ -113,6 +113,9 @@ def register(add):
         p.add_argument("--plan", help="existing ordinary assembly plan directory")
         if action == "list":
             p.add_argument("--sku")
+            p.add_argument("--instance", help="screen choices for an existing target in --plan without changing it")
+            p.add_argument("--geometry-only", action="store_true",
+                           help="limit --instance to explicit previews of orderable bare optics without supply claims")
             continue
         if action in ("edit", "reopen"):
             p.add_argument("snapshot")

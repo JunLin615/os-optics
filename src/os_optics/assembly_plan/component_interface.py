@@ -10,6 +10,7 @@ KINDS = (
 SCOPE = "INTERFACE_ONLY"
 PLACED = "LOCAL_PLACEMENT"
 VARIABLE_THICKNESS = ("flat_seat", "opposed_rings", "jaw_contact", "ring_stack")
+PROJECT_KINDS = (*VARIABLE_THICKNESS, "reference_disc")
 _CONTACT_TOLERANCE_MM = 1e-6
 _RECESS_DIGITS = 9
 #: The catalog rounds cube intrusion to the nearest micrometre. Allow half a step.
@@ -297,7 +298,7 @@ def _slot(part, req, evidence, stages):
     )
 
 
-def solve(entry, case, stages, *, place=False):
+def solve(entry, case, stages, *, place=False, optic=None):
     """Recompute the selected, digest-bound interface without inferring neighboring hardware."""
     kind, part, req = entry["kind"], entry["identity"], case["request"]
     evidence = case["evidence"]
@@ -339,6 +340,15 @@ def solve(entry, case, stages, *, place=False):
         else:
             compute = {"flat_seat": _flat, "reference_disc": _reference, "opposed_rings": _rings}[kind]
             fit = compute(part, req, evidence)
+    if optic is not None:
+        _require(
+            kind in PROJECT_KINDS
+            and optic["diameter_mm"] == req["diameter_mm"]
+            and optic["thickness_mm"] == req["thickness_mm"],
+            "PROJECT_OPTIC_MISMATCH",
+        )
+        source = "geometry_only" if optic.get("geometry_only") else "catalog"
+        parts.append(dict(role="OPTIC", sku=optic["optical_sku"], instance=optic["instance"], quantity=1, source=source))
     result = dict(
         scope=SCOPE,
         status="INCOMPLETE",
@@ -357,4 +367,7 @@ def solve(entry, case, stages, *, place=False):
             scope=PLACED, geometry_status="CONDITIONAL",
             placement=place_interface(entry, case, fit, stages),
         )
+        if optic is not None:
+            disc = result["placement"]["bodies"][0]
+            disc.update(sku=optic["optical_sku"], instance=optic["instance"])
     return result

@@ -351,10 +351,12 @@ os-optics assembly plan component reopen trial.json
 已知光路遮挡、光束越界或超出标称夹径的构型不能选。拒绝时退出码为 65，可查看
 `error.details.alternatives` 中的其他构型。换件须符合用户的锁定条件。可选的 `--request` 必须与整份构型请求一致。
 
-有 `project_target` 时可用 `show ... --case ID --project-out reference.json` 查看参考定位。
-求解时用 `--project design.json --instance TARGET` 绑定自己的 Project，重开时再传同一份
-`--project design.json`。镜架可跟随同方向的自由观察面平移，开口镜架还须保持光束与试片的相对位置和参数。
-光阑和激光夹绑定的孔径光阑或光源要能复现已核算的位置。其他构型仅按自身局部几何试装。
+有匹配的 `project_target` 时，用 `--project design.json --instance TARGET` 绑定项目，重开时再传
+同一份 `--project design.json`。仅带参考项目的构型可用 `--project-out`。可选的 `--request`
+须与绑定后的有效请求一致。固定座按实际镜片的曲面重算接触和压圈余量，单件结果中的试板、轴高和孔位仅用于局部验证。
+套筒和筒夹读取项目透镜，光阑读取圆形光阑实例。激光夹仍需确认外壳假设。自由观察面允许平移和绕竖轴旋转，
+开口镜架还须保持光束和试件的相对位置与参数。观察屏可用 `--place --beam-mm D` 核算水平入射的假设光斑，
+可选 `--spot-yz-mm U V` 指定光斑相对屏中心的偏移。端点由观察面确定，未验证探测响应和落板支撑。
 
 `solve` 和 `reopen` 退出码 0 表示计算完成。快照范围为 `COMPONENT_PREVIEW_ONLY`，状态保留 `INCOMPLETE`。
 查看 `case.conditions`、`case.exclusions` 和 `result.design_bom` 了解假设、虚拟件和所需配件。
@@ -365,7 +367,8 @@ os-optics assembly plan component reopen trial.json
 可用相同命令查询已同步的接口，也可指定单独审核的接口库和独立确认的 SHA-256。先检查返回的 `scope`。
 当范围是 `INTERFACE_ONLY`，可以用 `component list --kind stage_pattern` 查台面孔组，或用
 `component list --kind jaw_contact --match '{"request":{"diameter_mm":25}}'` 查指定爪位。
-先读 `component show SKU`，选取符合约束的构型，再按上文求解和重开。此处不绑定外部 Project。
+先读 `component show SKU`，选取符合约束的构型，再按上文求解和重开。支持目录圆片的接口可读取 Project
+中的原始直径和厚度，禁止同时传 `--thickness-mm`。仍须满足审核过的爪位、压圈及接触面条件。
 
 结合构型条件和排除项读取 `result.fit`。例如，台面孔组对齐时，探测端仍可未知。三爪只计算指定开口和
 已核厚度。还可核对名义平片落座、原圈位试片、双圈轴向占用、虚拟方块倒角和槽内螺帽间隙。
@@ -419,6 +422,24 @@ os-optics assembly plan compose reopen second.json
 
 已有装配计划时，每条命令都加 `--plan PLAN`，将查询结果的 `bindings.base_digest` 填到每次请求的 `base_digest`。
 也可以只选一块目录板。下面的板号、构型名和操作名需换成审核库给出的实际值。只列入用户允许的操作。
+
+普通求解只定位了目录光学件时，先读摘要中的 `support_search.instances`，再按实例检测已有板上的候选。
+
+```bash
+os-optics assembly plan compose list --plan PLAN --instance ID
+os-optics assembly plan compose solve --plan PLAN --request request.json --out bound.json --html trial.html
+os-optics assembly plan compose reopen bound.json --plan PLAN
+```
+
+将返回的 `board_sku` 和 `bindings.base_digest` 写入请求。在 `require_board: true` 的组里使用返回的
+`choice`，把 `requires` 中确实获准的操作写入 `approve`。无匹配时查 `rejected`。预筛不改计划。
+成功的组合会给原实例增加支撑，保留原料号、位姿和已有支撑。省略 `grid` 可搜索压叉可达的孔位，
+给定孔位后不得移动。明确允许 `RESELECT_SUPPORT` 才能为镜座和圆片接口改选杆座，或为套筒和光阑改选支杆及杆座。
+套筒和光阑靠近板边时，逐孔核算压叉实际朝向、肩部和已知螺钉头的占地，越界的朝向仍会被拒绝。
+
+可订购但目录未提供装配的裸片，可用 `component solve` 或 `compose list --instance ID` 加
+`--geometry-only` 单独核算固定座和适用的平片接口。共板请求须在 `approve` 中列出 `GEOMETRY_ONLY`。
+这种几何预演不改变装配服务和采购资格。分别报告名义摆位、几何预演、空架、单件检查与实物验收状态。
 
 ```json
 {

@@ -66,7 +66,7 @@ def command(args):
             project = parse_object(Path(args.project).read_bytes()) if args.project else None
             result = trials.solve(
                 args.sku, args.case, request=request, project=project, instance=args.instance,
-                place=args.place, thickness_mm=args.thickness_mm,
+                place=args.place, thickness_mm=args.thickness_mm, geometry_only=args.geometry_only,
                 endpoint_mm=args.endpoint_mm, spot_yz_mm=args.spot_yz_mm, beam_mm=args.beam_mm,
             )
             if args.out:
@@ -120,14 +120,16 @@ def register(add):
     solve.add_argument("--case", required=True, help="one available case ID from list")
     solve.add_argument("--request", help="require this complete request JSON to match the effective inputs exactly")
     solve.add_argument("--place", action="store_true", help="place the reviewed interface in a local frame only")
+    solve.add_argument("--geometry-only", action="store_true",
+                       help="explicit fit preview of an orderable bare Project optic, no mounting service implied")
     solve.add_argument("--thickness-mm", type=float, help="with --place, vary flat disc thickness on supported interfaces")
     solve.add_argument("--endpoint-mm", nargs=3, type=float, metavar=("X", "Y", "Z"),
                        help="with --place, set the beam center on the screen front face, incident along +X")
     solve.add_argument("--spot-yz-mm", nargs=2, type=float, metavar=("Y", "Z"),
                        help="with --place, set the spot offset from the screen center")
     solve.add_argument("--beam-mm", type=float, help="with --place, set the circular spot diameter on the screen")
-    solve.add_argument("--project", help="use a Project with a compatible observation, aperture stop or source")
-    solve.add_argument("--instance", help="target ID in that Project (defaults to the original target ID)")
+    solve.add_argument("--project", help="use a compatible catalog optic, observation, aperture stop or source from a Project")
+    solve.add_argument("--instance", help="target ID in that Project, required for catalog optics")
     solve.add_argument("--out", help="save the result to a new file")
     reopen = action("reopen", "rerun the bound case and compare the entire snapshot")
     reopen.add_argument("snapshot")

@@ -3,11 +3,30 @@
 from math import hypot
 
 from ..mechanical.model import RoundBaseV1
-from .catalog import KClamp, KHolder
+from .catalog import KBoard, KClamp, KHolder
 from .geometry import Pose, YawBox, overlap_depth, q_conj, rotate, yaw_quaternion
 
 _CONTACT_EPS = 1e-8
 _SCREW_BASE_TOLERANCE_MM = 1e-7
+
+
+def fork_on_board(board: KBoard, fork: KClamp, axis_xy, hole_xy) -> bool:
+    """Check the shoulder, actual yawed fork footprint and known screw head for this hole."""
+    g = fork.fork
+    x, y = axis_xy
+    u, v = hole_xy
+    if min(x, y, board.size_x_mm - x, board.size_y_mm - y) < g.shoulder_diameter_mm / 2:
+        return False
+    radius = (g.screw_head_diameter_mm or float(g.thread[1:])) / 2
+    if min(u, v, board.size_x_mm - u, board.size_y_mm - v) < radius:
+        return False
+    frame = Pose((x, y, 0.), yaw_quaternion((u - x, v - y)))
+    for body in (g.body, g.arm_solid_mm):
+        if body is not None:
+            lo_x, lo_y, _, hi_x, hi_y, _ = YawBox("fork", body.min_mm, body.max_mm, frame).bounds
+            if min(lo_x, lo_y, board.size_x_mm - hi_x, board.size_y_mm - hi_y) < -_CONTACT_EPS:
+                return False
+    return True
 
 
 def _cylinder_box(box: YawBox, xy: tuple[float, float], radius: float, low: float, high: float) -> bool:

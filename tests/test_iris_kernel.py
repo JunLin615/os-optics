@@ -38,6 +38,13 @@ def request(**updates):
     return IrisRequest(**(fields | updates))
 
 
+def test_iris_hole_selection_near_a_board_edge(kit):
+    args = dict(origin_mm=(262.5, 112.5, 105))
+    assert place_iris_chain(request(hole=(9, 4), **args), kit).hole == (9, 4)
+    with pytest.raises(ValueError, match="NO_REACHABLE_FREE_HOLE"):
+        place_iris_chain(request(hole=(11, 4), **args), kit)
+
+
 @pytest.mark.parametrize(("diameter", "sku"), [(1, SMALL), (1.5, SMALL), (8, SMALL), (12, SMALL), (13, LARGE), (25, LARGE)])
 def test_aperture_selection_and_pose(kit, diameter, sku):
     result = place_iris_chain(request(opening_diameter_mm=diameter), kit)

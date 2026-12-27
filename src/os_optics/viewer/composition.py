@@ -8,12 +8,36 @@ from ..assembly_plan import glb
 from ..assembly_plan.composition_reference import SCOPE
 from ..assembly_plan.kernel.catalog import KernelCatalog
 from ..assembly_plan.mechanical import MechanicalSources
+from ..assembly_plan.mechanical.model import VisualPrimitiveV1
 from .laser_clamp import laser_clamp_scene
-from .model import ASSEMBLY_VIEW, ViewerScene, ViewMarker, ViewPart
-from .tube_clamp import _bounds, _primitives
+from .model import ASSEMBLY_VIEW, ViewerScene, ViewMarker, ViewPart, quat_matrix
+from .tube_clamp import _bounds, _place, _primitives
 
 _BOARD = (0.18, 0.19, 0.22)
 _BODY = (0.36, 0.54, 0.62)
+
+
+def _project_parts(identity, row, group):
+    """Keep a measured bore visible. Collision bounds and display geometry are independent."""
+    if not group.get("target") or row["role"] not in ("OPTIC_MOUNT", "FORK_CLAMP", "POST", "POST_HOLDER"):
+        return ()
+    primitives = [VisualPrimitiveV1.model_validate(p) for p in identity.get("visual", ())]
+    if not primitives:
+        return ()
+    if row["role"] == "OPTIC_MOUNT" and "seat" in group:
+        seat, fit = identity["lens_seat"], group["seat"]
+        x, end = fit["ring_outer_x_mm"], fit["ring_face_x_mm"]
+        radius = seat["trial_diameter_mm"] / 2
+        throat = group["ring"].get("throat_mm", seat["ring_bore_mm"]) / 2
+        if end > x and 0 < throat < radius:
+            primitives.append(glb.Primitive(
+                "CYLINDER", "METAL", base_mm=(x, 0.0, identity["centre_height_mm"]), axis="x",
+                length_mm=end - x, inner_radius_mm=throat, radius_mm=radius,
+            ))
+    pose = row["pose"]
+    rotation = quat_matrix(pose["quaternion_wxyz"])
+    return tuple(_place(mesh, pose["position_mm"], rotation)
+                 for mesh in _primitives(primitives, tuple(identity.get("color_rgb", _BODY))))
 
 
 def composition_scene(planner, snapshot):
@@ -54,6 +78,11 @@ def composition_scene(planner, snapshot):
         reference = row.get("placement_basis") == SCOPE
         label = f"{row['role']} (assumed)" if reference else row["role"]
         facts = {"placement_basis": SCOPE} if reference else {}
+        group = snapshot["groups"].get(row["group"], {})
+        if meshes := _project_parts(planner.identities.get(row["sku"], {}), row, group):
+            parts[name] = ViewPart(name, "OTHER_SUPPORT", label, row["sku"], meshes,
+                                   dict(display_source="CATALOG_PRIMITIVES", **row["pose"]))
+            continue
         if not row["bounds_mm"]:
             markers.append(
                 ViewMarker(
@@ -77,6 +106,8 @@ def composition_scene(planner, snapshot):
     bounds = _bounds(ordered)
     notes = [{"code": "INCOMPLETE", "text": "Local preview only. Envelopes and datum markers are schematic."}]
     for key, group in snapshot["groups"].items():
+        if group["scope"] == "GEOMETRY_ONLY":
+            notes.append({"code": "GEOMETRY_ONLY", "text": f"{key} · Geometry preview only. No mounting offer."})
         if group["scope"] == SCOPE:
             notes.append({"code": SCOPE, "text": f"{key} · Assumed attachment. Physical fit unverified."})
             notes.extend({"code": SCOPE, "text": warning} for warning in group["reference"]["warnings"])

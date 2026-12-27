@@ -143,8 +143,8 @@ An interface library contains only [single-interface cases](../../src/os_optics/
 Mixing these with component previews is rejected. The loader recalculates all interface cases before
 listing them. The solver uses the selected identity, its reviewed evidence and, for stage references,
 the bound base catalog. A dimension budget may use an identity without a collision model. The resulting
-`INTERFACE_ONLY` snapshot records a local fit, skips system collision checks, excludes external Projects
-and cannot grant ordinary planning or purchasing eligibility.
+`INTERFACE_ONLY` snapshot records a local fit, skips system collision checks and cannot grant ordinary
+planning or purchasing eligibility.
 
 For a cube seat with a model version conflict the default is refusal. A reviewed `cube_relief` case
 may bind `evidence.selected_reference` to the host `sku`, a lowercase `source_sha256`, the exact
@@ -160,7 +160,14 @@ dimensions. An untested jaw thickness within the arm limit retains a contact war
 overrun fails. A span without measured end positions stays in a midpoint frame. The `LOCAL_PLACEMENT`
 snapshot records its host, poses, warnings and assumptions. Reopening recalculates the pose from
 the pinned case and the effective thickness and compares the full snapshot. Neither mode runs a
-system collision check or binds a Project.
+system collision check.
+
+[Project selection](../../src/os_optics/assembly_plan/component_project.py) resolves one instance in
+the pinned optical release, checks role, delivery and mounting eligibility, then records the Project
+hash, SKU and pose. Eligible prescriptions replace only the trial lens or disc. Orderable unmounted
+bare optics require an explicit geometry study. Simulation-only and housed products remain excluded.
+The effective request and reference data are separate. A free observation can move the reviewed
+fixture as a rigid body about the vertical. A screen projects its local footprint into that observation.
 
 The `ring_stack` interface binds an assumed pair with a reviewed working face, ring thread and host
 port. The opposed faces set the minimum occupied length. The model has no adapter datum or remaining
@@ -174,6 +181,19 @@ a conservative screen. Reopening uses the effective request and the original pro
 Neither interface derives a support chain or updates the underlying catalog facts.
 
 ### Shared-board composition
+
+[Target screening](../../src/os_optics/assembly_plan/composition_target.py) tries each compatible
+choice on a fresh ledger without committing substitutions. The solve repeats approval and fit checks.
+An existing anchor gains one parent. Its native identity and pose stay fixed. For a round seat the
+signed optical axis determines the support yaw, contact determines its XY and height determines insertion.
+Explicit grid locks and existing reservations precede the search. A rigid mount can pass its own incident
+or outgoing beam segment only if both ends of the axial overlap lie strictly inside its documented bore.
+All other segments retain the ordinary box check. This check covers axes only. A composition never
+promotes a trial into a native revision or authorizes procurement.
+
+For tubes and irises, [fork checks](../../src/os_optics/assembly_plan/kernel/tube_contact.py)
+project the fork and arm bounds at the yaw of each reachable hole. The shoulder and known screw
+head also have to stay on the board. This only establishes a single static orientation.
 
 [CompositionPlanner](../../src/os_optics/assembly_plan/composition.py) reads a local
 `opensci.assembly_plan.composition_inputs` 1.0 document. Its `bindings` contain both catalog file hashes.

@@ -111,13 +111,18 @@ def _collision_summary(revision: Any) -> dict[str, str]:
 
 def _summary(revision: Any, plan_dir: Any, *, extra: dict[str, Any] | None = None) -> dict[str, Any]:
     board = revision.item(revision.board_item_id)
+    anchors = [i.design_instance_id for i in revision.items if i.design_instance_id and i.mounting
+               and i.mounting.value == "ANCHOR" and i.identity.opensci_sku]
+    discovery = {"support_search": {"instances": anchors,
+                  "command": "os-optics assembly plan compose list --plan PLAN --instance ID",
+                  "requires": "SYNCHRONIZED_ASSEMBLY_CATALOG"}} if anchors and plan_dir is not None else {}
     return {**_collision_summary(revision), "plan_dir": None if plan_dir is None else str(plan_dir), "plan_id": revision.plan_id, "revision": revision.revision,
             "origin": revision.origin.value, "content_digest": revision.content_digest, "status": revision.status.state.value,
             "optics_results": revision.status.optics_results.value,
             "layout_validation": None if revision.status.layout_validation is None else revision.status.layout_validation.status.value,
             "counts": revision.status.counts.model_dump(mode="json"), "findings": _findings_summary(revision.findings),
             "items": len(revision.items), "board": board.identity.opensci_sku if board is not None else None,
-            **_configuration(revision), **(extra or {})}
+            **_configuration(revision), **discovery, **(extra or {})}
 
 
 def _configuration(revision: Any) -> dict[str, Any]:

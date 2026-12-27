@@ -360,13 +360,17 @@ match in full. Recheck the effective opening in `result.seat.clear_aperture_mm` 
 `show` includes conditions, exclusions and rejected cases. A known beam obstruction or an out-of-range
 clamp diameter excludes that case from selection. Exit 65 reports a refusal. Inspect
 `error.details.alternatives` when present. Only authorize a case consistent with the user's fixed parts.
-The optional `--request` must match the complete reviewed request.
+The optional `--request` must match the complete effective request.
 
-Where `project_target` is present, use `show ... --case ID --project-out reference.json` to see the datum.
-Supply `--project design.json --instance TARGET` to solve against a compatible Project and the same
-`--project design.json` to reopen. A mount can follow a translated free observation with the same
-orientation. Clear-edge cases also preserve the relative beam and test plate configuration.
-A stop or source must reproduce the reviewed placement. Other cases use their own local geometry.
+For a compatible `project_target`, add `--project design.json --instance TARGET` to the solve command.
+Reopen with the same `--project design.json`. Use `--project-out` only for cases with a reference Project.
+Fixed seats recalculate contact and retainer clearance from the catalog prescription. Their trial board,
+height and holes are local. Tubes use the Project lens, and irises use its circular stop. A source
+clamp still needs the reviewed housing assumptions. Free observations can translate or turn about
+the vertical. A clear-edge case also keeps its relative beam and coupon geometry.
+For a screen on a free horizontal observation, supply `--place --beam-mm D` and optionally
+`--spot-yz-mm U V`. The Project fixes the endpoint. The assumed footprint verifies neither a detector
+response nor a board attachment.
 
 Exit 0 from `solve` or `reopen` means the calculation succeeded. The `COMPONENT_PREVIEW_ONLY` snapshot
 is `INCOMPLETE`. Read `case.conditions`, `case.exclusions` and `result.design_bom` for the assumptions,
@@ -380,7 +384,9 @@ Use the same commands for synchronized interface cases or a separate reviewed in
 its independent SHA-256. Check the returned `scope` before using a result. For `INTERFACE_ONLY`, choose an
 exact case with `component list --kind stage_pattern` or
 `component list --kind jaw_contact --match '{"request":{"diameter_mm":25}}'`.
-Read `component show SKU`, then use `solve` and `reopen` as above without a Project.
+Read `component show SKU`, then use `solve` and `reopen` as above. For cases accepting a catalog disc,
+the Project supplies its exact diameter and thickness. Do not combine this with `--thickness-mm`.
+The supported jaw positions, retainer and contact planes still apply.
 
 Read `result.fit` together with the case conditions and exclusions. A stage pattern can align mounting
 holes while the sensor side remains unknown. A jaw calculation covers one opening and the tested
@@ -447,6 +453,30 @@ os-optics assembly plan compose reopen second.json
 For an existing layout, add `--plan PLAN` to every command and copy `bindings.base_digest` from the listing into
 `base_digest` in each request. Otherwise start from a catalog board. Replace the example identifiers with the exact
 board SKU, recipe name and required actions from your reviewed inputs. Include only changes the user allows.
+
+To support a catalog optic that ordinary derivation left as an anchor, read `support_search.instances`
+in the summary. Screen its actual prescription on the existing board before reporting a missing mount.
+
+```bash
+os-optics assembly plan compose list --plan PLAN --instance ID
+os-optics assembly plan compose solve --plan PLAN --request request.json --out bound.json --html trial.html
+os-optics assembly plan compose reopen bound.json --plan PLAN
+```
+
+Copy the returned `board_sku` and `bindings.base_digest` to the request. In a group with
+`require_board: true`, copy the proposed `choice` and add only approved actions from `requires` to
+`approve`. Review `rejected` if there is no fit. A probe makes no edits. A successful group links
+the original item to the added support once and retains the SKU, pose and other chains. Omit `grid`
+to search reachable holes. An explicit hole is binding. `RESELECT_SUPPORT` permits another compatible
+holder for a seated lens or disc, or another post and holder for a tube or iris.
+For an iris or tube near the board edge, the solver checks the oriented fork at each reachable hole,
+including its shoulder and any known screw head. Keep an explicit hole fixed if it is a design constraint.
+
+For an orderable bare optic without a mounting offer, `--geometry-only` explicitly requests a separate
+fit study for a fixed seat or supported flat-disc case. This flag is available on `component solve`
+and on `compose list --instance ID`. A composition requires `GEOMETRY_ONLY` in `approve` for that study.
+It carries no purchase or installation eligibility. Keep geometry results separate from nominal
+placements, empty fixtures, local component checks and physical acceptance.
 
 ```json
 {

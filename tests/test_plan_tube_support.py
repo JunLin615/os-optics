@@ -33,6 +33,16 @@ def kit(trial_doc, trial):  # noqa: F811
     return planner, fields, raw, project
 
 
+def test_fork_near_edge_checks_only_the_selected_orientation(kit):
+    planner, fields, _, _ = kit
+    fields["translation_mm"][0] += 150
+    fields["post_xy_mm"][0] += 150
+    # At X=262.5 on a 300 mm board, the 42 mm fork clears inward and overhangs outward.
+    assert planner.derive(planner.request(dict(fields, hole=[9, 4])))["placement"]["hole"] == [9, 4]
+    with pytest.raises(ValueError, match="BOARD_EDGE_CLEARANCE_UNCONFIRMED"):
+        planner.derive(planner.request(dict(fields, hole=[11, 4])))
+
+
 def test_project_placement_reopen_move_and_integrity(kit):
     planner, fields, _, _ = kit
     plan = planner.derive(planner.request(fields))

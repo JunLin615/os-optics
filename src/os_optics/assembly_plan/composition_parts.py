@@ -20,6 +20,8 @@ def _clamp(planner, state, spec, choice):
     if not isinstance(instance, str) or not instance:
         raise TrialError("UNKNOWN_SOURCE")
     if state.project:
+        if "TEST_HOUSING" not in choice.get("approve", []):
+            raise TrialError("APPROVAL_REQUIRED", actions=["TEST_HOUSING"])
         project = state.project
         source = state.targets.get(instance)
         if not source or state.rows[source]["parent"] is not None:
@@ -107,12 +109,17 @@ def place(planner, state, spec, choice):
     if spec["kind"] in ("fixed_lens", "iris", "lens_tube", "tube_clamp"):
         from .composition_support import micro, accessory
 
-        fields(choice, "grid")
+        fields(choice, "grid", "instance")
         return (micro if spec["kind"] == "fixed_lens" else accessory)(planner, state, spec, choice)
     if spec["kind"] in ("post", "empty", "pedestal"):
         from .composition_mounts import on_post, empty_mount
         from .composition_pedestal import pedestal
 
+        if spec["kind"] == "post" and "instance" in choice:
+            from .project_fit import place as place_fit
+
+            fields(choice, "grid", "instance")
+            return place_fit(planner, state, spec, choice)
         fields(choice, "grid")
         return {"post": on_post, "empty": empty_mount, "pedestal": pedestal}[spec["kind"]](planner, state, spec, choice)
     if spec["kind"] == "receiver":

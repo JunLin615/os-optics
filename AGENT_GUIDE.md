@@ -72,6 +72,14 @@ After `os-optics catalog sync`, browse `os-optics catalog mechanical list` and i
 their conditions with `os-optics assembly plan compose list --sku SKU`. The ordinary support solver
 uses the mechanical release alone. An empty mount says nothing about the fit of a given optic.
 
+Before reporting an unsupported catalog optic, check `support_search.instances` in the plan summary.
+Run `os-optics assembly plan compose list --plan PLAN --instance ID` for each unmounted target.
+Inspect `recipes` and `rejected`. Each returned `choice` uses the existing instance. Review `requires`
+with the user before putting allowed actions in `choice.approve`. Solve with the same `--plan PLAN`,
+then reopen the snapshot and check the parent link, occupied holes, substitutions and risks.
+Keep the original plan and the trial result separate. If a bare optic is orderable without mounting,
+an explicit `--geometry-only` search can check local fit. It cannot change availability or supply.
+
 To [share board holes and space](docs/en/assembly-plan.md#compose-a-shared-board), use the synchronized
 choices with `--plan PLAN` and the listed `bindings.base_digest`. Keep user constraints locked,
 authorize only explicit substitutions and use `require_board` to require a board path. Read the scope
@@ -89,8 +97,8 @@ report the reason or select a permitted alternative. `component solve SKU --case
 and `component reopen trial.json` return a preview with a design BOM only. Exit 0 means the trial ran.
 The snapshot remains `INCOMPLETE`. Never submit it for a quote or claim full-system clearance.
 
-For `scope=INTERFACE_ONLY`, use the [interface case](docs/en/assembly-plan.md#single-interface-calculations)
-without a Project. Report only the local measurements in `result.fit` with the case assumptions and
+For `scope=INTERFACE_ONLY`, use the [interface case](docs/en/assembly-plan.md#single-interface-calculations).
+Bind a Project only for a matching `project_target`. Report the local measurements in `result.fit` with the case assumptions and
 exclusions. A hole pattern match leaves the payload side open. A trial disc does not define a range.
 For a conditional pose, add `--place` to `component solve`. Read `result.placement.frame`, `bodies`
 and `warnings` in the `LOCAL_PLACEMENT` result. Only use `--thickness-mm` when `component show`
