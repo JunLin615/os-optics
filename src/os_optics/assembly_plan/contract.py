@@ -1572,6 +1572,22 @@ class SetFixationOpV1(StrictContractModel):
     base_yaw_deg: Deg | None = None
 
 
+class SetFrameOpV1(StrictContractModel):
+    """Set the absolute design-to-lab frame and re-fix existing support chains on their board."""
+
+    op: Literal["set_frame"] = "set_frame"
+    translation_mm: Vec3
+    yaw_deg: Deg
+    occupied: tuple[BoardHole, ...] = Field(default=(), description="Additional holes unavailable to these chains.")
+    keep_fixations: tuple[ItemId, ...] = Field(default=(), description="Fixing holders or separate clamps whose holes must stay.")
+
+    @model_validator(mode="after")
+    def _unique(self) -> SetFrameOpV1:
+        if len(set(self.occupied)) != len(self.occupied) or len(set(self.keep_fixations)) != len(self.keep_fixations):
+            raise ValueError("set_frame takes each occupied hole and kept fixation once")
+        return self
+
+
 class SetBoardOpV1(StrictContractModel):
     op: Literal["set_board"] = "set_board"
     opensci_sku: OsMechSku | None = None
@@ -1689,7 +1705,7 @@ class RevertToOpV1(StrictContractModel):
 AssemblyPlanOpV1 = Annotated[
     MoveOpticOpV1 | AdjustOpV1 | SetHardwareOpV1 | SetFixationOpV1 | SetBoardOpV1 | SetSupplyOpV1 | SetPurchaseOpV1
     | SetMountingOpV1 | RederiveChainOpV1 | PinOpV1 | RebindCatalogsOpV1 | DeclareEnvelopeOpV1 | RemoveEnvelopeOpV1
-    | RevertToOpV1,
+    | SetFrameOpV1 | RevertToOpV1,
     Field(discriminator="op"),
 ]
 

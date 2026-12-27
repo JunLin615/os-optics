@@ -11,6 +11,8 @@ The ops are applied in order on a working copy; any refusal raises ``PLAN_OP_INV
   re-posed as it is and every retained DOF is NOT_DELIVERED -- the plan check then names the interface that does not fit;
 * the holder keeps its fixing hole when the slot still reaches it (``refix`` NEAREST_HOLE: otherwise the nearest free hole
   the slot reaches; KEEP_HOLE: the hole is kept and the check reports the slot travel exceeded);
+* ``set_frame`` changes the design-to-lab transform, keeping the Project and every hardware identity. All supports
+  are fixed together in the new frame. An anchor's derivation evidence survives the rigid transformation.
 * an optic move edits the Project (``set_component_pose`` through ``local.project_ops.update_project``) and the result says
   the Project changed (the bound run is then not current: ``check``).
 
@@ -167,8 +169,8 @@ class _Edit:
             raise self.fail(PlanOpErrorCode.ITEM_UNKNOWN, f"the Project has no component {instance_id}", instance_id=instance_id)
         return found
 
-    def board(self) -> KBoard:
-        board = board_view(self.model, self.context)
+    def board(self, model: AssemblyPlanContentV1 | None = None) -> KBoard:
+        board = board_view(model or self.model, self.context)
         if board is None:
             raise AssemblyPlanError(AssemblyPlanErrorCode.MECHANICAL_CATALOG_NOT_AVAILABLE,
                                     "the plan's board is not in the mechanical documents in use", {"op_index": self.index})
@@ -243,10 +245,12 @@ class _Edit:
         if table is not None and (problem := table.mate_problem()):
             raise self.fail(PlanOpErrorCode.OP_MALFORMED, problem, location="customer_table.thread")
 
-    def builder(self) -> ChainBuilder:
-        return ChainBuilder(self.project, self.model, self.board())
+    def builder(self, snapshot: AssemblyPlanContentV1 | None = None) -> ChainBuilder:
+        model = snapshot or self.model
+        return ChainBuilder(self.project, model, self.board(model))
 
     def build_chain(self, optic: Any, placement: ChainPlacement, hardware_ids: dict[ItemRoleV1, str], *,
+                    snapshot: AssemblyPlanContentV1 | None = None,
                     pinned: set[str] = frozenset()) -> None:  # type: ignore[assignment]
         """Write an optic's chain from a placement (the builder's rules), keeping its supply, purchase and pins."""
 
@@ -254,13 +258,14 @@ class _Edit:
         c = replace(self.classified(instance), mounting=MountingV1.CHAIN, supply=optic.supply, supply_reason=optic.supply_reason)
         if c.mechanics is None:
             raise self.fail(PlanOpErrorCode.KIND_MISMATCH, f"{optic.item_id}: the optic has no mechanics a mount can hold")
-        previous = chain_items(self.model, optic.item_id).get(ItemRoleV1.FORK_CLAMP)
+        model = snapshot or self.model
+        previous = chain_items(model, optic.item_id).get(ItemRoleV1.FORK_CLAMP)
         if placement.resolved and placement.holder.clamp:
             hardware_ids[ItemRoleV1.FORK_CLAMP] = previous.item_id if previous else self.new_id(ItemPrefixV1.CLP)
-        b = self.builder()
-        self.require_table_mate(self.model.derive_options.customer_table)
+        b = self.builder(model)
+        self.require_table_mate(model.derive_options.customer_table)
         b.add_chain(placement, c, hardware_ids)
-        old = {i.item_id: i for i in self.model.items}
+        old = {i.item_id: i for i in model.items}
         for item in b.items:
             before = old.get(item["item_id"])
             if before is not None and before.identity.opensci_sku == item["identity"].get("opensci_sku"):
@@ -606,6 +611,14 @@ def op_set_board(edit: _Edit, op: Any) -> None:
         refit_board(edit, new)
 
 
+def op_set_frame(edit: _Edit, op: Any) -> None:
+    """Move the whole optical design, preserving its Project, hardware, and requested fixing holes."""
+
+    from .reframe import set_frame
+
+    set_frame(edit, op)
+
+
 def _replace_everything(edit: _Edit) -> None:
     """Every item re-placed for the current frame and board: anchors at their design poses, chains re-fixed."""
 
@@ -840,6 +853,7 @@ def op_revert_to(edit: _Edit, op: Any) -> None:
 
 
 OPS = {"move_optic": op_move_optic, "adjust": op_adjust, "set_hardware": op_set_hardware, "set_fixation": op_set_fixation,
+       "set_frame": op_set_frame,
        "set_board": op_set_board, "set_supply": op_set_supply, "set_purchase": op_set_purchase, "set_mounting": op_set_mounting,
        "rederive_chain": op_rederive_chain, "pin": op_pin, "rebind_catalogs": op_rebind_catalogs,
        "declare_envelope": op_declare_envelope, "remove_envelope": op_remove_envelope, "revert_to": op_revert_to}
@@ -870,11 +884,14 @@ def apply_ops(base: AssemblyPlanContentV1 | AssemblyPlanRevisionV1, project: Pro
                 edit_stage(edit, op)
             else:
                 OPS[op.op](edit, op)
-            edit.model  # (every op leaves valid decisions)
+            validated = edit.model  # every op leaves valid decisions
         except ValueError as exc:
             raise op_error(index, PlanOpErrorCode.OP_MALFORMED, f"the op leaves an invalid plan: {str(exc)[:MAX_MESSAGE]}") from None
         touched_now, edit.touched = edit.touched, touched_before | edit.touched
-        if op.op not in KEEPS_DERIVE_FINDINGS and op.op != "revert_to":
+        if op.op == "set_frame":
+            # A lab-frame change cannot clear a catalog demotion or provide an anchor's missing mechanical data.
+            edit.invalidated |= touched_now - {item.item_id for item in validated.items if item.is_anchor}
+        elif op.op not in KEEPS_DERIVE_FINDINGS and op.op != "revert_to":
             edit.invalidated |= touched_now
         after_ids = {i["item_id"] for i in edit.data["items"]}
         results.append(OpResultV1(op_index=index, op=op.op,

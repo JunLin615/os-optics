@@ -115,6 +115,7 @@ from .geometry import (
     YawBox,
     add,
     bounds_apart,
+    cross,
     dot,
     norm,
     overlap_depth,
@@ -163,6 +164,8 @@ _DECIMAL = 10.0
 _DECIMAL_BASE = 10
 #: Lengths (mm) and cosines closer than this are equal (float noise).
 _EPS = 1e-09
+#: Unit-direction roundoff after quaternion rotation and successive beam folds, in sine space.
+_PARALLEL_ROUNDOFF = 64 * math.ulp(1.0)
 #: Half a turn (deg): a full rotation range is [-180, 180].
 _HALF_TURN_DEG = 180.0
 #: Bisection steps of a lateral clearance.
@@ -488,7 +491,7 @@ def _incidences(optics: Sequence[OpticRequest], paths: Sequence[BeamPathV2]) -> 
             optic = by_id.get(name)
             if optic is None:
                 continue
-            normal = rotate(optic.rotation_design, (0.0, 0.0, 1.0))
+            normal = unit(rotate(optic.rotation_design, (0.0, 0.0, 1.0)))
             off = sub(points[k], optic.position_design)
             along = dot(off, normal)
             radial = math.sqrt(max(0.0, dot(off, off) - along * along))
@@ -501,8 +504,10 @@ def _incidences(optics: Sequence[OpticRequest], paths: Sequence[BeamPathV2]) -> 
                     continue
                 d = sub(points[b], points[a])
                 n = norm(d)
-                if n > _EPS:
-                    cos_theta = min(cos_theta, abs(dot(d, normal)) / n)
+                # Depth drops out only for a parallel axis. A dot product can round to either
+                # side of 1 at zero tilt, or to 1 despite a small but resolvable transverse ray.
+                if n > _EPS and norm(cross(d, normal)) > n * _PARALLEL_ROUNDOFF:
+                    cos_theta = min(cos_theta, abs(dot(d, normal)) / n, math.nextafter(1.0, 0.0))
             worst[name] = Incidence(cos_theta, max(current.offset_mm, radial))
     return worst
 
