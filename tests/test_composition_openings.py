@@ -19,11 +19,15 @@ def _screen(*, request=None, kind="IRIS_DIAPHRAGM", angle=0, offset=0, bend=0, r
     part = dict(kind=kind, collision=envelope(bounds), centre_height_mm=height, aperture_range_mm=[1, 16],
                 ring_opening_mm=8, bore_diameter_mm=12, clamp_inner_diameter_mm=20)
     planner = SimpleNamespace(native=None, identities={"part": part})
+    if kind == "MOUNT":
+        part.update(mount_kind="SELF_CENTERING", self_centering=dict(optic_axis_origin_mm=[0, 0, height]))
     state = Layout(planner, board, {"check_openings": True} if request is None else request)
     frame = Pose((70.0, 90.0, 65.0 - height), yaw(angle))
     centre = frame.apply((0, 0, height))
     placement = dict(axis=rotate(frame.rotation, (1, 0, 0)), optic_mm=centre, clamp_center_mm=centre,
                      tube_start_mm=centre, opening_diameter_mm=opening, fit=dict(trial_clear_aperture_mm=fit))
+    if kind == "MOUNT" and fit:
+        placement["verified_bore_mm"] = fit
     state.add("target", "target", "COMPONENT" if kind == "IRIS_DIAPHRAGM" else "OPTIC",
               Pose(centre), None, project_instance="stop")
     state.group = "carrier"
@@ -54,7 +58,7 @@ def test_optional_check_preserves_the_original_design_and_old_results():
 
 
 @pytest.mark.parametrize("kind,margin,count", [
-    ("IRIS_DIAPHRAGM", 3, 2), ("LENS_TUBE", 2, 2), ("TUBE_CLAMP", 2, 1),
+    ("IRIS_DIAPHRAGM", 3, 2), ("LENS_TUBE", 2, 2), ("TUBE_CLAMP", 2, 1), ("MOUNT", 2, 2),
 ])
 def test_reverse_axis_at_a_yaw_uses_the_real_setting_or_loaded_fit(kind, margin, count):
     result = _screen(kind=kind, reverse=True, angle=18)["screening"]
@@ -68,6 +72,7 @@ def test_reverse_axis_at_a_yaw_uses_the_real_setting_or_loaded_fit(kind, margin,
 @pytest.mark.parametrize("options", [
     dict(instance="neighbour"), dict(split=True), dict(truncated=True), dict(shifted=True), dict(bound=False),
     dict(opening=17), dict(kind="LENS_TUBE", fit=None), dict(kind="TUBE_CLAMP", fit=None),
+    dict(kind="MOUNT", fit=None), dict(kind="MOUNT", instance="another"),
 ])
 def test_unknown_openings_and_incomplete_or_unrelated_traversals_keep_the_warning(options):
     result = _screen(**options)["screening"]

@@ -147,6 +147,19 @@ def test_jaws_require_a_reviewed_contact_on_every_arm():
     e = dict(diameter_mm=15, arms=arms, shoulder_x_mm=8, contact_thicknesses_mm=[2, 5])
     req = dict(diameter_mm=15, thickness_mm=5)
     assert _run("jaw_contact", part, req, e)["centre_mm"] == [5.5, 0, 25]
+    probe = dict(scope="FULL_MOUNT_FIXED_JAWS", diameter_mm=15, thickness_mm=2, shoulder_x_mm=8,
+                 jaw_angles_deg=dict.fromkeys(arms, -5), clear_hits=0, blocked_hits=3,
+                 clear_diameter_mm=13.9, blocked_diameter_mm=14.1)
+    reviewed = dict(e, axial_gauge=probe)
+    two = dict(req, thickness_mm=2)
+    assert _run("jaw_contact", part, two, reviewed)["verified_bore_mm"] == 13.9
+    assert "verified_bore_mm" not in _run("jaw_contact", part, req, reviewed)
+    assert "verified_bore_mm" not in _run("jaw_contact", part, two, e)
+    for change in (dict(blocked_hits=0), dict(clear_hits=1), dict(clear_diameter_mm=14.2),
+                   dict(jaw_angles_deg=dict.fromkeys(arms, -4)), dict(diameter_mm=14), dict(shoulder_x_mm=7),
+                   dict(scope="BODY_ONLY"), dict(thickness_mm=4)):
+        with pytest.raises(ValueError, match="INVALID_JAW_GAUGE"):
+            _run("jaw_contact", part, two, dict(e, axial_gauge=dict(probe, **change)))
     for change, reason in [
         (dict(thickness_mm=5.01), "ARM_INTERFERENCE"),
         (dict(thickness_mm=4), "UNREVIEWED_CONTACT"),

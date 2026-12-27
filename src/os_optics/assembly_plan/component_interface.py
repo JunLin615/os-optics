@@ -191,12 +191,30 @@ def _jaw(part, req, evidence, *, place):
     limit = round(shoulder - max(v["stem_axial_mm"][0] for v in arms.values()), 6)
     _require(t <= limit, "ARM_INTERFERENCE")
     _require(place or t in evidence["contact_thicknesses_mm"], "UNREVIEWED_CONTACT")
+    angles = {k: v["angle_deg"] for k, v in arms.items()}
+    aperture = {}
+    # A cylindrical gauge on the loaded jaw setting is valid only at that setting. Never
+    # promote the body bore or transfer the result to other disc thicknesses.
+    if "axial_gauge" in evidence:
+        probe = evidence["axial_gauge"]
+        _require(isinstance(probe, dict) and probe.get("jaw_angles_deg") == angles
+                 and probe.get("shoulder_x_mm") == shoulder and probe.get("diameter_mm") == d
+                 and probe.get("thickness_mm") in evidence["contact_thicknesses_mm"]
+                 and probe.get("scope") == "FULL_MOUNT_FIXED_JAWS"
+                 and probe.get("clear_hits") == 0 and type(probe.get("clear_hits")) is int
+                 and type(probe.get("blocked_hits")) is int and probe["blocked_hits"] > 0,
+                 "INVALID_JAW_GAUGE")
+        clear = _length(probe.get("clear_diameter_mm"))
+        _require(clear < _length(probe.get("blocked_diameter_mm")) <= d, "INVALID_JAW_GAUGE")
+        if t == probe["thickness_mm"]:
+            aperture = dict(verified_bore_mm=clear)
     return dict(
         centre_mm=[shoulder - t / 2, *jaw["optic_axis_origin_mm"][1:]],
         shoulder_x_mm=shoulder,
         local_limit_mm=limit,
         remaining_mm=round(limit - t, 6),
-        jaw_angles_deg={k: v["angle_deg"] for k, v in arms.items()},
+        jaw_angles_deg=angles,
+        **aperture,
     )
 
 

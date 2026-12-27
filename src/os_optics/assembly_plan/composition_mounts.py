@@ -69,7 +69,10 @@ def _mount(state, spec, snapshot, parent, frame, *, target=None):
     frames = [read_pose(p) for p in details.get("body_poses", {}).values()]
     aperture = result.get("fit", {}).get("clear_aperture_mm")
     bore = (target, aperture / 2) if target and aperture else None
-    name = state.add(state.group + ".mount", spec["sku"], "MOUNT", base, parent, moving_frames=frames, bore=bore)
+    gauge = result.get("fit", {}).get("verified_bore_mm")
+    opening = (target, {"verified_bore_mm": gauge}) if target and gauge else None
+    name = state.add(state.group + ".mount", spec["sku"], "MOUNT", base, parent,
+                     moving_frames=frames, bore=bore, opening=opening)
     world = [dict(b, **coordinates(frame.compose(read_pose(b)))) for b in bodies]
     if target is not None:
         state.bind(target, name)

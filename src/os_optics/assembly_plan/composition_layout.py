@@ -232,7 +232,7 @@ class Layout:
             mode, bodies = "screen", [YawBox(name, lo, hi, _ZERO)]
         checks = None
         if (self.openings is not None and opening and opening[0] and mode == "screen" and not moving_frames
-                and role in ("IRIS_DIAPHRAGM", "LENS_TUBE", "TUBE_CLAMP")):
+                and role in ("IRIS_DIAPHRAGM", "LENS_TUBE", "TUBE_CLAMP", "MOUNT")):
             target, placement = opening
             instance = self.rows[target]["project_instance"]
             part = self.identities[sku]

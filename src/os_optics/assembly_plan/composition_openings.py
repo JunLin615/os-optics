@@ -60,13 +60,20 @@ def _traverse(points, low, high):
 def opening_checks(beams, instance, part, placement, frame):
     """Return evidence by layout segment. Missing evidence leaves the envelope warning in place."""
     kind = part["kind"]
-    height = 0.0 if kind == "LENS_TUBE" else part["centre_height_mm"]
-    centre = frame.apply((0.0, 0.0, height))
-    reference = {"IRIS_DIAPHRAGM": "optic_mm", "TUBE_CLAMP": "clamp_center_mm", "LENS_TUBE": "tube_start_mm"}
-    if (dist(centre, placement[reference[kind]]) > PREVIEW_POSITION_TOL_MM
-            or dist(rotate(frame.rotation, (1.0, 0.0, 0.0)), placement["axis"]) > PREVIEW_DIRECTION_TOL):
-        return {}
-    diameter = _diameter(part, placement)
+    if kind == "MOUNT":
+        if part.get("mount_kind") != "SELF_CENTERING":
+            return {}
+        _, y, z = part["self_centering"]["optic_axis_origin_mm"]
+        centre = frame.apply((0.0, y, z))
+        diameter = placement.get("verified_bore_mm")
+    else:
+        height = 0.0 if kind == "LENS_TUBE" else part["centre_height_mm"]
+        centre = frame.apply((0.0, 0.0, height))
+        reference = {"IRIS_DIAPHRAGM": "optic_mm", "TUBE_CLAMP": "clamp_center_mm", "LENS_TUBE": "tube_start_mm"}
+        if (dist(centre, placement[reference[kind]]) > PREVIEW_POSITION_TOL_MM
+                or dist(rotate(frame.rotation, (1.0, 0.0, 0.0)), placement["axis"]) > PREVIEW_DIRECTION_TOL):
+            return {}
+        diameter = _diameter(part, placement)
     if not diameter or diameter <= 0:
         return {}
     bounds = part["collision"]["bounds_mm"]
