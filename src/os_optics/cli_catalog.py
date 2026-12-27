@@ -61,12 +61,14 @@ import argparse
 import json
 import math
 import sys
+from dataclasses import dataclass, field
 from pathlib import Path
 
 USAGE_ERROR = 64
 LOCAL_INPUT_ERROR = 65
 VERIFY_FAILED = 66
 NOT_READY = 1
+_DIAMETER_ROUNDOFF_MM = 1e-9
 CATALOG_HELP = (
     "The public optical catalog on this device: a local store (OPENSCI_CATALOG_DIR, default ~/.opensci/catalog) "
     "synchronized with the OpenSci catalog service (OPENSCI_CATALOG_URL, else OPENSCI_API_URL, else the OpenSci service): "
@@ -493,7 +495,15 @@ def _key_facts(identity) -> dict:
     return facts
 
 
-def _assembly_index(sources):
+@dataclass(frozen=True)
+class _AssemblyIndex:
+    extras: dict = field(default_factory=dict)
+    routes: dict = field(default_factory=dict)
+    pin: str | None = None
+    settings: dict = field(default_factory=dict)
+
+
+def _assembly_index(sources) -> _AssemblyIndex | int:
     """Join public trial identities for browsing only, leaving the resolver's source documents intact."""
     from .assembly_plan.mechanical import canonical_mechanical_bytes
     from .assembly_plan.mechanical.model import MechanicalSourceKind
@@ -503,11 +513,11 @@ def _assembly_index(sources):
 
     base = next((d for d in sources.documents if d.publisher == "OPENSCI" and d.source is MechanicalSourceKind.STORE), None)
     if base is None:
-        return {}, {}, None, {}
+        return _AssemblyIndex()
     try:
         match = load_assembly_catalog_for_sha(base.sha256)
         if match is None:
-            return {}, {}, None, {}
+            return _AssemblyIndex()
         from .assembly_plan.composition import CompositionPlanner
 
         raw, pin = match
@@ -519,7 +529,7 @@ def _assembly_index(sources):
                 route = routes.setdefault(sku, {"recipes": [], "component": sku in planner.trials, "preview_only": True,
                                                 "catalog": "ASSEMBLY" if sku in extras else "MECHANICAL"})
                 route["recipes"].append(name)
-        return extras, routes, pin, planner.part_settings
+        return _AssemblyIndex(extras=extras, routes=routes, pin=pin, settings=planner.part_settings)
     except (CatalogError, ValueError, OSError, KeyError, TypeError, RecursionError) as exc:
         _out({"status": "ERROR", "error": {"code": "INVALID_ASSEMBLY_CATALOG", "message": str(exc),
                                            "recovery": ["os-optics catalog sync"]}})
@@ -545,7 +555,7 @@ def _diameter_match(payload, diameter):
             return "REFERENCE_DIAMETER"
     holds = payload.get("holds")
     if holds and holds["shape"] == "ROUND":
-        if abs(holds["size_mm"] - diameter) <= holds["size_tolerance_mm"] + 1e-9:
+        if abs(holds["size_mm"] - diameter) <= holds["size_tolerance_mm"] + _DIAMETER_ROUNDOFF_MM:
             return "HOLDS_DIAMETER"
     return None
 
@@ -557,7 +567,8 @@ def _mechanical_list(args: argparse.Namespace) -> int:
     index = _assembly_index(sources)
     if isinstance(index, int):
         return index
-    extras, routes, pin, settings = index
+    extras, routes = index.extras, index.routes
+    pin, settings = index.pin, index.settings
     rows, choices, matches = [], {}, {}
     identities = [(i.payload(), sources.publisher_of(i.opensci_sku)) for i in sources.identities()]
     identities.extend((extras[sku], "OPENSCI") for sku in sorted(extras))
@@ -604,7 +615,8 @@ def _mechanical_show(args: argparse.Namespace) -> int:
     index = _assembly_index(sources)
     if isinstance(index, int):
         return index
-    extras, routes, pin, settings = index
+    extras, routes = index.extras, index.routes
+    pin, settings = index.pin, index.settings
     identity = sources.identity(args.sku)
     if identity is None and args.sku not in extras:
         _out({"status": "NOT_FOUND", "opensci_sku": args.sku, "documents": _documents_in_effect(sources),

@@ -534,11 +534,10 @@ def _part_view(targets, args: argparse.Namespace) -> int:
         index = _assembly_index(sources)
         if isinstance(index, int):
             return index
-        extras, _, pin = index
-        if sku not in extras:
+        if sku not in index.extras:
             _json_out({"status": "NOT_FOUND", "opensci_sku": sku})
             return VIEW_INPUT_ERROR
-        row = extras[sku]
+        row, pin = index.extras[sku], index.pin
     else:
         row = item.payload()
     base = sources.opensci
@@ -562,7 +561,7 @@ def _composition_view(targets, args: argparse.Namespace) -> int:
     from .assembly_plan.contract import AssemblyPlanError
     from .catalog.errors import CatalogError
     from .cli_assembly_plan import _component_document
-    from .cli_composition import optical_bytes, planner_for
+    from .cli_composition import optical_bytes, replay_planner
     from .viewer.composition import composition_binding, composition_scene
 
     mechanical = args.mechanical or ()
@@ -575,10 +574,12 @@ def _composition_view(targets, args: argparse.Namespace) -> int:
         return USAGE_ERROR
     try:
         saved = parse_object(Path(args.composition).read_bytes())
-        planner = planner_for(_component_document(mechanical[0] if mechanical else None), optical_bytes(args.catalog),
-                              plan=targets[0] if targets else None)
+        planner, archived = replay_planner(_component_document(mechanical[0] if mechanical else None),
+                                           optical_bytes(args.catalog), saved, plan=targets[0] if targets else None)
         verified = planner.reopen(saved)
-        display = _open_display(composition_binding(planner), args)
+        if archived and args.fetch_display:
+            print("Archived composition: skipping --fetch-display for offline replay.", file=sys.stderr)
+        display = None if archived else _open_display(composition_binding(planner), args)
         scene = composition_scene(planner, verified, display=display)
     except (AssemblyPlanError, CatalogError, OSError, ValueError, KeyError, TypeError, OverflowError, RecursionError) as exc:
         _json_out({"status": "ERROR", "error": {"code": "INVALID_COMPOSITION_INPUT", "message": str(exc)}})

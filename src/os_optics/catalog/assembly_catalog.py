@@ -6,6 +6,8 @@ can set the active descriptor in the mechanical store. Reads use that descriptor
 
 from __future__ import annotations
 
+import json
+import os
 from pathlib import Path
 from typing import Any
 
@@ -14,6 +16,8 @@ from . import remote
 from .errors import CatalogError, CatalogErrorCode
 from .mechanical import MechanicalStore
 from .store import CatalogStore, read_bounded_file, sha256_hex
+
+ENV_ASSEMBLY_ARCHIVE = "OPENSCI_ASSEMBLY_ARCHIVE"
 
 
 def _integrity(message: str) -> CatalogError:
@@ -59,11 +63,7 @@ def _descriptor(state: dict[str, Any]) -> AssemblyCatalogEntryV1 | None:
     return entry
 
 
-def load_assembly_catalog_for_sha(mechanical_sha256: str, optical: bytes | None = None, *,
-                                  environ: Any = None) -> tuple[bytes, str] | None:
-    """Resolve the optional inputs for a verified mechanical digest and explicit or active optical bytes."""
-
-    store = MechanicalStore.from_environment(environ)
+def _bound_entry(store: MechanicalStore, mechanical_sha256: str, optical: bytes | None) -> AssemblyCatalogEntryV1 | None:
     entry = _descriptor(store.state())
     if entry is None or entry.mechanical_sha256 != mechanical_sha256:
         return None
@@ -72,7 +72,66 @@ def load_assembly_catalog_for_sha(mechanical_sha256: str, optical: bytes | None 
             return None
     elif sha256_hex(optical) != entry.optical_sha256:
         return None
+    return entry
+
+
+def load_assembly_catalog_for_sha(mechanical_sha256: str, optical: bytes | None = None, *,
+                                  environ: Any = None) -> tuple[bytes, str] | None:
+    """Resolve the optional inputs for a verified mechanical digest and explicit or active optical bytes."""
+
+    store = MechanicalStore.from_environment(environ)
+    entry = _bound_entry(store, mechanical_sha256, optical)
+    if entry is None:
+        return None
     return _read(store, entry), entry.sha256
+
+
+def _archive_entries(index: Path) -> dict[str, AssemblyCatalogEntryV1]:
+    """Only descriptors approved by the operator can contribute a filename or an integrity pin."""
+    def unique(pairs):
+        row = dict(pairs)
+        if len(row) != len(pairs):
+            raise ValueError("duplicate archive field")
+        return row
+
+    try:
+        if not index.is_absolute() or not index.is_file():
+            raise ValueError
+        rows = json.loads(read_bounded_file(index, remote.MAX_MANIFEST_BYTES), object_pairs_hook=unique)
+        if not isinstance(rows, list):
+            raise ValueError
+        entries = [AssemblyCatalogEntryV1.model_validate(row) for row in rows]
+        by_digest = {entry.sha256: entry for entry in entries}
+        if len(by_digest) != len(entries):
+            raise ValueError
+        return by_digest
+    except (OSError, ValueError, RecursionError):
+        raise _integrity(f"invalid assembly archive index in {ENV_ASSEMBLY_ARCHIVE}") from None
+
+
+def load_replay_catalog(mechanical: bytes, optical: bytes, library_sha256: str, *,
+                        environ: Any = None) -> tuple[bytes, str, bool] | None:
+    """Resolve an original snapshot pin offline, preserving withdrawal and the active catalog pair."""
+    store = MechanicalStore.from_environment(environ)
+    active = _bound_entry(store, sha256_hex(mechanical), optical)
+    if active is None:
+        return None
+    if active.sha256 == library_sha256:
+        return _read(store, active), active.sha256, False
+    path = (os.environ if environ is None else environ).get(ENV_ASSEMBLY_ARCHIVE)
+    # Treat the snapshot as a selector only. Never construct a path from an untrusted digest.
+    entry = _archive_entries(Path(path)).get(library_sha256) if path and isinstance(library_sha256, str) else None
+    if entry is None:
+        raise CatalogError(CatalogErrorCode.CATALOG_NOT_AVAILABLE,
+                           "no approved archive for this snapshot. Restore its reviewed inputs or solve a new composition.")
+    if (entry.mechanical_version != active.mechanical_version or entry.mechanical_sha256 != active.mechanical_sha256
+            or entry.optical_sha256 != active.optical_sha256):
+        raise _integrity("archived assembly inputs do not match the active optical and mechanical releases")
+    try:
+        raw = _read(store, entry)
+    except CatalogError:
+        raise _integrity("restore the approved archived assembly file for this snapshot or solve a new composition") from None
+    return raw, entry.sha256, True
 
 
 def load_assembly_catalog(mechanical: bytes, optical: bytes | None = None, *,

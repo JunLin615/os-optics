@@ -3,6 +3,14 @@
 from pathlib import Path
 
 
+def _require_catalog(stored):
+    from .assembly_plan.component_trials import TrialError
+
+    if stored is None:
+        raise TrialError("ASSEMBLY_CATALOG_NOT_AVAILABLE", remedy="Sync matching catalogs with os-optics catalog sync.")
+    return stored
+
+
 def optical_bytes(path=None):
     """Use the locally active release. Reopening an assembly must not trigger an optical refresh."""
     from .assembly_plan.component_trials import TrialError
@@ -28,11 +36,20 @@ def planner_for(mechanical, optical, *, library=None, pin=None, plan=None):
     else:
         from .catalog.assembly_catalog import load_assembly_catalog
 
-        stored = load_assembly_catalog(mechanical, optical)
-        if stored is None:
-            raise TrialError("ASSEMBLY_CATALOG_NOT_AVAILABLE", remedy="Sync matching catalogs with os-optics catalog sync.")
-        raw, pin = stored
+        raw, pin = _require_catalog(load_assembly_catalog(mechanical, optical))
     return CompositionPlanner(mechanical, optical, raw, trusted_sha256=pin, plan=plan)
+
+
+def replay_planner(mechanical, optical, saved, *, plan=None):
+    """Only read-only replay may automatically select explicitly archived inputs."""
+    from .assembly_plan.composition import CompositionPlanner
+    from .catalog.assembly_catalog import load_replay_catalog
+
+    bindings = saved.get("bindings")
+    if not isinstance(bindings, dict) or not isinstance(bindings.get("library_sha256"), str):
+        raise ValueError("STALE_OR_INCONSISTENT_COMPOSITION")
+    raw, pin, archived = _require_catalog(load_replay_catalog(mechanical, optical, bindings["library_sha256"]))
+    return CompositionPlanner(mechanical, optical, raw, trusted_sha256=pin, plan=plan), archived
 
 
 def command(args):
@@ -44,13 +61,13 @@ def command(args):
 
     planner = None
     try:
-        planner = planner_for(
-            _component_document(args.mechanical),
-            optical_bytes(args.catalog),
-            library=args.library,
-            pin=args.library_sha256,
-            plan=args.plan,
-        )
+        mechanical, optical = _component_document(args.mechanical), optical_bytes(args.catalog)
+        if args.action in ("edit", "reopen"):
+            saved = parse_object(Path(args.snapshot).read_bytes())
+        if args.action == "reopen" and args.library is None and args.library_sha256 is None:
+            planner, _ = replay_planner(mechanical, optical, saved, plan=args.plan)
+        else:
+            planner = planner_for(mechanical, optical, library=args.library, pin=args.library_sha256, plan=args.plan)
         outputs = {}
         if args.action == "list":
             result = planner.candidates(args.sku, instance=args.instance, geometry_only=args.geometry_only,
@@ -60,8 +77,6 @@ def command(args):
 
             result = write_proposal(planner, parse_object(Path(args.request).read_bytes()), args.out)
         else:
-            if args.action in ("edit", "reopen"):
-                saved = parse_object(Path(args.snapshot).read_bytes())
             if args.action == "reopen":
                 result = planner.reopen(saved)
             else:
