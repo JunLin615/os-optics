@@ -1,6 +1,7 @@
 """A screen, an unladen plate and a loaded detector have different evidence."""
 
 from copy import deepcopy
+from itertools import product
 
 import pytest
 
@@ -63,6 +64,37 @@ def test_blocked_stage_reports_the_original_choice_and_the_obstacle(table):
     assert failure["choice_index"] == 0
     assert failure["details"] == {"obstacle": "keepout-1", "obstacle_group": None}
     assert blockers(err.value.code, err.value.details)["conflicting_items"] == {"keepout-1": 1}
+
+
+def test_a_blocked_loaded_table_does_not_spend_the_budget_on_a_later_table(table):
+    planner, request, choice = table
+    request["check_receivers"] = True
+    x, y, _ = planner.solve(request)["groups"]["table"]["placement"]["base_mm"]
+
+    def placement(i, j, yaw):
+        return dict(recipe="head", approve=["ADAPTER"], yaw_deg=yaw,
+                    holes=[[i, j], [i, j + 2], [i + 2, j], [i + 2, j + 2]])
+
+    # First table position is three columns to the right, in a keep-out.
+    blocked = placement(7, 8, 180)
+    _load(blocked)
+    _load(choice)
+    request["groups"][0]["choices"] = [blocked, choice]
+    request["obstacles_mm"] = [[x + 74, y - 1, 5, x + 76, y + 1, 6]]
+    options = [placement(i, j, yaw) for i, j, yaw in product(range(1, 9), range(3, 8), [0, 90, 180, 270])]
+    options[1] = placement(1, 8, 180)
+    request["groups"].append(dict(id="spare", choices=options, require_board=True))
+    request.update(budget=2, order_budget=2)
+    snapshot = planner.solve(request)
+    assert planner.reopen(snapshot) == snapshot
+    assert snapshot["groups"]["table"]["choice"] == choice
+    assert snapshot["screening"]["receivers"]["T"]["status"] == "RECEIVER_PREVIEW"
+    assert len(snapshot["occupied"]) == 8 and not snapshot["screening"]["risks"]
+    search = snapshot["search"]
+    assert search["failures"][0]["reason"] == "STAGE_ENVELOPE_OBSTACLE"
+    assert (search["attempts"], search["skipped"], search["untested"]) == (2, 159, 159)
+    # A valid preview can be found before the offset score has been optimized.
+    assert search["budget_exhausted"] and search["stop_reason"] == "ATTEMPT_LIMIT"
 
 
 def test_empty_plate_and_supported_camera_replay_independently(table):
