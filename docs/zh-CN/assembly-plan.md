@@ -487,6 +487,44 @@ os-optics assembly plan compose reopen bound.json --plan PLAN
 
 退出码 0 只说明完成试算，状态仍为 `INCOMPLETE`，禁止导出采购清单。静态碰撞、光学性能、螺纹啮合、承载与实物安装分别核实。
 
+### 终面接收件
+
+从确认的 Project 和运行开始。中间透明采样面保持通光。随设备移动的观察面由原设备负责。
+自由吸收面按观察面 ID 查询，需有有限孔径和从正面到达终点的入射段。观察面的局部 +Z 沿入射方向。
+按有效区中心（含面内偏移）和覆盖孔径的外接圆核对范围。实际光斑尺寸另从光学结果读取。
+
+```sh
+os-optics assembly plan compose list --plan PLAN --observation OBS_ID
+```
+
+- `target` 给出板坐标目标，`recipes` 为居中试摆的直立屏，`rejected` 记录拒绝原因，
+  `adapters` 列出未带探头的台体候选。选定后将组标记为 `require_board: true`，放回整板求解。
+  `facing_yaw_deg` 仅列出朝向符合入射方向的角度，空列表表示没有可用朝向。另需检查孔位、行程和空间。
+- 水平光路可用屏板候选中的 `observation` 和含 `PROJECT_SCREEN` 的批准项，原独立示例光斑不参与。
+  只把获准项写入 `approve`。可用 `spot_yz_mm` 调整屏板位置，保持光学终点不动。
+  两个正值分别表示目标位于屏心的局部 +Y 侧及上方。检查夹具阴影、边缘余量、插深和孔位。
+  换杆座和换杆分别需要 `RESELECT_SUPPORT` 和 `RESELECT_POST`。
+- 先试台体和转接板时，在请求顶层设 `"check_receivers":true`，用 `stage_targets` 把台组对应到观察面。
+  从 `screening.detector_offsets` 读 `target_uvn_mm`，即目标相对板外表面沿 U、V、外法向的位移。
+  接收件正面朝向光源时，`incident_uvn` 应为 [0, 0, −1]。方向有误时换台型或偏航角。
+
+自备件试装在台体 choice 的原有许可中加入 `ASSUMED_RECEIVER`，在同一 choice 增加 `receiver` 对象。
+以下对象示例假设相机受光面位于机身前端，机身深 12 mm，背后另垫 5 mm。
+
+```json
+{"kind":"CAMERA","size_mm":[26,26,12],"active_size_mm":[8,8],"offset_uv_mm":[0,0],"spacer_mm":5}
+```
+
+自备件类型有 `CAMERA`、`POWER_SENSOR`、`BEAM_PROFILER`、`SCREEN`。指定宽、高、深及居中的矩形感光区，
+圆形感光区改填 `active_diameter_mm`。目录屏只填 `kind: SCREEN`、`sku` 和偏置、垫高，不填尺寸，
+另需批准 `REPLACE_SCREEN_SUPPORT`，原配支撑从试装中拆下。两种安装均按假设连接处理。
+面内偏置和垫高默认均为零。受光面距转接板外表面的距离为垫高加机身深度。
+零垫高要求背面与转接板有重合。正垫高增加连接两处接触面的托架包络。
+
+放置接收件会自动启用 `screening.receivers`，显式开启 `check_receivers` 可提前检查尚未安装的终面。
+区分未安排 `UNASSIGNED`、空转接板 `ADAPTER_ONLY`、已关联设备 `DEVICE_BOUND` 和接收件预演 `RECEIVER_PREVIEW`。
+同时查看各组 `receiver`、整板风险和设计清单。窗口、感光面内缩、整束通光、真实响应、孔位配合、承载和全行程另验。
+
 ### 带镜预演和逐件允许偏差
 
 用 `os-optics catalog mechanical show SKU` 查看该料号在当前组合目录中的 `part_settings`。

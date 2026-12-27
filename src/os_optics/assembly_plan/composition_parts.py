@@ -80,9 +80,10 @@ def _clamp(planner, state, spec, choice):
     return dict(scope="NOMINAL", source=source, placement=p, unverified=solution["unverified"])
 
 
-def stage_fields(choice):
+def stage_fields(choice, *extra):
     fields(
         choice,
+        *extra,
         "holes",
         "yaw_deg",
         "occupied_output_uv_mm",
@@ -104,7 +105,7 @@ def place(planner, state, spec, choice):
     if spec["kind"] == "stage":
         from .composition_stage import stage
 
-        stage_fields(choice)
+        stage_fields(choice, "receiver")
         return stage(planner, state, spec, choice)
     if spec["kind"] in ("fixed_lens", "iris", "lens_tube", "tube_clamp"):
         from .composition_support import micro, accessory

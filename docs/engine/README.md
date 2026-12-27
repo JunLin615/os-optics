@@ -2152,6 +2152,16 @@ optional full-mount axial gauge to the exact reviewed jaw angles and disc settin
 [opening check](../../src/os_optics/assembly_plan/composition_openings.py) only screens complete axial visits.
 Missing data retain the conservative envelope. The gauge cannot approve a load, thread engagement or motion.
 
+The [terminal receiver check](../../src/os_optics/assembly_plan/composition_receivers.py) binds a free absorbing
+observation by ID in the same board frame as the active Project. A traced or nominal chief segment may touch its own
+receiver only at the terminal visit and inside the active area. Other paths, keepouts and adjacent bodies still use
+the common ledger. The [upright screen](../../src/os_optics/assembly_plan/project_screen.py) solves from the front
+back to the hole using approved substitutes. The [adapter payload](../../src/os_optics/assembly_plan/stage_receiver.py)
+instead propagates the actual stage pose outward and checks the resulting face against the requested plane.
+The aperture's circumscribed circle is a conservative coverage requirement. An empty adapter does not count as a detector.
+New request fields are opt-in and included in snapshot replay. Ordinary plans and their procurement status stay separate.
+See the [screen tests](../../tests/test_project_screen.py) and [receiver tests](../../tests/test_stage_receiver.py).
+
 ```bash
 os-optics catalog sync                                       # the optical and, when offered, the mechanical catalog
 os-optics assembly plan derive project.json --out plan       # a mount, post, holder and board hole for each optic

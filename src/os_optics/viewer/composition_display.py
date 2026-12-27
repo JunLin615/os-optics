@@ -10,7 +10,7 @@ from ..assembly_plan.kernel.resolve import _hole_xy
 from ..assembly_plan.mechanical.model import ForkClampIdentityV1
 from ..assembly_plan.optics import mechanics_of
 from ..assembly_plan.self_centering import jaw_pose
-from ..layout.sections import Polygon
+from ..layout.sections import Polygon, box, triangulated_sections
 from ..local import load_public_catalog
 from ..optical_view.glb import POLISHED_GLASS
 from .assembly import fork_head_estimate
@@ -18,9 +18,42 @@ from .display_fittings import fit_iris, fit_laser, fit_mirror_rings, fit_pair, f
 from .display_geometry import plan_display_binding
 from .model import ASSEMBLY_VIEW, ViewMesh, ViewPart, quat_matrix
 from .palette import ASSEMBLY_CLASS_BY_CATEGORY, class_table
-from .tube_clamp import _extrude, _place
+from .tube_clamp import _extrude, _place, _primitives
 
 _TRIAL_POSE_ATOL = 1e-6
+
+
+def receiver_part(row):
+    """Show only the mounted panel or housing. A kit GLB can include the removed post and clamp."""
+    receiver, pose = row["receiver"], row["pose"]
+    screen = receiver["kind"] == "SCREEN"
+    y, z, x = (length / 2 for length in receiver["size_mm"])
+    shell = glb.Primitive("BOX", "BODY", min_mm=(-x, -y, -z), max_mm=(x, y, z))
+    case_rgb = (.94, .93, .89) if screen else (.14, .16, .19)
+    body, = _primitives([shell], case_rgb)
+    meshes = [replace(body, metallic=0. if screen else .52, roughness=.92 if screen else .4)]
+    if not screen:
+        # Split the exact front plane into frame and sensor. A decal would flicker or move the focal surface.
+        keep = body.normals[body.triangles[:, 0], 0] != -1
+        meshes[0] = replace(meshes[0], triangles=body.triangles[keep])
+        if diameter := receiver.get("active_diameter_mm"):
+            active = Polygon([(u * diameter / 2, v * diameter / 2) for u, v in glb.UNIT_CIRCLE])
+        else:
+            u, v = (length / 2 for length in receiver["active_size_mm"])
+            active = box(-u, -v, u, v)
+        frame = box(-y, -z, y, z).difference(active)
+        for profile, finish, rgb in ((frame, "BODY", case_rgb), (active, "SENSOR", (.23, .65, .72))):
+            points = [(-x, u, v) for caps, _ in triangulated_sections(profile) for tri in caps for u, v in reversed(tri)]
+            if points:
+                meshes.append(ViewMesh(np.asarray(points), np.arange(len(points)).reshape(-1, 3), rgb, 1., finish,
+                                       normals=np.tile((-1., 0., 0.), (len(points), 1)),
+                                       metallic=.52 if finish == "BODY" else .18))
+    rotation = quat_matrix(pose["quaternion_wxyz"])
+    placed = tuple(_place(m, pose["position_mm"], rotation) for m in meshes)
+    label = f"{receiver['observation']} · {receiver['kind']} (assumed)"
+    facts = dict(display_source="RECEIVER_PREVIEW", category=row["role"], receiver=receiver,
+                 placement_basis=row.get("placement_basis", "PREVIEW_ASSUMPTION"), **pose)
+    return ViewPart(row["id"], "OTHER_SUPPORT" if row["sku"] else "CUSTOMER_SUPPLIED", label, row["sku"], placed, facts)
 
 
 def composition_binding(planner):

@@ -13,7 +13,7 @@ from ..assembly_plan.mechanical import MechanicalSources
 from ..assembly_plan.mechanical.model import VisualPrimitiveV1
 from ..assembly_plan.run_axes import matched_axes
 from ..optical_view.colors import wavelength_display_rgb
-from .composition_display import composition_binding, static_part, supported_optic, trial_optic
+from .composition_display import composition_binding, receiver_part, static_part, supported_optic, trial_optic
 from .display_geometry import StaticDisplay
 from .laser_clamp import laser_clamp_scene
 from .model import ASSEMBLY_VIEW, ViewerScene, ViewMarker, ViewPart, quat_matrix
@@ -97,6 +97,9 @@ def composition_scene(planner, snapshot, *, display=None):
         name = key + ".clamp"
         parts[name] = ViewPart(name, "OTHER_SUPPORT", "Laser clamp", group["sku"], tuple(body))
     for name, row in rows.items():
+        if "receiver" in row:
+            parts[name] = receiver_part(row)
+            continue
         reference = row.get("placement_basis") == SCOPE
         label = f"{row['role']} (assumed)" if reference else row["role"]
         facts = {"category": row["role"]}

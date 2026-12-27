@@ -55,6 +55,20 @@ def _fixture(spec, post, holder, panel):
     return box, rise, stud, socket
 
 
+def mount_panel(state, panel, rod, top, box, rise, thread, socket, *, terminal_segments=()):
+    """Attach the substitute clamp and panel in the post-top frame. Local +X points into the screen."""
+    clamp = state.add(state.group + ".fixture", None, "REFERENCE_CLAMP", top, rod,
+                      profile=envelope(box), thread=thread, socket_depth_mm=socket)
+    w, h = (n / 2 for n in panel["screen_size_mm"])
+    half = panel["screen_thickness_mm"] / 2
+    frame = Pose(top.apply((0, 0, rise)), top.rotation)
+    name = state.add(state.group + ".panel", panel["opensci_sku"], "OBSERVATION_SCREEN", frame, clamp,
+                     profile=envelope([-half, -w, -h, half, w, h]), terminal_segments=terminal_segments)
+    # The included hardware stays out of the placement. The selected post retains its original stud.
+    state.hardware(removed=[dict(role=role, quantity=1) for role in ("INCLUDED_POST", "INCLUDED_CLAMP")])
+    return name, frame
+
+
 def place(planner, state, spec, choice):
     # Derive the endpoint from the selected grid. Never move an existing optical endpoint to make it fit.
     needed = {"SUBSTITUTE_POST", "REFERENCE_CLAMP", "STANDALONE_SPOT"}
@@ -81,13 +95,7 @@ def place(planner, state, spec, choice):
     fit = local["result"]["fit"]
     if dist(fit["centre_mm"], centre) > PREVIEW_POSITION_TOL_MM:
         raise TrialError("SCREEN_DATUM_MISMATCH")
-    clamp = state.add(state.group + ".fixture", None, "REFERENCE_CLAMP", top, rod,
-                      profile=envelope(box), thread=post["top_thread"], socket_depth_mm=socket)
-    w, h = (n / 2 for n in panel["screen_size_mm"])
-    state.add(state.group + ".panel", sku, "OBSERVATION_SCREEN", Pose(centre), clamp,
-              profile=envelope([-half, -w, -h, half, w, h]))
-    # The included hardware stays out of the placement. The selected post retains its original stud.
-    state.hardware(removed=[dict(role=role, quantity=1) for role in ("INCLUDED_POST", "INCLUDED_CLAMP")])
+    mount_panel(state, panel, rod, top, box, rise, post["top_thread"], socket)
     return dict(
         panel_centre_mm=list(centre), endpoint_mm=endpoint, reference_spot_digest=local["digest"],
         edge_margin_mm=fit["edge_margin_mm"], shadow_margin_mm=fit["shadow_margin_mm"],

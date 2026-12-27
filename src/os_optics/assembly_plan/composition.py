@@ -35,10 +35,13 @@ def _validate(request):
         "base_digest",
         "check_openings",
         "stage_targets",
+        "check_receivers",
     }:
         raise TrialError("INVALID_COMPOSITION_REQUEST")
     if type(request.get("check_openings", False)) is not bool:
         raise TrialError("INVALID_OPENING_CHECK")
+    if type(request.get("check_receivers", False)) is not bool:
+        raise TrialError("INVALID_RECEIVER_CHECK")
     groups = request.get("groups")
     if not isinstance(groups, list) or not isinstance(request.get("board_sku"), str):
         raise TrialError("BOARD_AND_GROUPS_REQUIRED")
@@ -83,6 +86,19 @@ def _validate(request):
     if (not isinstance(targets, dict) or targets.keys() - names
             or any(not isinstance(v, str) or not v for v in targets.values())):
         raise TrialError("INVALID_STAGE_TARGETS")
+    for group in groups:
+        name = group["id"]
+        # None means no receiver. Never silently substitute an empty plate or a different terminal.
+        assigned = set()
+        for choice in group["choices"]:
+            observation = choice.get("observation")
+            if "observation" in choice and (name in targets or not isinstance(observation, str) or not observation):
+                raise TrialError("INVALID_OBSERVATION_TARGET", group=name)
+            if "receiver" in choice and name not in targets:
+                raise TrialError("STAGE_TARGET_REQUIRED", group=name)
+            assigned.add(targets[name] if "receiver" in choice else observation)
+        if len(assigned) > 1:
+            raise TrialError("MIXED_RECEIVER_CHOICES", group=name)
     return sorted(groups, key=lambda g: (not g.get("locked"), len(g["choices"])))
 
 
@@ -209,9 +225,15 @@ class CompositionPlanner:
             raise TrialError("COMPONENT_NOT_LISTED", sku=sku, remedy="Check assembly plan compose list --sku SKU.")
         return self.trials[sku]
 
-    def candidates(self, sku=None, *, instance=None, geometry_only=False):
+    def candidates(self, sku=None, *, instance=None, geometry_only=False, observation=None):
         from .composition_target import screen
 
+        if observation is not None:
+            from .composition_receivers import candidates
+
+            if instance is not None or geometry_only:
+                raise TrialError("CONFLICTING_COMPOSITION_TARGETS")
+            return candidates(self, observation, sku)
         rows = {}
         for name, spec in self.recipes.items():
             if sku is not None and sku not in (spec["sku"], spec.get("payload")):
@@ -270,6 +292,11 @@ class CompositionPlanner:
             raise TrialError("UNKNOWN_RECIPE", recipe=name)
         loaded = "project_seat" in choice
         required = spec.get("requires", [])
+        project_screen = spec["kind"] == "reference_screen" and "observation" in choice
+        if project_screen:
+            from .composition_receivers import screen_actions
+
+            required = screen_actions(spec)
         if loaded:
             from .project_seat import actions
 
@@ -293,6 +320,8 @@ class CompositionPlanner:
         except (TypeError, KeyError, AttributeError, StopIteration) as exc:
             raise TrialError("INVALID_RECIPE_INPUT", recipe=name) from exc
         metadata = dict(conditions=spec.get("conditions", []))
+        if project_screen:
+            metadata = dict(conditions=["PROJECT_OBSERVATION", "ASSUMED_FIXTURE"])
         if loaded:
             metadata = dict(reference=dict(project_seat=spec["project_seat"], support=spec["support"]))
         elif "instance" in choice and spec["kind"] in ("post", "fixed_lens", "iris", "lens_tube", "tube_clamp"):
@@ -300,7 +329,8 @@ class CompositionPlanner:
         state.results[state.group] = dict(
             choice=choice,
             sku=spec["sku"],
-            limits=spec["project_seat"]["limits"] if loaded else spec.get("limits", []),
+            limits=(["STATIC_PREVIEW_ONLY", "NO_OPTICAL_REVALIDATION"] if project_screen
+                    else spec["project_seat"]["limits"] if loaded else spec.get("limits", [])),
             **metadata,
             **result,
         )
@@ -310,6 +340,8 @@ class CompositionPlanner:
         groups = _validate(request)
         if request.get("base_digest") != self.pins.get("base_digest"):
             raise TrialError("STALE_BASE_PLAN")
+        if request.get("check_receivers") and not self.native:
+            raise TrialError("BASE_PLAN_REQUIRED")
         board = self.catalog.member(request["board_sku"])
         if not isinstance(board, KBoard):
             raise TrialError("UNKNOWN_BOARD")
@@ -388,6 +420,10 @@ class CompositionPlanner:
         output = best.export()
         if targets:
             output["screening"]["detector_offsets"] = detector_offsets(best, targets)
+        if best.check_receivers:
+            from .composition_receivers import report
+
+            output["screening"]["receivers"] = report(best)
         return dict(
             request=request,
             search=dict(

@@ -88,6 +88,10 @@ class Layout:
         self.beams = []
         self.project = None
         self.observation_points = {}
+        self.receiver_targets = request.get("stage_targets", {})
+        self.check_receivers = request.get("check_receivers", False) or any(
+            "observation" in c or "receiver" in c for g in request.get("groups", []) for c in g["choices"]
+        )
         self.results = {}
         self.board_id = "board"
         self.group = None
@@ -116,7 +120,7 @@ class Layout:
             self.observation_points[plane.observation_id] = list(transform.apply(point))
             if plane.device_instance_id is None:
                 obs["pose"] = coordinates(transform.compose(read_pose(obs["pose"])))
-        matched = matched_axes(revision, context) if self.openings is not None else {}
+        matched = matched_axes(revision, context) if self.openings is not None or self.check_receivers else {}
         for path in context.beam_axes:
             axis = matched.get(path.path_key, path)
             if path.path_key in matched:
@@ -195,7 +199,7 @@ class Layout:
         row["parent"] = parent
         self.joints.append(dict(child=item, parent=parent, relation=row["role"], group=self.group))
 
-    def _check(self, mode, box, *, target=None, bore=None, checks=None, mirror_passages=None):
+    def _check(self, mode, box, *, target=None, bore=None, checks=None, mirror_passages=None, terminal_segments=()):
         if self.group is not None:
             lo, hi = box.bounds[:3], box.bounds[3:]
             if min(lo[0], lo[1], self.board.size_x_mm - hi[0], self.board.size_y_mm - hi[1]) < -_CONTACT_MM:
@@ -206,6 +210,8 @@ class Layout:
                         continue
                     if mirror_passages and index in mirror_passages:
                         continue  # Both legs verified at the ring, mouth and bevel of this housing.
+                    if index in terminal_segments:
+                        continue  # Only the incident leg ending on this receiver's verified front face.
                     if bore is not None:
                         row = self.rows[bore[0]]
                         if row["project_instance"] in ends and _through_bore(read_pose(row["pose"]), bore[1], box, start, end):
@@ -243,7 +249,7 @@ class Layout:
 
     def add(
         self, name, sku, role, frame, parent, *, profile=None, moving_frames=(), quantity=1, bore=None, opening=None,
-        mirror_passages=None, **extra
+        mirror_passages=None, terminal_segments=(), **extra
     ):
         if name in self.rows or (self.group and parent not in self.rows):
             raise TrialError("INVALID_COMPOSITION_PARENT", item=name, parent=parent)
@@ -272,7 +278,8 @@ class Layout:
                 checks = opening_checks(self.beams, instance, part, placement, frame, traced=bool(self.traced))
         if role != "BREADBOARD":
             for i, body in enumerate(bodies):
-                self._check(mode, body, bore=bore, checks=checks, mirror_passages=mirror_passages if i == 0 else None)
+                self._check(mode, body, bore=bore, checks=checks, mirror_passages=mirror_passages if i == 0 else None,
+                            terminal_segments=terminal_segments if i == 0 else ())
         self.rows[name] = dict(
             id=name,
             sku=sku,

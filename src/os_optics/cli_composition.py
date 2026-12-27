@@ -53,7 +53,8 @@ def command(args):
         )
         outputs = {}
         if args.action == "list":
-            result = planner.candidates(args.sku, instance=args.instance, geometry_only=args.geometry_only)
+            result = planner.candidates(args.sku, instance=args.instance, geometry_only=args.geometry_only,
+                                        observation=args.observation)
         elif args.action == "optimize":
             from .cli_assembly_plan import write_proposal
 
@@ -129,6 +130,7 @@ def register(add):
         if action == "list":
             p.add_argument("--sku")
             p.add_argument("--instance", help="screen choices for an existing target in --plan without changing it")
+            p.add_argument("--observation", help="locate a terminal observation and list screen and adapter choices in --plan")
             p.add_argument("--geometry-only", action="store_true",
                            help="limit --instance to explicit previews of orderable bare optics without supply claims")
             continue

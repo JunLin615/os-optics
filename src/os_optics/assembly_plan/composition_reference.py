@@ -78,6 +78,10 @@ def place(planner, state, spec, choice):
         from .reference_ring import place as solve
 
         stage_fields(choice)
+    elif spec["kind"] == "reference_screen" and "observation" in choice:
+        from .project_screen import place as solve
+
+        fields(choice, "observation", "grid", "spot_yz_mm")
     elif spec["kind"] == "reference_screen":
         from .reference_screen import place as solve
 
@@ -92,5 +96,13 @@ def place(planner, state, spec, choice):
         fields(choice, "grid")
     detail = solve(planner, state, spec, choice)
     _mark(state, spec["sku"])
+    if "receiver" in detail:
+        # The spot, stand height and selected rod in the standalone example are not this placement.
+        original = spec["reference"]
+        return dict(**detail, scope=SCOPE, missing=spec["missing"], reference=dict(
+            parameters={k: v for k, v in original["parameters"].items()
+                        if k not in {"panel_height_mm", "post_insertion_mm", "replacement_post_mm", "direction"}},
+            warnings=["Substitute screen fixture. Support fit and clamping are assumed."],
+        ))
     # Users who need real fit must still resolve missing evidence, even when a pose is available.
     return dict(**detail, scope=SCOPE, missing=spec["missing"], reference=deepcopy(spec["reference"]))

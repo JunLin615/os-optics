@@ -4,7 +4,7 @@ from math import dist
 
 from .component_trials import TrialError
 from .composition_layout import envelope, read_pose, yaw, outer
-from .kernel.geometry import Pose
+from .kernel.geometry import Pose, q_conj, rotate, sub
 from .stage_payload import solve_stage
 
 
@@ -21,9 +21,18 @@ def detector_offsets(state, targets):
         if key not in state.observation_points:
             raise TrialError("UNKNOWN_OBSERVATION", group=group, observation=key)
         point = state.observation_points[key]
+        details = {}
+        if state.check_receivers:
+            from .composition_receivers import observation_frame
+
+            frame = observation_frame(state, key)
+            point = list(frame.position)
+            local = q_conj(read_pose(adapter).rotation)
+            details.update(target_uvn_mm=list(rotate(local, sub(point, face))),
+                           incident_uvn=list(rotate(local, rotate(frame.rotation, (0, 0, 1)))))
         offsets[group] = dict(observation=key, target_mm=point, outer_face_mm=face,
-                              offset_mm=[a - b for a, b in zip(point, face, strict=True)],
-                              distance_mm=dist(point, face), detector_attachment="UNVERIFIED")
+                              offset_mm=list(sub(point, face)), distance_mm=dist(point, face),
+                              detector_attachment="UNVERIFIED", **details)
     return offsets
 
 
@@ -31,6 +40,8 @@ def stage(planner, state, spec, choice):
     key = state.group
     options = spec["stage"].copy()
     adapter = spec.get("adapter")
+    if "receiver" in choice and not adapter:
+        raise TrialError("DETECTOR_ADAPTER_REQUIRED", group=key)
     if options["stage_sku"] != (
         spec["sku"] if spec["kind"] == "stage" else spec["receiver"]["receiver"]["opensci_sku"]
     ):
@@ -108,5 +119,11 @@ def stage(planner, state, spec, choice):
             dict(child=name, parent=stage_id, relation="OUTPUT_HOLE", interface=tap, group=key) for tap in a["tap_keys"]
         )
         data.update(adapter=a, missing=["DETECTOR_IDENTITY", "DETECTOR_INTERFACE", "SENSOR_CENTRE_MM"])
+        if "receiver" in choice:
+            from .stage_receiver import place
+
+            data["receiver"] = place(state, choice, a, name)
+            data["missing"] = ["DETECTOR_INTERFACE", "LOAD_AND_LOCKING", "SWEPT_VOLUME"]
+            data["scope"] = "GEOMETRY_ONLY"
     state.hardware(result["design_bom"]["accessories"])
     return data

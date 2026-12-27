@@ -104,6 +104,13 @@ scope, remaining detector offsets and aperture warnings. For split beams bind th
 of each opening. Both traced and nominal checks cover the axis only. Preserve the optical poses.
 Report assumed housing, sensor attachment and physical verification separately.
 
+Carry the purpose of each terminal observation into assembly. For visual inspection consider a screen,
+for recorded images a camera, and for power measurements a detector. Use
+`os-optics assembly plan compose list --plan PLAN --observation ID` for a free absorbing plane.
+Read the [receiver instructions](docs/en/assembly-plan.md#receivers-on-terminal-observations).
+Set `check_receivers` and account for every intended endpoint in `screening.receivers`.
+An adapter alone reserves space. A monitor along a continuing beam should remain transparent.
+
 To [share board holes and space](docs/en/assembly-plan.md#compose-a-shared-board), use the synchronized
 choices with `--plan PLAN` and the listed `bindings.base_digest`. Keep user constraints locked,
 authorize only explicit substitutions and use `require_board` to require a board path. Read the scope

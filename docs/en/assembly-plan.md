@@ -537,6 +537,57 @@ the carrier's sample optic and retainer. It follows the selected stage position.
 Exit 0 means the preview ran. The status remains `INCOMPLETE`, with no purchase export. Static clearance, optical
 performance, thread engagement, load capacity and actual installation require their own evidence.
 
+### Receivers on terminal observations
+
+Use the confirmed Project and its run. Keep transparent sampling planes clear. Look up each
+free absorbing endpoint by its observation ID. An observation already attached to a device
+belongs to that device. The receiver preview needs a finite aperture and a front-side terminal
+hit along the plane's positive local Z direction. Its coverage test uses the active centre,
+including any in-plane offset, and a circle enclosing the aperture. This is a design requirement,
+not a measured beam diameter.
+
+```sh
+os-optics assembly plan compose list --plan PLAN --observation OBS_ID
+```
+
+- Read `target` in board coordinates. `recipes` contains centred upright screen trials,
+  `rejected` explains unsuccessful placements, and `adapters` lists unloaded stage options.
+  Each adapter's `facing_yaw_deg` lists orientations that face the target beam. An empty list means no
+  compatible orientation. Hole patterns, travel and clearance still require a placement check.
+  Recheck the selected choice in the full board request with `require_board: true`.
+- For a horizontal path, the screen choice uses `observation` and the returned approvals
+  including `PROJECT_SCREEN`. It replaces the independent example spot. Supply only authorized
+  actions in `approve`. An optional `spot_yz_mm` moves the panel under the fixed target.
+  Positive values place the active centre to the panel's local +Y side or above its centre.
+  Inspect the fixture shadow, edge margin, post insertion and hole. A different holder or
+  post needs `RESELECT_SUPPORT` or `RESELECT_POST` respectively.
+- To plan a stage, set `"check_receivers":true` and map the stage group to the observation
+  in `stage_targets`. Try the adapter first. In `screening.detector_offsets` the
+  `target_uvn_mm` vector is relative to its outer face along local U, V and the outward normal.
+  For a facing receiver, `incident_uvn` must be [0, 0, −1]. Change the stage or its yaw if needed.
+
+To preview a customer-supplied head, add `ASSUMED_RECEIVER` to the stage choice's approvals
+and add a `receiver` object to that choice. The example assumes a camera whose active surface
+is at the front of a 12 mm deep housing, with a 5 mm spacer behind it.
+
+```json
+{"kind":"CAMERA","size_mm":[26,26,12],"active_size_mm":[8,8],"offset_uv_mm":[0,0],"spacer_mm":5}
+```
+
+Use `CAMERA`, `POWER_SENSOR`, `BEAM_PROFILER` or `SCREEN`. Give width, height and depth,
+and either a centred active rectangle or `active_diameter_mm`. For a catalog panel, supply
+`kind: SCREEN` and `sku` in place of all dimensions and authorize `REPLACE_SCREEN_SUPPORT`.
+The kit supports are removed from the placement. Both routes use an assumed attachment.
+Select the in-plane offset and spacer to suit the device. The front is one device depth plus
+the spacer above the plate. Zero spacing requires back-face overlap. A positive spacer adds
+a bridge envelope between the two contact pads. By default both offset and spacer are zero.
+
+Receiver choices enable `screening.receivers` automatically. Explicit `check_receivers` also
+reports empty endpoints. Distinguish `UNASSIGNED`, `ADAPTER_ONLY`, `DEVICE_BOUND` and
+`RECEIVER_PREVIEW`. Read the group's `receiver`, the shared risks and the design BOM together.
+Check the remaining swept volume, attachment, load, optical response and actual sensor recess separately.
+An unmodelled device window, full beam and live readout remain outside this preview.
+
 ### Loaded mirrors, curved lenses and per-part allowances
 
 Inspect `os-optics catalog mechanical show SKU` for the optional `part_settings` bound to the
