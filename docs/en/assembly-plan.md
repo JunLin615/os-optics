@@ -245,15 +245,18 @@ If the edit cannot be applied, the commands derive the drawn Project into a sepa
 ```bash
 os-optics view preview.zip
 os-optics view plan --fetch-display
+os-optics view plan --composition support.json --fetch-display
 os-optics view stage-plan --mechanical mechanical.json --catalog optical.json --fetch-display
 os-optics view plan --fetch-display --write-html assembly.html
 ```
 
-Choose **Engineering** (default) or **Realistic** in the assembly page’s Rendering menu. Engineering keeps the check colors. Realistic adds estimated finishes, reflections and contact shading. Each mode remembers its outline setting. The Beams section can highlight a single-color design axis with no assigned wavelength. These display choices never change optical tracing, placement or collision checks.
+Choose **Engineering** (default) or **Realistic** in the assembly page’s Rendering menu. Engineering keeps the check colors. Realistic applies per-component GLB finishes, reflections and contact shading. Parts without detailed geometry keep their simplified meshes. Finishes are preview estimates. On first use Realistic hides labels and outlines and accents a single-color design axis with no assigned wavelength. Each mode remembers these settings. Use **Save PNG** for the interactive look. `--snapshot` uses software rendering. Display choices never change optical tracing, placement or collision checks.
+
+Pass the snapshot saved by `compose solve` to `--composition`. Include the original plan directory and catalog inputs for a bound composition. Omit the plan directory for a standalone composition. The Viewer replays the snapshot against the current revision and checks its bindings before fetching assets for the base and additional static parts. Stale plans or catalogs stop the replay. A retaining ring or stud that cannot be matched to the selected hardware keeps the part in simplified form. The standalone `compose solve --html` preview does not request detailed assets.
 
 An internal trial may specify a local appearance file with `OPENSCI_CAD_APPEARANCE`. Finishes require matching source and mesh digests. Direct CAD uses a neutral finish without a valid match. Default exports omit private finish ranges.
 
-An Assembly Preview Package opens offline using its packaged meshes. A verified plan directory uses eligible cached geometry for its exact OpenSci mechanical version and document SHA-256 by default. `--fetch-display` allows the Python client to fetch the bound index and assets on demand from the configured catalog service. It accepts one plan directory, including a translation-stage plan with the required explicit local `--mechanical` input.
+An Assembly Preview Package opens offline using its packaged meshes. A verified plan directory uses eligible cached geometry for its exact OpenSci mechanical version and document SHA-256 by default. `--fetch-display` allows the Python client to fetch the bound index and assets on demand from the configured catalog service. A translation-stage plan also requires an explicit local `--mechanical` input.
 
 Ordinary viewing uses customer-cache permissions. Only eligible GLBs can be saved to disk, subject to cache permission and the service's cache policy. The disk cache is scoped by service origin, use, mechanical version and document digest. `--write-html` selects export permissions because the HTML embeds meshes. An authorized internal trial requires `OPENSCI_DISPLAY_TRIAL_TOKEN`, `--fetch-display` and a configured loopback service. Use the interactive view or `--snapshot` with the trial index. Trial indexes, asset bytes and CAD meshes are kept in memory by the client. The per-file limit is 32 MiB for GLB and 256 MiB for internal-trial catalog CAD (STEP or IGS with the optional worker).
 

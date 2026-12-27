@@ -9,6 +9,8 @@ from ..assembly_plan.composition_reference import SCOPE
 from ..assembly_plan.kernel.catalog import KernelCatalog
 from ..assembly_plan.mechanical import MechanicalSources
 from ..assembly_plan.mechanical.model import VisualPrimitiveV1
+from .composition_display import composition_binding, static_part, supported_optic
+from .display_geometry import StaticDisplay
 from .laser_clamp import laser_clamp_scene
 from .model import ASSEMBLY_VIEW, ViewerScene, ViewMarker, ViewPart, quat_matrix
 from .tube_clamp import _bounds, _place, _primitives
@@ -40,15 +42,17 @@ def _project_parts(identity, row, group):
                  for mesh in _primitives(primitives, tuple(identity.get("color_rgb", _BODY))))
 
 
-def composition_scene(planner, snapshot):
+def composition_scene(planner, snapshot, *, display=None):
     native = None
     parts = {}
     markers = []
+    assets = StaticDisplay(display, composition_binding(planner)) if display is not None else None
+    targets = {g["target"] for g in snapshot["groups"].values() if g.get("target")}
     if planner.native:
         from . import plan_view_scene
 
         revision, context, findings = planner.native
-        native = plan_view_scene(revision, context, findings=findings)
+        native = plan_view_scene(revision, context, findings=findings, display=assets)
         parts.update((part.part_id, part) for part in native.parts)
         markers.extend(native.markers)
     rows = {p["id"]: p for p in snapshot["design_bom"]["parts"]}
@@ -77,13 +81,29 @@ def composition_scene(planner, snapshot):
             continue
         reference = row.get("placement_basis") == SCOPE
         label = f"{row['role']} (assumed)" if reference else row["role"]
-        facts = {"placement_basis": SCOPE} if reference else {}
+        facts = {"category": row["role"]}
+        if reference:
+            facts["placement_basis"] = SCOPE
         group = snapshot["groups"].get(row["group"], {})
+        if planner.native and name in targets and row["role"] == "OPTIC" and row.get("project_instance"):
+            optic = supported_optic(planner, row)
+            if optic is not None:
+                parts[name] = optic
+                markers = [m for m in markers if m.marker_id != row["project_instance"]]
+                continue
+        if assets is not None and not reference:
+            part, fallback = static_part(planner, assets, row, group, snapshot["request"]["board_sku"])
+            if part is not None:
+                parts[name] = part
+                continue
+            facts.update(fallback)
         if meshes := _project_parts(planner.identities.get(row["sku"], {}), row, group):
             parts[name] = ViewPart(name, "OTHER_SUPPORT", label, row["sku"], meshes,
-                                   dict(display_source="CATALOG_PRIMITIVES", **row["pose"]))
+                                   dict(display_source="CATALOG_PRIMITIVES", **facts, **row["pose"]))
             continue
         if not row["bounds_mm"]:
+            if row.get("project_instance") and any(m.marker_id == row["project_instance"] for m in markers):
+                continue
             markers.append(
                 ViewMarker(
                     name, "OTHER_SUPPORT", label, np.array(row["pose"]["position_mm"]), dict(geometry="UNVERIFIED", **facts)
@@ -111,6 +131,9 @@ def composition_scene(planner, snapshot):
         if group["scope"] == SCOPE:
             notes.append({"code": SCOPE, "text": f"{key} · Assumed attachment. Physical fit unverified."})
             notes.extend({"code": SCOPE, "text": warning} for warning in group["reference"]["warnings"])
+    identity = {"composition_digest": snapshot["digest"], **snapshot["bindings"]}
+    if assets is not None:
+        identity["display_geometry"] = assets.identity()
     return ViewerScene(
         ASSEMBLY_VIEW,
         "ASSEMBLY_WORLD",
@@ -120,6 +143,6 @@ def composition_scene(planner, snapshot):
         tuple(markers),
         *bounds,
         *bounds,
-        identity={"composition_digest": snapshot["digest"], **snapshot["bindings"]},
+        identity=identity,
         notes=tuple(notes),
     )

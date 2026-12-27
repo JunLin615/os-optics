@@ -157,9 +157,20 @@ Save PNG writes identical pixels in both themes. `scripts/viewer-bundle/package-
 ## Interactive assembly finishes
 
 The experimental lab assembly opens in **Engineering** mode. **Realistic** changes only the interactive WebGL
-materials, studio reflections, shadows and initial outline preference. Exact and spaced placement are independent.
+materials, studio reflections, shadows and initial overlay preferences. Exact and spaced placement are independent.
 Any accent on a nominal design axis is a visibility aid, not the simulated wavelength. The optical simulation
 view, software snapshots, optical properties, project, collision checks and BOM do not consume these finishes.
+
+For a verified plan or composition, the display index binds finishes to a GLB digest and primitive index.
+The base plan and its overlay share one resolver for the exact mechanical version and document digest.
+The Viewer applies the resolved surface properties and transforms normals with each body. A displayed
+hardware substitution must agree with the selected assembly. Ambiguous matches keep their simplified
+geometry. Only simplified hardware uses category-based estimates. Check highlights take precedence.
+Realistic initially hides labels and outlines and accents eligible design axes. Each mode retains its
+own overlay settings. Use the interactive **Save PNG** action to capture this appearance.
+
+Run `node --test tests/test_viewer_finishes.mjs` for the presentation rules and
+`python -m pytest tests/test_composition_display.py` for replay, binding and placement.
 
 For an authorized loopback CAD trial, the optional local environment variable `OPENSCI_CAD_APPEARANCE` names
 a JSON file (up to 4 MiB) containing `version` 1 and `assets` keyed by lowercase source SHA-256. Each entry binds

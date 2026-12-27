@@ -224,6 +224,17 @@ def tessellate(primitives: tuple[Any, ...], *, marker_primitives: int = 0) -> Pa
     return PartMesh(groups=ordered, bounds_min_mm=lo, bounds_max_mm=hi)  # type: ignore[arg-type]
 
 
+def tessellate_lens(profile, bores_mm: Iterable[float] = ()) -> PartMesh:
+    """Resolve the same optical surfaces and seating radii in packages and composed views."""
+    segments = 16
+    edge = profile.diameter_mm / 2
+    radii = sorted({*(edge * i / segments for i in range(segments + 1)),
+                    *(bore / 2 for bore in bores_mm if bore / 2 < edge)})
+    contour = tuple((r, profile.front.z_at(r)) for r in radii) + tuple(
+        (r, profile.rear.z_at(r)) for r in reversed(radii))
+    return tessellate_revolved((contour,), axis="z", finish=FinishV1.GLASS)
+
+
 def tessellate_revolved(contours: tuple[tuple[tuple[float, float], ...], ...], *, axis: str, centre: float = 0.0,
                        finish: FinishV1, base: Primitive | None = None) -> PartMesh:
     """Revolve outward-oriented closed (radius, axial position) contours around a part axis."""

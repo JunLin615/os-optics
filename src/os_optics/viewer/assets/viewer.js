@@ -10,6 +10,7 @@
     en: {
       engineering: "Engineering", realistic: "Realistic", renderStyle: "Rendering",
       previewNote: "Estimated finishes · display only", axisContrast: "Highlight design axis",
+      detailedModels: "Detailed models loaded · {n}", simplifiedModels: "Using simplified geometry",
       previewUnavailable: "Realistic lighting unavailable. Engineering view retained.",
       OPTICAL_SIMULATION_VIEW: "Optical Simulation View", EXPERIMENTAL_LAB_ASSEMBLY: "Experimental Lab Assembly",
       views: "Views", iso: "Iso", path_horizontal: "Path horizontal", top: "Top", front: "Front", side: "Side", beam_axis: "Along beam",
@@ -101,6 +102,7 @@
     "zh-CN": {
       engineering: "工程", realistic: "写实", renderStyle: "渲染",
       previewNote: "外观为预览估计", axisContrast: "高亮设计光轴",
+      detailedModels: "已加载 {n} 款零件的精细模型", simplifiedModels: "当前使用简化模型",
       previewUnavailable: "当前设备无法启用写实光照，保留工程视图。",
       OPTICAL_SIMULATION_VIEW: "光学仿真视图", EXPERIMENTAL_LAB_ASSEMBLY: "实验室装配视图",
       views: "视角", iso: "轴测", path_horizontal: "光路水平", top: "俯视", front: "前视", side: "侧视", beam_axis: "沿光束",
@@ -408,7 +410,11 @@
     this.showEdges = true;
     this.axisAccent = false;
     this.realistic = false;
-    this.edgeChoice = [true, false];
+    // Never accent wavelength colours or traced rays. The two looks retain independent overlay choices.
+    this.canAccentAxis = doc.view_kind === "EXPERIMENTAL_LAB_ASSEMBLY" &&
+      doc.beams.some(function (b) { return b.runs.some(function (r) { return r.role === "DESIGN_AXIS"; }); }) &&
+      doc.beams.every(function (b) { return !b.wavelength_nm && b.rgb.join() === doc.beams[0].rgb.join(); });
+    this.overlayChoices = [null, { edges: false, labels: "off", accent: this.canAccentAxis }];
     this.mode = "exact";
     this.selected = null;
     var fb = doc.focus_bounds, ab = doc.bounds;
@@ -487,11 +493,15 @@
   Viewer.prototype.applyLook = function (look) {
     var key = look.backdrop.top.join() + "/" + look.backdrop.bottom.join();
     if (!this.backdrops[key]) this.backdrops[key] = backdropTexture(look.backdrop);
-    this.scene.background = this.backdrops[key];
+    this.scene.background = this.realistic ? this.lights.background : this.backdrops[key];
     var edge = srgb(look.glassEdge);
     this.glassEdgeMaterials.forEach(function (e) { e.material.color.copy(edge); e.material.opacity = look.glassEdgeAlpha * e.share; });
     this.ghostMaterials.forEach(function (m) { m.color.setHex(look.ghost); });
-    this.beamMaterials.forEach(function (b) { b.material.color.copy(srgb(look.beams[b.beamId].rgb)); });
+    var accent = this.axisAccent;
+    this.beamMaterials.forEach(function (b) {
+      if (accent && b.role === "DESIGN_AXIS") b.material.color.setHex(0xff481e);
+      else b.material.color.copy(srgb(look.beams[b.beamId].rgb));
+    });
     this.look = look;
     this.showBeams();
   };
@@ -636,9 +646,44 @@
     return { draw: draw, uniforms: uniforms };
   }
 
+  function hasCheckColour(facts) {
+    return facts.highlighted || (facts.check_status && facts.check_status !== "PASS");
+  }
+
+  // Estimate only simplified hardware. Unknown sources, envelopes and assumptions keep their given colours.
+  function hardwareFinish(mesh, part, index, finish) {
+    var facts = part.facts || {};
+    if (facts.placement_basis || ![undefined, "package", "preview", "CATALOG_PRIMITIVES"].includes(facts.display_source)) return null;
+    var kind = facts.category || part["class"];
+    var surface = String((facts.display_finishes || [])[index] || part.meshes[index].material).toLowerCase();
+    if (kind === "BREADBOARD") {
+      // A package slab and its marker discs can be a single DARK primitive. Only the disc
+      // tops sit above the board datum in world mm. Engineering materials ignore vertex colours.
+      var board = finish(0x26262a, 0.56, 0.52);
+      if (Number.isFinite(facts.board_top_z_mm)) {
+        var points = mesh.geometry.attributes.position;
+        var colours = new Float32Array(points.count * 3).fill(1);
+        for (var i = 0; i < points.count; i++) {
+          if (points.getZ(i) > facts.board_top_z_mm + 0.001) colours.fill(0.08, i * 3, i * 3 + 3);
+        }
+        mesh.geometry.setAttribute("color", new T.BufferAttribute(colours, 3));
+        board.vertexColors = true;
+      } else if (surface === "dark" && part.meshes.length > 1) return finish(0x111215, 0, 0.9);
+      return board;
+    }
+    if (kind === "POST") return finish(0xb9babe, 0.76, 0.4);
+    if (kind === "FORK_CLAMP" || kind === "OTHER_SUPPORT") return finish(0xb4b0a8, 0.74, 0.46);
+    if (kind === "POST_HOLDER" && surface === "metal") return finish(0xcecac3, 0.82, 0.36);
+    if (["MOUNT", "OPTIC_MOUNT", "POST_HOLDER", "BASE", "TUBE_CLAMP", "LENS_TUBE", "RETAINING_RING"].includes(kind)) {
+      return finish(0x242427, 0.56, 0.45);
+    }
+    return null;
+  }
+
   // Reuse the existing indexed triangles for both looks and picking. Keep transparent optics,
   // beam layers, measurement marks and the optical simulation's shader untouched.
-  function previewMaterial(mesh, spec, contact) {
+  function previewMaterial(mesh, part, index, contact) {
+    var spec = part.meshes[index], facts = part.facts || {};
     var finishes = new Map();
     function finish(color, metal, rough) {
       var key = [color, metal, rough].join("/");
@@ -651,7 +696,9 @@
       material.onBeforeCompile = function (shader) {
         Object.assign(shader.uniforms, contact.uniforms);
         shader.fragmentShader = CONTACT_GLSL + "\n" + shader.fragmentShader.replace("#include <opaque_fragment>",
-          "outgoingLight *= contactLight(-vViewPosition, normal);" +
+          "outgoingLight *= contactLight(-vViewPosition, normal);\n" +
+          // Suppress the slab's reflected softbox inside its schematic hole marks.
+          "#ifdef USE_COLOR\noutgoingLight *= mix(0.16, 1.0, vColor.r);\n#endif\n" +
           "float peak = max(outgoingLight.r, max(outgoingLight.g, outgoingLight.b));" +
           "if (peak > 0.52) outgoingLight *= (1.0 - 0.2304 / (peak - 0.04)) / peak;\n" +
           "#include <opaque_fragment>");
@@ -659,7 +706,10 @@
       finishes.set(key, material);
       return material;
     }
-    if (!spec.preview_ranges) return finish(srgb(spec.rgb), spec.finish.metallic, spec.finish.roughness);
+    if (hasCheckColour(facts)) return finish(srgb(spec.rgb), 0, 0.65);
+    if (!spec.preview_ranges) {
+      return hardwareFinish(mesh, part, index, finish) || finish(srgb(spec.rgb), spec.finish.metallic, spec.finish.roughness);
+    }
     var start = 0;
     return spec.preview_ranges.map(function (row, index) {
       mesh.geometry.addGroup(start * 3, (row[0] - start) * 3, index);
@@ -685,7 +735,7 @@
     var rim = new T.DirectionalLight(0xd0e4ff, 1.35);
     rim.position.set(0.8, 0.65, 0.34);
     var environment = softboxMap();
-    this.lights = { sun: sun, rim: rim, env: environment, original: this.scene.background,
+    this.lights = { sun: sun, rim: rim, env: environment,
       background: backdropTexture({ top: [0.88, 0.91, 0.94], bottom: [0.98, 0.985, 0.99] }) };
     this.scene.add(sun, sun.target, rim);
   };
@@ -701,7 +751,7 @@
             if (spec.alpha < 1 || spec.finish.transmission > 0) return;
             mesh.userData.engineering = mesh.material;
             mesh.layers.enable(1);
-            mesh.userData.preview = previewMaterial(mesh, spec, contact);
+            mesh.userData.preview = previewMaterial(mesh, p.doc, i, contact);
           });
         });
         this.prepareLighting();
@@ -715,13 +765,16 @@
         return;
       }
     }
-    this.edgeChoice[Number(this.realistic)] = this.showEdges;
+    this.overlayChoices[Number(this.realistic)] = { edges: this.showEdges, labels: this.labelMode, accent: this.axisAccent };
+    var overlays = this.overlayChoices[Number(enabled)];
     this.realistic = enabled;
-    this.showEdges = this.edgeChoice[Number(enabled)];
+    this.showEdges = overlays.edges;
+    this.labelMode = overlays.labels;
+    this.axisAccent = overlays.accent;
     this.head.visible = this.hemi.visible = !enabled;
     this.lights.sun.visible = this.lights.rim.visible = enabled;
     this.scene.environment = enabled ? this.lights.env : null;
-    this.scene.background = enabled ? this.lights.background : this.lights.original;
+    this.applyLook(this.look);
     this.renderer.shadowMap.enabled = enabled;
     this.parts.forEach(function (p) {
       p.meshes.forEach(function (mesh) {
@@ -734,6 +787,9 @@
     $("render-style").value = enabled ? "realistic" : "engineering";
     $("preview-note").hidden = !enabled;
     $("toggle-edges").classList.toggle("active", this.showEdges);
+    $("toggle-labels").classList.toggle("active", this.labelMode !== "off");
+    $("toggle-labels").textContent = t("labels_" + this.labelMode);
+    this.buildLegend();
     this.applyVisibility();
     this.select(this.selected);
   };
@@ -938,7 +994,7 @@
           if (!obj) return;
           obj.userData.role = role;
           obj.userData.beamId = beam.id;
-          if (own) self.beamMaterials.push({ material: obj.material, beamId: beam.id });  // drawn in the beam's colour of the look
+          if (own) self.beamMaterials.push({ material: obj.material, beamId: beam.id, role: role });
           group.add(obj);
         }
         beam.runs.forEach(function (run) {
@@ -1525,6 +1581,15 @@
     document.querySelectorAll("[data-i18n-title]").forEach(function (n) { n.title = t(n.dataset.i18nTitle); });
     $("toggle-labels").textContent = t("labels_" + this.labelMode);
     $("lang").textContent = lang === "en" ? "中文" : "English";
+    if (this.doc.view_kind === "EXPERIMENTAL_LAB_ASSEMBLY" && !$("render-style").disabled) {
+      var models = new Set();
+      this.doc.parts.forEach(function (p) {
+        var f = p.facts || {};
+        if (p.sku && ["F2_VENDOR_VISUAL", "F3_VENDOR_BREP"].includes(f.display_fidelity)) models.add(p.sku);
+      });
+      var detail = models.size ? t("detailedModels").replace("{n}", models.size) : t("simplifiedModels");
+      $("preview-note").appendChild(el("div", "count", detail));
+    }
     var stageOnly = (this.doc.notes || []).some(function (n) { return n.code === "PLAN_TRANSLATION_STAGE_ONLY"; });
     var title = t(stageOnly ? "stageOnly" : this.doc.view_kind);
     $("title").textContent = title;
@@ -1550,8 +1615,15 @@
   };
 
   Viewer.prototype.buildLegend = function () {
-    var self = this, legend = $("legend"), counts = {};
+    var self = this, legend = $("legend"), counts = {}, samples = {};
     legend.textContent = "";
+    if (this.realistic) this.parts.forEach(function (p) {
+      var key = p.doc["class"], facts = p.doc.facts || {};
+      if (samples[key] || hasCheckColour(facts)) return;
+      var mesh = p.meshes[0], material = mesh && mesh.material;
+      if (Array.isArray(material)) material = material[0];
+      if (material && material.color) samples[key] = material.color.getStyle();
+    });
     this.doc.parts.forEach(function (p) { counts[p["class"]] = (counts[p["class"]] || 0) + 1; });
     this.doc.markers.forEach(function (m) { counts[m["class"]] = (counts[m["class"]] || 0) + 1; });
     this.doc.classes.forEach(function (c) {
@@ -1563,7 +1635,7 @@
       // a class is shown in the colours it is drawn in: a compound unit by its members' (lens glass, stop plate, ...)
       (c.swatches || [c.rgb]).forEach(function (rgb) {
         var sw = el("span", "swatch");
-        sw.style.background = css(rgb);
+        sw.style.background = samples[c.key] || css(rgb);
         sw.style.opacity = c.alpha < 1 ? 0.75 : 1;
         label.appendChild(sw);
       });
@@ -1636,20 +1708,14 @@
       beams.appendChild(row);
     });
     // This extra cue is for an uncoloured design axis only, never a wavelength or a traced ray.
-    if (this.doc.view_kind === "EXPERIMENTAL_LAB_ASSEMBLY" && roles.indexOf("DESIGN_AXIS") >= 0 &&
-        colours.length === 1 && this.doc.beams.every(function (b) { return !b.wavelength_nm; })) {
+    if (this.canAccentAxis) {
       var accent = el("div", "legend-row"), control = el("label"), check = el("input");
       check.type = "checkbox";
       check.id = "highlight-axis";
       check.checked = this.axisAccent;
       check.addEventListener("change", function () {
         self.axisAccent = check.checked;
-        var color = self.axisAccent ? new T.Color(0xff481e) : srgb(colours[0].rgb);
-        self.beamObjects.forEach(function (g) {
-          g.children.forEach(function (o) {
-            if (o.userData.role === "DESIGN_AXIS" && o.renderOrder >= 1) o.material.color.copy(color);
-          });
-        });
+        self.applyLook(self.look);
         self.buildLegend();
         self.requestRender();
       });
@@ -1884,6 +1950,7 @@
     }
     var facts = d.facts || {};
     Object.keys(facts).forEach(function (k) {
+      if (k === "display_finishes" || k === "board_top_z_mm") return;
       if (k === "body_key" && facts.body_key === facts.display_body_key) return;
       if ((k === "mounting_holes" || k === "taps_mm") && Array.isArray(facts[k]) && facts[k].every(Array.isArray)) {
         row(k, facts[k].map(function (point) { return "(" + point.join(", ") + ")"; }).join(" · "));

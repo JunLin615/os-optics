@@ -238,15 +238,18 @@ os-optics assembly plan draw plan --out drawing             # 你的设计的装
 ```bash
 os-optics view preview.zip
 os-optics view plan --fetch-display
+os-optics view plan --composition support.json --fetch-display
 os-optics view stage-plan --mechanical mechanical.json --catalog optical.json --fetch-display
 os-optics view plan --fetch-display --write-html assembly.html
 ```
 
-在装配页面的「渲染」菜单中选择「工程」或「写实」。默认工程模式保留检查配色。写实模式使用环境反射与接触阴影，外观仅为预览估计。两种模式分别保留描边开关。单色且未指定波长的设计光轴可在光束区高亮，颜色仅用于辨认。以上设置不参与光学追迹、安装定位或干涉检查。
+在装配页面的「渲染」菜单中选择「工程」或「写实」。默认工程模式保留检查配色。写实模式使用按部件匹配的 GLB 材质、环境反射与接触阴影，缺少精模时保留简模。外观仅为预览估计。首次切换到写实时隐藏标签和轮廓线，高亮未指定波长的单色设计光轴。高亮颜色仅用于辨认。两种模式分别记住这些开关。用页面的「保存 PNG」保留写实画面。`--snapshot` 使用软件渲染。以上设置不参与光学追迹、安装定位或干涉检查。
+
+`--composition` 读取 `compose solve` 保存的组合快照。绑定了基础方案时，传入同一方案目录及原目录数据。独立组合省略方案目录。Viewer 先按当前修订重新求解并核对快照，再按需获取基础件和新增静态件的显示资产。快照与目录或方案不一致时停止。无法匹配已选压圈或螺柱时，该件保留简模。直接用 `compose solve --html` 保存的独立视图不请求精模。
 
 内部试验可用 `OPENSCI_CAD_APPEARANCE` 指定本机外观映射文件。仅在原件与网格摘要匹配时应用。缺少有效映射时，直接加载的 CAD 使用中性外观。默认导出不包含私有分段映射。
 
-装配预览包使用包内网格离线打开。Viewer 打开已校验的方案目录时，默认离线读取符合权限且与 OpenSci 机械版本及文档 SHA-256 精确匹配的缓存。传入 `--fetch-display` 后，Python 客户端可向配置的目录服务按需获取绑定的索引和资产。该选项接受一个方案目录，位移台方案也适用，并须显式传入本地 `--mechanical` 文件。
+装配预览包使用包内网格离线打开。Viewer 打开已校验的方案目录时，默认离线读取符合权限且与 OpenSci 机械版本及文档 SHA-256 精确匹配的缓存。传入 `--fetch-display` 后，Python 客户端可向配置的目录服务按需获取绑定的索引和资产。位移台方案还须显式传入本地 `--mechanical` 文件。
 
 普通查看使用客户缓存权限。只有符合缓存许可及服务缓存策略的 GLB 才可写盘。磁盘缓存按服务来源、用途、机械版本和文档摘要隔离。`--write-html` 会将网格嵌入 HTML，因此使用导出权限。获授权的内部试验需要 `OPENSCI_DISPLAY_TRIAL_TOKEN`、`--fetch-display` 和配置的回环服务。试验索引用于交互查看或 `--snapshot` 截图，客户端将试验索引、资产字节和 CAD 网格留在内存中。GLB 单文件上限为 32 MiB，内部试验的目录 CAD 单文件上限为 256 MiB，支持由可选 worker 读取的 STEP 或 IGS。
 

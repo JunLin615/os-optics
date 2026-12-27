@@ -86,8 +86,10 @@ def register(subparsers: argparse._SubParsersAction) -> argparse.ArgumentParser:
                              "subdirectory of DIR per run, named after the run directory), an Assembly Preview Package (.zip or "
                              "directory), a local assembly plan directory, or a STEP/STP/IGS/IGES file")
     parser.add_argument("--fetch-display", action="store_true",
-                        help="plan: fetch the bound display index and needed assets from the configured "
+                        help="plan or composition: fetch the bound display index and needed assets from the configured "
                              "catalog service (default: use eligible offline assets only)")
+    parser.add_argument("--composition", metavar="SNAPSHOT",
+                        help="replay a synchronized composition on its original plan (omit TARGET for a standalone trial)")
     parser.add_argument("--revision", type=int, metavar="N", help="plan directory: show revision N (default: the head revision)")
     parser.add_argument("--mechanical", action="append", metavar="FILE",
                         help="plan directory: a mechanical catalog document the plan binds (repeatable; default: the local store "
@@ -493,10 +495,15 @@ def _assembly_scene(target: str, kind: str, args: argparse.Namespace):
 
 def _display_source(revision, context, args: argparse.Namespace):
     """Resolve only the verified revision's OpenSci binding. HTML embeds the mesh and requires export rights."""
-    from .catalog.display_geometry import ENV_DISPLAY_TRIAL_TOKEN, open_display_catalog
     from .viewer.display_geometry import plan_display_binding
 
     binding, _ = plan_display_binding(revision, context)
+    return _open_display(binding, args)
+
+
+def _open_display(binding, args: argparse.Namespace):
+    from .catalog.display_geometry import ENV_DISPLAY_TRIAL_TOKEN, open_display_catalog
+
     if binding is None:
         return None
     usage = "export" if args.write_html else (
@@ -504,6 +511,36 @@ def _display_source(revision, context, args: argparse.Namespace):
     )
     return open_display_catalog(mechanical_version=binding[0], mechanical_sha256=binding[1],
                                 fetch=args.fetch_display, usage=usage)
+
+
+def _composition_view(targets, args: argparse.Namespace) -> int:
+    """Recompute all placements against the local catalogs before requesting any display assets."""
+    from .assembly_plan.component_trials import parse_object
+    from .assembly_plan.contract import AssemblyPlanError
+    from .catalog.errors import CatalogError
+    from .cli_assembly_plan import _component_document
+    from .cli_composition import optical_bytes, planner_for
+    from .viewer.composition import composition_binding, composition_scene
+
+    mechanical = args.mechanical or ()
+    if len(targets) > 1 or (targets and target_kind(targets[0]) != TARGET_PLAN):
+        print("error: --composition accepts only its original plan directory as TARGET", file=sys.stderr)
+        return USAGE_ERROR
+    if args.no_checks or args.finding is not None or args.revision is not None or len(mechanical) > 1:
+        print("error: --composition replays a checked head with one mechanical catalog, without --finding, "
+              "--revision or --no-checks", file=sys.stderr)
+        return USAGE_ERROR
+    try:
+        saved = parse_object(Path(args.composition).read_bytes())
+        planner = planner_for(_component_document(mechanical[0] if mechanical else None), optical_bytes(args.catalog),
+                              plan=targets[0] if targets else None)
+        verified = planner.reopen(saved)
+        display = _open_display(composition_binding(planner), args)
+        scene = composition_scene(planner, verified, display=display)
+    except (AssemblyPlanError, CatalogError, OSError, ValueError, KeyError, TypeError, OverflowError, RecursionError) as exc:
+        _json_out({"status": "ERROR", "error": {"code": "INVALID_COMPOSITION_INPUT", "message": str(exc)}})
+        return VIEW_INPUT_ERROR
+    return present(scene, args)
 
 
 def _plan_scene(plan_dir: str, args: argparse.Namespace):
@@ -562,6 +599,8 @@ def command(args: argparse.Namespace) -> int:
     from .viewer import ViewerInputError, optical_view_scene
 
     run_dirs = list(args.run_dir or ())
+    if getattr(args, "composition", None) is not None:
+        return _composition_view(run_dirs, args)
     if not run_dirs:
         print("error: give a CAD file, a run directory (written by 'os-optics project run --out-dir'), an assembly preview package or a "
               "plan directory", file=sys.stderr)

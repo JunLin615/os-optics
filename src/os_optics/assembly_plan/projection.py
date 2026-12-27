@@ -101,13 +101,12 @@ from .contract import (AssemblyPlanError, AssemblyPlanErrorCode, AssemblyPlanRev
 from .designations import interface_thread, metric_designation
 from .kernel.cube_seat import cube_contact_datums
 from .kernel.lens_seat import lens_profile_of, lens_seat_details
-from .glb import Primitive, board_hole_markers, part_glb_bytes, tessellate, tessellate_revolved
+from .glb import Primitive, board_hole_markers, part_glb_bytes, tessellate, tessellate_lens, tessellate_revolved
 
 PROJECTOR_ID = "os-optics.assembly_plan.projection"
 PROJECTOR_VERSION = "1.1.0"
 POSITION_DECIMALS = 6
 DIRECTION_DECIMALS = 12
-_LENS_RADIAL_SEGMENTS = 16
 _MAX_RING_CLEARANCE_MM = 0.02
 #: Radius of the dark hole markers drawn on a breadboard's top (mm), as OpenSci's delivered packages draw them.
 BOARD_HOLE_MARKER_RADIUS_MM = 3.0
@@ -581,12 +580,7 @@ class _Projection:
                 if seat is not None:
                     profile, _, _ = self._lens_contact(item, mount)
                     if profile is not None:
-                        edge = profile.diameter_mm / 2
-                        radii = sorted({*(edge * i / _LENS_RADIAL_SEGMENTS for i in range(_LENS_RADIAL_SEGMENTS + 1)),
-                                        *(bore / 2 for bore in (seat.ring_bore_mm, seat.shoulder_bore_mm) if bore / 2 < edge)})
-                        contour = tuple((r, profile.front.z_at(r)) for r in radii) + tuple(
-                            (r, profile.rear.z_at(r)) for r in reversed(radii))
-                        return tessellate_revolved((contour,), axis="z", finish=FinishV1.GLASS)
+                        return tessellate_lens(profile, (seat.ring_bore_mm, seat.shoulder_bore_mm))
             return tessellate(tuple(self._optic(item).visual))
         if item.role is ItemRoleV1.BREADBOARD:
             size_x, size_y, thickness = self._board_size()

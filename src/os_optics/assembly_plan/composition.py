@@ -377,10 +377,10 @@ class CompositionPlanner:
             raise TrialError("STALE_COMPOSITION_REVISION")
         return self._replay([row["request"] for row in snapshot["history"]] + [snapshot["request"], request])
 
-    def scene(self, snapshot):
+    def scene(self, snapshot, *, display=None):
         from ..viewer.composition import composition_scene
 
-        return composition_scene(self, self.reopen(snapshot))
+        return composition_scene(self, self.reopen(snapshot), display=display)
 
     def purchase_bom(self, snapshot):
         raise TrialError("COMPOSITION_PURCHASE_FORBIDDEN")

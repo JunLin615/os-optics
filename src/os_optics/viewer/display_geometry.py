@@ -20,7 +20,7 @@ from .._vendor.shared_contracts.display_geometry import (
     display_glb_problems,
 )
 from ..assembly_plan.mechanical.model import OPENSCI_VERSION_PATTERN
-from .assembly import FLOAT32, INDEX_TYPES, _accessor, _part_primitives
+from .assembly import FLOAT32, INDEX_TYPES, _NORMAL_LENGTH_ATOL, _accessor, _check_accessor, _index, _part_primitives
 from .model import ViewMesh
 from .optical import ViewerInputError
 
@@ -43,7 +43,6 @@ class DisplayAssets(Protocol):
 
 
 BOUNDS_TOLERANCE_MM = 0.001
-_NORMAL_LENGTH_ATOL = 1e-4
 _DEFAULT_GLB_RGBA = (0.65, 0.65, 0.65, 1.0)
 _MAX_CAD_APPEARANCE_RANGES = 4096
 _SHA256 = re.compile(r"[0-9a-f]{64}")
@@ -95,30 +94,6 @@ def _finite_json(value: Any) -> None:
     elif isinstance(value, list):
         for item in value:
             _finite_json(item)
-
-
-def _index(entries: list, index: int) -> Any:
-    if type(index) is not int or not 0 <= index < len(entries):
-        raise ValueError("invalid GLB index")
-    return entries[index]
-
-
-def _check_accessor(document: dict, index: int, kind: str, components: tuple[int, ...], width: int) -> None:
-    accessor = _index(document["accessors"], index)
-    view = _index(document["bufferViews"], accessor["bufferView"])
-    component = accessor["componentType"]
-    if accessor["type"] != kind or component not in components or "sparse" in accessor or accessor.get("normalized", False):
-        raise ValueError("unsupported GLB accessor")
-    count = accessor["count"]
-    start = view.get("byteOffset", 0)
-    length = view["byteLength"]
-    offset = accessor.get("byteOffset", 0)
-    if any(type(n) is not int or n < 0 for n in (count, start, length, offset)):
-        raise ValueError("invalid GLB buffer range")
-    size = np.dtype("<f4" if component == FLOAT32 else INDEX_TYPES[component]).itemsize
-    if (view["buffer"] != 0 or "byteStride" in view or not count or (start + offset) % size
-            or offset + count * width * size > length or start + length > document["buffers"][0]["byteLength"]):
-        raise ValueError("GLB accessor exceeds its buffer view or uses an unsupported layout")
 
 
 def _check_mesh(mesh: ViewMesh) -> None:
@@ -253,6 +228,15 @@ class StaticDisplay:
         else:
             for style in display.catalog.styles:
                 self.styles.setdefault(style.glb_sha256, []).append(style)
+
+    @classmethod
+    def bound(cls, source, binding):
+        """Reuse a resolver within one view only if the plan independently confirms the binding."""
+        if isinstance(source, cls):
+            if binding is not None and source.binding == binding:
+                return source
+            source = source.display
+        return cls(source, binding)
 
     def identity(self) -> dict[str, Any]:
         version, digest = self.binding or (None, None)

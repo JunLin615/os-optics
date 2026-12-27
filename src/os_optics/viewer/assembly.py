@@ -31,10 +31,11 @@ from .palette import ASSEMBLY_CLASS_BY_CATEGORY, CHECK_STATUS_RGB, HIGHLIGHT_RGB
 
 if TYPE_CHECKING:
     from ..assembly_plan.mechanical.model import LoadedMechanicalDocument
-    from .display_geometry import DisplayAssets
+    from .display_geometry import DisplayAssets, StaticDisplay
 
 MM_PER_M = 1000.0
 FLOAT32 = 5126
+_NORMAL_LENGTH_ATOL = 1e-4
 INDEX_TYPES = {5121: "<u1", 5123: "<u2", 5125: "<u4"}
 TRIANGLES = 4
 # Screw head dimensions are multiples of the nominal thread diameter. Recognition
@@ -75,6 +76,30 @@ def _axis_runs(axis: Any) -> tuple[tuple[str, np.ndarray], ...]:
     return tuple(runs)
 
 
+def _index(entries: list, index: int) -> Any:
+    if type(index) is not int or not 0 <= index < len(entries):
+        raise ValueError("invalid GLB index")
+    return entries[index]
+
+
+def _check_accessor(document: dict, index: int, kind: str, components: tuple[int, ...], width: int) -> None:
+    accessor = _index(document["accessors"], index)
+    view = _index(document["bufferViews"], accessor["bufferView"])
+    component = accessor["componentType"]
+    if accessor["type"] != kind or component not in components or "sparse" in accessor or accessor.get("normalized", False):
+        raise ValueError("unsupported GLB accessor")
+    count = accessor["count"]
+    start = view.get("byteOffset", 0)
+    length = view["byteLength"]
+    offset = accessor.get("byteOffset", 0)
+    if any(type(n) is not int or n < 0 for n in (count, start, length, offset)):
+        raise ValueError("invalid GLB buffer range")
+    size = np.dtype("<f4" if component == FLOAT32 else INDEX_TYPES[component]).itemsize
+    if (view["buffer"] != 0 or "byteStride" in view or not count or (start + offset) % size
+            or offset + count * width * size > length or start + length > document["buffers"][0]["byteLength"]):
+        raise ValueError("GLB accessor exceeds its buffer view or uses an unsupported layout")
+
+
 def _accessor(document: dict[str, Any], binary: bytes, index: int, dtype: str, width: int) -> np.ndarray:
     accessor = document["accessors"][index]
     view = document["bufferViews"][accessor["bufferView"]]
@@ -88,6 +113,33 @@ def part_meshes(data: bytes) -> list[tuple[np.ndarray, np.ndarray]]:
 
     document, binary = parse_glb(data)
     return _part_primitives(document, binary)
+
+
+def _package_surfaces(document, binary, rotation):
+    """Use authored normals where available. Never propagate free-form material labels."""
+    materials = document.get("materials")
+    if not isinstance(materials, list):
+        materials = []
+    allowed = {f.value.lower() for f in FinishV1}
+    for mesh in document.get("meshes", ()):
+        for primitive in mesh["primitives"]:
+            index = primitive.get("material")
+            material = materials[index] if type(index) is int and 0 <= index < len(materials) else None
+            name = material.get("name") if isinstance(material, dict) else None
+            normal = primitive["attributes"].get("NORMAL")
+            normals = None
+            positions, triangles = _primitive_geometry(document, binary, primitive)
+            if normal is not None:
+                try:
+                    _check_accessor(document, normal, "VEC3", (FLOAT32,), 3)
+                    candidate = _accessor(document, binary, normal, "<f4", 3).reshape(-1, 3)
+                except (KeyError, IndexError, ValueError, TypeError, OverflowError, AttributeError):
+                    pass  # Normals are optional in a preview package. Keep its validated triangles.
+                else:
+                    if (candidate.shape == positions.shape
+                            and np.allclose(np.linalg.norm(candidate, axis=1), 1., atol=_NORMAL_LENGTH_ATOL)):
+                        normals = candidate @ rotation
+            yield positions, triangles, normals, name if isinstance(name, str) and name in allowed else None
 
 
 def _part_primitives(document: dict[str, Any], binary: bytes) -> list[tuple[np.ndarray, np.ndarray]]:
@@ -190,6 +242,11 @@ def _fork_fastener_marker(
         }
     if fork is None or fork.screw_seat_height_mm is None or len(metal) > 1:
         return None, {}
+    return fork_head_estimate(fork, xy, pose.position_mm, rotation, rgb if rgb is not None else part.appearance.base_color_rgb)
+
+
+def fork_head_estimate(fork, xy, origin, rotation, color):
+    """Place a display-only cap at the verified slot fixation using the fork's seat."""
     diameter, height = fork.screw_head_diameter_mm, fork.screw_head_height_mm
     if diameter is None or height is None:
         nominal = _metric_thread_diameter(fork.thread)
@@ -202,15 +259,14 @@ def _fork_fastener_marker(
     # Solve for local X/Y on the specified seat plane whose world X/Y is the fixed board hole.
     seat = fork.screw_seat_height_mm
     try:
-        local_xy = np.linalg.solve(rotation[:2, :2].T, xy - pose.position_mm[:2] - seat * rotation[2, :2])
+        local_xy = np.linalg.solve(rotation[:2, :2].T, xy - origin[:2] - seat * rotation[2, :2])
     except np.linalg.LinAlgError:
         return None, {}
     local_base = np.array([*local_xy, seat])
-    base = local_base @ rotation + pose.position_mm
+    base = local_base @ rotation + origin
     primitive = Primitive("CYLINDER", "METAL", base_mm=tuple(local_base), axis="z", length_mm=height, radius_mm=diameter / 2)
     group = tessellate((primitive,)).groups[FinishV1.METAL]
-    color = rgb if rgb is not None else part.appearance.base_color_rgb
-    return ViewMesh(np.asarray(group.positions) @ rotation + pose.position_mm, np.asarray(group.indices).reshape(-1, 3),
+    return ViewMesh(np.asarray(group.positions) @ rotation + origin, np.asarray(group.indices).reshape(-1, 3),
                     color, 1.0, "metal", normals=np.asarray(group.normals) @ rotation,
                     metallic=_ESTIMATED_HEAD_METALLIC), {
         "display_marker_source": "preview_estimate", "display_marker_base_mm": base.tolist(),
@@ -251,7 +307,7 @@ def part_check_status(package: AssemblyPreviewPackageV1, *, validation: Any = No
 
 
 def assembly_view_scene(package: AssemblyPreviewPackageV1, *, validation: Any = None, findings: Any = (),
-                        focus_items: Any = None, supply: Any = None, display: DisplayAssets | None = None,
+                        focus_items: Any = None, supply: Any = None, display: DisplayAssets | StaticDisplay | None = None,
                         mechanical_binding: tuple[str, str] | None = None,
                         display_skus: frozenset[str] | None = None,
                         mechanical_source: LoadedMechanicalDocument | None = None) -> ViewerScene:
@@ -276,7 +332,8 @@ def assembly_view_scene(package: AssemblyPreviewPackageV1, *, validation: Any = 
     if display is not None:
         from .display_geometry import StaticDisplay
 
-        assets = StaticDisplay(display, mechanical_binding)
+        # A composition shares one selection and decode per SKU with the ordinary plan.
+        assets = StaticDisplay.bound(display, mechanical_binding)
     if mechanical_source is not None and (mechanical_source.document.mechanical_version, mechanical_source.sha256) != mechanical_binding:
         mechanical_source = None
     fixations = {fixation.part_ref: fixation for fixation in scene.fixations} if assets is not None else {}
@@ -324,13 +381,18 @@ def assembly_view_scene(package: AssemblyPreviewPackageV1, *, validation: Any = 
         else:
             try:
                 data = package.files[part.geometry.asset_path]
-                raw = part_meshes(data)
+                document, binary = parse_glb(data)
+                raw = list(_package_surfaces(document, binary, quat_matrix(pose.quaternion_wxyz).T))
+                facts["display_finishes"] = [surface for _, _, _, surface in raw]
+                if part.part_ref == scene.breadboard.part_ref:
+                    facts["board_top_z_mm"] = scene.breadboard.top_z_mm
             except (KeyError, ValueError) as exc:
                 raise AssemblyViewError(f"part {part.part_ref}: its geometry cannot be read ({type(exc).__name__})") from None
             finish = {"transmission": POLISHED_GLASS.transmission, "roughness": POLISHED_GLASS.roughness} if style.alpha < 1.0 else {}
             rgb = color_override if color_override is not None else style.rgb
             meshes = tuple(ViewMesh(positions=place(pos, pose.position_mm, pose.quaternion_wxyz), triangles=tri, rgb=rgb,
-                                    alpha=style.alpha, material=part_class, **finish) for pos, tri in raw)
+                                    alpha=style.alpha, material=part_class, normals=normals, **finish)
+                           for pos, tri, normals, _ in raw)
             if assets is not None:
                 facts.update(display_source="package", display_sha256=sha256(data).hexdigest())
         line = getattr(part, "commercial_line_ref", None)

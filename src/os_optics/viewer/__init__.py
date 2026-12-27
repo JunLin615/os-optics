@@ -62,7 +62,7 @@ from .snapshots import DEFAULT_HEIGHT, DEFAULT_VIEWS, DEFAULT_WIDTH, Shot, snaps
 
 if TYPE_CHECKING:
     from ..assembly_plan.mechanical.model import LoadedMechanicalDocument
-    from .display_geometry import DisplayAssets
+    from .display_geometry import DisplayAssets, StaticDisplay
 
 SceneSource = ViewerScene | str | Path | Any
 
@@ -118,7 +118,7 @@ def package_view_scene(source: Any, *, checks: bool = True, focus_items: Any = N
 
 
 def plan_view_scene(revision: Any, context: Any, *, findings: Any = None, validation: Any = None, finding_id: str | None = None,
-                    focus_items: Any = None, display: DisplayAssets | None = None) -> ViewerScene:
+                    focus_items: Any = None, display: DisplayAssets | StaticDisplay | None = None) -> ViewerScene:
     """The Experimental Lab Assembly of one local assembly plan revision (``os_optics.assembly_plan``): its LOCAL_PLAN
     preview package (projected here, in memory), coloured by the package's layout check and the plan's findings
     (``findings``, default the revision's recorded ones; each names its part or pair by item id = part ref).
