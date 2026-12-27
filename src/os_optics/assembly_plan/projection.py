@@ -99,6 +99,7 @@ from .contract import (AssemblyPlanError, AssemblyPlanErrorCode, AssemblyPlanRev
                        DofResultV1, ItemIdentityKindV1, ItemRoleV1, MountingV1, PlanFactBasisV1, PlanItemV1,
                        ReservedEnvelopeV1 as PlanEnvelopeV1, SupplyReasonV1, SupplyV1)
 from .designations import interface_thread, metric_designation
+from .kernel import rotation_seat
 from .kernel.cube_seat import cube_contact_datums
 from .kernel.lens_seat import lens_profile_of, lens_seat_details
 from .glb import Primitive, board_hole_markers, part_glb_bytes, tessellate, tessellate_lens, tessellate_revolved
@@ -231,6 +232,8 @@ class PlanProjection:
     anchors: Mapping[str, str]
     omitted: tuple[OmittedItem, ...]
     lines: Mapping[str, str]
+    # In-memory contacts for positioning display-only retainers, never serialized into the package.
+    seat_fits: Mapping[str, dict[str, Any]] = field(default_factory=dict)
 
 
 def _fail(code: AssemblyPlanErrorCode, message: str, **details: Any) -> AssemblyPlanError:
@@ -383,6 +386,7 @@ class _Projection:
     def __init__(self, revision: AssemblyPlanRevisionV1, context: ProjectionContext):
         self.r = revision
         self.c = context
+        self.seat_fits: dict[str, dict[str, Any]] = {}
         self.items = {item.item_id: item for item in revision.items}
         user = sorted(i.item_id for i in revision.items if i.identity.kind is ItemIdentityKindV1.USER_MECH)
         if user:
@@ -468,7 +472,8 @@ class _Projection:
         package = build_assembly_preview_package(scene=scene, geometry=geometry, binding=self._binding())
         lines = {i.item_id: self.line_of[i.item_id] for i in part_items if i.item_id in self.line_of}
         return PlanProjection(package=package, parts=tuple(sorted(i.item_id for i in part_items)), anchors=anchors,
-                              omitted=tuple(sorted(self.omitted, key=lambda o: o.item_id)), lines=lines)
+                              omitted=tuple(sorted(self.omitted, key=lambda o: o.item_id)), lines=lines,
+                              seat_fits=self.seat_fits)
 
     # ---------------------------------------------------------------------------------- binding
 
@@ -601,10 +606,16 @@ class _Projection:
         doc = self._identity_doc(item)
         seat = getattr(doc, "lens_seat", None)
         if seat is None:
+            if getattr(doc, "mount_kind", None) and rotation_seat.assumed_stop(doc):
+                for link in self.r.links:
+                    if link.b_item_id == item.item_id and link.kind is ChainLinkKindV1.OPTIC_IN_MOUNT:
+                        optic = self.items[link.a_item_id]
+                        self.seat_fits[item.item_id] = rotation_seat.details(doc, self._optic(optic))
             return tessellate(tuple(doc.visual))
         optic = next(self.items[link.a_item_id] for link in self.r.links
                      if link.b_item_id == item.item_id and link.kind is ChainLinkKindV1.OPTIC_IN_MOUNT)
         _, details, reason = self._lens_contact(optic, item)
+        self.seat_fits[item.item_id] = details if reason is None else {}
         x0, x1 = seat.shoulder_x_mm - seat.span_mm, doc.envelope.max_mm[0]
         middle = seat.shoulder_x_mm
         trial, shoulder = seat.trial_diameter_mm / 2, seat.shoulder_bore_mm / 2

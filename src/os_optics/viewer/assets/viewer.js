@@ -11,6 +11,8 @@
       engineering: "Engineering", realistic: "Realistic", renderStyle: "Rendering",
       previewNote: "Estimated finishes · display only", axisContrast: "Highlight design axis",
       detailedModels: "Detailed models loaded · {n}", simplifiedModels: "Using simplified geometry",
+      parametricModels: "Parametric previews · {n}", referencePose: "Reference pose only. No placement or fit has been checked.",
+      envelopeOnly: "Only the catalog bounding box is shown.",
       previewUnavailable: "Realistic lighting unavailable. Engineering view retained.",
       OPTICAL_SIMULATION_VIEW: "Optical Simulation View", EXPERIMENTAL_LAB_ASSEMBLY: "Experimental Lab Assembly",
       views: "Views", iso: "Iso", path_horizontal: "Path horizontal", top: "Top", front: "Front", side: "Side", beam_axis: "Along beam",
@@ -103,6 +105,8 @@
       engineering: "工程", realistic: "写实", renderStyle: "渲染",
       previewNote: "外观为预览估计", axisContrast: "高亮设计光轴",
       detailedModels: "已加载 {n} 款零件的精细模型", simplifiedModels: "当前使用简化模型",
+      parametricModels: "已加载 {n} 款参数化预览模型", referencePose: "单件参考姿态，未检查装配与实物适配。",
+      envelopeOnly: "当前仅显示目录外形包围盒。",
       previewUnavailable: "当前设备无法启用写实光照，保留工程视图。",
       OPTICAL_SIMULATION_VIEW: "光学仿真视图", EXPERIMENTAL_LAB_ASSEMBLY: "实验室装配视图",
       views: "视角", iso: "轴测", path_horizontal: "光路水平", top: "俯视", front: "前视", side: "侧视", beam_axis: "沿光束",
@@ -1582,13 +1586,16 @@
     $("toggle-labels").textContent = t("labels_" + this.labelMode);
     $("lang").textContent = lang === "en" ? "中文" : "English";
     if (this.doc.view_kind === "EXPERIMENTAL_LAB_ASSEMBLY" && !$("render-style").disabled) {
-      var models = new Set();
+      var models = new Set(), parametric = new Set();
       this.doc.parts.forEach(function (p) {
         var f = p.facts || {};
         if (p.sku && ["F2_VENDOR_VISUAL", "F3_VENDOR_BREP"].includes(f.display_fidelity)) models.add(p.sku);
+        if (p.sku && f.display_fidelity === "F1_PARAMETRIC") parametric.add(p.sku);
       });
-      var detail = models.size ? t("detailedModels").replace("{n}", models.size) : t("simplifiedModels");
-      $("preview-note").appendChild(el("div", "count", detail));
+      var details = [];
+      if (models.size) details.push(t("detailedModels").replace("{n}", models.size));
+      if (parametric.size) details.push(t("parametricModels").replace("{n}", parametric.size));
+      $("preview-note").appendChild(el("div", "count", details.join(" · ") || t("simplifiedModels")));
     }
     var stageOnly = (this.doc.notes || []).some(function (n) { return n.code === "PLAN_TRANSLATION_STAGE_ONLY"; });
     var title = t(stageOnly ? "stageOnly" : this.doc.view_kind);
@@ -1601,6 +1608,8 @@
     (this.doc.notes || []).forEach(function (n) {
       var text = n.code === "FAR_PLANE" ? t("farPlane").replace("{id}", n.id).replace("{d}", fmt(n.distance_mm)) : (n.text || "");
       if (n.code === "PLAN_TRANSLATION_STAGE_ONLY") text = t("stageOnlyNote");
+      if (n.code === "CATALOG_REFERENCE") text = t("referencePose");
+      if (n.code === "CATALOG_ENVELOPE") text = t("envelopeOnly");
       if (n.code === "TRANSLATION_STAGE_MOTION_ESTIMATE") text = valueText(n.motion_basis || n.text);
       notes.appendChild(el("div", "", text));
     });

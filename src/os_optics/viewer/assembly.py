@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import math
 import re
+from collections.abc import Mapping
 from dataclasses import replace
 from hashlib import sha256
 from typing import TYPE_CHECKING, Any
@@ -310,6 +311,7 @@ def assembly_view_scene(package: AssemblyPreviewPackageV1, *, validation: Any = 
                         focus_items: Any = None, supply: Any = None, display: DisplayAssets | StaticDisplay | None = None,
                         mechanical_binding: tuple[str, str] | None = None,
                         display_skus: frozenset[str] | None = None,
+                        seat_fits: Mapping[str, dict[str, Any]] | None = None,
                         mechanical_source: LoadedMechanicalDocument | None = None) -> ViewerScene:
     """The view of a verified package (``os_optics.assembly.load_assembly_preview`` or the client helper's
     in-memory preview). Reads only ``package.scene`` and ``package.files`` -- and, to colour the parts by their checks,
@@ -317,7 +319,8 @@ def assembly_view_scene(package: AssemblyPreviewPackageV1, *, validation: Any = 
     ``focus_items`` (part refs) are highlighted and framed; ``supply`` (``{part_ref: supply}``) goes into the facts.
     For optional display replacement, the caller supplies the package's trusted (version, raw SHA-256) binding.
     ``display_skus`` can restrict lookup to the identities belonging to that document.
-    A matching ``mechanical_source`` supplies the fork screw seat when the package lacks a separate marker."""
+    A matching ``mechanical_source`` supplies the fork screw seat and allows moving a unique retainer
+    to the contact in the source plan's ``seat_fits``."""
 
     if not isinstance(package, AssemblyPreviewPackageV1):
         raise AssemblyViewError("view_assembly needs a verified AssemblyPreviewPackageV1 (os_optics.assembly.load_assembly_preview)")
@@ -355,6 +358,13 @@ def assembly_view_scene(package: AssemblyPreviewPackageV1, *, validation: Any = 
         if assets is not None and sku is not None:
             if display_skus is None or sku in display_skus:
                 local_meshes, display_facts = assets.select(sku)
+                if local_meshes and seat_fits is not None and part.part_ref in seat_fits and mechanical_source is not None:
+                    from .display_fittings import fit_ring
+
+                    mount = mechanical_source.document.identity(sku)
+                    local_meshes, changes = fit_ring(local_meshes, mount.model_dump(mode="json", exclude_none=True),
+                                                     seat_fits[part.part_ref])
+                    display_facts = dict(display_facts, **changes) if local_meshes else changes
                 facts.update(display_facts)
             else:
                 facts["display_fallback"] = "part is outside the bound mechanical document"

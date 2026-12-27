@@ -242,6 +242,8 @@ If the edit cannot be applied, the commands derive the drawn Project into a sepa
 
 ### Optional display geometry
 
+Find a SKU with `os-optics catalog mechanical list`. Run `os-optics view --part SKU --fetch-display` to inspect its reference pose. This also works for synchronized composition parts. There is no placement or fit check in this view. A missing required body sends the entire part back to its catalog primitives. If only the collision bounds are available, the preview labels the envelope. Realistic mode counts CAD models and parametric previews separately by SKU. Select a part to inspect its source and fidelity.
+
 ```bash
 os-optics view preview.zip
 os-optics view plan --fetch-display
@@ -252,7 +254,7 @@ os-optics view plan --fetch-display --write-html assembly.html
 
 Choose **Engineering** (default) or **Realistic** in the assembly page’s Rendering menu. Engineering keeps the check colors. Realistic applies per-component GLB finishes, reflections and contact shading. Parts without detailed geometry keep their simplified meshes. Finishes are preview estimates. On first use Realistic hides labels and outlines and accents a single-color design axis with no assigned wavelength. Each mode remembers these settings. Use **Save PNG** for the interactive look. `--snapshot` uses software rendering. Display choices never change optical tracing, placement or collision checks.
 
-Pass the snapshot saved by `compose solve` to `--composition`. Include the original plan directory and catalog inputs for a bound composition. Omit the plan directory for a standalone composition. The Viewer replays the snapshot against the current revision and checks its bindings before fetching assets for the base and additional static parts. Stale plans or catalogs stop the replay. A retaining ring or stud that cannot be matched to the selected hardware keeps the part in simplified form. The standalone `compose solve --html` preview does not request detailed assets.
+Pass the snapshot saved by `compose solve` to `--composition`. Include the original plan directory and catalog inputs for a bound composition. Omit the plan directory for a standalone composition. The Viewer replays the snapshot against the current revision and checks its bindings before fetching assets for the base and additional parts. Stale plans or catalogs stop the replay. Moving bodies follow the solved poses. Retaining rings, jaws and iris openings reflect the known configuration. Insufficient placement data keeps the simplified part and records the fallback reason. The standalone `compose solve --html` preview does not request detailed assets.
 
 An internal trial may specify a local appearance file with `OPENSCI_CAD_APPEARANCE`. Finishes require matching source and mesh digests. Direct CAD uses a neutral finish without a valid match. Default exports omit private finish ranges.
 

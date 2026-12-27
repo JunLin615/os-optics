@@ -16,6 +16,14 @@ _SHA256 = re.compile(r"[0-9a-f]{64}")
 _STALE = "STALE_OR_INCONSISTENT_SELF_CENTERING_PLAN"
 
 
+def jaw_pose(position, base_q, pivot, degrees):
+    """Transform a nominal jaw point by p + R(q - p), then place the base."""
+    half_angle = radians(degrees) / 2
+    joint = (cos(half_angle), sin(half_angle), 0, 0)
+    shift = sub(pivot, rotate(joint, pivot))
+    return _pose(add(position, rotate(base_q, shift)), q_normalize(q_mul(base_q, joint)))
+
+
 def _numbers(values, count):
     return numbers(values, count, "INVALID_SELF_CENTERING_NUMBERS")
 
@@ -123,11 +131,7 @@ class SelfCenteringPlanner:
 
         bodies = {"base": _pose(position, base_q)}
         for jaw, angle in zip(config.jaws, case.angles_deg, strict=True):
-            half_angle = radians(angle) / 2
-            joint = (cos(half_angle), sin(half_angle), 0, 0)
-            # Transform a nominal jaw point by p + R(q - p), then place the base.
-            shift = sub(jaw.pivot_mm, rotate(joint, jaw.pivot_mm))
-            bodies[jaw.body_key] = _pose(add(position, rotate(base_q, shift)), q_normalize(q_mul(base_q, joint)))
+            bodies[jaw.body_key] = jaw_pose(position, base_q, jaw.pivot_mm, angle)
 
         centre_x = case.centre_x_mm
         assert centre_x is not None

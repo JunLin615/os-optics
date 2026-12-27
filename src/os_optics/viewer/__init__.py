@@ -159,6 +159,7 @@ def plan_view_scene(revision: Any, context: Any, *, findings: Any = None, valida
 
         binding, skus = plan_display_binding(revision, context)
         display_options = {"display": display, "mechanical_binding": binding, "display_skus": skus,
+                           "seat_fits": projection.seat_fits,
                            "mechanical_source": context.mechanical.opensci if binding is not None else None}
     return assembly_view_scene(package, validation=validation, findings=plan_findings, focus_items=focus,
                                supply={ref: supply[ref] for ref in projection.parts if ref in supply}, **display_options)

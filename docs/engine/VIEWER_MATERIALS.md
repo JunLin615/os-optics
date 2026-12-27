@@ -169,8 +169,17 @@ geometry. Only simplified hardware uses category-based estimates. Check highligh
 Realistic initially hides labels and outlines and accents eligible design axes. Each mode retains its
 own overlay settings. Use the interactive **Save PNG** action to capture this appearance.
 
+The reference view (`os-optics view --part SKU --fetch-display`) looks up the SKU in the effective
+catalogs before opening a display source. The engineering record defines the required bodies.
+Reference poses keep their shared frame. In plans and compositions the Viewer uses solved body
+transforms and the selected fittings. These adjustments affect only presentation. The Realistic
+summary counts distinct SKUs per fidelity, including a separate parametric preview count.
+Each GLB primitive keeps its approved color, roughness, metalness and normals. Check highlighting
+can override the finish. Appearance estimates carry no mechanical or procurement authority.
+
 Run `node --test tests/test_viewer_finishes.mjs` for the presentation rules and
-`python -m pytest tests/test_composition_display.py` for replay, binding and placement.
+`python -m pytest tests/test_view_catalog_part.py tests/test_composition_display.py tests/test_composition_motion_display.py`
+for reference geometry, replay, binding and placement.
 
 For an authorized loopback CAD trial, the optional local environment variable `OPENSCI_CAD_APPEARANCE` names
 a JSON file (up to 4 MiB) containing `version` 1 and `assets` keyed by lowercase source SHA-256. Each entry binds

@@ -141,6 +141,15 @@ the draw. `BASE_CHANGED` means draw again. Plan outputs give `next_commands` as 
 command; `order quote` gives `{shell: text}` for its one command. Details:
 [assembly plans](docs/en/assembly-plan.md), [hardware](docs/en/hardware.md).
 
+### Inspect mechanical appearance
+
+Use `os-optics view --part SKU --fetch-display` for the reference pose of one synchronized part.
+For an actual placement use `os-optics view PLAN --fetch-display` or add `--composition SNAPSHOT`
+to replay a saved composition. Omit PLAN for a standalone composition. Select **Realistic** for
+component finishes and **Save PNG** for the current view. Check the reported sources and fallbacks.
+Parametric models and estimated finishes are for preview only. Use the assembly checks for fit.
+Offline HTML requires separate export rights.
+
 ## Tools, cases and skills
 
 ```bash

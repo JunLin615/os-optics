@@ -86,8 +86,9 @@ def register(subparsers: argparse._SubParsersAction) -> argparse.ArgumentParser:
                              "subdirectory of DIR per run, named after the run directory), an Assembly Preview Package (.zip or "
                              "directory), a local assembly plan directory, or a STEP/STP/IGS/IGES file")
     parser.add_argument("--fetch-display", action="store_true",
-                        help="plan or composition: fetch the bound display index and needed assets from the configured "
+                        help="plan, composition or part: fetch the bound display index and needed assets from the configured "
                              "catalog service (default: use eligible offline assets only)")
+    parser.add_argument("--part", metavar="SKU", help="show one mechanical catalog part at its reference pose")
     parser.add_argument("--composition", metavar="SNAPSHOT",
                         help="replay a synchronized composition on its original plan (omit TARGET for a standalone trial)")
     parser.add_argument("--revision", type=int, metavar="N", help="plan directory: show revision N (default: the head revision)")
@@ -513,6 +514,48 @@ def _open_display(binding, args: argparse.Namespace):
                                 fetch=args.fetch_display, usage=usage)
 
 
+def _part_view(targets, args: argparse.Namespace) -> int:
+    """Resolve the effective identity and publisher before opening any display catalog."""
+    from .cli_catalog import _assembly_index, _mechanical_sources
+    from .viewer.catalog_part import catalog_part_scene
+    from .viewer.display_geometry import StaticDisplay
+    from .viewer.optical import ViewerInputError
+
+    if targets or args.composition or args.no_checks or args.revision is not None or args.finding or args.catalog:
+        print("error: --part takes a SKU without a plan, composition or plan-specific options", file=sys.stderr)
+        return USAGE_ERROR
+    sources = _mechanical_sources(argparse.Namespace(mechanical=args.mechanical or ()))
+    if isinstance(sources, int):
+        return sources
+    sku = args.part
+    item = sources.identity(sku)
+    pin = None
+    if item is None:
+        index = _assembly_index(sources)
+        if isinstance(index, int):
+            return index
+        extras, _, pin = index
+        if sku not in extras:
+            _json_out({"status": "NOT_FOUND", "opensci_sku": sku})
+            return VIEW_INPUT_ERROR
+        row = extras[sku]
+    else:
+        row = item.payload()
+    base = sources.opensci
+    display = None
+    if base is not None and (pin or sources.publisher_of(sku) == "OPENSCI"):
+        binding = (base.document.mechanical_version, base.sha256)
+        source = _open_display(binding, args)
+        if source is not None:
+            display = StaticDisplay(source, binding)
+    try:
+        scene = catalog_part_scene(row, display=display, assembly_sha256=pin)
+    except (ViewerInputError, ValueError) as exc:
+        _json_out({"status": "ERROR", "error": {"code": "VIEW_INPUT_INVALID", "message": str(exc)}})
+        return VIEW_INPUT_ERROR
+    return present(scene, args)
+
+
 def _composition_view(targets, args: argparse.Namespace) -> int:
     """Recompute all placements against the local catalogs before requesting any display assets."""
     from .assembly_plan.component_trials import parse_object
@@ -599,6 +642,8 @@ def command(args: argparse.Namespace) -> int:
     from .viewer import ViewerInputError, optical_view_scene
 
     run_dirs = list(args.run_dir or ())
+    if getattr(args, "part", None) is not None:
+        return _part_view(run_dirs, args)
     if getattr(args, "composition", None) is not None:
         return _composition_view(run_dirs, args)
     if not run_dirs:

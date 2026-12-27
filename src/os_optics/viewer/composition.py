@@ -9,7 +9,7 @@ from ..assembly_plan.composition_reference import SCOPE
 from ..assembly_plan.kernel.catalog import KernelCatalog
 from ..assembly_plan.mechanical import MechanicalSources
 from ..assembly_plan.mechanical.model import VisualPrimitiveV1
-from .composition_display import composition_binding, static_part, supported_optic
+from .composition_display import composition_binding, static_part, supported_optic, trial_optic
 from .display_geometry import StaticDisplay
 from .laser_clamp import laser_clamp_scene
 from .model import ASSEMBLY_VIEW, ViewerScene, ViewMarker, ViewPart, quat_matrix
@@ -56,6 +56,10 @@ def composition_scene(planner, snapshot, *, display=None):
         parts.update((part.part_id, part) for part in native.parts)
         markers.extend(native.markers)
     rows = {p["id"]: p for p in snapshot["design_bom"]["parts"]}
+    hardware = {}
+    for field in ("accessories", "removed"):
+        for change in snapshot["design_bom"].get(field, ()):
+            hardware.setdefault(change.get("group"), []).append(change)
     for key, group in snapshot["groups"].items():
         if "source" not in group:
             continue
@@ -76,27 +80,34 @@ def composition_scene(planner, snapshot, *, display=None):
         name = key + ".clamp"
         parts[name] = ViewPart(name, "OTHER_SUPPORT", "Laser clamp", group["sku"], tuple(body))
     for name, row in rows.items():
-        if name in parts:
-            parts[name] = replace(parts[name], facts=dict(parts[name].facts, **row["pose"]))
-            continue
         reference = row.get("placement_basis") == SCOPE
         label = f"{row['role']} (assumed)" if reference else row["role"]
         facts = {"category": row["role"]}
         if reference:
             facts["placement_basis"] = SCOPE
         group = snapshot["groups"].get(row["group"], {})
+        # A clamp's local renderer supplies fallback shapes, but it must not mask the
+        # display-bound board or the detailed clamp. Leave native parts untouched.
+        can_replace = row["role"] == "LASER_CLAMP" or (not native and row["role"] == "BREADBOARD")
+        if assets is not None and (name not in parts or can_replace):
+            part, fallback = static_part(planner, assets, row, group, snapshot["request"]["board_sku"],
+                                         hardware.get(row["group"], ()))
+            if part is not None:
+                parts[name] = part
+                continue
+            facts.update(fallback)
+        if name in parts:
+            parts[name] = replace(parts[name], facts={**facts, **parts[name].facts, **row["pose"]})
+            continue
         if planner.native and name in targets and row["role"] == "OPTIC" and row.get("project_instance"):
             optic = supported_optic(planner, row)
             if optic is not None:
                 parts[name] = optic
                 markers = [m for m in markers if m.marker_id != row["project_instance"]]
                 continue
-        if assets is not None and not reference:
-            part, fallback = static_part(planner, assets, row, group, snapshot["request"]["board_sku"])
-            if part is not None:
-                parts[name] = part
-                continue
-            facts.update(fallback)
+        if optic := trial_optic(planner, row, group, label, facts):
+            parts[name] = optic
+            continue
         if meshes := _project_parts(planner.identities.get(row["sku"], {}), row, group):
             parts[name] = ViewPart(name, "OTHER_SUPPORT", label, row["sku"], meshes,
                                    dict(display_source="CATALOG_PRIMITIVES", **facts, **row["pose"]))

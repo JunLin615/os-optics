@@ -51,6 +51,14 @@ function setup(parts, wavelength_nm = null, view_kind = "EXPERIMENTAL_LAB_ASSEMB
   return { v, elements };
 }
 
+test("the model count separates parametric estimates from detailed CAD and counts each SKU once", () => {
+  const estimate = { display_source: "GLB", display_fidelity: "F1_PARAMETRIC" };
+  const items = [part("one", "MOUNT", estimate), { ...part("two", "MOUNT", estimate), sku: "one" }];
+  assert.equal(setup(items).elements["preview-note"].children[0].textContent, "Parametric previews · 1");
+  items.push(part("three", "MOUNT", { display_source: "GLB", display_fidelity: "F2_VENDOR_VISUAL" }));
+  assert.match(setup(items).elements["preview-note"].children[0].textContent, /Detailed models loaded · 1 .*Parametric previews · 1/);
+});
+
 test("verified finishes win over estimates; check colours and transparent optics survive", () => {
   const facts = { display_source: "GLB", display_fidelity: "F2_VENDOR_VISUAL" };
   const { v, elements } = setup([
