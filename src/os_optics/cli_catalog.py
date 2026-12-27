@@ -504,7 +504,7 @@ class _AssemblyIndex:
 
 
 def _assembly_index(sources) -> _AssemblyIndex | int:
-    """Join public trial identities for browsing only, leaving the resolver's source documents intact."""
+    """Join trial identities for browsing while preserving the original catalog documents."""
     from .assembly_plan.mechanical import canonical_mechanical_bytes
     from .assembly_plan.mechanical.model import MechanicalSourceKind
     from .catalog.assembly_catalog import load_assembly_catalog_for_sha

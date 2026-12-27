@@ -170,6 +170,9 @@ EXCEPTIONS: tuple[Raised, ...] = (
     Raised("os_optics.assembly.mesh:MeshError", "assembly mesh", A, MESH),
     Raised("os_optics.assembly_plan.mechanical.model:MechanicalCatalogError", "mechanical catalog", A, MECHANICAL),
     Raised("os_optics.assembly_plan.contract:AssemblyPlanError", "assembly plan", A, PLAN),
+    Raised("os_optics.assembly_plan.component_trials:TrialError", "assembly trial", A),
+    Raised("os_optics.assembly_plan.kernel.lens_tube:LensTubeError", "lens tube placement", A),
+    Raised("os_optics.assembly_plan.kernel.translation_stage:StageObstacle", "translation stage placement", A),
     Raised("os_optics.assembly_plan.kernel.models:AssemblyResolutionRefusal", "assembly plan", A),  # derive: plan findings
     Raised("os_optics.assembly_plan.kernel.resolve:_ChainFailure", "assembly plan", X),  # the search tries the next mount
     Raised("os_optics.assembly_plan.kernel.resolve:_BudgetExhausted", "assembly plan", X),  # becomes a budget refusal
