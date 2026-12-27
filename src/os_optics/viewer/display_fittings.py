@@ -89,6 +89,18 @@ def fit_ring(meshes, identity, fit, replacement=None):
     return meshes[:index] + (ring,) + meshes[index + 1:], changes
 
 
+def fit_mirror_rings(meshes, identity, selected):
+    """Neutral shell only. Both estimated retainers are drawn at their computed contact planes."""
+    rings = []
+    for key in ("FRONT_RETAINER", "BACK_RETAINER"):
+        if key not in selected:
+            return _fallback("incomplete mirror retainers")
+        row = selected[key]
+        rings.append(_annulus(row["start_x_mm"], row["thickness_mm"], identity["centre_height_mm"],
+                              row["throat_mm"] / 2, row["outer_mm"] / 2))
+    return meshes + _primitives(rings, _REPLACEMENT_RING_RGB), {"display_retainers": "assumed_opposed_rings"}
+
+
 def fit_stud(meshes, identity, stud):
     """Remove the original tip, optionally fitting the explicit post and mount ends of the new stud."""
     top = identity["length_mm"]

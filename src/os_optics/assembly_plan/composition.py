@@ -13,6 +13,7 @@ from .component_trials import ComponentTrials, TrialError, encode, parse_object,
 from .composition_layout import Layout
 from .kernel.catalog import KBoard, KernelCatalog, KMount, KPost
 from .mechanical import MechanicalSources
+from .part_settings import read_settings
 from .workflow import open_plan
 
 LIBRARY = "opensci.assembly_plan.composition_inputs"
@@ -170,6 +171,12 @@ class CompositionPlanner:
             # components, but never put a preview identity into the ordinary support solver.
             trial_document(mechanical, list(empty.values()))
             self.identities.update(empty)
+        self.part_settings = read_settings(doc, self.identities)
+        for spec in self.recipes.values():
+            if "project_seat" in spec:
+                from .project_seat import validate
+
+                validate(spec, self.identities.get(spec["sku"], {}))
         self.native = None
         self.path = plan
         if plan is not None:
@@ -226,10 +233,13 @@ class CompositionPlanner:
                     "collision",
                     "mounting",
                     "host_recipe",
+                    "project_seat",
                     "grid",
                 )
                 if k in spec
             }
+            if spec["sku"] in self.part_settings:
+                rows[name]["part_settings"] = deepcopy(self.part_settings[spec["sku"]])
             if spec["kind"].startswith("reference_"):
                 from .composition_reference import SCOPE
 
@@ -248,33 +258,49 @@ class CompositionPlanner:
             return screen(self, rows, instance, geometry_only=geometry_only)
         if geometry_only:
             raise TrialError("PROJECT_INSTANCE_REQUIRED")
-        return dict(bindings=dict(self.pins), recipes=rows)
+        result = dict(bindings=dict(self.pins), recipes=rows)
+        if self.part_settings:
+            result["part_settings"] = deepcopy({k: v for k, v in self.part_settings.items() if sku is None or k == sku})
+        return result
 
     def _place(self, state, choice):
-        from .composition_parts import place
-
         name = choice["recipe"]
         spec = self.recipes.get(name)
         if not spec:
             raise TrialError("UNKNOWN_RECIPE", recipe=name)
-        missing = sorted(set(spec.get("requires", [])) - set(choice.get("approve", [])))
+        loaded = "project_seat" in choice
+        required = spec.get("requires", [])
+        if loaded:
+            from .project_seat import actions
+
+            if choice["project_seat"] is not True or "project_seat" not in spec or not self.native:
+                raise TrialError("PROJECT_SEAT_UNAVAILABLE")
+            required = actions(spec)
+        missing = sorted(set(required) - set(choice.get("approve", [])))
         if missing:
             raise TrialError("APPROVAL_REQUIRED", actions=missing)
-        if "GEOMETRY_ONLY" in choice.get("approve", []) and (
+        if not loaded and "GEOMETRY_ONLY" in choice.get("approve", []) and (
             "instance" not in choice or spec["kind"] not in ("post", "fixed_lens")
         ):
             raise TrialError("GEOMETRY_PREVIEW_REQUIRES_PROJECT_OPTIC")
         try:
+            if loaded:
+                from .project_seat import place
+            else:
+                from .composition_parts import place
+
             result = place(self, state, deepcopy(spec), choice)
         except (TypeError, KeyError, AttributeError, StopIteration) as exc:
             raise TrialError("INVALID_RECIPE_INPUT", recipe=name) from exc
         metadata = dict(conditions=spec.get("conditions", []))
-        if "instance" in choice and spec["kind"] in ("post", "fixed_lens", "iris", "lens_tube", "tube_clamp"):
+        if loaded:
+            metadata = dict(reference=dict(project_seat=spec["project_seat"], support=spec["support"]))
+        elif "instance" in choice and spec["kind"] in ("post", "fixed_lens", "iris", "lens_tube", "tube_clamp"):
             metadata = dict(reference={k: spec[k] for k in ("conditions", "parameters", "support") if k in spec})
         state.results[state.group] = dict(
             choice=choice,
             sku=spec["sku"],
-            limits=spec.get("limits", []),
+            limits=spec["project_seat"]["limits"] if loaded else spec.get("limits", []),
             **metadata,
             **result,
         )

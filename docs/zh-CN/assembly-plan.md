@@ -487,6 +487,28 @@ os-optics assembly plan compose reopen bound.json --plan PLAN
 
 退出码 0 只说明完成试算，状态仍为 `INCOMPLETE`，禁止导出采购清单。静态碰撞、光学性能、螺纹啮合、承载与实物安装分别核实。
 
+### 带镜预演和逐件允许偏差
+
+用 `os-optics catalog mechanical show SKU` 查看该料号在当前组合目录中的 `part_settings`。
+未配置的预演额度为零。普通镜座按 `holds.size_tolerance_mm` 初筛公称规格。
+
+| 字段 | 组合计算中的用途 |
+| --- | --- |
+| `entry_diameter_mm` | 所选螺纹版本的推算入口允许差，按直径计算。 |
+| `thickness_mm` | 带镜构型的轴向名义上限允许差，仍须有实际接触面。 |
+| `envelope_mm` | 单个静态筛查外形的单边偏差，按参与的筛查外形相加。 |
+| `neutral_bounds_mm` | 静止旋转座的 CAD 局部外形，供粗包络重叠时复查分离。 |
+
+对未装入镜座的项目实例查询 `compose list --plan PLAN --instance ID`。保留返回的
+`choice` 和 `project_seat: true`，逐项确认允许的假设。原来的空架、平片用途仍可单独选择。
+反射镜按反射面、实际厚度和假设的前后压环计算。分束光路需绑定运行并启用 `check_openings`，
+分别检查进出光路。曲面透镜按处方计算承肩与压环接触点。在 `fit.thread_entries` 中核对
+选用版本的 `gap_mm`、`allowance_mm`、`basis` 和判定。超差的版本不可用。
+
+重开后同时看 `screening.risks` 和 `screening.refinements`。容差带内的接触仍需核实。
+误差设置不允许错片、缺少搭边、遮挡、抢孔或刚性碰撞。带镜结果限于 `GEOMETRY_ONLY`，
+实物过孔、压紧、防脱、锁紧、承载和调节范围需另验。
+
 ### 编辑前比较支撑方案
 
 ```bash

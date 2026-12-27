@@ -10,6 +10,7 @@ from .composition_openings import opening_checks
 from .kernel.assemble import board_pose
 from .kernel.geometry import Pose, YawBox, is_yaw_only, overlap_depth, q_conj, rotate, segment_box_hit, sub
 from .kernel.resolve import _hole_xy
+from .part_settings import neutral_box, separated, within
 from .run_axes import matched_axes
 
 _CONTACT_MM = 1e-6
@@ -68,6 +69,10 @@ class Layout:
     def __init__(self, planner, board, request):
         self.board = board
         self.identities = planner.identities
+        self.settings = getattr(planner, "part_settings", {})
+        self.neutral = {}
+        self.screen_allowances = {}
+        self.refinements = []
         self.rows = {}
         self.holes = {}
         self.targets = {}
@@ -190,7 +195,7 @@ class Layout:
         row["parent"] = parent
         self.joints.append(dict(child=item, parent=parent, relation=row["role"], group=self.group))
 
-    def _check(self, mode, box, *, target=None, bore=None, checks=None):
+    def _check(self, mode, box, *, target=None, bore=None, checks=None, mirror_passages=None):
         if self.group is not None:
             lo, hi = box.bounds[:3], box.bounds[3:]
             if min(lo[0], lo[1], self.board.size_x_mm - hi[0], self.board.size_y_mm - hi[1]) < -_CONTACT_MM:
@@ -199,6 +204,8 @@ class Layout:
                 if segment_box_hit(start, end, box) is not None:
                     if target is not None and target in ends:
                         continue
+                    if mirror_passages and index in mirror_passages:
+                        continue  # Both legs verified at the ring, mouth and bevel of this housing.
                     if bore is not None:
                         row = self.rows[bore[0]]
                         if row["project_instance"] in ends and _through_bore(read_pose(row["pose"]), bore[1], box, start, end):
@@ -218,19 +225,38 @@ class Layout:
                 depth = overlap_depth(box, other)
                 if depth > _CONTACT_MM:
                     pair = dict(items=[box.owner, other.owner], depth_mm=depth)
-                    if other_mode == "reserved" or mode == other_mode == "solid":
+                    if other_mode == "reserved":
                         raise TrialError("INTER_GROUP_COLLISION", **pair)
+                    if separated(box, other, self.neutral):
+                        self.refinements.append(dict(code="SEPARATED_BY_STATIC_CAD_BOUNDS", **pair))
+                        continue
+                    if mode == other_mode == "solid":
+                        raise TrialError("INTER_GROUP_COLLISION", **pair)
+                    limits = [self.screen_allowances.get(item, 0) for item in pair["items"]]
+                    if sum(limits) > 0:
+                        pair.update(allowances_mm=limits, limit_mm=sum(limits))
+                        if within(depth, sum(limits)):
+                            self.refinements.append(dict(code="CONDITIONAL_ENVELOPE_CONTACT", **pair))
+                            continue
                     self.risks.append(dict(code="ENVELOPE_OVERLAP", **pair))
         self.boxes.append((self.group, mode, box))
 
     def add(
-        self, name, sku, role, frame, parent, *, profile=None, moving_frames=(), quantity=1, bore=None, opening=None, **extra
+        self, name, sku, role, frame, parent, *, profile=None, moving_frames=(), quantity=1, bore=None, opening=None,
+        mirror_passages=None, **extra
     ):
         if name in self.rows or (self.group and parent not in self.rows):
             raise TrialError("INVALID_COMPOSITION_PARENT", item=name, parent=parent)
         if profile is None:
             profile = self.identities.get(sku, {}).get("collision")
         mode, bodies = _geometry(name, profile, frame)
+        settings = self.settings.get(sku)
+        if settings and mode == "solid":
+            refined = neutral_box(self.identities[sku], settings, name, frame, profile, moving_frames)
+            if refined:
+                self.neutral[name] = refined
+        if settings and mode == "screen" and not moving_frames:
+            self.screen_allowances[name] = settings.get("envelope_mm", 0)
         if mode != "unverified" and any(p != frame for p in moving_frames):
             boxes = [outer(profile["bounds_mm"], p) for p in (frame, *moving_frames)]
             lo = tuple(map(min, zip(*(b[:3] for b in boxes))))
@@ -245,8 +271,8 @@ class Layout:
             if instance and part["kind"] == role and profile == part["collision"]:
                 checks = opening_checks(self.beams, instance, part, placement, frame, traced=bool(self.traced))
         if role != "BREADBOARD":
-            for body in bodies:
-                self._check(mode, body, bore=bore, checks=checks)
+            for i, body in enumerate(bodies):
+                self._check(mode, body, bore=bore, checks=checks, mirror_passages=mirror_passages if i == 0 else None)
         self.rows[name] = dict(
             id=name,
             sku=sku,
@@ -294,5 +320,8 @@ class Layout:
                 limits=["INTERNAL_FITS_AS_REPORTED", "NO_SWEPT_VOLUME", "NO_OPTICAL_REVALIDATION"],
                 **({"openings": self.openings} if self.openings is not None else {}),
                 **({"chief_axes": self.traced} if self.traced else {}),
+                **({"part_settings": {row["sku"]: self.settings[row["sku"]] for row in parts
+                                      if row["sku"] in self.settings}, "refinements": self.refinements}
+                   if self.settings else {}),
             ),
         )

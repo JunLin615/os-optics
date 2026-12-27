@@ -537,6 +537,30 @@ the carrier's sample optic and retainer. It follows the selected stage position.
 Exit 0 means the preview ran. The status remains `INCOMPLETE`, with no purchase export. Static clearance, optical
 performance, thread engagement, load capacity and actual installation require their own evidence.
 
+### Loaded mirrors, curved lenses and per-part allowances
+
+Inspect `os-optics catalog mechanical show SKU` for the optional `part_settings` bound to the
+composition catalog. The settings apply to previews of this SKU. Missing allowances are zero.
+The ordinary mount's `holds.size_tolerance_mm` still screens the nominal optic size.
+
+| Field | Use in a composition |
+| --- | --- |
+| `entry_diameter_mm` | Allowable shortfall in the estimated opening **diameter** for the selected thread. |
+| `thickness_mm` | Allowable axial shortfall for a reviewed loaded seat. A missing contact surface still fails. |
+| `envelope_mm` | One-sided allowance for a stationary screening envelope. Only participating screening envelopes contribute to the sum. |
+| `neutral_bounds_mm` | Additional CAD bounds of a stationary rotation mount. These can prove separation after a coarse overlap. |
+
+For a free Project instance use `compose list --plan PLAN --instance ID`. Keep the returned choice
+including `project_seat: true` and approve only the assumptions you accept. The loaded trial is
+distinct from the original empty housing or flat sample. A mirror uses its front face, actual
+thickness, assumed back support and two retaining rings. Bind the run and enable `check_openings`
+for split beams. A curved lens uses its prescription for both annular contacts. For `fit.thread_entries`
+read the selected variant, `gap_mm`, `allowance_mm`, `basis` and status. An excess blocks that variant.
+
+Check both `screening.risks` and `screening.refinements`. A conditional contact still needs inspection.
+Allowances cannot authorize a wrong part, missing aperture, blocked axis, duplicate hole or rigid
+collision. Loaded seats remain `GEOMETRY_ONLY`. Confirm the actual parts, locking and motion separately.
+
 ### Compare supports before editing
 
 ```bash

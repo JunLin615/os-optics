@@ -14,7 +14,7 @@ from ..layout.sections import Polygon
 from ..local import load_public_catalog
 from ..optical_view.glb import POLISHED_GLASS
 from .assembly import fork_head_estimate
-from .display_fittings import fit_iris, fit_laser, fit_pair, fit_ring, fit_stud, fit_tube
+from .display_fittings import fit_iris, fit_laser, fit_mirror_rings, fit_pair, fit_ring, fit_stud, fit_tube
 from .display_geometry import plan_display_binding
 from .model import ASSEMBLY_VIEW, ViewMesh, ViewPart, quat_matrix
 from .palette import ASSEMBLY_CLASS_BY_CATEGORY, class_table
@@ -109,6 +109,8 @@ def _fit_hardware(meshes, row, identity, group, hardware=(), planner=None):
     role = row["role"]
     selected = {h.get("purpose", h.get("role")): h for h in hardware}
     fit = group.get("seat", group.get("fit", {}))
+    if role == "MOUNT" and fit.get("support") == "ASSUMED_OPPOSED_RINGS":
+        return fit_mirror_rings(meshes, identity, selected)
     if role == "MOUNT" and "replacement_pair" in selected:
         spec = planner.recipes[group["choice"]["recipe"]]
         _, case = planner.trials[row["sku"]]._select(row["sku"], spec["case"])

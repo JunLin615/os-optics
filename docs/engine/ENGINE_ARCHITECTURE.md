@@ -200,6 +200,21 @@ It [checks every segment of a visit](../../tests/test_plan_run_axes.py) through 
 Any missing or ambiguous match keeps the entire nominal set. Saved plans without these paths replay
 unchanged. Ordinary support search still uses nominal axes.
 
+The optional `part_settings` map in the pinned composition inputs is keyed by public mechanical SKU.
+[Settings validation](../../src/os_optics/assembly_plan/part_settings.py) binds it to the combined identities.
+Missing allowances are zero. A preview can report a conditional diametral or axial shortfall, with
+the signed gap and provenance. Only approximate static screening envelopes contribute an allowance
+to a pair. A neutral CAD bound for a stationary rotary mount can independently prove separation after
+a proxy hit. The original bodies still check beam paths, reservations and board edges. The ordinary
+mechanical release, construction tolerances, claim of physical fit and purchasing rules are unchanged.
+
+An optional [loaded seat](../../src/os_optics/assembly_plan/project_seat.py) binds an explicit list of
+optical SKUs to an existing recipe. The planner rechecks the selected thread variant and curved
+contact annuli, or each incident and reflected path at both ends of every mirror opening. It exempts
+only those segments in the corresponding housing body. The choice reuses a native optical instance,
+requires explicit trial approvals and records unresolved contacts separately. The same solver runs
+on candidate probes, joint placement and [replay](../../tests/test_composition_seats.py).
+
 For tubes and irises, [fork checks](../../src/os_optics/assembly_plan/kernel/tube_contact.py)
 project the fork and arm bounds at the yaw of each reachable hole. The shoulder and known screw
 head also have to stay on the board. This only establishes a single static orientation.

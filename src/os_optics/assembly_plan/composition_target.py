@@ -70,37 +70,48 @@ def screen(planner, rows, instance, *, geometry_only=False):
     matches, rejected = {}, {}
     for name, row in rows.items():
         target = row.get("project_target")
-        if target != role and not (target == "optic" and base.rows[item]["role"] == "OPTIC"):
+        seat = row.get("project_seat")
+        loaded = bool(seat and role == ("mirror" if seat["kind"] == "front_mirror" else "lens"))
+        if not loaded and target != role and not (target == "optic" and base.rows[item]["role"] == "OPTIC"):
             continue
         actions = list(row.get("requires", []))
-        if geometry_only:
+        proposal = dict(recipe=name, instance=instance)
+        if loaded:
+            from .project_seat import actions as seat_actions
+
+            actions = seat_actions(row)
+            proposal["project_seat"] = True
+        elif geometry_only:
             if row["kind"] not in ("fixed_lens", "post"):
                 continue
             actions.append("GEOMETRY_ONLY")
         options = [actions]
-        if row["kind"] in ("post", "fixed_lens", "iris", "lens_tube", "tube_clamp"):
+        if loaded or row["kind"] in ("post", "fixed_lens", "iris", "lens_tube", "tube_clamp"):
             options.append([*actions, "RESELECT_SUPPORT"])
-        if row["kind"] in ("post", "fixed_lens"):
+        if loaded or row["kind"] in ("post", "fixed_lens"):
             options.extend(([*actions, "RESELECT_POST"], [*actions, "RESELECT_SUPPORT", "RESELECT_POST"]))
         for required in options:
-            probe = Layout(planner, board, {})
+            probe = Layout(planner, board, {"check_openings": True} if loaded else {})
             probe.group = "candidate"
             try:
-                planner._place(probe, dict(recipe=name, instance=instance, approve=required))
+                planner._place(probe, dict(proposal, approve=required))
                 result = probe.results[probe.group]
                 if result["scope"] in ("LOCAL_ONLY", "ALIGN_ONLY", "VIRTUAL_ONLY"):
                     raise TrialError("MISSING_CONNECTION_INPUT", scope=result["scope"])
             except ValueError as error:
                 rejected[name] = dict(sku=row["sku"], reason=str(error), details=getattr(error, "details", {}))
                 # A different post cannot repair a refused optic, an unreviewed jaw position or a bad datum.
-                if (row["kind"] in ("post", "fixed_lens") and "RESELECT_SUPPORT" in required
+                if ((loaded or row["kind"] in ("post", "fixed_lens")) and "RESELECT_SUPPORT" in required
                         and str(error) != "NO_COMPATIBLE_HOLDER"):
                     break
                 continue
             rejected.pop(name, None)
             matches[name] = dict(
-                sku=row["sku"], kind=row["kind"], requires=required, scope=result["scope"],
-                choice=dict(recipe=name, instance=instance), risks=probe.risks,
+                sku=row["sku"], kind=seat["kind"] if loaded else row["kind"], requires=required, scope=result["scope"],
+                choice=proposal, risks=probe.risks,
+                **({"refinements": probe.refinements} if probe.refinements else {}),
+                **({"part_settings": row["part_settings"]} if "part_settings" in row else {}),
+                **({"conditions": result["conditions"], "project_seat": row["project_seat"]} if loaded else {}),
                 holes=[list(h) for h, owner in probe.holes.items() if owner == probe.group],
                 **{k: result[k] for k in ("seat", "fit", "placement", "limits", "unverified", "holder_sku",
                                          "holder_reselected", "insertion_mm", "post_sku", "reference_post_sku",

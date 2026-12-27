@@ -81,9 +81,13 @@ A slot can allow coarse travel without fine adjustment. A fixed support cannot d
 
 Before reporting an unsupported catalog optic, check `support_search.instances` in the plan summary.
 Run `os-optics assembly plan compose list --plan PLAN --instance ID` for each unmounted target.
+For a reviewed curved lens or front mirror, keep the returned `project_seat` flag.
+Inspect `part_settings`, `fit` and any `refinements`. An empty housing or flat sample alone gives
+no evidence of a loaded fit. Keep conditional thread entry and opposed ring assumptions explicit.
 Inspect `recipes` and `rejected`. Each returned `choice` uses the existing instance. Review `requires`
 with the user before putting allowed actions in `choice.approve`. Solve with the same `--plan PLAN`,
 then reopen the snapshot and check the parent link, occupied holes, substitutions and risks.
+Report `screening.refinements` separately. A close envelope contact still needs verification.
 Inspect `diagnosis.base_supports` for neighbours that could move within the user's constraints.
 For competing groups, an explicit `order_budget` permits bounded retries in a different order.
 After changing the base, refresh the choices, digest and all shared checks before comparing designs.

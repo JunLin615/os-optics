@@ -503,11 +503,11 @@ def _assembly_index(sources):
 
     base = next((d for d in sources.documents if d.publisher == "OPENSCI" and d.source is MechanicalSourceKind.STORE), None)
     if base is None:
-        return {}, {}, None
+        return {}, {}, None, {}
     try:
         match = load_assembly_catalog_for_sha(base.sha256)
         if match is None:
-            return {}, {}, None
+            return {}, {}, None, {}
         from .assembly_plan.composition import CompositionPlanner
 
         raw, pin = match
@@ -519,7 +519,7 @@ def _assembly_index(sources):
                 route = routes.setdefault(sku, {"recipes": [], "component": sku in planner.trials, "preview_only": True,
                                                 "catalog": "ASSEMBLY" if sku in extras else "MECHANICAL"})
                 route["recipes"].append(name)
-        return extras, routes, pin
+        return extras, routes, pin, planner.part_settings
     except (CatalogError, ValueError, OSError, KeyError, TypeError, RecursionError) as exc:
         _out({"status": "ERROR", "error": {"code": "INVALID_ASSEMBLY_CATALOG", "message": str(exc),
                                            "recovery": ["os-optics catalog sync"]}})
@@ -557,7 +557,7 @@ def _mechanical_list(args: argparse.Namespace) -> int:
     index = _assembly_index(sources)
     if isinstance(index, int):
         return index
-    extras, routes, pin = index
+    extras, routes, pin, settings = index
     rows, choices, matches = [], {}, {}
     identities = [(i.payload(), sources.publisher_of(i.opensci_sku)) for i in sources.identities()]
     identities.extend((extras[sku], "OPENSCI") for sku in sorted(extras))
@@ -589,7 +589,10 @@ def _mechanical_list(args: argparse.Namespace) -> int:
                                          "scope": "SIZE_ONLY", "physical_fit": "UNVERIFIED"}}
     _out({"documents": _documents_in_effect(sources), "filters": {"kind": args.kind, "holds_size_mm": args.holds_size},
           **discovery,
-          **({"assembly_catalog": {"sha256": pin, "identities": len(extras), "choices": choices}} if pin else {}),
+          **({"assembly_catalog": {"sha256": pin, "identities": len(extras), "choices": choices,
+                                   **({"part_settings": {r["opensci_sku"]: settings[r["opensci_sku"]] for r in rows
+                                                         if r["opensci_sku"] in settings}} if settings else {})}}
+             if pin else {}),
           "total": len(rows), "identities": rows})
     return 0
 
@@ -601,7 +604,7 @@ def _mechanical_show(args: argparse.Namespace) -> int:
     index = _assembly_index(sources)
     if isinstance(index, int):
         return index
-    extras, routes, pin = index
+    extras, routes, pin, settings = index
     identity = sources.identity(args.sku)
     if identity is None and args.sku not in extras:
         _out({"status": "NOT_FOUND", "opensci_sku": args.sku, "documents": _documents_in_effect(sources),
@@ -609,6 +612,7 @@ def _mechanical_show(args: argparse.Namespace) -> int:
         return NOT_READY
     _out({"publisher": sources.publisher_of(args.sku) if identity is not None else "OPENSCI",
           "identity": identity.payload() if identity is not None else extras[args.sku],
+          **({"part_settings": settings[args.sku], "assembly_sha256": pin} if args.sku in settings else {}),
           **({"assembly": {**routes[args.sku], "sha256": pin,
                            "inspect": f"os-optics assembly plan compose list --sku {args.sku}"}}
              if args.sku in routes else {})})
