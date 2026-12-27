@@ -315,7 +315,7 @@ def _items(revision: Any) -> list[dict[str, Any]]:
             if chain:
                 row["chain"] = [chain[r].item_id for r in sorted(chain, key=lambda r: ("MOUNT", "POST", "POST_HOLDER", "FORK_CLAMP").index(r.value))]
             if item.placement is not None and item.placement.ranges:
-                row["ranges"] = [{"range_id": r.range_id, "min": r.min, "max": r.max, "unit": r.unit.value} for r in item.placement.ranges]
+                row["ranges"] = [r.model_dump(mode="json", exclude_none=True) for r in item.placement.ranges]
         if item.stage is not None:
             row["stage"] = item.stage.model_dump(mode="json")
             row["ranges"] = [r.model_dump(mode="json", exclude_none=True) for r in item.placement.ranges]
@@ -336,6 +336,16 @@ def _show(args: argparse.Namespace) -> int:
             doc["items"] = _items(revision)
         _out(doc)
     return _state_exit(revision)
+
+
+def _alternatives(args: argparse.Namespace) -> int:
+    from .assembly_plan.alternatives import alternatives
+
+    plan = _open(args)
+    base = plan.head
+    result = alternatives(base, plan.context(base), args.instance, fixations=args.fixations, mounts=args.mount or ())
+    _out(result)
+    return INPUT_REFUSED if "reason" in result else 0
 
 
 def _check(args: argparse.Namespace) -> int:
@@ -898,6 +908,15 @@ def register(assembly: Any) -> None:
     show.add_argument("--items", action="store_true", help="list every item with its supply, purchase, chain and ranges")
     show.add_argument("--json", action="store_true", help="print the whole revision document")
     _common(show)
+
+    trial = add("alternatives", "check proposed mount swaps or fixing holes without editing the ordinary plan",
+                _alternatives, "Each proposal starts at base_digest. Check overlays and user constraints separately.")
+    trial.add_argument("plan_dir")
+    trial.add_argument("--instance", required=True, help="Project instance of an optic on an ordinary support")
+    options = trial.add_mutually_exclusive_group(required=True)
+    options.add_argument("--fixations", action="store_true", help="try other reachable holes on the existing fork")
+    options.add_argument("--mount", action="append", metavar="SKU", help="try this mount and refit its chain (repeatable)")
+    _common(trial, revision=False)
 
     check = add("check", "re-check a revision with this Engine and the supplied catalogs (history is unchanged)", _check)
     check.add_argument("plan_dir")

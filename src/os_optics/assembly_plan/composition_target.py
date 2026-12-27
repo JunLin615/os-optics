@@ -53,6 +53,8 @@ def land(planner, state, choice, parts, position, place):
 
 def screen(planner, rows, instance, *, geometry_only=False):
     """Probe one free target on an isolated board per candidate. Never persist an approval or an edit."""
+    from .composition_feedback import blockers
+
     if not planner.native:
         raise TrialError("BASE_PLAN_REQUIRED")
     revision = planner.native[0]
@@ -105,7 +107,15 @@ def screen(planner, rows, instance, *, geometry_only=False):
                                          "post_reselected", "post_fit") if k in result},
             )
             break
+    for failure in rejected.values():
+        failure["diagnosis"] = blockers(failure["reason"], failure["details"], revision)
+    geometry = planner.native[1].optic_mechanics(revision.item(item))
+    dimensions = {} if geometry is None else dict(
+        category=geometry.category, shape=geometry.shape.value, size_mm=geometry.size_mm,
+        thickness_mm=geometry.thickness_mm, axial_extent_mm=[geometry.axial_min_mm, geometry.axial_max_mm],
+    )
     return dict(
         bindings=dict(planner.pins), board_sku=board.identity, instance=instance, optical_sku=base.rows[item]["sku"],
+        optic_dimensions=dimensions,
         scope="CANDIDATE_SCREENING_ONLY", geometry_only=geometry_only, recipes=matches, rejected=rejected,
     )

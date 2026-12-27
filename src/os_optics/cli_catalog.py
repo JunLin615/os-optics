@@ -59,6 +59,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import sys
 from pathlib import Path
 
@@ -288,7 +289,10 @@ def register(catalog_commands: argparse._SubParsersAction) -> None:
     listing = mechanical_sub.add_parser("list", help="one entry per identity: sku, kind, name, key facts, profile",
                                         description=MECHANICAL_DESCRIPTION)
     listing.add_argument("--kind", choices=MECHANICAL_KINDS, help="only this kind")
-    listing.add_argument("--holds-size", type=float, metavar="MM", help="only mounts that hold an optic of this size (mm)")
+    size = listing.add_mutually_exclusive_group()
+    size.add_argument("--holds-size", type=float, metavar="MM", help="filter the holds.size_mm field only")
+    size.add_argument("--optic-diameter", type=_diameter, metavar="MM",
+                      help="discover round mounts including jaw ranges and reference seats, without claiming fit")
     listing.add_argument("--json", action="store_true", help="print the identity documents in full")
     shown = mechanical_sub.add_parser("show", help="one identity document", description=MECHANICAL_DESCRIPTION)
     shown.add_argument("sku", metavar="SKU", help="an OS-MECH-* (or USER-MECH-*) identity")
@@ -522,6 +526,30 @@ def _assembly_index(sources):
         return LOCAL_INPUT_ERROR
 
 
+def _diameter(text: str) -> float:
+    value = float(text)
+    if not math.isfinite(value) or value <= 0:
+        raise argparse.ArgumentTypeError("expected a positive finite diameter in mm")
+    return value
+
+
+def _diameter_match(payload, diameter):
+    """Keep nominal size, toleranced fit, reference-only seats and jaw ranges distinct."""
+    if payload["kind"] != "MOUNT":
+        return None
+    if jaw := payload.get("self_centering"):
+        if jaw["diameter_min_mm"] <= diameter <= jaw["diameter_max_mm"]:
+            return "NOMINAL_JAW_RANGE"
+    if reference := payload.get("rotation_reference"):
+        if reference["optic_diameter_mm"] == diameter:
+            return "REFERENCE_DIAMETER"
+    holds = payload.get("holds")
+    if holds and holds["shape"] == "ROUND":
+        if abs(holds["size_mm"] - diameter) <= holds["size_tolerance_mm"] + 1e-9:
+            return "HOLDS_DIAMETER"
+    return None
+
+
 def _mechanical_list(args: argparse.Namespace) -> int:
     sources = _mechanical_sources(args)
     if isinstance(sources, int):
@@ -530,7 +558,7 @@ def _mechanical_list(args: argparse.Namespace) -> int:
     if isinstance(index, int):
         return index
     extras, routes, pin = index
-    rows, choices = [], {}
+    rows, choices, matches = [], {}, {}
     identities = [(i.payload(), sources.publisher_of(i.opensci_sku)) for i in sources.identities()]
     identities.extend((extras[sku], "OPENSCI") for sku in sorted(extras))
     for payload, publisher in identities:
@@ -542,6 +570,11 @@ def _mechanical_list(args: argparse.Namespace) -> int:
         ):
             continue
         sku = payload["opensci_sku"]
+        if args.optic_diameter is not None:
+            match = _diameter_match(payload, args.optic_diameter)
+            if match is None:
+                continue
+            matches[sku] = match
         if sku in routes:
             choices[sku] = routes[sku]
         rows.append(payload if args.json else {
@@ -550,7 +583,12 @@ def _mechanical_list(args: argparse.Namespace) -> int:
             **({"collision_mode": payload["collision"]["mode"]} if payload.get("collision") else {}),
             **({"assembly": routes[sku]} if sku in routes else {}),
             "profile": payload["profile"]["kind"]})
+    discovery = {}
+    if args.optic_diameter is not None:
+        discovery = {"diameter_screen": {"diameter_mm": args.optic_diameter, "matches": matches,
+                                         "scope": "SIZE_ONLY", "physical_fit": "UNVERIFIED"}}
     _out({"documents": _documents_in_effect(sources), "filters": {"kind": args.kind, "holds_size_mm": args.holds_size},
+          **discovery,
           **({"assembly_catalog": {"sha256": pin, "identities": len(extras), "choices": choices}} if pin else {}),
           "total": len(rows), "identities": rows})
     return 0

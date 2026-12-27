@@ -30,6 +30,7 @@ def _validate(request):
         "occupied",
         "obstacles_mm",
         "budget",
+        "order_budget",
         "base_digest",
         "check_openings",
         "stage_targets",
@@ -42,6 +43,8 @@ def _validate(request):
         raise TrialError("BOARD_AND_GROUPS_REQUIRED")
     if type(request.get("budget", 1)) is not int or request.get("budget", 1) < 1:
         raise TrialError("INVALID_SEARCH_BUDGET")
+    if type(request.get("order_budget", 1)) is not int or request.get("order_budget", 1) < 1:
+        raise TrialError("INVALID_ORDER_BUDGET")
     if any(not isinstance(request.get(key, []), list) for key in ("occupied", "obstacles_mm")):
         raise TrialError("INVALID_RESERVATIONS")
     for box in request.get("obstacles_mm", []):
@@ -277,8 +280,6 @@ class CompositionPlanner:
         )
 
     def _solve(self, request, locks):
-        from .composition_stage import detector_offsets
-
         request = parse_object(encode(request))
         groups = _validate(request)
         if request.get("base_digest") != self.pins.get("base_digest"):
@@ -290,6 +291,15 @@ class CompositionPlanner:
             raise TrialError("BOARD_AND_GROUPS_REQUIRED")
         if not locks.keys() <= {g["id"] for g in groups}:
             raise TrialError("LOCKED_GROUP_REMOVED")
+        if "order_budget" in request:
+            from .composition_feedback import retry_orders
+
+            return retry_orders(request, groups, lambda order, budget: self._try_order(request, locks, board, order, budget))
+        return self._try_order(request, locks, board, groups, request.get("budget"))
+
+    def _try_order(self, request, locks, board, groups, budget):
+        from .composition_stage import detector_offsets
+
         options = []
         for g in groups:
             choices = g["choices"]
@@ -310,7 +320,7 @@ class CompositionPlanner:
         failures = []
         tried = 0
         for sequence in product(*options):
-            if tried == request.get("budget", total):
+            if tried == budget:
                 break
             tried += 1
             start = prefix if cached else 0

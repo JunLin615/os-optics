@@ -42,6 +42,7 @@ def command(args):
     from .cli_assembly_plan import INPUT_REFUSED, _component_document, _out, _write_iris_files
     from .local import LocalRunError
 
+    planner = None
     try:
         planner = planner_for(
             _component_document(args.mechanical),
@@ -81,7 +82,13 @@ def command(args):
             if outputs:
                 _write_iris_files(outputs)
     except TrialError as exc:
-        _out({"status": "ERROR", "error": {"code": exc.code, "details": exc.details}})
+        error = {"code": exc.code, "details": exc.details}
+        if exc.details.get("failures"):
+            from .assembly_plan.composition_feedback import blockers
+
+            base = planner.native[0] if planner and planner.native else None
+            error["diagnosis"] = blockers(exc.code, exc.details, base)
+        _out({"status": "ERROR", "error": error})
         return INPUT_REFUSED
     except (
         ValueError,

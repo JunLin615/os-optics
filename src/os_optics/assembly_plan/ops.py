@@ -504,11 +504,16 @@ def op_set_hardware(edit: _Edit, op: Any) -> None:
     identity = edit.context.mechanical.identity(op.opensci_sku)
     if identity is None:
         raise edit.fail(PlanOpErrorCode.IDENTITY_UNKNOWN, f"{op.opensci_sku} is not in the mechanical documents in use",
-                        opensci_sku=op.opensci_sku)
+                        opensci_sku=op.opensci_sku, reason="NOT_IN_BASE_CATALOG",
+                        inspect="os-optics catalog mechanical show SKU")
     if identity.kind != ROLE_KIND[item.role]:
         raise edit.fail(PlanOpErrorCode.KIND_MISMATCH, f"{op.opensci_sku} is a {identity.kind}, not a {ROLE_KIND[item.role]}",
                         opensci_sku=op.opensci_sku)
     candidate = edit.context.kcatalog.member(op.opensci_sku)
+    if candidate is None and identity.collision and identity.collision.mode != "solid":
+        raise edit.fail(PlanOpErrorCode.KIND_MISMATCH, "ordinary supports require a verified solid collision profile",
+                        opensci_sku=op.opensci_sku, reason="COLLISION_PROFILE_NOT_SOLID",
+                        collision_mode=identity.collision.mode, inspect="os-optics assembly plan compose list --sku SKU")
     if isinstance(candidate, KRotationReference):
         raise edit.fail(PlanOpErrorCode.KIND_MISMATCH, "rotation reference mount has no verified support chain",
                         opensci_sku=op.opensci_sku, reason=ROTATION_REFERENCE_SUPPORT_UNSUPPORTED)

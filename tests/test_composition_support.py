@@ -108,3 +108,48 @@ def test_solver_cli_never_overwrites_a_snapshot(tmp_path, package):
     assert call("solve", *command)[0] != 0
     assert call("edit", path, "--expected-base", "f" * 64, *command)[0] != 0
     assert call("reopen", path)[1] == saved
+
+
+def test_retry_releases_a_greedy_hole_and_obeys_locks_and_budget(package, monkeypatch):
+    # Isolate the ordering policy with two small providers. Use the real Layout.claim and replay.
+    mechanical, library = package
+    planner = CompositionPlanner(mechanical, b"{}", library, trusted_sha256=sha(library))
+
+    def place(state, choice):
+        grid = choice.get("grid")
+        if grid is None:
+            grid = [6, 5] if (6, 5) not in state.holes else [6, 6]
+        state.claim(state.group, [grid])
+        state.results[state.group] = dict(choice=choice, scope="NOMINAL", grid=grid)
+
+    monkeypatch.setattr(planner, "_place", place)
+    flexible = dict(id="first", choices=[dict(recipe="seated")])
+    fixed = dict(id="second", choices=[dict(recipe="seated", grid=[6, 5])])
+    base = dict(board_sku=BOARD, groups=[flexible, fixed])
+    with pytest.raises(TrialError, match="FIXED_LAYOUT_REJECTED"):
+        planner.solve(base)
+    for patch in (dict(order_budget=1), dict(order_budget=2, budget=1)):
+        with pytest.raises(TrialError, match="SEARCH_BUDGET_EXHAUSTED") as error:
+            planner.solve(dict(base, **patch))
+        assert error.value.details["attempts"] == 1
+    with pytest.raises(TrialError, match="INVALID_ORDER_BUDGET"):
+        planner.solve(dict(base, order_budget=True))
+    allowed = dict(base, order_budget=2, budget=2)
+    result = planner.solve(allowed)
+    assert planner.reopen(result) == result and result["request"] == allowed
+    assert result["search"]["attempts"] == 2
+    assert [o["order"] for o in result["search"]["orders"]] == [["first", "second"], ["second", "first"]]
+    assert result["groups"]["first"]["grid"] == [6, 6] and result["groups"]["second"]["grid"] == [6, 5]
+    for first in (dict(flexible, locked=True), dict(fixed, id="first")):
+        with pytest.raises(TrialError, match="FIXED_LAYOUT_REJECTED") as error:
+            planner.solve(dict(allowed, groups=[first, fixed]))
+        assert error.value.details["attempts"] == (1 if first.get("locked") else 2)
+
+
+def test_retry_does_not_approve_or_remove_a_choice(package):
+    mechanical, library = package
+    planner = CompositionPlanner(mechanical, b"{}", library, trusted_sha256=sha(library))
+    with pytest.raises(TrialError, match="FIXED_LAYOUT_REJECTED") as exc:
+        planner.solve(dict(request(approve=[]), order_budget=3))
+    assert exc.value.details["attempts"] == 1
+    assert exc.value.details["failures"][0]["reason"] == "APPROVAL_REQUIRED"

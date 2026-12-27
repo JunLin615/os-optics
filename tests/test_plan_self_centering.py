@@ -202,6 +202,13 @@ def test_cli_unfiltered_and_size_filter(tmp_path, row, empty_catalog_store):
     preview = next(r for r in result["identities"] if r["opensci_sku"] == SKU)
     assert code == 0 and "holds" not in preview["facts"]
     assert preview["facts"]["nominal_diameter_range_mm"] == [3, 40]
+    for diameter in ("3", "25", "40"):
+        code, result = _cli(*base, "--optic-diameter", diameter)
+        assert code == 0 and result["diameter_screen"]["matches"][SKU] == "NOMINAL_JAW_RANGE"
+        assert result["diameter_screen"]["physical_fit"] == "UNVERIFIED"
+    for diameter in ("2.99", "40.01"):
+        code, result = _cli(*base, "--optic-diameter", diameter)
+        assert code == 0 and SKU not in result["diameter_screen"]["matches"]
     code, result = _cli(*base, "--holds-size", "50.8")
     assert code == 0 and [r["opensci_sku"] for r in result["identities"]] == ["OS-MECH-TEST-LENS-MOUNT-FIXED-D50"]
 

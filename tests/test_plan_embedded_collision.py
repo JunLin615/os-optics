@@ -243,6 +243,23 @@ def test_json_api_uses_the_embedded_shapes_and_preserves_incomplete_results():
     assert any(row["code"] == "LAYOUT_NOT_EVALUATED" for row in result["findings"])
 
 
+def test_swap_distinguishes_unverified_geometry_from_a_thread_mismatch(tmp_path):
+    from plan_helpers import ROTATION_MOUNT
+
+    doc = document()
+    mount = next(item for item in doc["identities"] if item["opensci_sku"] == ROTATION_MOUNT)
+    mount["collision"].update(mode="unverified", quality="quarantined", bodies=[])
+    data = packed(doc)
+    plan = tmp_path / "base"
+    ap.derive_plan(h.project("focus", catalog()), out_dir=plan, catalog=catalog(), mechanical=[data])
+    with pytest.raises(ap.AssemblyPlanError) as error:
+        ap.open_plan(plan, catalog=catalog(), mechanical=[data]).edit([
+            dict(op="set_hardware", item_id="mnt-1", opensci_sku=ROTATION_MOUNT)
+        ])
+    assert error.value.details["reason"] == "COLLISION_PROFILE_NOT_SOLID"
+    assert error.value.details["collision_mode"] == "unverified"
+
+
 def test_json_api_preview_requires_the_exact_embedded_release():
     project = h.project("focus", catalog()).payload()
     raw = packed(document())

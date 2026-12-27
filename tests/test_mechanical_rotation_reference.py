@@ -136,6 +136,10 @@ def test_cli_list_show_and_holds_filter(tmp_path, capsys):
     assert json.loads(capsys.readouterr().out)["identity"]["rotation_reference"] == row()["rotation_reference"]
     assert main([*prefix, "list", *source, "--holds-size", "20"]) == 0
     assert SKU not in {item["opensci_sku"] for item in json.loads(capsys.readouterr().out)["identities"]}
+    assert main([*prefix, "list", *source, "--optic-diameter", "20", "--json"]) == 0
+    result = json.loads(capsys.readouterr().out)
+    assert result["diameter_screen"]["matches"][SKU] == "REFERENCE_DIAMETER"
+    assert result["diameter_screen"]["scope"] == "SIZE_ONLY"
 
 
 def test_pinned_and_unpinned_resolution():
