@@ -238,9 +238,13 @@ def read_run_record(run: Any) -> LocalValidationRecordV1 | None:
                                 {"run": str(run), "reason": type(exc).__name__}) from None
 
 
-def run_binding(record: LocalValidationRecordV1) -> dict[str, Any]:
+def run_binding(record: LocalValidationRecordV1, run: Any, context: PlanContext) -> dict[str, Any]:
+    from .run_axes import verified_axes
+
+    axes = verified_axes(run, record, context)
     return {"local_validation_hash": {"profile": "osc1", "digest": record.record_hash(), "subject": LOCAL_VALIDATION_SUBJECT},
-            "project_hash": {"profile": "osc1", "digest": record.project.project_hash.digest, "subject": PROJECT_SUBJECT}}
+            "project_hash": {"profile": "osc1", "digest": record.project.project_hash.digest, "subject": PROJECT_SUBJECT},
+            **({"chief_axes": axes} if axes else {})}
 
 
 def default_options(sources: MechanicalSources, **changes: Any) -> DeriveOptionsV1:
@@ -405,13 +409,13 @@ def derive_plan(project: Any, *, out_dir: str | Path | None = None, run: Any = N
     revision_number = 1 if not rederive else base.revision + 1  # type: ignore[union-attr]
     parent = None if not rederive else base.content_digest  # type: ignore[union-attr]
     try:
+        context = plan_context(document, optical, sources, local_validation=record)
         outcome = derive_plan_content(document, optical, sources, derive_options, from_revision=base,
-                                      run=None if record is None else run_binding(record), plan_id=plan_id,
+                                      run=None if record is None else run_binding(record, run, context), plan_id=plan_id,
                                       revision=revision_number, parent_digest=parent, configuration_id=configuration_id)
     except (KeyError, ValueError) as exc:
         raise AssemblyPlanError(AssemblyPlanErrorCode.PROJECT_REJECTED, f"the Project cannot be planned: {exc}"[:MAX_TEXT]) from None
     content = outcome.content
-    context = plan_context(document, optical, sources, local_validation=record)
     check = check_content(content, context, derive_findings=outcome.derive_findings)
     revision = check.revision(content)
     if target is None:
@@ -606,7 +610,7 @@ class OpenPlan:
             head = self.directory.revision()
             context = self.context(head, mechanical=mechanical)
             payload = head.content()
-            payload["bindings"] = {**payload["bindings"], "optics_run": run_binding(record)}
+            payload["bindings"] = {**payload["bindings"], "optics_run": run_binding(record, run, context)}
             payload.update(revision=head.revision + 1, parent_digest=head.content_digest, origin=PlanOriginV1.REBIND.value)
             from dataclasses import replace
 

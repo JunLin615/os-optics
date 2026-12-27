@@ -191,6 +191,15 @@ or outgoing beam segment only if both ends of the axial overlap lie strictly ins
 All other segments retain the ordinary box check. This check covers axes only. A composition never
 promotes a trial into a native revision or authorizes procurement.
 
+When binding a complete optical run for a branched layout, [run axes](../../src/os_optics/assembly_plan/run_axes.py)
+verify the result and its input and result hashes against the local record. The revision digest covers
+the optional `bindings.optics_run.chief_axes` polylines in design coordinates. With `check_openings`,
+every route must match the current Project, component visits, parent branch and absorbing endpoint.
+The composition transforms the matched surfaces into the board frame for both screening and viewing.
+It [checks every segment of a visit](../../tests/test_plan_run_axes.py) through a supported opening.
+Any missing or ambiguous match keeps the entire nominal set. Saved plans without these paths replay
+unchanged. Ordinary support search still uses nominal axes.
+
 For tubes and irises, [fork checks](../../src/os_optics/assembly_plan/kernel/tube_contact.py)
 project the fork and arm bounds at the yaw of each reachable hole. The shoulder and known screw
 head also have to stay on the board. This only establishes a single static orientation.

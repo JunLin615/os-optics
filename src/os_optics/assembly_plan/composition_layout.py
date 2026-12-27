@@ -10,6 +10,7 @@ from .composition_openings import opening_checks
 from .kernel.assemble import board_pose
 from .kernel.geometry import Pose, YawBox, is_yaw_only, overlap_depth, q_conj, rotate, segment_box_hit, sub
 from .kernel.resolve import _hole_xy
+from .run_axes import matched_axes
 
 _CONTACT_MM = 1e-6
 _ZERO = Pose((0.0, 0.0, 0.0))
@@ -78,6 +79,7 @@ class Layout:
         self.boxes = []
         self.risks = []
         self.openings = [] if request.get("check_openings") else None
+        self.traced = {}
         self.beams = []
         self.project = None
         self.observation_points = {}
@@ -109,10 +111,14 @@ class Layout:
             self.observation_points[plane.observation_id] = list(transform.apply(point))
             if plane.device_instance_id is None:
                 obs["pose"] = coordinates(transform.compose(read_pose(obs["pose"])))
+        matched = matched_axes(revision, context) if self.openings is not None else {}
         for path in context.beam_axes:
+            axis = matched.get(path.path_key, path)
+            if path.path_key in matched:
+                self.traced[path.path_key] = dict(path_id=axis.path_id, wavelength_nm=axis.wavelength_nm)
             self.beams.extend(
-                (path.path_key, transform.apply(a), transform.apply(b), path.through[i:i + 2] if path.through else ())
-                for i, (a, b) in enumerate(pairwise(path.points_design_mm))
+                (path.path_key, transform.apply(a), transform.apply(b), axis.through[i:i + 2] if axis.through else ())
+                for i, (a, b) in enumerate(pairwise(axis.points_design_mm))
             )
         for item in revision.items:
             placement = item.placement
@@ -237,7 +243,7 @@ class Layout:
             instance = self.rows[target]["project_instance"]
             part = self.identities[sku]
             if instance and part["kind"] == role and profile == part["collision"]:
-                checks = opening_checks(self.beams, instance, part, placement, frame)
+                checks = opening_checks(self.beams, instance, part, placement, frame, traced=bool(self.traced))
         if role != "BREADBOARD":
             for body in bodies:
                 self._check(mode, body, bore=bore, checks=checks)
@@ -287,5 +293,6 @@ class Layout:
                 unverified=[row["id"] for row in parts if row["collision"] == "unverified"],
                 limits=["INTERNAL_FITS_AS_REPORTED", "NO_SWEPT_VOLUME", "NO_OPTICAL_REVALIDATION"],
                 **({"openings": self.openings} if self.openings is not None else {}),
+                **({"chief_axes": self.traced} if self.traced else {}),
             ),
         )

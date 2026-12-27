@@ -562,7 +562,7 @@ def _run_optics(args: argparse.Namespace) -> int:
     except RunStopped:
         _note("the optics run stopped; the plan is unchanged")
         return INPUT_REFUSED
-    result = plan.bind_run(run.local_validation, mechanical=args.mechanical or None)
+    result = plan.bind_run(args.out, mechanical=args.mechanical or None)
     revision = result.revision
     _out(_summary(revision, plan.path, extra={"run_dir": args.out, "run_status": run.status.value,
                                               "local_validation_hash": run.local_validation.record_hash()}))

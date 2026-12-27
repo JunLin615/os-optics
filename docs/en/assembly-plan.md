@@ -596,9 +596,13 @@ os-optics view NEW/plan --composition NEW/composition.json --fetch-display
   observation ID. Offer stage alternatives as choices. Among equally screened combinations the search
   minimizes the worst adapter distance, then the sum. `screening.detector_offsets` gives the remaining
   board XYZ vector from each outer adapter face. A carrier and detector still need separate verification.
-- `check_openings` in the composition enables nominal axis checks for supported apertures.
-  Read `screening.openings` together with the warnings. An off-centre ray may reflect the assembly
-  approximation of a plate splitter. A positive margin does not establish full-beam clearance.
+- Set `check_openings` to check supported apertures. For a split beam, bind the complete optical run
+  with `derive --run` or `run-optics`. When all current paths match, `screening.chief_axes` maps each
+  branch to its traced path. The composition and its Viewer include refraction through both plate
+  surfaces. Each opening then reports `RUN_CHIEF_AXIS_ONLY`. Older plans, record-only bindings and
+  incomplete, stale or ambiguous routes retain `NOMINAL_AXIS_ONLY`. After rebinding, use the new
+  `base_digest` and solve again. The original snapshot still belongs to the original plan.
+  Read `screening.openings` together with the warnings. A positive margin covers the axis only.
 - `NEW/optimization.json` records the attempts, their scores or rejection reasons and the selected
   zero-based index. `frame_budget` limits frames, `composition.budget` limits combinations per frame.
   Check `truncated`. Failure describes only the sampled alternatives. The result remains a trial.

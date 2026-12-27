@@ -539,8 +539,11 @@ os-optics view NEW/plan --composition NEW/composition.json --fetch-display
 - 在 `composition` 里给出位移台组名到观察面 ID 的映射 `stage_targets`，例如 `{"receiver":"image"}`。
   用多个选项列出可用位移台方案。风险相同的组合先比较最远端距离，再比较距离之和。
   `screening.detector_offsets` 返回每块转接板外表面基准到目标的板坐标差。载具和实际探测头仍需单独验收。
-- 组合内 `check_openings` 启用已支持开口的名义光轴检查。同时阅读 `screening.openings` 和告警。
-  分束板横移的近似会影响偏心判断。余量为正只能说明名义轴线通过，整束通光仍需验证。
+- 在组合中启用 `check_openings` 检查已支持的开口。分束光路先用 `derive --run` 或 `run-optics`
+  绑定完整运行。所有分支与当前设计一一对应时，`screening.chief_axes` 列出对应路径，组合检查和
+  Viewer 都会计入分束板两面的折射。此时开口标记为 `RUN_CHIEF_AXIS_ONLY`。旧计划、单独的验证记录、
+  路径不完整、过期或匹配有歧义时仍用 `NOMINAL_AXIS_ONLY`。重新绑定后用新的 `base_digest` 求解，
+  旧快照仍配原计划。结合告警阅读 `screening.openings`，余量为正仅说明轴线通过，整束通光仍需验证。
 - `NEW/optimization.json` 记录每次尝试、评分或拒绝原因及选中的零基序号。`frame_budget` 限制尝试的基准数，
   `composition.budget` 限制每个基准试用的组合数。检查 `truncated`。结论限于实际搜索的候选，组合保留试装状态。
 

@@ -95,8 +95,10 @@ change with `RESELECT_SUPPORT`. A rejected candidate at one frame may work at an
 user allows a rigid move, use `assembly plan compose optimize --plan PLAN --request search.json --out NEW`.
 Build the request from the pinned composition and allowed absolute frames. Protect required base holes
 with `keep_fixations`. Reopen `NEW/composition.json` against `NEW/plan`. Check `truncated`, each group’s
-scope, remaining detector offsets and aperture warnings. Report nominal axis checks, assumed housing,
-sensor attachment and physical verification separately.
+scope, remaining detector offsets and aperture warnings. For split beams bind the full run with
+`derive --run` or `run-optics` and use `check_openings`. Read `screening.chief_axes` and the scope
+of each opening. Both traced and nominal checks cover the axis only. Preserve the optical poses.
+Report assumed housing, sensor attachment and physical verification separately.
 
 To [share board holes and space](docs/en/assembly-plan.md#compose-a-shared-board), use the synchronized
 choices with `--plan PLAN` and the listed `bindings.base_digest`. Keep user constraints locked,

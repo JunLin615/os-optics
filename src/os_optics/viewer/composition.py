@@ -1,14 +1,18 @@
-"""Render one verified composition. Native parts retain their geometry and beams."""
+"""Render a verified composition with the same beam axes used to screen its accessories."""
 
 from dataclasses import replace
 
 import numpy as np
 
 from ..assembly_plan import glb
+from ..assembly_plan.composition_layout import yaw
 from ..assembly_plan.composition_reference import SCOPE
 from ..assembly_plan.kernel.catalog import KernelCatalog
+from ..assembly_plan.kernel.geometry import Pose
 from ..assembly_plan.mechanical import MechanicalSources
 from ..assembly_plan.mechanical.model import VisualPrimitiveV1
+from ..assembly_plan.run_axes import matched_axes
+from ..optical_view.colors import wavelength_display_rgb
 from .composition_display import composition_binding, static_part, supported_optic, trial_optic
 from .display_geometry import StaticDisplay
 from .laser_clamp import laser_clamp_scene
@@ -42,6 +46,17 @@ def _project_parts(identity, row, group):
                  for mesh in _primitives(primitives, tuple(identity.get("color_rgb", _BODY))))
 
 
+def _screened_beams(revision, context, native):
+    """Keep the nominal plan view independent. A composition can carry both arms of a real split."""
+    axes = matched_axes(revision, context)
+    frame = Pose(revision.frame.translation_mm, yaw(revision.frame.yaw_deg))
+    for beam in native:
+        axis = axes[beam.beam_id]
+        points = np.array([frame.apply(p) for p in axis.points_design_mm])
+        yield replace(beam, wavelength_nm=axis.wavelength_nm, rgb=wavelength_display_rgb(axis.wavelength_nm),
+                      runs=(("DESIGN_AXIS", points),), facts=dict(basis="RUN_CHIEF_AXIS_ONLY", path_id=axis.path_id))
+
+
 def composition_scene(planner, snapshot, *, display=None):
     native = None
     parts = {}
@@ -53,6 +68,8 @@ def composition_scene(planner, snapshot, *, display=None):
 
         revision, context, findings = planner.native
         native = plan_view_scene(revision, context, findings=findings, display=assets)
+        if snapshot["screening"].get("chief_axes"):
+            native = replace(native, beams=tuple(_screened_beams(revision, context, native.beams)))
         parts.update((part.part_id, part) for part in native.parts)
         markers.extend(native.markers)
     rows = {p["id"]: p for p in snapshot["design_bom"]["parts"]}

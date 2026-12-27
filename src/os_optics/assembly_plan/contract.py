@@ -628,14 +628,34 @@ class MechanicalBindingV1(StrictContractModel):
         return self
 
 
+class RunChiefAxisV1(StrictContractModel):
+    """A detected chief path in Project coordinates, retained for static board screening."""
+
+    path_id: str = Field(min_length=1)
+    parent_path_id: str | None = Field(default=None, min_length=1)
+    wavelength_nm: StrictFloat = Field(gt=0)
+    through: tuple[InstanceKey, ...] = Field(min_length=2)
+    points_design_mm: tuple[Vec3, ...] = Field(min_length=2)
+
+    @model_validator(mode="after")
+    def _aligned(self) -> RunChiefAxisV1:
+        if len(self.points_design_mm) != len(self.through):
+            raise ValueError("each chief-ray point must identify the element it visits")
+        return self
+
+
 class OpticsRunBindingV1(StrictContractModel):
     local_validation_hash: HashRef = Field(description="osc1 hash of the run's Local Validation Record.")
     project_hash: HashRef = Field(description="osc1 hash of the Project the run validated.")
+    chief_axes: tuple[RunChiefAxisV1, ...] | None = Field(
+        default=None, min_length=1, description="Verified chief rays for checking split-beam compositions offline.")
 
     @model_validator(mode="after")
     def _refs(self) -> OpticsRunBindingV1:
         _require_osc1(self.local_validation_hash, "local_validation_record", "bindings.optics_run.local_validation_hash")
         _require_osc1(self.project_hash, "project", "bindings.optics_run.project_hash")
+        if self.chief_axes and len({a.path_id for a in self.chief_axes}) != len(self.chief_axes):
+            raise ValueError("duplicate chief path")
         return self
 
 

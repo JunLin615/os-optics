@@ -1,4 +1,4 @@
-"""Nominal axis checks for the straight openings in static accessory previews."""
+"""Nominal or traced chief axis checks for straight openings in static accessory previews."""
 
 from itertools import pairwise
 from math import dist, hypot
@@ -22,11 +22,21 @@ def _diameter(part, placement):
     return min(clear, part["ring_opening_mm"], part["bore_diameter_mm"])
 
 
-def _visit(beams, index, instance):
-    """Join the two halves of one visit only, never different paths or separate return passes."""
+def _visit(beams, index, instance, traced):
+    """Join one visit only, never different paths or separate return passes."""
     key, a, b, ends = beams[index]
     if len(ends) != 2 or instance not in ends:
         return ()
+    if traced:
+        # A thick optic has intermediate surface hits. Traverse every such segment, including
+        # both exterior legs, so a deflection inside a tube cannot disappear in a chord.
+        lo = hi = index
+        while lo and beams[lo][3][0] == instance and beams[lo-1][0] == key and beams[lo-1][2] == beams[lo][1]:
+            lo -= 1
+        while (hi+1 < len(beams) and beams[hi][3][-1] == instance and beams[hi+1][0] == key
+               and beams[hi+1][1] == beams[hi][2]):
+            hi += 1
+        return [beams[lo][1], *(beams[i][2] for i in range(lo, hi + 1))]
     before = index if ends[1] == instance else index - 1
     if 0 <= before < len(beams) - 1:
         left, start, p, incoming = beams[before]
@@ -57,7 +67,7 @@ def _traverse(points, low, high):
     return worst, tilt
 
 
-def opening_checks(beams, instance, part, placement, frame):
+def opening_checks(beams, instance, part, placement, frame, *, traced=False):
     """Return evidence by layout segment. Missing evidence leaves the envelope warning in place."""
     kind = part["kind"]
     if kind == "MOUNT":
@@ -81,7 +91,7 @@ def opening_checks(beams, instance, part, placement, frame):
     inverse = q_conj(frame.rotation)
     checks = {}
     for index in range(len(beams)):
-        visit = _visit(beams, index, instance)
+        visit = _visit(beams, index, instance, traced)
         if not visit:
             continue
         local = [rotate(inverse, sub(p, centre)) for p in visit]
@@ -98,7 +108,7 @@ def opening_checks(beams, instance, part, placement, frame):
         elif offset > PREVIEW_POSITION_TOL_MM:
             risk = "BEAM_AXIS_OFF_CENTER"
         checks[index] = dict(
-            scope="NOMINAL_AXIS_ONLY", instance=instance, segment=index,
+            scope="RUN_CHIEF_AXIS_ONLY" if traced else "NOMINAL_AXIS_ONLY", instance=instance, segment=index,
             axial_interval_mm=[low, high], opening_diameter_mm=diameter,
             max_axis_offset_mm=offset, axis_clearance_mm=clearance, risk=risk,
         )
