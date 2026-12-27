@@ -12,6 +12,7 @@ from .tube_clamp import _place, _primitives
 
 # Chamfered and slotted rims need not sample both diametral extremes.
 _RIM_TOL = .05
+_REPLACEMENT_RING_RGB = (.19, .2, .22)
 
 
 def _fallback(reason):
@@ -162,7 +163,7 @@ def fit_pair(meshes, identity, fit, evidence):
     width = fit["ring_mm"]
     stations = [(left + right) / 2 + offset for offset in fit["ring_centres_mm"]]
     rings = tuple(_annulus(x - width / 2, width, centre, inner, outer) for x in stations)
-    return meshes + _primitives(rings, (.19, .2, .22)), {
+    return meshes + _primitives(rings, _REPLACEMENT_RING_RGB), {
         "display_ring_centres_mm": stations, "display_ring": "replacement_pair_preview_estimate",
     }
 

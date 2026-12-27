@@ -20,6 +20,8 @@ from .model import ASSEMBLY_VIEW, ViewMesh, ViewPart, quat_matrix
 from .palette import ASSEMBLY_CLASS_BY_CATEGORY, class_table
 from .tube_clamp import _extrude, _place
 
+_TRIAL_POSE_ATOL = 1e-6
+
 
 def composition_binding(planner):
     """The input catalog, replayed overlay and optional base must agree independently."""
@@ -77,7 +79,7 @@ def trial_optic(planner, row, group, label, facts):
         return None
     pose = row["pose"]
     body = next((b for b in group.get("trial_bodies", ()) if b["role"] == role and
-                 all(np.allclose(b[k], pose[k], rtol=0, atol=1e-6) for k in ("position_mm", "quaternion_wxyz"))), None)
+                 all(np.allclose(b[k], pose[k], rtol=0, atol=_TRIAL_POSE_ATOL) for k in ("position_mm", "quaternion_wxyz"))), None)
     if not body:
         return None
     details = dict(facts, basis="TRIAL_ONLY", display_source="TRIAL_OPTIC")

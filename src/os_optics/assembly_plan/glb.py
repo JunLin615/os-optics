@@ -42,6 +42,7 @@ _OCTANT_COS = (
 #: Segments of a full circle, and of a board hole marker's coarser circle.
 SEGMENTS = 32
 MARKER_SEGMENTS = 8
+_LENS_RADIAL_SEGMENTS = 16
 #: Points of a circle quadrant (``SEGMENTS / 4``).
 QUADRANT_POINTS = 8
 MM_PER_M = 1000.0
@@ -226,7 +227,7 @@ def tessellate(primitives: tuple[Any, ...], *, marker_primitives: int = 0) -> Pa
 
 def tessellate_lens(profile, bores_mm: Iterable[float] = ()) -> PartMesh:
     """Resolve the same optical surfaces and seating radii in packages and composed views."""
-    segments = 16
+    segments = _LENS_RADIAL_SEGMENTS
     edge = profile.diameter_mm / 2
     radii = sorted({*(edge * i / segments for i in range(segments + 1)),
                     *(bore / 2 for bore in bores_mm if bore / 2 < edge)})
