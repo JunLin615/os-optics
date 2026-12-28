@@ -241,13 +241,15 @@ def test_the_rod_s_side_and_surfaces_inside_it_end_the_path_out_of_model_scope()
     run = run_optical_project(document, catalog=None)
     result = run.result
     side = [i for i in result.issues if i.code.value == "GRADIENT_INDEX_UNSUPPORTED"]
-    assert side and "reaches the rod's side" in side[0].message
+    assert side[0].numerical_context["grin_limit"] == "ROD_SIDE"
+    assert side[0].numerical_context["chief_reach_mm"] > side[0].numerical_context["radius_mm"] == 1.0
     assert result.power_budget.conserved
     assert run.status == "OUT_OF_MODEL_SCOPE"
     inside = grin_project(QUARTER, planes=[plane("OUT", (QUARTER + 0.001, 0.0, 0.0), radius_mm=5.0), plane("MID", (1.0, 0.0, 0.0), radius_mm=5.0)])
     result = run_optical_project(inside, catalog=None).result
     issues = [i for i in result.issues if i.code.value == "GRADIENT_INDEX_UNSUPPORTED"]
-    assert issues and "observation/MID" in issues[0].message
+    assert issues[0].numerical_context["grin_limit"] == "INTERNAL_SURFACE"
+    assert issues[0].numerical_context["surface_id"] == "observation/MID"
     assert result.paths[0].termination == "GRADIENT_INDEX_UNSUPPORTED"
 
 
@@ -444,7 +446,7 @@ def test_light_leaving_the_rod_through_its_side_puts_the_power_behind_it_out_of_
     result = run.result
     (side,) = [i for i in result.issues if i.code.value == "GRADIENT_INDEX_UNSUPPORTED"]
     context = side.numerical_context
-    assert side.status.value == "OUT_OF_MODEL_SCOPE" and "reach the rod's side" in side.message
+    assert side.status.value == "OUT_OF_MODEL_SCOPE" and context["grin_limit"] == "PUPIL_RETIRED"
     assert context["pupil_rays_at_side"] == context["pupil_rays_left"] > 0
     assert abs(context["left_fraction"] - share) < 0.1
     (only,) = result.observations[0].arrivals
@@ -463,7 +465,7 @@ def test_light_leaving_the_rod_through_its_side_puts_the_power_behind_it_out_of_
     run = run_optical_project(_tilted(0.49, 0.02), catalog=None)
     (side,) = [i for i in run.result.issues if i.code.value == "GRADIENT_INDEX_UNSUPPORTED"]
     assert side.numerical_context["pupil_rays_left"] == 0 and side.numerical_context["envelope_sigmas"] > 3.0
-    assert "envelope" in side.message and run.status == "OUT_OF_MODEL_SCOPE"
+    assert side.numerical_context["grin_limit"] == "ENVELOPE_AT_SIDE" and run.status == "OUT_OF_MODEL_SCOPE"
     assert run.result.targets[0].assessment.value == "INDETERMINATE"
     # (a beam the rod holds whole: 0.45 rad, the reference finds no ray at the side; nothing is flagged)
     assert _side_share(0.45, 0.02) == 0.0
