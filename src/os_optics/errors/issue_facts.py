@@ -262,6 +262,46 @@ ISSUE_FACTS: Mapping[ErrorCode, tuple[IssueFact, ...]] = {
         IssueFact("failed_alignment", None, "GaussianAlignment identifying the failed axis alignment or coupling check"),
         IssueFact("failed_alignment_surface_id", None, "surface where the alignment first failed on this path or its parent"),
     ),
+    ErrorCode.MODEL_WAVELENGTH_OUTSIDE_BAND: (
+        IssueFact("path_id", None, "path incident on the tabulated element"),
+        IssueFact("wavelength_nm", "nm", "wavelength of the incident line"),
+        IssueFact("table_wavelengths_nm", "nm", "ordered wavelengths of the response table"),
+        IssueFact("points_only", None, "whether at least one quantity is stated only at discrete wavelengths"),
+        IssueFact("point_tolerance_rel", None, "relative tolerance for matching a discrete wavelength, zero for an exact match"),
+        IssueFact("nearest_row_quantities", None, "quantities taken from the nearest row"),
+        IssueFact("held_wavelength_nm", "nm", "nearest table wavelength used for the estimate"),
+    ),
+    ErrorCode.MODEL_FIELD_ANGLE_EXCEEDED: (
+        IssueFact("path_id", None, "path incident on the lens"),
+        IssueFact("field_angle_deg", "deg", "chief ray angle to the lens axis"),
+        IssueFact("max_field_angle_deg", "deg", "largest validated field angle"),
+    ),
+    ErrorCode.MODEL_BEAM_SIZE_EXCEEDED: (
+        IssueFact("path_id", None, "path incident on the lens"),
+        IssueFact("beam_radius_mm", "mm", "larger incident radius, null without a valid Gaussian state"),
+        IssueFact("max_beam_radius_mm", "mm", "largest validated beam radius"),
+    ),
+    ErrorCode.MODEL_POLARIZATION_NOT_VALIDATED: (
+        IssueFact("path_id", None, "path incident on the lens"),
+        IssueFact("validated_polarizations", None, "validated orientations in the local lens frame"),
+        IssueFact("orthogonal_power_fraction", None, "least fraction orthogonal to a validated polarization"),
+    ),
+    # Target-only findings use TargetResult.numerical_context. Comparison values use the enclosing metric's unit.
+    ErrorCode.METRIC_NOT_VALIDATED_FOR_ELEMENT: (
+        IssueFact("unvalidated_surface_ids", None, "crossed surfaces lacking validation for the target"),
+        IssueFact("validated_metric_surface_ids", None, "surface for each item in validated_metrics, in the same order"),
+        IssueFact("validated_metrics", None, "metrics validated at the corresponding surface"),
+        IssueFact("exposure", None, "whether the target needs an exposure at rated surfaces behind the element"),
+    ),
+    ErrorCode.TARGET_NOT_MET: (
+        IssueFact("comparison_end", None, "point, lower or upper according to the compared value"),
+        IssueFact("compared_value", None, "value that proves failure against the target's stated limits"),
+    ),
+    ErrorCode.TARGET_SELECTION_EMPTY: (
+        IssueFact("selector", None, "selector without a match, including the unit for a wavelength"),
+        IssueFact("requested", None, "requested selector value"),
+        IssueFact("available", None, "corresponding values present in the run"),
+    ),
     ErrorCode.RETARDER_OBLIQUE_INCIDENCE: (
         IssueFact("aoi_deg", "deg", "angle of incidence on the polarizing element"),
         IssueFact("warn_deg", "deg", "angle above which the thin-element polarization model is reported (retarder_warn_aoi_deg)"),

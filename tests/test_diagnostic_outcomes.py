@@ -121,17 +121,17 @@ def _two_lines(*targets: Target) -> ProjectSnapshot:
     return ProjectSnapshot(components=(laser,), observations=(det,), targets=targets)
 
 
-@pytest.mark.parametrize(("selector", "says"), [
-    ({"source_id": "GHOST"}, "source_id 'GHOST' is not a source of this run (sources: L)"),
-    ({"wavelength_nm": 700.0}, "no source line of the selected source(s) is at 700 nm (launched lines: 633 nm, 780 nm)"),
-    ({"parameters": {"path_id": "L#7"}}, "path_id 'L#7' is not a beam path"),
-    ({"parameters": {"crossing_index": 1}}, "crossing_index 1 does not occur"),
+@pytest.mark.parametrize(("selector", "key", "requested", "available"), [
+    ({"source_id": "GHOST"}, "source_id", "GHOST", ["L"]),
+    ({"wavelength_nm": 700.0}, "wavelength_nm", 700.0, [633.0, 780.0]),
+    ({"parameters": {"path_id": "L#7"}}, "path_id", "L#7", ["L#0", "L#1"]),
+    ({"parameters": {"crossing_index": 1}}, "crossing_index", 1, [0]),
 ])
-def test_a_selector_that_selects_nothing_is_unknown_not_zero(selector, says):
+def test_a_selector_that_selects_nothing_is_unknown_not_zero(selector, key, requested, available):
     result = run(_two_lines(_target("t", "det", maximum=1e-9, **selector)))
     (t,) = result.targets
     assert (t.status, t.value, t.issue_codes) == (Status.UNKNOWN, None, ("TARGET_SELECTION_EMPTY",))
-    assert says in t.message
+    assert t.numerical_context == {"selector": key, "requested": requested, "available": available}
     assert result.status is Status.UNKNOWN
 
 
