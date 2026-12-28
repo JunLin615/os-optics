@@ -4518,6 +4518,13 @@ numerical Fourier integral of the relief (2e-9), the matrix and the Abbe number,
   strong, `V` the largest number of crossings over every way of splitting it among those legs (at most 1 on an absorbing plane): no
   power is made at a split. A plane no cone leads to is not affected. Where the light may return across a transparent plane
   without a bounded loss, `V` has no bound and the plane is `UNKNOWN` (`TURNED_LIGHT_RETURNING`, `OUT_OF_MODEL_SCOPE`).
+  If the share may leave a face bordering a second-harmonic crystal, the pump's coating bounds and directions cannot
+  establish the harmonic's reach. The search then allows every plane and rated surface. It leaves transparent crossings
+  and field amplitudes unbounded, while each absorbing plane still takes at most the share once. An unfinished search
+  in a scene with such a crystal retains this possibility too. The harmonic's spectral total stays open, including when
+  a traced beam supplies that wavelength. Its source's pump already accounts for the energy, so no power is added to
+  the ledger. In [the dichroic cavity test](../../tests/test_turned_harmonic.py) both mirrors pass 1064 nm and
+  reflect 532 nm. The 1064 nm crossing count alone would let a transparent plane inside the cavity pass a power limit.
   Reference (`tests/test_turned_light.py`): a 1 mW, 780 nm beam of 0.5 mm waist passes a 45 deg mirror of 1 mm clear
   radius whose centre lies 1.6 / 1.3 / 1.0 mm beside its axis. The Gaussian share on the mirror's disc, by direct integration, is
   0.14 / 7.2 / 105 uW, and the bound at the plane it is turned to 0.88 / 29.6 / 258 uW.
