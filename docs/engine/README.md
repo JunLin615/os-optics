@@ -749,6 +749,19 @@ read it, its numerical controls and phases (for a preset: the capabilities it ru
 `json_api.evaluate_project(document, outputs, exclude, targets, view_settings)`, `json_api.evaluation_capabilities(capability_id)` (a
 capability, analysis, export or preset id) and `capabilities()["evaluation"]`.
 
+The [capability index](../../src/os_optics/local/evaluate.py) and each descriptor retain the English
+`summary` and give `description` in `en` and `zh-CN`. Their [reference costs](../../src/os_optics/evaluation/reference_costs.py)
+report `reference_ms`, `class` (decade bands with inclusive lower bounds), `scope`, `phases` and `benchmark`.
+An empty phase list means no dedicated monitored phase. Selection timing includes dependencies and lowering
+in a fresh session with the build already identified. The [benchmark](../../benchmarks/bench_evaluation.py)
+uses the double Gauss Project except for `secondary_rays`, which uses an extended emitter. Analysis rows
+time individual queries on prepared inputs. The write row times writing a complete run. These Linux medians
+over three samples describe the fixtures and machine used. They are unsuitable for estimating a time limit.
+Run `uv run --no-sync python benchmarks/bench_evaluation.py --costs --repeats 3` with the test extra
+to measure locally. The compact `capabilities()` reply still lists ids only for this index and measured
+35,876 bytes with the fixture catalog and Python's default JSON encoding, below
+the 39,000-byte bound. [Discovery tests](../../tests/test_local_evaluation_discovery.py) cover every descriptor.
+
 Parametric candidates: an optimizer's candidates differ from one Project in a few numbers. `ParametricSession(project,
 variables, outputs, targets, catalog)` resolves each variable once -- an address of a number the Project holds
 (`os_optics.local.project_address`: list items by their id, such as

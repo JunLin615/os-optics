@@ -246,6 +246,12 @@ os-optics view run --write-html view.html
 os-optics view run --snapshot shots
 ```
 
+Use `os-optics project evaluate --describe` to compare output costs, or
+`os-optics project evaluate --describe untraced_light` for one descriptor.
+`description` contains English and Simplified Chinese text. `cost` gives a measured time class,
+reference milliseconds, monitored phases and a benchmark command. The reference selection includes
+its prerequisites. Your design and machine may take a different amount of time.
+
 To draw the beam trace and its footprints without tracing extended emitters or scattered light, run
 `os-optics project evaluate project.json --outputs primary_view --scene-out preview.json`.
 The scene reports `beam_scope: PRIMARY_ONLY`. A design lit only by an extended emitter has no beams in
