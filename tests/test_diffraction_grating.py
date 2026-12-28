@@ -717,7 +717,7 @@ def test_a_mixed_order_loses_its_power_at_a_polarizer_and_keeps_it_at_a_thin_len
     assert arrivals["BEFORE"].beam.power_W == pytest.approx(POWER_W * 0.4, rel=1e-9)
     assert arrivals["AFTER"].beam.power_W is None, "the polarizer's share depends on the relative phase the table does not state"
     assert arrivals["AFTER"].power_upper_bound_W == pytest.approx(POWER_W * 0.4, rel=1e-9)
-    assert any(i.code.value == "GRATING_RESPONSE_UNAVAILABLE" and "share" in i.message for i in result.issues)
+    assert any(i.code.value == "GRATING_RESPONSE_UNAVAILABLE" and i.numerical_context["reason"] == "POLARIZATION" for i in result.issues)
     assert result.power_budget.conserved
 
 
@@ -899,6 +899,8 @@ def test_outside_the_table_the_response_is_unavailable_and_geometry_goes_on(wave
     assert all(a.beam.power_W is None and a.power_upper_bound_W == pytest.approx(POWER_W, rel=REL) for a in arrivals.values())
     (issue,) = [i for i in result.issues if i.code.value == "GRATING_RESPONSE_UNAVAILABLE"]
     assert issue.numerical_context["reason"] == "OUT_OF_DOMAIN"
+    assert issue.numerical_context["response_wavelength_nm"] == [500., 600.]
+    assert issue.numerical_context["incidence_deg"] == pytest.approx(0.)
     assert arrivals[1].uv_mm[0] == pytest.approx(120.0 * math.tan(math.radians(theta_m(0.0, 1, wavelength_nm, 300.0))), abs=MM)
     assert result.power_budget.lines[0].sinks == {"UNMODELLED_RESPONSE": pytest.approx(POWER_W, rel=REL)}
 
@@ -959,7 +961,9 @@ def test_a_conical_mount_is_outside_a_planar_table_and_inside_one_that_states_it
     rows = [te_tm("550", "0", 0, "0.5", "0.5")]
     outside = _table_run(table(rows), orders=(0,), components=[comp, declared_component("G", "other_optical", "g", (0.0, 0.0, 0.0), ALONG_X)], observations=[])
     assert orders_table(outside)[0].power_W is None
-    assert [i.numerical_context["reason"] for i in outside.issues if i.code.value == "GRATING_RESPONSE_UNAVAILABLE"] == ["CONICAL"]
+    (ctx,) = [i.numerical_context for i in outside.issues if i.code.value == "GRATING_RESPONSE_UNAVAILABLE"]
+    assert ctx["reason"] == "CONICAL" and ctx["conical_angle_deg"] == pytest.approx(5.)
+    assert ctx["max_conical_angle_deg"] == 0.
     inside = _table_run(table(rows, max_conical_angle_deg="6"), orders=(0,), components=[comp, declared_component("G", "other_optical", "g", (0.0, 0.0, 0.0), ALONG_X)], observations=[])
     assert orders_table(inside)[0].power_W == pytest.approx(POWER_W * 0.5, rel=REL)
 
@@ -1249,7 +1253,7 @@ def test_the_model_row_and_issue_texts_name_what_they_state():
     assert element["response"]["direction_model"].startswith("n_exit t_exit") and element["response"]["order_response"] is None
     (issue,) = [i for i in result.result.issues if i.code.value == "GRATING_RESPONSE_UNAVAILABLE"]
     assert "state the grating's response" in issue.suggested_action
-    assert "directions are traced" in issue.message
+    assert issue.numerical_context["reason"] == "NO_RESPONSE"
     for text in (issue.message, issue.suggested_action, result.result.observations[0].message):
         assert "#" not in text and "should" not in text
     # a grating has no model-scope issue: its directions hold wherever it is met
