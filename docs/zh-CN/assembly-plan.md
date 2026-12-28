@@ -220,6 +220,12 @@ os-optics view plan --finding f-1a2b3c4d5e6f                # 聚焦某个发现
 os-optics assembly plan draw plan --out drawing             # 你的设计的装配图（SVG 和 PDF）
 ```
 
+使用 `--finding ID` 聚焦发现项涉及的一个或两个零件。浏览器和 `--snapshot` 图像中的黄色轮廓线可穿透其他零件。即使在浏览器中关闭普通轮廓线，这些线也仍然可见。
+
+运行 `os-optics assembly verify-drawing drawing` 校验四个图纸文件。对于本地方案，该命令识别并跳过同目录下的输入文件 `preview.zip` 和 `assembly-detail.json`，不会发出警告，也不会校验这两项输入。
+
+清单中的 `LOCAL_PLAN` 使用条款属于提示性声明。Viewer 根据该声明允许本地方案包使用 `--write-html`。包哈希值只校验内部一致性，无法认证包的创建者或授予再分发权。显示资产另有导出权限。
+
 预览包（清单 `3.1`、场景 `3.2`）绑定到方案修订版及其设计 BOM。布局检查涵盖你自己的 `USER-MECH-*` 硬件。配合关系保留已提供的直径和深度。声明的长方体保留局部坐标的两个对角点及 `USER_DECLARED` 依据。
 
 图纸 `4.3` 在 `validation.plan_findings` 中按条目或条目对记录方案发现项。布局检查的独立结果保存在 `validation.status` 中。方案有阻断项时，常规绘图会拒绝执行（`PLAN_HAS_FINDINGS`）。使用 `draw --diagnostic` 查看含错误或未知项的诊断图（退出码 2）。两种模式都需要能标注尺寸的几何体。

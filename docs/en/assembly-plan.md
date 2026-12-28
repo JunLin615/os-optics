@@ -227,6 +227,12 @@ os-optics view plan --finding f-1a2b3c4d5e6f                # frames the parts o
 os-optics assembly plan draw plan --out drawing             # the assembly drawing of your design (SVG and PDF)
 ```
 
+Use `--finding ID` to frame the affected part or pair. Yellow outlines stay visible through other parts in the browser and in `--snapshot` images. In the browser these outlines remain visible when you turn general outlines off.
+
+Run `os-optics assembly verify-drawing drawing` to check the four drawing files. For local plans it recognizes the adjacent `preview.zip` and `assembly-detail.json` as inputs and skips them without warnings. It does not verify those inputs.
+
+The manifest’s `LOCAL_PLAN` usage terms are advisory. The Viewer uses this declaration to allow `--write-html` for local plan packages. The package hash checks internal consistency. It cannot authenticate who created the package or grant redistribution rights. Display assets have separate export permissions.
+
 The preview package (manifest `3.1`, scene `3.2`) binds the revision and its design BOM. The layout check includes your `USER-MECH-*` hardware. Mates retain the supplied diameter and depth. A declared box keeps its local corners and `USER_DECLARED` basis.
 
 Drawing `4.3` records plan findings by item or pair in `validation.plan_findings`. The independent layout result is `validation.status`. Ordinary drawing refuses blocking plan findings (`PLAN_HAS_FINDINGS`). Use `draw --diagnostic` to see a sheet with the errors or unknowns (exit 2). Both modes require dimensionable geometry.
