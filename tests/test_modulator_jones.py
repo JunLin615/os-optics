@@ -22,6 +22,7 @@ from os_optics.native_library import add_to_project, build_native_model
 from os_optics.optics.rays.tracer import MODULATOR_DIFFRACTION_IN_ANALYSIS, MODULATOR_POLARIZATION_COUPLED, MODULATOR_POWER_BOUNDED
 from os_optics.results.modulator_field import JONES_ASSUMPTION, modulator_field
 
+from identity_mask import restore_pre_box_budgets
 from local_helpers import plane, project, source
 from test_modulator_field import HEMISPHERE, oblique, small
 from test_modulator_interaction import COUNT, face, lcos, mirror_run
@@ -99,12 +100,13 @@ def native_scene(fields: dict) -> dict:
 
 
 def hash_at_recording(lowered) -> str:
-    """The Engine input hash of ``lowered`` as the schema version of ``RECORDED_HASHES`` states it."""
+    """The Engine input hash with the schema stamp and numerical settings present at recording."""
 
     assert lowered.engine_input_hash == hash_exact(lowered.request.model_dump(mode="json"))
     request = lowered.request.model_dump(mode="json")
     assert request["project"]["project_schema_version"] == SCHEMA_VERSION
     request["project"]["project_schema_version"] = "1.14.0"
+    restore_pre_box_budgets(request)
     return hash_exact(request)
 
 
