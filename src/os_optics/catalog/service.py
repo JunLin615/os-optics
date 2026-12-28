@@ -48,6 +48,7 @@ import os
 import sys
 import time
 from collections import Counter
+from collections.abc import Callable
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
@@ -341,11 +342,15 @@ def _status(store: CatalogStore, state: StoreState, environ: Any, *, reachable: 
     return report
 
 
+_READ_ONLY_NOTE = "The catalog store is read-only for this process. The program that owns it manages updates."
+
+
 def status(*, environ: Any = None) -> CatalogStatus:
     """The local store's state and the last known service state. Never uses the network."""
 
     store = CatalogStore.from_environment(environ)
-    return _status(store, store.read_state(), environ)
+    state, read_only = store.read_snapshot()
+    return _status(store, state, environ, notes=(_READ_ONLY_NOTE,) if read_only else ())
 
 
 @dataclass(frozen=True)
@@ -494,15 +499,26 @@ def check(*, environ: Any = None, timeout: float = EXPLICIT_TIMEOUT_SECONDS) -> 
     service's current release in the returned status. A service that cannot be reached is reported, not raised."""
 
     store = CatalogStore.from_environment(environ)
-    state = store.read_state()
+    state, read_only = store.read_snapshot()
+
+    def report(change: Callable[[StoreState], StoreState], *problems: dict[str, Any]) -> CatalogStatus:
+        if not read_only:
+            try:
+                updated = store.update_state(change)
+            except CatalogError as exc:
+                if exc.code is not CatalogErrorCode.CATALOG_STORE_READ_ONLY:
+                    raise
+            else:
+                return _status(store, updated, environ, reachable=not problems, problems=problems)
+        return _status(store, change(state), environ, reachable=not problems, problems=problems,
+                       notes=(_READ_ONLY_NOTE, "This check was not saved."))
+
     try:
         check_ = _fetch_manifest(state, remote.manifest_url(_environ(environ)), timeout, conditional=True)
     except CatalogError as exc:
         at = time.time()
-        state = store.update_state(lambda current, error=exc: _record_failure(current, error, at))
-        return _status(store, state, environ, reachable=False, problems=(exc.as_dict(),))
-    state = store.update_state(lambda current: _record_check(current, check_))
-    return _status(store, state, environ, reachable=True)
+        return report(lambda current, error=exc: _record_failure(current, error, at), exc.as_dict())
+    return report(lambda current: _record_check(current, check_))
 
 
 def sync(catalog_version: str | None = None, *, environ: Any = None, timeout: float = EXPLICIT_TIMEOUT_SECONDS) -> CatalogStatus:
@@ -775,10 +791,15 @@ def release_bytes(catalog_version: str | None = None, *, environ: Any = None) ->
     longer reads) and ``ENGINE_UPGRADE_REQUIRED`` when it is in a newer one."""
 
     store = CatalogStore.from_environment(environ)
-    state = store.read_state()
+    state, read_only = store.read_snapshot()
+    if read_only:
+        try:
+            sys.stderr.write(f"os-optics: {_READ_ONLY_NOTE}\n")
+        except (OSError, ValueError, AttributeError):
+            pass
     if catalog_version is not None:
         held = state.releases.get(catalog_version)
-        if held is None and automatic_access(environ):
+        if held is None and not read_only and automatic_access(environ):
             try:
                 state = fetch_release(catalog_version, store=store, environ=environ, timeout=AUTOMATIC_TIMEOUT_SECONDS,
                                       automatic=True)
@@ -794,7 +815,8 @@ def release_bytes(catalog_version: str | None = None, *, environ: Any = None) ->
         except CatalogError as exc:
             raise (_pinned_unreadable(exc) if exc.details.get("retired") else exc) from None
         return held, store.read_release(held)
-    state = _heartbeat(store, state, environ)
+    if not read_only:
+        state = _heartbeat(store, state, environ)
     if state.active_unknown:
         state = _use_newest_stored(store, state)
     active = state.active_release

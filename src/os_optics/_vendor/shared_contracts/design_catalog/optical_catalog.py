@@ -57,7 +57,8 @@ kind (bodies joined face to face, with optic axes); a document that uses them st
 material index laws and source conventions, measured tables, bulk loss, thermo-optic data and material identity. A document
 using any of these features states ``schema_version = "3.6"`` (``catalog_schema_3_6_features``). ``3.7`` adds the
 ``MODULATOR`` category, its forms and the ``MODULATOR`` model kind; a document that publishes a modulator states
-``schema_version = "3.7"`` (``catalog_schema_3_7_features``) and may use every earlier feature. Documents recorded in
+``schema_version = "3.7"`` (``catalog_schema_3_7_features``) and may use every earlier feature. A per-surface quality
+declaration uses schema 3.8. Documents recorded in
 earlier schema versions keep their existing payloads and hashes.
 
 All derived checks below run in exact decimal arithmetic in ``DECIMAL_CONTEXT``, so a document is accepted or refused
@@ -140,11 +141,14 @@ PUBLIC_OPTICAL_CATALOG_SCHEMA_VERSION_3_5 = "3.5"
 PUBLIC_OPTICAL_CATALOG_SCHEMA_VERSION_3_6 = "3.6"
 #: The catalog ``schema_version`` a document that publishes a ``MODULATOR`` product states.
 PUBLIC_OPTICAL_CATALOG_SCHEMA_VERSION_3_7 = "3.7"
+#: The first schema with per-surface quality declarations.
+PUBLIC_OPTICAL_CATALOG_SCHEMA_VERSION_3_8 = "3.8"
 #: Every catalog ``schema_version`` this contract reads, oldest first.
 PUBLIC_OPTICAL_CATALOG_SCHEMA_VERSIONS: tuple[str, ...] = (PUBLIC_OPTICAL_CATALOG_SCHEMA_VERSION, PUBLIC_OPTICAL_CATALOG_SCHEMA_VERSION_3_1,
                                                            PUBLIC_OPTICAL_CATALOG_SCHEMA_VERSION_3_2, PUBLIC_OPTICAL_CATALOG_SCHEMA_VERSION_3_3,
                                                            PUBLIC_OPTICAL_CATALOG_SCHEMA_VERSION_3_4, PUBLIC_OPTICAL_CATALOG_SCHEMA_VERSION_3_5,
-                                                           PUBLIC_OPTICAL_CATALOG_SCHEMA_VERSION_3_6, PUBLIC_OPTICAL_CATALOG_SCHEMA_VERSION_3_7)
+                                                           PUBLIC_OPTICAL_CATALOG_SCHEMA_VERSION_3_6, PUBLIC_OPTICAL_CATALOG_SCHEMA_VERSION_3_7,
+                                                           PUBLIC_OPTICAL_CATALOG_SCHEMA_VERSION_3_8)
 
 OpticalSku = Annotated[
     str,
@@ -2229,7 +2233,29 @@ class _SurfaceProfile:
 # ------------------------------------------------------------------------------- SURFACE_SEQUENCE (v2) model
 
 
-class PrescriptionSurfaceV1(_SurfaceProfile, StrictContractModel):
+class SurfaceQualityV1(StrictContractModel):
+    """Declared surface imperfections and roughness. Preserve drawing callouts verbatim.
+    These specifications alone determine neither a sag map nor a scatter distribution.
+    """
+
+    scratch_dig: PublicName | None = None
+    iso_10110_5: PublicName | None = None
+    roughness_ra_nm: OpticalDecimal | None = None
+    roughness_rq_nm: OpticalDecimal | None = None
+    basis: PublicText | None = None
+
+    @model_validator(mode="after")
+    def _consistent(self) -> SurfaceQualityV1:
+        if self.scratch_dig is None and self.iso_10110_5 is None and self.roughness_ra_nm is None and self.roughness_rq_nm is None:
+            raise ValueError("declare scratch_dig, iso_10110_5, roughness_ra_nm or roughness_rq_nm")
+        for name in ("roughness_ra_nm", "roughness_rq_nm"):
+            value = getattr(self, name)
+            if value is not None and Decimal(value) < 0:
+                raise ValueError(f"{name} must be nonnegative")
+        return self
+
+
+class PrescriptionSurfaceV1(_SurfaceProfile, OmitAbsentFields, StrictContractModel):
     """One surface of a ``SURFACE_SEQUENCE`` model, in the element frame (its axis is local Z, its vertex at
     ``(0, 0, vertex_z_mm)``).
 
@@ -2256,6 +2282,8 @@ class PrescriptionSurfaceV1(_SurfaceProfile, StrictContractModel):
     linear_sag_coefficient: OpticalDecimal | None = None
     cylinder_axis: CylinderAxis | None = None
     sag: SagShapeV1 | None = None
+    _omit_when_none = ("surface_quality",)
+    surface_quality: SurfaceQualityV1 | None = None
     clear_radius_mm: OpticalDecimal | None = None
     clear_half_widths_mm: DecimalPair | None = None
     aperture_center_mm: DecimalPair | None = None
@@ -2889,7 +2917,7 @@ def _volume_and_centroid(vertices: tuple[Vec, ...], planes: list[tuple[Vec, Deci
     return total / 6, _scale(moment, _ONE / total)
 
 
-class PosedSurfaceV1(_SurfaceProfile, StrictContractModel):
+class PosedSurfaceV1(_SurfaceProfile, OmitAbsentFields, StrictContractModel):
     """One surface of a ``SURFACE_SET`` model, placed in the element frame.
 
     Its vertex is ``origin_mm``; ``normal`` (unit) is its axis and front direction; ``u_axis`` (unit, perpendicular to
@@ -2909,6 +2937,8 @@ class PosedSurfaceV1(_SurfaceProfile, StrictContractModel):
     linear_sag_coefficient: OpticalDecimal | None = None
     cylinder_axis: CylinderAxis | None = None
     sag: SagShapeV1 | None = None
+    _omit_when_none = ("surface_quality",)
+    surface_quality: SurfaceQualityV1 | None = None
     clear_radius_mm: OpticalDecimal | None = None
     clear_half_widths_mm: DecimalPair | None = None
     aperture_center_mm: DecimalPair | None = None
@@ -4827,9 +4857,20 @@ def catalog_schema_3_7_features(coatings: tuple[PublicCoatingV1, ...], products:
                  for feature in model_schema_3_7_features(model))
 
 
+def model_schema_3_8_features(model: object) -> tuple[str, ...]:
+    return tuple(f"surface {s.surface_id} surface_quality" for s in _model_surfaces(model) if s.surface_quality is not None)
+
+
+def catalog_schema_3_8_features(coatings: tuple[PublicCoatingV1, ...], products: tuple[PublicOpticalProductV2, ...]) -> tuple[str, ...]:
+    del coatings
+    return tuple(f"{product.optical_sku}: {feature}" for product in products for model in product.simulation_models
+                 for feature in model_schema_3_8_features(model))
+
+
 def required_catalog_schema_version(coatings: tuple[PublicCoatingV1, ...], products: tuple[PublicOpticalProductV2, ...],
                                     materials: tuple[PublicMaterialV1, ...] = ()) -> str:
-    """The ``schema_version`` a catalog document with these coatings, products and published materials states: ``3.7`` when it
+    """The ``schema_version`` a catalog document with these coatings, products and published materials states: ``3.8`` for a surface
+    quality declaration, else ``3.7`` when it
     publishes a ``MODULATOR`` product (``catalog_schema_3_7_features``), else ``3.6`` when it
     publishes a design material (``catalog_schema_3_6_features``), else ``3.5`` when it uses any 3.5 field
     (``catalog_schema_3_5_features``), else ``3.4`` when it uses any 3.4 field (``catalog_schema_3_4_features``), else ``3.3``
@@ -4837,6 +4878,8 @@ def required_catalog_schema_version(coatings: tuple[PublicCoatingV1, ...], produ
     (``catalog_schema_3_2_features``), else ``3.1`` when it uses any 3.1 field (``catalog_schema_3_1_features``), else ``3.0``.
     Without ``materials`` no design material is considered."""
 
+    if catalog_schema_3_8_features(coatings, products):
+        return PUBLIC_OPTICAL_CATALOG_SCHEMA_VERSION_3_8
     if catalog_schema_3_7_features(coatings, products):
         return PUBLIC_OPTICAL_CATALOG_SCHEMA_VERSION_3_7
     if catalog_schema_3_6_features(coatings, products, materials):
@@ -5056,9 +5099,9 @@ def _check_joined_media(sku: str, model: JoinedBodiesModelV1, materials: dict[st
 
 
 class PublicOpticalCatalogV2(StrictContractModel):
-    """The public optical catalog document (schema 3.0, 3.1, 3.2, 3.3, 3.4, 3.5, 3.6 or 3.7).
+    """The public optical catalog document (schema 3.0, 3.1, 3.2, 3.3, 3.4, 3.5, 3.6, 3.7 or 3.8).
 
-    ``schema_version`` is ``3.7`` when the document publishes a ``MODULATOR`` product (``catalog_schema_3_7_features``; a
+    ``schema_version`` is ``3.8`` for a surface quality declaration, else ``3.7`` when the document publishes a ``MODULATOR`` product (``catalog_schema_3_7_features``; a
     reader of schema 3.6 only cannot read it), else ``3.6`` when the document publishes an unreferenced design material or uses any of the material
     physics features listed by ``catalog_schema_3_6_features``, else ``3.5`` when the document uses what schema 3.5 adds
     (``catalog_schema_3_5_features``: crystal materials
@@ -5075,7 +5118,7 @@ class PublicOpticalCatalogV2(StrictContractModel):
     """
 
     schema_id: Literal["opensci.design_catalog.public_optical_catalog"] = Field(alias="schema")
-    schema_version: Literal["3.0", "3.1", "3.2", "3.3", "3.4", "3.5", "3.6", "3.7"] = PUBLIC_OPTICAL_CATALOG_SCHEMA_VERSION
+    schema_version: Literal["3.0", "3.1", "3.2", "3.3", "3.4", "3.5", "3.6", "3.7", "3.8"] = PUBLIC_OPTICAL_CATALOG_SCHEMA_VERSION
     catalog_version: CatalogVersion
     mechanical_accessories: MechanicalAccessoryPolicy
     categories_offered: tuple[OpticalCategory, ...]
@@ -5178,16 +5221,12 @@ class PublicOpticalCatalogV2(StrictContractModel):
             if features:
                 listed = "; ".join(features[:10]) + (f"; and {len(features) - 10} more" if len(features) > 10 else "")
                 raise ValueError(f"a catalog that uses schema 3.1 fields states schema_version \"3.1\" ({listed})")
-        if self.schema_version not in (PUBLIC_OPTICAL_CATALOG_SCHEMA_VERSION_3_2, PUBLIC_OPTICAL_CATALOG_SCHEMA_VERSION_3_3,
-                                       PUBLIC_OPTICAL_CATALOG_SCHEMA_VERSION_3_4, PUBLIC_OPTICAL_CATALOG_SCHEMA_VERSION_3_5,
-                                       PUBLIC_OPTICAL_CATALOG_SCHEMA_VERSION_3_6, PUBLIC_OPTICAL_CATALOG_SCHEMA_VERSION_3_7):
+        if self.schema_version in PUBLIC_OPTICAL_CATALOG_SCHEMA_VERSIONS[:2]:
             features = catalog_schema_3_2_features(self.coatings, self.products)
             if features:
                 listed = "; ".join(features[:10]) + (f"; and {len(features) - 10} more" if len(features) > 10 else "")
                 raise ValueError(f"a catalog that uses schema 3.2 fields states schema_version \"3.2\" ({listed})")
-        if self.schema_version not in (PUBLIC_OPTICAL_CATALOG_SCHEMA_VERSION_3_3, PUBLIC_OPTICAL_CATALOG_SCHEMA_VERSION_3_4,
-                                       PUBLIC_OPTICAL_CATALOG_SCHEMA_VERSION_3_5, PUBLIC_OPTICAL_CATALOG_SCHEMA_VERSION_3_6,
-                                       PUBLIC_OPTICAL_CATALOG_SCHEMA_VERSION_3_7):
+        if self.schema_version in PUBLIC_OPTICAL_CATALOG_SCHEMA_VERSIONS[:3]:
             features = catalog_schema_3_3_features(self.coatings, self.products)
             if features:
                 listed = "; ".join(features[:10]) + (f"; and {len(features) - 10} more" if len(features) > 10 else "")
@@ -5210,28 +5249,30 @@ class PublicOpticalCatalogV2(StrictContractModel):
         if diffractive:
             raise ValueError("a diffractive phase is declared in Project optical models, not in a published catalog ("
                              + "; ".join(diffractive[:10]) + ")")
-        if self.schema_version not in (PUBLIC_OPTICAL_CATALOG_SCHEMA_VERSION_3_4, PUBLIC_OPTICAL_CATALOG_SCHEMA_VERSION_3_5,
-                                       PUBLIC_OPTICAL_CATALOG_SCHEMA_VERSION_3_6, PUBLIC_OPTICAL_CATALOG_SCHEMA_VERSION_3_7):
+        if self.schema_version in PUBLIC_OPTICAL_CATALOG_SCHEMA_VERSIONS[:4]:
             features = catalog_schema_3_4_features(self.coatings, self.products)
             if features:
                 listed = "; ".join(features[:10]) + (f"; and {len(features) - 10} more" if len(features) > 10 else "")
                 raise ValueError(f"a catalog that uses schema 3.4 fields states schema_version \"3.4\" ({listed})")
-        if self.schema_version not in (PUBLIC_OPTICAL_CATALOG_SCHEMA_VERSION_3_5, PUBLIC_OPTICAL_CATALOG_SCHEMA_VERSION_3_6,
-                                       PUBLIC_OPTICAL_CATALOG_SCHEMA_VERSION_3_7):
+        if self.schema_version in PUBLIC_OPTICAL_CATALOG_SCHEMA_VERSIONS[:5]:
             features = catalog_schema_3_5_features(self.coatings, self.products)
             if features:
                 listed = "; ".join(features[:10]) + (f"; and {len(features) - 10} more" if len(features) > 10 else "")
                 raise ValueError(f"a catalog that uses schema 3.5 fields states schema_version \"3.5\" ({listed})")
-        if self.schema_version not in (PUBLIC_OPTICAL_CATALOG_SCHEMA_VERSION_3_6, PUBLIC_OPTICAL_CATALOG_SCHEMA_VERSION_3_7):
+        if self.schema_version in PUBLIC_OPTICAL_CATALOG_SCHEMA_VERSIONS[:6]:
             features = catalog_schema_3_6_features(self.coatings, self.products, self.materials)
             if features:
                 listed = "; ".join(features[:10]) + (f"; and {len(features) - 10} more" if len(features) > 10 else "")
                 raise ValueError(f"a catalog that publishes design materials states schema_version \"3.6\" ({listed})")
-        if self.schema_version != PUBLIC_OPTICAL_CATALOG_SCHEMA_VERSION_3_7:
+        if self.schema_version in PUBLIC_OPTICAL_CATALOG_SCHEMA_VERSIONS[:7]:
             features = catalog_schema_3_7_features(self.coatings, self.products)
             if features:
                 listed = "; ".join(features[:10]) + (f"; and {len(features) - 10} more" if len(features) > 10 else "")
                 raise ValueError(f"a catalog that publishes MODULATOR products states schema_version \"3.7\" ({listed})")
+        if self.schema_version != PUBLIC_OPTICAL_CATALOG_SCHEMA_VERSION_3_8:
+            features = catalog_schema_3_8_features(self.coatings, self.products)
+            if features:
+                raise ValueError(f'a catalog with surface_quality requires schema_version "3.8" ({features[0]})')
         return self
 
     def payload(self) -> dict[str, Any]:

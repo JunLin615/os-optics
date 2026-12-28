@@ -167,7 +167,7 @@ from ..math.vectors import correctly_rounded_sum
 from .pair_selection import pairs_through_lenses, target_selects_pair, through_lenses
 from .alignment import ALIGNMENT_METRICS, alignment_operands, measure_alignment
 from .exposures import ELEMENT_METRICS, measure_utilization
-from .observations import POWER_SUM_METRICS, capped_by_launch
+from .observations import POWER_SUM_METRICS, capped_by_launch, turned_harmonics
 from .power import LineFate, left_out_parts, line_fate
 from .scope import out_of_scope_explanation, out_of_scope_metric
 from .mechanical import MECHANICAL_METRICS, mechanical_value
@@ -175,8 +175,8 @@ from .detection import DETECTION_METRICS, LIGHT_QUANTITIES, detect
 from .outcome import quantity_state_of
 from .nonlinear import NONLINEAR_METRICS, nonlinear_value
 from .superposition import received_power_W
-from .untraced import (PARTIAL_CROSSING, PlaneReach, faint_power_sum, faint_root_sum, hazard_root_sum, hazards, irradiance_root_sum,
-                       return_causes, stop_charges, withheld_by_work)
+from .untraced import (PARTIAL_CROSSING, TURNED_LIGHT_RETURNING, PlaneReach, faint_power_sum, faint_root_sum, hazard_root_sum, hazards,
+                       irradiance_root_sum, return_causes, stop_charges, withheld_by_work)
 from .polarization_mixture import POLARIZATION_METRICS, component_twins, mixture_metric, route_arrivals
 from .time_delay import GROUP_DELAY_METRICS, PAIR_DELAY_METRICS, PHASE_DELAY_METRICS, group_delay, phase_delay, time_delay
 
@@ -1108,10 +1108,14 @@ def _fate(t: Target, power_budget: PowerBudget | None, cfg: NumericalConfig, rea
     return _reach_fate(lines, t.observation_id, reach, cfg)
 
 
-def _with_open_harmonics(fate: LineFate, harmonics: list[Any], power_budget: PowerBudget | None) -> LineFate:
+def _with_open_harmonics(fate: LineFate, harmonics: list[Any], power_budget: PowerBudget | None, turned_W: float) -> LineFate:
     """``fate`` of the target's lines, with the light that harmonics of unestablished power may add to them. Conversion
     creates no power, so each harmonic carries at most the pump power that can convert, or, where that is not known either,
-    what its source launches. Where the harmonic goes is not traced: it has an unknown fate (``SINK_BULK_LOSS_UNKNOWN``)."""
+    what its source launches. The harmonic may come from a turned share (``turned_W``) or a pump with unknown bulk loss.
+    Only a selection at the harmonic wavelength needs this extra power. The overall total already counts the pump."""
+    if turned_W:
+        unknown = {**fate.unknown_W, TURNED_LIGHT_RETURNING: fate.unknown_W.get(TURNED_LIGHT_RETURNING, 0.0) + turned_W}
+        fate = replace(fate, input_W=fate.input_W + turned_W, unknown_W=unknown)
     if not harmonics:
         return fate
     launched = [] if power_budget is None else power_budget.lines
@@ -1613,6 +1617,13 @@ def _measure(
                           and (t.source_id is None or t.source_id == c.source_id)
                           and abs(t.wavelength_nm - c.harmonic_wavelength_nm) <= cfg.interference_wavelength_tol_nm
                           ] if m in POWER_SUM_METRICS and t.wavelength_nm is not None and not selected_path else []
+        turned_W = 0.0
+        if m in POWER_SUM_METRICS and t.wavelength_nm is not None and not selected_path:
+            pumps = turned_harmonics(power_budget, reach, t.observation_id, t.source_id)
+            turned_W = math.fsum(p for w, p in pumps.items() if abs(t.wavelength_nm - w) <= cfg.interference_wavelength_tol_nm)
+            if turned_W and (m != "power_W" or not (sampled or any(a.beam.power_W is not None for a in arrivals))):
+                return MetricValue(None, unit, Status.UNKNOWN, (ErrorCode.OUT_OF_MODEL_SCOPE.value,),
+                                   f"turned light may generate a {t.wavelength_nm:g} nm harmonic whose power here is unknown")
         if open_harmonics and (m != "power_W" or not (sampled or any(a.beam.power_W is not None for a in arrivals))):
             # (no established power to bound the target with, or a coherent sum, which the harmonic's field may move either way)
             harmonic = open_harmonics[0]
@@ -1626,7 +1637,7 @@ def _measure(
             with_rays = replace(received, value=(received.value or 0.0) + added,
                                 lower=None if received.lower is None else received.lower + added,
                                 untraced=None if received.untraced is None else (received.untraced[0] + added, received.untraced[1] + added))
-            fate = _with_open_harmonics(_fate(t, power_budget, cfg, reach, obs), open_harmonics, power_budget)
+            fate = _with_open_harmonics(_fate(t, power_budget, cfg, reach, obs), open_harmonics, power_budget, turned_W)
             return _untraced_bounds(_sampled_resolution(with_rays, zero), fate, obs, coherent=False)
         # (only a power adds over independent rays: no beam stands behind this metric -- also where none of a sampled
         # line's rays is counted on the plane, a sampled zero, which does not show that none of its light arrives)
@@ -1640,7 +1651,7 @@ def _measure(
             return _no_arrival(t, unit, obs, power_budget, cfg, pair=False, what="beam matching the target",
                                known_zero=m in POWER_SUM_METRICS, reach=reach)
         fate = _fate(t, power_budget, cfg, reach, obs) if m in POWER_SUM_METRICS else _fate(t, power_budget, cfg)
-        fate = _with_open_harmonics(fate, open_harmonics, power_budget)
+        fate = _with_open_harmonics(fate, open_harmonics, power_budget, turned_W)
         if m in POWER_SUM_METRICS:
             known = [a for a in arrivals if a.beam.power_W is not None]
             if not known:

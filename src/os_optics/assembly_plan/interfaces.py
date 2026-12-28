@@ -14,7 +14,7 @@ supply and agreement with its Project, recomputed on every write and every ``pla
   ones (``CATALOG_BINDING_CHANGED``).
 * PLAN_LAYOUT: every holder's fixing hole on the board grid, on its fork slot's centreline within the slot, and not
   shared (``FIXATION_HOLE_INVALID``; a resolved holder without one: ``NO_FIXING_HOLE``; a hole on the slot's centreline
-  that the slot does not reach, as a ``KEEP_HOLE`` move leaves it: ``RANGE_EXCEEDED`` of the optic's slot-travel range
+  that the slot does not reach after a recorded ``KEEP_HOLE`` move: ``RANGE_EXCEEDED`` of the optic's slot-travel range
   when the optic declares one); every declared envelope kept
   clear of every chain body (``RESERVED_SPACE_INTRUSION``, the envelope with the intruding hardware item); every design
   item the layout check does not hold (an anchor, a component, an optic without a complete chain) against the board: its
@@ -459,6 +459,12 @@ def _fixation_findings(chains: list[ResolvedChain], board: KBoard | None, board_
             on_axis = abs(across) <= POSITION_TOLERANCE_MM
             in_reach = base.slot_start_mm - POSITION_TOLERANCE_MM <= along <= base.slot_end_mm + POSITION_TOLERANCE_MM
             slot = _slot_travel(chain.optic, holder.item_id) if on_axis and not in_reach else None
+            if slot is not None and not fixation.kept_on_move:
+                out.append(_finding(_I.FIXATION_HOLE_INVALID, (holder.item_id,), FindingCheckV1.PLAN_LAYOUT,
+                                    details={"hole": list(hole), "reason": "BEYOND_SLOT_TRAVEL", "range_id": slot.range_id,
+                                             "slot_mm": [base.slot_start_mm, base.slot_end_mm], "along_mm": along,
+                                             "across_mm": across}))
+                continue
             if slot is not None:
                 out.append(_finding(_I.RANGE_EXCEEDED, (chain.optic.item_id,), FindingCheckV1.PLAN_LAYOUT,
                                     details={"range_id": slot.range_id, "hole": list(hole),

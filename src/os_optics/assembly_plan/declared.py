@@ -40,7 +40,7 @@ Project:
   last surface at z = 0, a SURFACE_SET or a FACET_SOLID (its faces may refract or fold the beam) or a DIFFRACTION_GRATING
   (each of its orders leaves in its own direction) without a ports frame, a COMPOUND unit of folded or off-axis members
   without ports -- does not say where the beam leaves it (``beam_path_undefined``): the nominal beam paths end where they
-  enter such an element (``end_paths_at_undeclared_exits``), never routed straight through a declared reflector.
+  enter such an element (the kernel's ``BeamStop``), never routed straight through a declared reflector.
 
 Only the contract fields above are read, never the run's derivation of an omitted frame: where the declared frame is
 absent and the exit is not fixed by the rules above, the design must state the frame or ports. Everything here is the
@@ -61,17 +61,12 @@ from .._vendor.shared_contracts.optical_design import (
     ProjectDocumentV2,
     ProjectOpticalModelV1,
 )
-from .kernel import BeamPathV2, ObservationRequest, PortRequest, ReservedEnvelope
-from .kernel.beam import PORTS_CATEGORY, STEP_TRANSMIT
+from .kernel import PortRequest, ReservedEnvelope
+from .kernel.beam import PORTS_CATEGORY
+from .kernel.models import BeamStop
 from .kernel.geometry import rotate
 
 # ---- named numeric constants of this module (tolerances, digits and work caps)
-#: A direction component or a distance below this is zero (the ray is parallel / at the origin).
-_PARALLEL_EPS = 1e-15
-#: Slack added to the reach of a declared geometry (mm).
-_REACH_SLACK_MM = 1e-06
-
-
 #: The basis of a reserved envelope read from a Project-declared optical model.
 PROJECT_DECLARED_GEOMETRY = "PROJECT_DECLARED_GEOMETRY"
 #: ``details.reason`` of ``DECLARED_OPTIC_BEAM_PATH_UNDEFINED``: what the declared model must state.
@@ -149,6 +144,7 @@ class DeclaredOptic:
     beam_path_undefined: str | None = None
     #: the model field to declare (``details.fields`` of the refusal)
     missing_field: str | None = None
+    beam_stop: BeamStop | None = None
 
     @property
     def envelope(self) -> ReservedEnvelope | None:
@@ -477,146 +473,20 @@ def declared_optic(project: ProjectDocumentV2, component: Any) -> DeclaredOptic 
     size = _outline_size(model, geometry)
     if category is not None and size is None:  # pragma: no cover - every declared model has an outline or a body
         category, undefined = None, FRAME_REQUIRED
+    stop = None
+    if undefined is not None:
+        if geometry is not None:
+            stop = BeamStop(geometry.reach_mm, geometry.z_min_mm, geometry.z_max_mm)
+        elif size is not None:  # a thin plane, e.g. a grating, with only its edge outline
+            widths = getattr(model.model, "edge_half_widths_mm", None)
+            radius = math.hypot(*map(_f, widths)) if widths is not None else size / 2.0
+            stop = BeamStop(radius, 0.0, 0.0)
     return DeclaredOptic(
+        beam_stop=stop,
         instance_id=component.instance_id, optical_model_id=model_id, geometry=geometry,
         beam_category=category, size_mm=size if category is not None else None, ports=ports,
         beam_path_undefined=undefined, missing_field=missing if undefined is not None else None,
     )
-
-
-# ------------------------------------------------------------------------------ optics-only beam paths
-
-
-def _entry(origin: tuple[float, ...], end: tuple[float, ...], geometry: DeclaredGeometry) -> float | None:
-    """The smallest segment parameter ``t`` in [0, 1] at which the segment ``origin -> end`` (element frame) is inside
-    the cylinder about local Z of radius ``reach_mm`` between ``z_min_mm`` and ``z_max_mm``; None when it never is."""
-
-    lo, hi = 0.0, 1.0
-    d = [e - o for e, o in zip(end, origin, strict=True)]
-    if abs(d[2]) < _PARALLEL_EPS:
-        if not geometry.z_min_mm <= origin[2] <= geometry.z_max_mm:
-            return None
-    else:
-        t1, t2 = sorted(((geometry.z_min_mm - origin[2]) / d[2], (geometry.z_max_mm - origin[2]) / d[2]))
-        lo, hi = max(lo, t1), min(hi, t2)
-    a = d[0] * d[0] + d[1] * d[1]
-    b = 2.0 * (origin[0] * d[0] + origin[1] * d[1])
-    c = origin[0] * origin[0] + origin[1] * origin[1] - geometry.reach_mm * geometry.reach_mm
-    if a < _PARALLEL_EPS:
-        if c > 0:
-            return None
-    else:
-        disc = b * b - 4.0 * a * c
-        if disc < 0:
-            return None
-        root = math.sqrt(disc)
-        lo, hi = max(lo, (-b - root) / (2.0 * a)), min(hi, (-b + root) / (2.0 * a))
-    return lo if lo <= hi else None
-
-
-def _to_local(point: tuple[float, ...], position: tuple[float, ...], quaternion: tuple[float, ...]) -> tuple[float, float, float]:
-    w, x, y, z = quaternion
-    offset = tuple(p - q for p, q in zip(point, position, strict=True))
-    return rotate((w, -x, -y, -z), offset)  # type: ignore[arg-type]
-
-
-#: The observation id prefix of the probes ``exit_probes`` adds to a trace (no Project id starts with it).
-PROBE_PREFIX = "~exit:"
-
-
-def _blocking(optics: dict[str, DeclaredOptic]) -> dict[str, DeclaredOptic]:
-    return {k: o for k, o in optics.items() if o.beam_path_undefined is not None and o.geometry is not None}
-
-
-def exit_probes(project: ProjectDocumentV2, optics: dict[str, DeclaredOptic]) -> tuple[ObservationRequest, ...]:
-    """Virtual observation planes for the nominal trace, one per element whose declared model does not say where the
-    beam leaves it: the trace passes observations wherever the beam crosses their reach (a sphere about the element's
-    geometry), so every ray that may enter the element yields a path there for ``end_paths_at_undeclared_exits`` to cut
-    (a ray that meets no element is otherwise not a path at all)."""
-
-    out = []
-    for component in project.components:
-        optic = _blocking(optics).get(component.instance_id)
-        if optic is None:
-            continue
-        geometry = optic.geometry
-        assert geometry is not None
-        pose = component.nominal_pose
-        quaternion = tuple(_f(q) for q in pose.quaternion_wxyz)
-        middle = rotate(quaternion, (0.0, 0.0, (geometry.z_min_mm + geometry.z_max_mm) / 2.0))  # type: ignore[arg-type]
-        centre = tuple(_f(p) + m for p, m in zip(pose.position_mm, middle, strict=True))
-        radius = math.hypot(geometry.reach_mm, (geometry.z_max_mm - geometry.z_min_mm) / 2.0) + _REACH_SLACK_MM
-        out.append(ObservationRequest(PROBE_PREFIX + component.instance_id, centre, (1.0, 0.0, 0.0, 0.0), ((radius, 0.0),)))  # type: ignore[arg-type]
-    return tuple(out)
-
-
-def _without_probes(path: BeamPathV2) -> BeamPathV2 | None:
-    keep = [i for i, name in enumerate(path.through) if not name.startswith(PROBE_PREFIX)]
-    if len(keep) == len(path.through):
-        return path
-    if len(keep) < 2:
-        return None
-    return BeamPathV2(path_key=path.path_key, points_design=tuple(path.points_design[i] for i in keep),
-                      through=tuple(path.through[i] for i in keep), wavelength_nm=path.wavelength_nm,
-                      steps=tuple(path.steps[i] for i in keep) if path.steps else ())
-
-
-def end_paths_at_undeclared_exits(paths: tuple[BeamPathV2, ...], project: ProjectDocumentV2,
-                                  optics: dict[str, DeclaredOptic]) -> tuple[BeamPathV2, ...]:
-    """Each nominal path ends where it first enters an element whose declared model does not say where the beam leaves
-    it (``beam_path_undefined``; its geometry's cylinder, in its own frame): that element is the path's last point, the
-    rest of the path and every branch split off after it are dropped. The ``exit_probes`` points are then removed (they
-    lie on the straight segments); every other path is returned unchanged."""
-
-    blocking = _blocking(optics)
-    if not blocking:
-        return paths
-    poses = {c.instance_id: c.nominal_pose for c in project.components if c.instance_id in blocking}
-    kept: dict[str, tuple[BeamPathV2, int | None]] = {}  # path key -> (path, index of the last kept point or None)
-    for path in paths:
-        cut: tuple[int, float, str, tuple[float, float, float]] | None = None
-        for index, (start, end) in enumerate(zip(path.points_design, path.points_design[1:])):
-            for instance_id, optic in sorted(blocking.items()):
-                pose = poses[instance_id]
-                position = tuple(_f(v) for v in pose.position_mm)
-                quaternion = tuple(_f(q) for q in pose.quaternion_wxyz)
-                t = _entry(_to_local(start, position, quaternion), _to_local(end, position, quaternion), optic.geometry)  # type: ignore[arg-type]
-                if t is not None and (cut is None or t < cut[1]):
-                    point = tuple(s + t * (e - s) for s, e in zip(start, end, strict=True))
-                    cut = (index, t, instance_id, point)  # type: ignore[assignment]
-            if cut is not None:
-                break
-        if cut is None:
-            kept[path.path_key] = (path, None)
-            continue
-        index, _, instance_id, point = cut
-        steps = path.steps[: index + 1] + ((STEP_TRANSMIT,) if path.steps else ())
-        kept[path.path_key] = (BeamPathV2(path_key=path.path_key, points_design=path.points_design[: index + 1] + (point,),
-                                          through=path.through[: index + 1] + (instance_id,), wavelength_nm=path.wavelength_nm,
-                                          steps=steps), index)
-    out = []
-    for path in paths:
-        if _cut_off(path.path_key, path, kept):
-            continue
-        cleaned = _without_probes(kept[path.path_key][0])
-        if cleaned is not None:
-            out.append(cleaned)
-    return tuple(out)
-
-
-def _cut_off(key: str, path: BeamPathV2, kept: dict[str, tuple[BeamPathV2, int | None]]) -> bool:
-    """A branch is dropped when the path it splits from (its key minus one trailing letter) was cut before the branch's
-    first element (its splitter), or was itself dropped."""
-
-    parent_key = key[:-1]
-    if not (key and key[-1].isalpha() and parent_key in kept):
-        return False
-    parent, index = kept[parent_key]
-    if _cut_off(parent_key, parent, kept):
-        return True
-    if index is None or not path.through:
-        return False
-    return path.through[0] not in parent.through[: index + 1]
 
 
 __all__ = [
@@ -628,7 +498,5 @@ __all__ = [
     "declared_geometry",
     "declared_optic",
     "derived_geometry",
-    "end_paths_at_undeclared_exits",
-    "exit_probes",
     "geometry_of",
 ]

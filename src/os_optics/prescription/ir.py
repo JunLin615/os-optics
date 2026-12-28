@@ -55,6 +55,7 @@ from dataclasses import dataclass
 from decimal import ROUND_CEILING, Context, Decimal, Inexact, ROUND_HALF_EVEN, localcontext
 
 from .._vendor.shared_contracts.design_catalog.optical_catalog import DECIMAL_CONTEXT
+from .._vendor.shared_contracts.optical_design.optical_model import CauchyGlassV1, MaterialSourceV1
 from .errors import ImportWarning, SourceLocation
 
 #: The step a section's reach from its vertex is rounded up to (mm).
@@ -172,7 +173,7 @@ class MaterialDefinition:
     wavelengths -- the Project copy states it as ``IndexReferenceV1`` and its valid band in vacuum wavelengths)."""
 
     name: str
-    dispersion: SellmeierDefinition | ConstantIndexDefinition | TabulatedIndexDefinition
+    dispersion: SellmeierDefinition | ConstantIndexDefinition | TabulatedIndexDefinition | CauchyGlassV1
     min_nm: Decimal
     max_nm: Decimal
     location: SourceLocation
@@ -180,6 +181,7 @@ class MaterialDefinition:
     display_name: str | None = None
     basis: str | None = None
     index_reference: str = LAW_VACUUM
+    material_source: MaterialSourceV1 | None = None
 
 
 @dataclass(frozen=True)

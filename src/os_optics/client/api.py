@@ -1,9 +1,7 @@
-"""``OpenSciClient``: the OpenSci Commercial API from Python, with the Account token and protected deliveries handled
-inside the client. See ``os_optics.client`` for the workflow."""
+"""OpenSci commercial client for part lists, purchase BOMs, orders, accounts and feedback."""
 
 from __future__ import annotations
 
-import hashlib
 import os
 import re
 import secrets
@@ -11,11 +9,9 @@ import sys
 import urllib.parse
 from collections.abc import Mapping
 from dataclasses import dataclass
-from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import Any
 
 from ..local.submission import (
-    MAX_REPORTED_PROBLEMS,
     SUBMISSION_SCHEMA,
     SUBMISSION_SCHEMA_VERSION,
     RunDirectoryInconsistentError,
@@ -28,15 +24,9 @@ from .bom_review import purchase_bom_body
 from .credentials import AccountToken, resolve_token
 from .errors import (
     API_URL_MISSING,
-    ARTIFACT_DOWNLOAD_MISMATCH,
-    RETIREMENT_CODES,
     RUN_DIRECTORY_INCONSISTENT,
-    TOKEN_MISSING,
-    ArtifactIntegrityError,
     LocalInputError,
-    OpenSciApiError,
     OpenSciConfigurationError,
-    ProtectedContentError,
     Recovery,
 )
 from .transport import (
@@ -48,14 +38,7 @@ from .transport import (
     Transport,
 )
 
-if TYPE_CHECKING:
-    from .._vendor.shared_contracts.assembly_detail import VerifiedAssemblyDetailV1
-    from .._vendor.shared_contracts.assembly_preview import AssemblyLocalValidationV1, AssemblyPreviewPackageV1, CheckerTolerancesV1
-    from ..assembly_drawing import AssemblyDrawing
-
 LOCALES = ("zh-CN", "en")
-#: The status of a service refusal for a request sent without a token (a service before the BOM-only release).
-HTTP_UNAUTHORIZED = 401
 ORDER_DOCUMENTS = {"order": "presentation", "quotation": "quotation/presentation", "contract": "contract/presentation"}
 TOKEN_PROFILES = ("agent", "review")
 DEFAULT_TOKEN_LIFETIME_HOURS = 168
@@ -79,27 +62,6 @@ ENV_AGENT_NAME = "OPENSCI_AGENT_NAME"
 #: An OpenSci Account token anywhere in a text (feedback holding one is refused before anything is sent).
 CREDENTIAL_IN_TEXT = re.compile(r"oat_[0-9a-fA-F]{32}_[0-9a-fA-F]{64}")
 UUID_TEXT = re.compile(r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}")
-
-#: The recovery of each protected-delivery refusal (``ProtectedDeliveryErrorCode`` value -> ``Recovery``).
-PROTECTED_RECOVERY = {
-    "GRANT_EXPIRED": Recovery.REQUEST_NEW_DELIVERY,
-    "DECRYPTION_FAILED": Recovery.REQUEST_NEW_DELIVERY,
-    "ENVELOPE_MALFORMED": Recovery.REQUEST_NEW_DELIVERY,
-    "GRANT_MALFORMED": Recovery.REQUEST_NEW_DELIVERY,
-    "GRANT_ENVELOPE_MISMATCH": Recovery.REQUEST_NEW_DELIVERY,
-    "PREVIEW_PACKAGE_MISMATCH": Recovery.REQUEST_NEW_DELIVERY,
-    "CRYPTO_UNAVAILABLE": Recovery.FIX_REQUEST,
-}
-
-
-#: The drawing schema 3.0 names of the drawing file roles -> the role the artifact store and drawing schema 4.0 use.
-LEGACY_ARTIFACT_ROLES = {"ASSEMBLY_DRAWING_SVG": "DRAWING_SVG", "ASSEMBLY_DRAWING_PDF": "DRAWING_PDF"}
-
-
-def artifact_role(role: str) -> str:
-    """The stored role of an artifact file role (a drawing schema 3.0 role name is mapped to its current name)."""
-
-    return LEGACY_ARTIFACT_ROLES.get(role, role)
 
 
 def _segment(value: str, what: str) -> str:
@@ -201,9 +163,8 @@ def part_list_document(document: Mapping[str, Any], *, mechanical_supply: str | 
     ``schema_version`` are added when absent). Lines are OpenSci part numbers: optics (``OS-OPT-*``, from ``catalog
     list``) and mechanical products and breadboards (``OS-MECH-*``, from ``mechanical_products``), lines with unique
     ``line_id`` and quantities of at least 1, within the service's purchase limits (``GET /api/v1``
-    ``commercial_rules.purchase_limits``). With ``mechanical_supply`` ``DERIVED`` OpenSci selects mount, post
-    and post holder for each optic unit at the beam height its ``mounting`` entry states (measured from the surface
-    the holders stand on); ``NONE`` (the default) supplies exactly the listed parts. ``optics_source`` (``CATALOG``),
+    ``commercial_rules.purchase_limits``). The service retires ``DERIVED`` and ``mounting`` with ``ORDER_OPTION_RETIRED``.
+    ``NONE`` (the default) supplies exactly the listed parts. ``optics_source`` (``CATALOG``),
     ``platform`` (``NONE``) and ``assembly`` (``CUSTOMER``) may be stated too and are sent as given: a part list takes
     catalog optics, no platform (a breadboard is a listed line) and your own assembly; other values are refused by the
     service (``ORDER_OPTION_ON_HOLD``, ``PURCHASE_OPTIONS_CONFLICT``).
@@ -333,19 +294,6 @@ class IssuedToken:
         return value if isinstance(value, str) else None
 
 
-def _protected_error(exc: Any) -> ProtectedContentError:
-    code = getattr(exc.code, "value", str(exc.code))
-    details: dict[str, Any] = {}
-    if getattr(exc, "problems", ()):
-        details["problems"] = list(exc.problems)[:MAX_REPORTED_PROBLEMS]
-    if code == "CRYPTO_UNAVAILABLE":
-        from ..protected_delivery import PROTECTED_EXTRA
-
-        details["install"] = f'python -m pip install "{PROTECTED_EXTRA}"'
-    return ProtectedContentError(code, exc.message, details=details,
-                                 recovery=PROTECTED_RECOVERY.get(code, Recovery.CONTACT_OPENSCI))
-
-
 class OpenSciClient:
     """A client of one OpenSci service with one Account token.
 
@@ -353,23 +301,13 @@ class OpenSciClient:
     credentials``). Every call returns the service's JSON document (a ``dict``) or a verified local object, and raises
     ``OpenSciApiError`` (with ``code``, ``recovery``, ``http_status``, ``request_id``) when the service refuses or
     cannot be reached.
-
-    ``anonymous=True`` (the commands of routes the service has retired): without a token the client still sends its
-    requests, unauthenticated, because the service answers a retired route (``410``) before it authenticates; an
-    earlier service that answers ``401`` instead is reported as ``TOKEN_MISSING`` with its handoff
-    (``anonymous_refusal``). ``token`` is then None. ``submit`` never sends the design anonymously (an empty probe)."""
+    """
 
     def __init__(self, api_url: str, token: Any = None, *, timeout: float = DEFAULT_TIMEOUT_SECONDS,
                  retries: int = DEFAULT_RETRIES, allow_insecure_http: bool = False,
                  environ: Mapping[str, str] | None = None,
-                 max_retry_seconds: float = DEFAULT_MAX_RETRY_SECONDS, anonymous: bool = False) -> None:
-        self._missing: OpenSciConfigurationError | None = None
-        try:
-            self._token: AccountToken | None = resolve_token(token, environ=environ)
-        except OpenSciConfigurationError as exc:
-            if not anonymous or exc.code != TOKEN_MISSING:
-                raise
-            self._token, self._missing = None, exc
+                 max_retry_seconds: float = DEFAULT_MAX_RETRY_SECONDS) -> None:
+        self._token = resolve_token(token, environ=environ)
         self._environ: Mapping[str, str] = os.environ if environ is None else environ
         self._http = Transport(api_url, self._token, timeout=timeout, retries=retries,
                                allow_insecure_http=allow_insecure_http, max_retry_seconds=max_retry_seconds)
@@ -394,18 +332,10 @@ class OpenSciClient:
         return self._http.api_url
 
     @property
-    def token(self) -> AccountToken | None:
-        """The Account token in use (``repr`` shows only its token id and source); None for an anonymous client."""
+    def token(self) -> AccountToken:
+        """The Account token in use (repr shows only its token id and source)."""
 
         return self._token
-
-    def anonymous_refusal(self, error: OpenSciApiError) -> OpenSciApiError:
-        """For an anonymous client: the ``TOKEN_MISSING`` error (with its handoff) instead of a service's ``401``;
-        any other error unchanged."""
-
-        if self._missing is not None and error.http_status == HTTP_UNAUTHORIZED:
-            return self._missing
-        return error
 
     def __repr__(self) -> str:
         return f"OpenSciClient(api_url={self.api_url!r}, token={self._token!r})"
@@ -535,33 +465,6 @@ class OpenSciClient:
 
     # ------------------------------------------------------------------------------------------ resolution
 
-    def submit(self, run: Any, *, customer_constraints: Mapping[str, Any] | None = None,
-               idempotency_key: str | None = None) -> dict[str, Any]:
-        """Submit a locally validated run for commercial resolution (scope ``commercial:resolve``).
-
-        ``run``: a ``LocalOpticalRun`` or its run directory (it needs the manifest, the Project, the Engine request and
-        result and the Local Validation record; the optical scene, its GLB and the ray data may be absent). The idempotency key is derived from the submission itself,
-        so submitting the same run again returns the same resolution (``replayed: true``); after OpenSci changed its
-        catalog, prices or supply since, the same call returns a new resolution on the current basis (the step after
-        ``RESOLUTION_NO_LONGER_AVAILABLE``). Returns the resolution document: ``resolution_id`` and the Customer
-        Purchase BOM with prices.
-
-        An anonymous client (``resolve`` without a token) never sends the design: it sends an empty probe, so the
-        BOM-only service's retirement (``ORDERING_BASIS_RETIRED``) still reaches the user, and otherwise refuses
-        ``TOKEN_MISSING`` (with its handoff)."""
-
-        if self._token is None:
-            try:
-                self._post("/commercial-submissions", {})
-            except OpenSciApiError as exc:
-                if exc.code in RETIREMENT_CODES or exc.http_status is None:
-                    raise
-            assert self._missing is not None
-            raise self._missing
-        document = submission_document(run, customer_constraints=customer_constraints)
-        key = idempotency_key or idempotency_key_for("submit", canonical_json_bytes(document))
-        return self._post("/commercial-submissions", document, key=key).json()
-
     def submit_part_list(self, document: Mapping[str, Any], *, mechanical_supply: str | None = None,
                          idempotency_key: str | None = None) -> dict[str, Any]:
         """Price a part list for an Order (scope ``commercial:resolve``): OpenSci part numbers and quantities, without a
@@ -570,7 +473,7 @@ class OpenSciClient:
         with its review and confirmation.
 
         The idempotency key is derived from the request body, so submitting the same list again returns the same
-        resolution (``replayed: true``). Returns the resolution document, as ``submit`` does: ``resolution_id``, the
+        resolution (``replayed: true``). Returns the resolution document, including ``resolution_id``, the
         Customer Purchase BOM with per-part prices, ``order_options`` (``basis`` ``PART_LIST``), the delivery terms
         and the agreement. Order it with ``create_order``. Refusals name the lines: ``PART_NOT_ORDERABLE``
         (``details.line_ids``: part numbers OpenSci does not supply), ``MOUNTING_INPUT_REQUIRED`` (an optic line
@@ -610,20 +513,6 @@ class OpenSciClient:
             raise ValueError(f"kind must be one of {', '.join(MECHANICAL_KINDS)}")
         return self._get("/mechanical-products", {"kind": kind} if kind else None)
 
-    def resolution_mounting_sheet(self, resolution_id: str) -> dict[str, Any]:
-        """The mounting sheet of a resolution whose OpenSci mounts are chosen per optic, without a layout (a part list
-        with mechanical supply ``DERIVED``, or an ``OPTICAL_SYSTEM`` design with derived mounts): for each optic unit its
-        mount, post and post holder, the assembly steps, the beam-height arithmetic, the adjustment axes and the checks
-        made, with English and Simplified Chinese text (scope ``commercial:resolve``). ``os_optics.mounting_sheet.
-        render_mounting_sheet`` writes it as text."""
-
-        return self._get(f"/resolutions/{_segment(resolution_id, 'resolution_id')}/mounting-sheet")
-
-    def order_mounting_sheet(self, order_id: str) -> dict[str, Any]:
-        """The mounting sheet of an Order (as ``resolution_mounting_sheet``; scope ``commercial:order:read``)."""
-
-        return self._get(f"/orders/{_segment(order_id, 'order_id')}/mounting-sheet")
-
     def resolution(self, resolution_id: str) -> dict[str, Any]:
         """One resolution with its Customer Purchase BOM (scope ``commercial:resolve``)."""
 
@@ -633,128 +522,6 @@ class OpenSciClient:
         """One resolution presented for people in ``zh-CN`` or ``en``."""
 
         return self._get(f"/resolutions/{_segment(resolution_id, 'resolution_id')}/presentation", self._locale(locale))
-
-    # ------------------------------------------------------------------------------------------ protected deliveries
-
-    def _open_delivery(self, response: HttpResponse, opener: Any) -> Any:
-        from ..protected_delivery import ProtectedDelivery, ProtectedDeliveryError
-
-        failure: ProtectedContentError | None = None
-        result: Any = None
-        delivery: Any = None
-        try:
-            delivery = ProtectedDelivery.from_response(response.take_body())
-            result = opener(delivery)
-        except ProtectedDeliveryError as exc:
-            failure = _protected_error(exc)
-        finally:
-            if delivery is not None:
-                delivery.discard()
-        if failure is not None:
-            raise failure
-        return result
-
-    def _delivery_body(self, grant_lifetime_seconds: int | None) -> dict[str, Any] | None:
-        return None if grant_lifetime_seconds is None else {"grant_lifetime_seconds": int(grant_lifetime_seconds)}
-
-    def assembly_preview(self, resolution_id: str, *, grant_lifetime_seconds: int | None = None) -> AssemblyPreviewPackageV1:
-        """The resolution's Experimental Lab Assembly: fetched, opened and verified in memory (scope
-        ``commercial:assembly-preview:read``). Returns the ``AssemblyPreviewPackageV1``; nothing is written to disk."""
-
-        from ..protected_delivery import open_preview_delivery
-
-        path = f"/resolutions/{_segment(resolution_id, 'resolution_id')}/assembly-preview-deliveries"
-        response = self._post(path, self._delivery_body(grant_lifetime_seconds))
-        return self._open_delivery(response, lambda delivery: open_preview_delivery(
-            delivery, expected_resolution_id=resolution_id))
-
-    @staticmethod
-    def validate_assembly(preview: AssemblyPreviewPackageV1,
-                          tolerances: Mapping[str, float] | CheckerTolerancesV1 | None = None) -> AssemblyLocalValidationV1:
-        """The local layout / collision check of an opened preview (``os_optics.assembly.validate_assembly_layout``).
-        ``tolerances``: thresholds other than the defaults (``{name: value}`` over ``DEFAULT_TOLERANCES``, or a
-        ``CheckerTolerancesV1``), recorded in the result; ``ValueError`` for an unknown name or a refused value."""
-
-        from ..assembly import tolerances_with, validate_assembly_layout
-
-        return validate_assembly_layout(preview, tolerances=tolerances_with(tolerances))
-
-    def assembly_detail(self, resolution_id: str, *, preview: AssemblyPreviewPackageV1 | None = None,
-                        grant_lifetime_seconds: int | None = None) -> VerifiedAssemblyDetailV1:
-        """The resolution's Assembly Detail, opened in memory and verified against ``preview`` (fetched when not given;
-        scope ``commercial:assembly-detail:read``).
-
-        Available once OpenSci has confirmed receipt of the payment of an Order of this resolution. Before that it
-        raises ``AssemblyDetailNotReleasedError`` with ``recovery`` ``CREATE_ORDER_FIRST`` or
-        ``WAIT_FOR_PAYMENT_CONFIRMATION``."""
-
-        from ..protected_delivery import open_detail_delivery
-
-        package = preview if preview is not None else self.assembly_preview(resolution_id)
-        path = f"/resolutions/{_segment(resolution_id, 'resolution_id')}/assembly-detail-deliveries"
-        response = self._post(path, self._delivery_body(grant_lifetime_seconds))
-        return self._open_delivery(response, lambda delivery: open_detail_delivery(
-            delivery, preview=package, expected_resolution_id=resolution_id))
-
-    def assembly_drawing(self, resolution_id: str, out_dir: str | Path | None = None, *,
-                         preview: AssemblyPreviewPackageV1 | None = None,
-                         validation: AssemblyLocalValidationV1 | None = None, locale: str = "en",
-                         diagnostic: bool = False) -> AssemblyDrawing:
-        """The Detailed Assembly Drawing of a resolution, generated on this device.
-
-        Opens the preview (unless given) and the Assembly Detail in memory, runs the local assembly validation and
-        generates the drawing (``os_optics.assembly_drawing.generate_assembly_drawing``). With ``out_dir`` the
-        four drawing files (SVG, PDF, result, manifest) are written there, replacing an earlier drawing's; nothing else
-        is written. ``diagnostic``, the drawing status (with it, a diagnostic sheet for a check that FAILED or was not
-        completed; without it, a refusal) and the refusals are those of
-        ``generate_assembly_drawing`` (``AssemblyDrawingError``); ``locale`` is the language of the sheet (``en`` or
-        ``zh-CN``). ``validation``: a local assembly validation of the same preview already run on this device (e.g.
-        with your own tolerances), used instead of running the check again. Nothing is uploaded (drawings stay on this
-        device)."""
-
-        from ..assembly_drawing import generate_assembly_drawing
-
-        package = preview if preview is not None else self.assembly_preview(resolution_id)
-        detail = self.assembly_detail(resolution_id, preview=package)
-        drawing = generate_assembly_drawing(package, detail, locale=locale, validation=validation, diagnostic=diagnostic)
-        if out_dir is not None:
-            drawing.write(out_dir)
-        return drawing
-
-    # ------------------------------------------------------------------------------------------ artifacts
-    # (Uploads of local assembly validations and drawings are retired: drawings stay on this device. The read routes
-    # below are answered by a service before the BOM-only release; the BOM-only service answers 410 ROUTE_RETIRED.)
-
-    def artifact_sets(self, resolution_id: str, *, artifact_kind: str | None = None) -> dict[str, Any]:
-        """The resolution's artifact sets, oldest first (optionally of one ``artifact_kind``)."""
-
-        query = {"artifact_kind": artifact_kind} if artifact_kind else None
-        return self._get(f"/resolutions/{_segment(resolution_id, 'resolution_id')}/artifact-sets", query)
-
-    def artifact_set(self, artifact_set_id: str) -> dict[str, Any]:
-        """One stored artifact set: kind, bindings, generator and its files (role, filename, size, SHA-256)."""
-
-        return self._get(f"/artifact-sets/{_segment(artifact_set_id, 'artifact_set_id')}")
-
-    def artifact_file(self, artifact_set_id: str, role: str) -> bytes:
-        """The exact bytes of one stored file, checked against the set's recorded size and SHA-256. ``role`` is the
-        role the set lists (``DRAWING_PDF`` ...); a drawing schema 3.0 name (``ASSEMBLY_DRAWING_PDF``) is accepted."""
-
-        role = artifact_role(role)
-        record = self.artifact_set(artifact_set_id)
-        entry = next((f for f in record.get("files", ()) if isinstance(f, dict) and f.get("role") == role), None)
-        if entry is None:
-            raise LocalInputError("ARTIFACT_ROLE_ABSENT", f"the artifact set has no file with role {role!r}",
-                                  details={"artifact_set_id": artifact_set_id,
-                                           "roles": [f.get("role") for f in record.get("files", ()) if isinstance(f, dict)]},
-                                  recovery=Recovery.FIX_REQUEST)
-        path = f"/artifact-sets/{_segment(artifact_set_id, 'artifact_set_id')}/files/{_segment(role, 'role')}"
-        data = self._http.request("GET", path, accept="*/*").body
-        if len(data) != entry.get("size_bytes") or hashlib.sha256(data).hexdigest() != entry.get("sha256"):
-            raise ArtifactIntegrityError(ARTIFACT_DOWNLOAD_MISMATCH, "the downloaded file does not match its record",
-                                         details={"artifact_set_id": artifact_set_id, "role": role},
-                                         recovery=Recovery.RETRY)
-        return data
 
     # ------------------------------------------------------------------------------------------ Order and payment
 
@@ -831,25 +598,11 @@ class OpenSciClient:
             raise ValueError(f"document must be one of {', '.join(ORDER_DOCUMENTS)}")
         return self._get(f"/orders/{_segment(order_id, 'order_id')}/{ORDER_DOCUMENTS[document]}", self._locale(locale))
 
-    def order_optical_layout(self, order_id: str) -> dict[str, Any]:
-        """The Optical Layout Package of an Order of a design bought without OpenSci mechanics (mechanical supply
-        ``NONE``; ``OpticalLayoutPackageV1`` JSON: the relative optical layout, bound to the Order Number and the
-        customer; scope ``commercial:order:read``). Render it on this device
-        with ``os_optics.optical_layout.generate_optical_layout``."""
-
-        return self._get(f"/orders/{_segment(order_id, 'order_id')}/optical-layout")
-
-    def resolution_optical_layout(self, resolution_id: str) -> dict[str, Any]:
-        """The Optical Layout Package of a resolution (``OpticalLayoutPackageV1`` JSON; scope ``commercial:resolve``)."""
-
-        return self._get(f"/resolutions/{_segment(resolution_id, 'resolution_id')}/optical-layout")
-
     def report_bank_transfer(self, order_id: str, *, idempotency_key: str | None = None) -> dict[str, Any]:
         """Report that the corporate bank transfer for this Order was made (scope ``commercial:payment:report``).
 
         Call it only after the person who paid says the transfer was made. The payment state becomes
-        ``PENDING_CONFIRMATION``; OpenSci then confirms receipt, and only that confirmation makes the Assembly Detail
-        available. Repeating the call returns the first report (``replayed: true``); after OpenSci could not match the
+        ``PENDING_CONFIRMATION``; OpenSci then confirms receipt. Repeating the call returns the first report (``replayed: true``); after OpenSci could not match the
         transfer and reopened the payment (``AWAITING_TRANSFER`` again), the same call records a new report."""
 
         key = idempotency_key or idempotency_key_for("bank-transfer-report", order_id)

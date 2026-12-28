@@ -56,7 +56,7 @@ VIEW_DESCRIPTION = (
     "The 2D layout of a lens: '--section ALL --snapshot DIR' draws one true-scale section through every element on the axis "
     "with the stop, the image plane and the traced rays, framed on the optics. To trace more of the pupil, run the project with "
     "--pupil-rays ALL. 'os-optics layout draw' is the Optical Layout Drawing of an optics-only purchase and takes an Optical "
-    "Layout Package ('os-optics order layout'), not a run directory. "
+    "Layout Package (optical-layout.json). "
     "A camera stated by angles: '--camera 86,8' looks at the optics 86 degrees from the main beam's axis with the eye turned 8 "
     "degrees about the axis towards +Z (0 degrees: along the beam from behind its start; 90: square-on); '--camera-file "
     "shots.json' writes one image per camera; '--focus element:L2' frames one element; '--background transparent' writes "

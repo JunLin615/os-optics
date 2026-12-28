@@ -86,3 +86,31 @@ Sellmeier 公式没有通用的 Δn 字段，需要提供有依据的色散模�
 沿局部 Z 移动 L2，再沿设计坐标系的 X 移动焦面进行补偿。
 [反射镜对准案例](https://github.com/JunLin615/os-optics-kit/blob/main/cases/mirror-alignment/studies/tolerance_alignment_compensated.json)
 以 M1 原点为支点，绕其局部 Y 和 X 轴旋转。
+
+## 对标称透镜抽取面形误差
+
+每次试验同时选择误差形状和大小。上例物镜的 S4 是半径 52 mm 的标称球面，
+在半径 9 mm 的完整同心圆孔径上叠加峰谷值（PV）为 200 nm 的离焦项时，
+将以下操作放入更新列表。
+
+    {"op":"set_value","address":"optical_models/objective/model/surfaces/S4/sag",
+     "value":{"kind":"ZERNIKE","indexing":"FRINGE","normalization":"PEAK_UNIT",
+              "normalization_radius_mm":"9","terms":[{"index":4,"value_mm":"0.0001"}]}}
+
+Fringe Z4 沿局部 +Z 叠加 `c (2ρ² − 1)`，ρ 为径向距离除以 9 mm。
+有符号抽样值为 p nm 时，取 `c = p / 2000000` mm。中心和边缘的偏差分别是 −c 和 +c。
+该圆盘上的面形 PV 为 2|c|，RMS 为 |c|/√3。这是矢高误差，尚未换算成波前误差。
+抽样值为零时回到球面。[测试](../../tests/test_tolerance_perturbations.py)核对两处偏差以及追迹光束半径的变化。
+
+操作会替换整个 `sag` 字段。若已有标称 Zernike 面形，先用同一基底和归一化半径将系数相加。
+追迹时在基底半径、圆锥和非球面项上叠加结果。柱面、锥面、双锥面或环曲面不能直接叠加此项。
+换用其他形状、孔径或有遮拦时，须在实际通光区重新计算 PV 和 RMS。
+
+## 读取表面规格
+
+声明或目录中的表面可以带有 `surface_quality` 对象，例如
+`{"scratch_dig":"40-20","roughness_ra_nm":"1","roughness_rq_nm":"1.3","basis":"Drawing A, polished surface limits"}`。
+用 `iso_10110_5` 保留图纸上的 5/ 标注原文。Ra、Rq 分别为算术平均粗糙度和均方根粗糙度，单位为 nm。
+已知时请注明适用标准、带宽以及测量或限值依据。可从完整零件文档或通过
+`os-optics project get PROJECT components/OBJ/model/surfaces/S4/surface_quality` 读取。
+引擎保留声明，不推断面形、散射或合格性。

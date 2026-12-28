@@ -38,6 +38,8 @@ for lens in lenses[:5]:
 
 Releases are stored in `~/.opensci/catalog/`. Set `OPENSCI_CATALOG_DIR` to select a different location. The first design command downloads the catalog if needed; later commands reuse local data and periodically check for updates. Stored releases remain usable offline.
 
+When the store is read-only, lookups use stored releases and skip automatic updates. `catalog check` still asks the service and reports the result in memory. Its `notes` explain why the check was not saved. A write such as `catalog sync` returns `CATALOG_STORE_READ_ONLY`. Use the program that owns the store to update it.
+
 ## Open a prescription with a local AGF file
 
 Pass the original bytes and a SHA-256 digest from your approved release record. Replace `LAB-A` with the
@@ -101,6 +103,8 @@ Save the project and the complete run directory. Its manifest records the engine
 
 For a [CSV prescription](../engine/PRESCRIPTION_IMPORT.md#wavelength-band) with `wavelengths_in = AIR`, check `wavelength_band_nm` in the import report. The reader converts both design limits to vacuum at the stated temperature and pressure, keeping endpoint lines to 0.000001 nm. A `BAND_NARROWED` warning identifies any material or coating that restricts the band.
 
+For a glass defined in the [CSV materials table](../engine/PRESCRIPTION_IMPORT.md#materials-table), use `TABULATED` for index samples or `CAUCHY_ND_VD` for an assumed two-term Cauchy curve. Save the measurement conditions, source, edition, credit and license with the Project for offline use. Check the data terms before sharing it.
+
 Catalog releases and engine releases are separate: updating product data does not require reinstalling the engine. If a catalog format requires a newer engine, upgrade the package using the [installation guide](installation.md).
 
 ## Infrared material budgets
@@ -123,3 +127,63 @@ Read `material_budgets` in the power budget and targets. Each component is compa
 Finished-window evidence includes both faces. Check the stated grade, part, thickness, coatings and incidence against the hardware. A manufacturer's average applies only to its original full band and weighting. Select that metric with `project budget-option … --manufacturer-average`. An individual measured line applies at its stated wavelength. The report gives the reason when a scenario cannot determine a monitor result.
 
 Inspect an existing component with the same `project budget-option` command without `--select` and `-o`. The `requires_change` rows show which dimensions or temperatures conflict with the modeled component.
+
+### Choosing a record for 3–5 µm
+
+For a temperature sweep, select the material ID explicitly. The
+[Frey records](../../tests/fixtures/materials/redistributable_materials.json)
+use a temperature-dependent Sellmeier law for absolute refractive index in vacuum
+([NASA CHARMS](https://ntrs.nasa.gov/citations/20070021411), tables 5 and 10).
+The Project temperature enters the dispersion itself. No separate `thermo_optic`
+correction is necessary. Both wavelength and temperature must be in range.
+
+| Record | Wavelength | Temperature | Absolute index at 4 µm, 20 K → 300 K |
+| --- | --- | --- | --- |
+| `SI_FREY2006` | 1100–5600 nm | 20–300 K | 3.398391 → 3.426720 |
+| `GE_FREY2006` | 1900–5500 nm | 20–300 K | 3.948004 → 4.027821 |
+
+Check the [endpoint examples](../../tests/test_thermo_validity.py) with
+`os-optics catalog material SI_FREY2006 --at-nm 4000 --temperature-c=26.85`.
+The records specify 295 K for an omitted temperature. Above 300 K (26.85 °C)
+or in the 8–12 µm band, obtain another validated law. Even within range, a
+moving pole invalidates some Si points near 21.38386 K at 4 µm.
+Neither fit provides loss or thermal expansion.
+
+Inspect `thermo_optic`, `bulk_loss` and `bulk_loss_note` for the installed ID.
+In the [reported records](https://github.com/JunLin615/os-optics/issues/91),
+`SILICON` and `CRYSTRAN_GE` lack the Frey temperature dependence, and
+`CRYSTRAN_GE` loss starts at 6650 nm. Neither `SILICON` nor `ZNSE` gives bulk loss.
+For ZnSe, [Li's reference fit](https://doi.org/10.1063/1.555705) spans
+0.55–18 µm and 93–618 K. [CHARMS measurements](https://stecf-poa.stsci.edu/poa/pdf/WIRE-2005-003.pdf)
+cover 0.54–5.6 µm and 15–310 K (figure 9). The reported `ZNSE` has no such
+thermal model. Check growth process, grade, sample and temperature before
+adopting either source. A single 10.6 µm coefficient cannot establish 3–5 µm behavior.
+
+### Interpreting internal transmission
+
+The [Project options](../../src/os_optics/material_budget_options.v1.json)
+leave catalog defaults unchanged. [Kaji et al.](https://doi.org/10.1117/12.2055644)
+report room-temperature internal attenuation below 0.01 cm⁻¹ for single-crystal
+Si (1.3–5.4 µm), single-crystal Ge (2–10.5 µm) and CVD ZnSe (1.7–13.2 µm).
+This is a specimen limit at about 0.01 cm⁻¹ measurement accuracy. Absorption
+and scattering are unresolved. Exact temperature, lot and other grades need
+independent evidence. The Si allowance of 0.02 cm⁻¹ is a screening assumption.
+Umicore's standard optical Ge maxima at 25 °C apply to listed points
+(3, 4 and 5 µm in this band). Coherent's 10.6 µm ZnSe absorption and
+coated-window transmission cannot supply a 3–5 µm bulk-loss spectrum.
+
+For one pass through uniform material, exclude surface losses and use actual
+path length `d` in mm (equal to thickness at normal incidence).
+With `T = exp(−αd)`, the reported budgets imply the following effective
+`α = −ln(T)/d`. The final column uses 0.01 cm⁻¹ = 0.001 mm⁻¹ as a comparison limit.
+
+| Assumed budget | d | T | Implied α (mm⁻¹) | Kaji specimen T |
+| --- | --- | --- | --- | --- |
+| Si, constant over 3–5 µm | 22.45 mm | 97.8% | 0.000991 | >97.780% |
+| Ge, 3 µm | 6.29 mm | 96.5% | 0.005664 | >99.372% |
+| Ge, 4.8 µm | 6.29 mm | 94.6% | 0.008826 | >99.372% |
+
+The Si estimate agrees at the reported precision. The Ge budgets require much
+higher attenuation than the reference specimen. Their grade, temperature and
+measurement basis remain unspecified. These comparisons cannot validate a
+catalog record or establish zero loss.

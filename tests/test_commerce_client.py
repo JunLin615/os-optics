@@ -2,8 +2,7 @@
 
 Covers every client method, the error mapping (``code`` / ``family`` / ``recovery`` / ``http_status`` / ``request_id``,
 also when the service states no recovery), credential resolution order, token-file permissions, deterministic
-idempotency keys, the Assembly Detail refused before payment confirmation, that nothing decrypted is written, and that the
-token and the decryption grants never reach ``str`` / ``repr`` / exceptions / logs.
+idempotency keys and keeping tokens out of errors and logs.
 """
 
 from __future__ import annotations
@@ -11,13 +10,11 @@ from __future__ import annotations
 import copy
 import inspect
 import json
-import logging
 import os
 import pickle
 import subprocess
 import sys
 import traceback
-from pathlib import Path
 
 import pytest
 
@@ -26,14 +23,11 @@ from delivery_helpers import PREVIEW_ZIP, sealed_reference_deliveries
 from os_optics.assembly import load_assembly_preview
 from os_optics.client import (
     AccountToken,
-    ArtifactIntegrityError,
-    AssemblyDetailNotReleasedError,
     LocalInputError,
     OpenSciApiError,
     OpenSciClient,
     OpenSciConfigurationError,
     OpenSciConnectionError,
-    ProtectedContentError,
     Recovery,
     canonical_json_bytes,
     idempotency_key_for,
@@ -244,12 +238,12 @@ def test_redirects_are_not_followed(stub, deliveries):
         assert target.state.requests == []
 
 
-def test_transient_failures_are_retried_with_the_same_idempotency_key(stub, run):
+def test_transient_failures_are_retried_with_the_same_idempotency_key(stub):
     stub.state.fail_next.extend([503, 0])
     client = client_for(stub, retries=2)
-    submitted = client.submit(run)
+    submitted = client.submit_part_list({"lines": [{"line_id": "1", "opensci_sku": "OS-OPT-TEST", "quantity": 1}]})
     assert submitted["resolution_id"] == RESOLUTION_ID and submitted["replayed"] is False
-    posts = [r for r in stub.state.requests if r["path"] == "/api/v1/commercial-submissions"]
+    posts = [r for r in stub.state.requests if r["path"] == "/api/v1/part-list-submissions"]
     assert len(posts) == 3 and len({r["headers"]["Idempotency-Key"] for r in posts}) == 1
     stub.state.fail_next.append(503)
     with pytest.raises(OpenSciApiError) as unavailable:
@@ -297,9 +291,6 @@ def test_the_recovery_is_derived_when_the_service_states_none(stub):
     with pytest.raises(OpenSciApiError) as scope:
         client_for(stub, REVIEW).create_order(RESOLUTION_ID)
     assert scope.value.recovery is Recovery.REQUEST_SCOPE
-    with pytest.raises(AssemblyDetailNotReleasedError) as detail:
-        client_for(stub).assembly_detail(RESOLUTION_ID)
-    assert detail.value.recovery is Recovery.CREATE_ORDER_FIRST
     assert derive_recovery(403, "ASSEMBLY_DETAIL_NOT_RELEASED", {"reason": "PAYMENT_NOT_CONFIRMED"}) is \
         Recovery.WAIT_FOR_PAYMENT_CONFIRMATION
     assert derive_recovery(403, "AUTHORIZATION_CONSUMED", {}) is Recovery.REQUEST_NEW_TOKEN
@@ -414,20 +405,11 @@ def test_token_status_issue_list_and_revoke(stub):
 # ------------------------------------------------------------------------------------------ submission
 
 
-def test_submissions_are_idempotent_by_content(stub, run):
-    client = client_for(stub)
+def test_historical_documents_are_deterministic(run):
     from_run = submission_document(run)
     from_dir = submission_document(run.artifacts.directory)
     assert canonical_json_bytes(from_run) == canonical_json_bytes(from_dir)
     assert "idempotency_key" not in from_run and from_run["project_hash"] == run.project.content_hash()
-    first = client.submit(run)
-    again = client.submit(str(run.artifacts.directory))
-    assert (first["replayed"], again["replayed"]) == (False, True) and stub.state.submissions == 1
-    keys = [r["headers"]["Idempotency-Key"] for r in stub.state.requests if r["path"].endswith("/commercial-submissions")]
-    assert keys == [idempotency_key_for("submit", canonical_json_bytes(from_run))] * 2
-    constrained = client.submit(run, customer_constraints={"include_breadboard": False})
-    assert constrained["replayed"] is False and stub.state.submissions == 2
-    assert json.loads(stub.state.requests[-1]["body"])["customer_constraints"] == {"include_breadboard": False}
 
 
 def test_an_inconsistent_run_directory_is_refused_before_any_request(stub, run, tmp_path):
@@ -438,11 +420,11 @@ def test_an_inconsistent_run_directory_is_refused_before_any_request(stub, run, 
     record = copy_dir / "local_validation.json"
     record.write_bytes(record.read_bytes().replace(b'"PASS"', b'"FAIL"', 1))
     with pytest.raises(LocalInputError) as refused:
-        client_for(stub).submit(copy_dir)
+        submission_document(copy_dir)
     assert refused.value.code == "RUN_DIRECTORY_INCONSISTENT" and refused.value.details["problems"]
     assert stub.state.requests == []
     with pytest.raises(TypeError):
-        client_for(stub).submit(42)
+        submission_document(42)
 
 
 def test_resolution_reads(stub):
@@ -456,155 +438,21 @@ def test_resolution_reads(stub):
         client.resolution("")
 
 
-# ------------------------------------------------------------------------------------------ the commercial flow
-
-
-def test_the_whole_flow_keeps_secrets_out_and_writes_nothing_decrypted(stub, run, deliveries, tmp_path, monkeypatch, caplog, capsys):
-    work = tmp_path / "work"
-    temp = tmp_path / "temp"
-    work.mkdir()
-    temp.mkdir()
-    monkeypatch.chdir(work)
-    monkeypatch.setenv("TMP", str(temp))
-    monkeypatch.setenv("TEMP", str(temp))
-    monkeypatch.setenv("TMPDIR", str(temp))
-    import tempfile
-
-    monkeypatch.setattr(tempfile, "tempdir", str(temp))
-    caplog.set_level(logging.DEBUG)
-    client = client_for(stub)
-    seen: list[str] = [repr(client), str(client)]
-
-    status = client.token_status()
-    assert status["capabilities"]["place_order"] is True
-    resolution = client.submit(run)
-    rid = resolution["resolution_id"]
-    preview = client.assembly_preview(rid)
-    assert preview.content_hash == load_assembly_preview(PREVIEW_ZIP).content_hash
-    validation = client.validate_assembly(preview)
-    assert validation.package.package_content_hash == preview.content_hash
-
-    with pytest.raises(AssemblyDetailNotReleasedError) as before_order:
-        client.assembly_detail(rid, preview=preview)
-    assert before_order.value.recovery is Recovery.CREATE_ORDER_FIRST and before_order.value.http_status == 403
-    seen += [str(before_order.value), repr(before_order.value)]
-
-    assert list(inspect.signature(OpenSciClient.create_order).parameters) == [
-        "self", "resolution_id", "shipping_address_id", "additional_order", "idempotency_key"]
-    placed = client.create_order(rid)
-    order = placed["order"]
-    assert placed["replayed"] is False and order["payment"]["state"] == "AWAITING_TRANSFER"
-    assert order["shipping_address"]["recipient_name"] == "张三"  # the default address
-    assert json.loads(stub.state.requests[-1]["body"]) == {"resolution_id": rid}
-    assert stub.state.requests[-1]["headers"]["Idempotency-Key"] == idempotency_key_for("order", rid)
-    assert client.create_order(rid)["replayed"] is True and len(stub.state.orders) == 1
-    assert client.order(order["order_id"])["order_number"] == order["order_number"]
-    assert client.orders()["orders"][0]["order_id"] == order["order_id"]
-    assert client.orders(locale="zh-CN")["locale"] == "zh-CN"
-    for document in ("order", "quotation", "contract"):
-        client.order_presentation(order["order_id"], locale="en", document=document)
-    assert stub.state.requests[-1]["path"].endswith("/contract/presentation")
-    with pytest.raises(ValueError):
-        client.order_presentation(order["order_id"], document="invoice")
-
-    with pytest.raises(AssemblyDetailNotReleasedError) as unpaid:
-        client.assembly_detail(rid, preview=preview)
-    assert unpaid.value.recovery is Recovery.WAIT_FOR_PAYMENT_CONFIRMATION
-    reported = client.report_bank_transfer(order["order_id"])
-    assert reported["replayed"] is False and reported["order"]["payment"]["state"] == "PENDING_CONFIRMATION"
-    assert stub.state.requests[-1]["headers"]["Idempotency-Key"] == idempotency_key_for("bank-transfer-report", order["order_id"])
-    assert client.report_bank_transfer(order["order_id"])["replayed"] is True
-    with pytest.raises(AssemblyDetailNotReleasedError) as reported_only:
-        client.assembly_detail(rid, preview=preview)
-    assert reported_only.value.recovery is Recovery.WAIT_FOR_PAYMENT_CONFIRMATION
-
-    stub.state.confirm_payment()
-    detail = client.assembly_detail(rid, preview=preview)
-    assert detail.content_hash
-    drawing = client.assembly_drawing(rid, preview=preview)
-    assert set(drawing.files) == DRAWING_FILES
-    assert sorted(p.name for p in work.rglob("*")) == [] and sorted(temp.rglob("*")) == []
-
-    # drawings are never uploaded (#557): the client has no upload call and posted no artifact set
-    assert not hasattr(client, "upload_assembly_results")
-    assert not any(r["path"] == "/api/v1/artifact-sets" and r["method"] == "POST" for r in stub.state.requests)
-    # an earlier service still serves artifact sets stored before; they are read back and checked as before
-    uploaded = {"drawing": _stored_drawing_set(stub, rid, drawing)}
-    listed = client.artifact_sets(rid)["artifact_sets"]
-    assert [s["artifact_kind"] for s in listed] == ["ASSEMBLY_DRAWING"]
-    drawing_set = client.artifact_set(uploaded["drawing"]["artifact_set_id"])
-    for entry in drawing_set["files"]:
-        assert client.artifact_file(drawing_set["artifact_set_id"], entry["role"]) == drawing.files[entry["filename"]]
-    # the drawing manifest's own role names download its files, and so do the drawing schema 3.0 names
-    for entry in drawing.manifest.files:
-        assert client.artifact_file(drawing_set["artifact_set_id"], entry.role.value) == drawing.files[entry.path]
-    for legacy, path in (("ASSEMBLY_DRAWING_PDF", "assembly_drawing.pdf"), ("ASSEMBLY_DRAWING_SVG", "assembly_drawing.svg")):
-        assert client.artifact_file(drawing_set["artifact_set_id"], legacy) == drawing.files[path]
-    with pytest.raises(LocalInputError):
-        client.artifact_file(drawing_set["artifact_set_id"], "NOT_A_ROLE")
-    role = drawing_set["files"][0]["role"]
-    stub.state.artifact_files[(drawing_set["artifact_set_id"], role)] += b"tampered"
-    with pytest.raises(ArtifactIntegrityError):
-        client.artifact_file(drawing_set["artifact_set_id"], role)
-
-    out = tmp_path / "drawing"
-    written = client.assembly_drawing(rid, out, preview=preview)
-    assert sorted(p.name for p in out.iterdir()) == sorted(DRAWING_FILES) and dict(written.files) == dict(drawing.files)
-    assert sorted(p.name for p in work.rglob("*")) == [] and sorted(temp.rglob("*")) == []
-
-    seen += [repr(preview), repr(detail), repr(drawing), json.dumps(uploaded), caplog.text]
-    captured = capsys.readouterr()
-    seen += [captured.out, captured.err]
-    assert "GET /api/v1/account/token -> 200" in caplog.text
-    assert_no_secret("\n".join(seen), AGENT, AGENT[37:], *secrets_of(deliveries))
-
-
-def _stored_drawing_set(stub, resolution_id: str, drawing) -> dict:
-    """An artifact set an earlier service stored for ``drawing`` (seeded into the stub: the client no longer uploads)."""
-
-    import hashlib
-
-    set_id = "00000000-0000-4000-8000-000000000001"
-    files = [{"role": entry.role.value, "filename": entry.path, "size_bytes": len(drawing.files[entry.path]),
-              "sha256": hashlib.sha256(drawing.files[entry.path]).hexdigest()} for entry in drawing.manifest.files]
-    view = {"schema": "opensci.client_assembly_artifact_set", "schema_version": "1.0", "artifact_set_id": set_id,
-            "artifact_kind": "ASSEMBLY_DRAWING", "commercial_resolution_id": resolution_id,
-            "artifact_set_digest": "0" * 64, "files": files, "replayed": False}
-    stub.state.artifact_sets[set_id] = view
-    for entry in drawing.manifest.files:
-        stub.state.artifact_files[(set_id, entry.role.value)] = drawing.files[entry.path]
-    return view
-
-
 def test_the_client_has_no_upload_path(stub):
     """Uploads of local assembly validations and drawings are retired (#557): no client call posts an artifact set."""
-
-    import inspect
 
     from os_optics.client import api
 
     client = client_for(stub)
     assert not [name for name in dir(client) if "upload" in name]
     assert '"POST", "/artifact-sets"' not in inspect.getsource(api)
-    assert "encode_multipart" not in inspect.getsource(api)
+    from os_optics.client import transport
 
-
-def test_a_delivery_that_does_not_open_is_a_protected_content_error(stub, deliveries):
-    from datetime import UTC, datetime, timedelta
-
-    stub.state.deliveries = sealed_reference_deliveries(now=datetime.now(UTC) - timedelta(hours=2))
-    with pytest.raises(ProtectedContentError) as expired:
-        client_for(stub).assembly_preview(RESOLUTION_ID)
-    error = expired.value
-    assert (error.code, error.family, error.recovery) == ("GRANT_EXPIRED", "PROTECTED_CONTENT", Recovery.REQUEST_NEW_DELIVERY)
-    assert error.__context__ is None and error.__cause__ is None
-    assert "os_optics" in "".join(traceback.format_exception(error))
-    assert_no_secret(engine_frame_locals(error) + repr(error) + "".join(traceback.format_exception(error)),
-                     *secrets_of(stub.state.deliveries), AGENT, AGENT[37:])
-    stub.state.deliveries = (deliveries[1], deliveries[0])  # the other kind: refused, never opened as a preview
-    with pytest.raises(ProtectedContentError) as wrong_kind:
-        client_for(stub).assembly_preview(RESOLUTION_ID)
-    assert wrong_kind.value.code == "ENVELOPE_MALFORMED"
+    assert not hasattr(transport, "encode_multipart")
+    for method in ("submit", "assembly_preview", "assembly_detail", "assembly_drawing", "artifact_sets",
+                   "artifact_set", "artifact_file", "order_optical_layout", "resolution_optical_layout",
+                   "order_mounting_sheet", "resolution_mounting_sheet"):
+        assert not hasattr(client, method)
 
 
 def test_the_client_module_needs_no_extra_dependency():
@@ -786,7 +634,7 @@ def test_an_additional_order_is_explicit_and_keyed_to_the_orders_seen(stub):
         return next(v for k, v in request["headers"].items() if k.lower() == "idempotency-key")
 
     first_key = key_of(stub.state.requests[-1])
-    again = client.create_order(RESOLUTION_ID, additional_order=True)
+    client.create_order(RESOLUTION_ID, additional_order=True)
     request = stub.state.requests[-1]
     assert json.loads(request["body"]) == {"resolution_id": RESOLUTION_ID, "additional_order": True}
     seen = sorted(str(o["order_id"]) for o in client.resolution(RESOLUTION_ID).get("design_orders", ()))

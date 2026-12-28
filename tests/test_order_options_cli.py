@@ -1,12 +1,7 @@
 """Order options: the engine client and command line against the local Commercial API stand-in.
 
-* ``resolve RUN_DIR`` takes the independent options ``--mechanics`` / ``--platform`` / ``--assembly`` (and ``--mounting
-  FILE`` for an optical-system design); today's ``--optics-only`` / ``--no-breadboard`` / ``--assembly-service`` are the
-  same options as presets and send exactly the bodies they always sent; combinations that cannot be supplied are
-  refused before anything is sent, with the service's code names; there is still no beam-height option;
 * ``resolve-parts PARTS.json`` prices a part list (idempotent; ``--mechanics`` replaces the file's choice);
-* ``products mechanical`` lists the mechanical part numbers; ``resolution|order mounting-sheet`` read the mounting
-  sheet (JSON, or text in English / Simplified Chinese);
+* ``products mechanical`` lists part numbers and historical mounting sheets render offline.
 * the recovery of the new refusals (``PART_NOT_ORDERABLE``, ``MOUNTING_INPUT_REQUIRED``, ``MOUNTING_NOT_AVAILABLE``,
   ``ORDER_OPTION_ON_HOLD``) is kept or derived, with a hint that says what to do.
 """
@@ -23,7 +18,6 @@ from commerce_stub import StubServer
 from os_optics.cli import main
 from os_optics.client import (
     LocalInputError,
-    OpenSciApiError,
     OpenSciClient,
     Recovery,
     canonical_json_bytes,
@@ -91,131 +85,6 @@ def sent(stub) -> dict:
 
 
 # ------------------------------------------------------------------------------------------ design orders
-
-
-def test_the_option_flags_send_the_preset_bodies(env, capsys, stub, run_dir):
-    """Each combination of the independent options is sent as the preset keys (byte-identical bodies)."""
-
-    cases = [
-        ((), None),
-        (("--mechanics", "derived", "--platform", "breadboard", "--assembly", "customer"), None),
-        (("--mechanics", "none"), {"purchase_scope": "OPTICS_ONLY"}),
-        (("--mechanics", "none", "--platform", "none", "--assembly", "customer"), {"purchase_scope": "OPTICS_ONLY"}),
-        (("--platform", "none"), {"include_breadboard": False}),
-        (("--mechanics", "derived", "--platform", "none"), {"include_breadboard": False}),
-        (("--assembly", "opensci"), {"assembly_service": True}),
-        (("--optics-only", "--mechanics", "none"), {"purchase_scope": "OPTICS_ONLY"}),
-        (("--no-breadboard", "--platform", "none", "--mechanics", "derived"), {"include_breadboard": False}),
-        (("--assembly-service", "--platform", "breadboard"), {"assembly_service": True}),
-    ]
-    for argv, constraints in cases:
-        code, doc, out = run_cli(capsys, "resolve", str(run_dir), *argv)
-        assert code == 0, (argv, out)
-        body = sent(stub)
-        assert body.get("customer_constraints") == constraints, argv
-    # the preset flags and the options give the same request bytes
-    bodies = {}
-    for argv in (("--optics-only",), ("--mechanics", "none")):
-        run_cli(capsys, "resolve", str(run_dir), *argv)
-        bodies[argv] = stub.state.requests[-1]["body"]
-    assert len(set(bodies.values())) == 1
-
-
-@pytest.mark.parametrize(("argv", "code", "options"), [
-    (("--mechanics", "none", "--platform", "breadboard"), "PURCHASE_OPTIONS_CONFLICT",
-     ["--mechanics none", "--platform breadboard"]),
-    (("--mechanics", "none", "--assembly", "opensci"), "PURCHASE_OPTIONS_CONFLICT",
-     ["--mechanics none", "--assembly opensci"]),
-    (("--optics-only", "--assembly", "opensci"), "PURCHASE_OPTIONS_CONFLICT", ["--optics-only", "--assembly opensci"]),
-    (("--platform", "none", "--assembly", "opensci"), "ASSEMBLY_SERVICE_REQUIRES_BREADBOARD",
-     ["--platform none", "--assembly opensci"]),
-    (("--no-breadboard", "--assembly", "opensci"), "ASSEMBLY_SERVICE_REQUIRES_BREADBOARD",
-     ["--no-breadboard", "--assembly opensci"]),
-    (("--optics-only", "--mechanics", "derived"), "PURCHASE_OPTIONS_CONFLICT", ["--optics-only", "--mechanics derived"]),
-    (("--no-breadboard", "--platform", "breadboard"), "PURCHASE_OPTIONS_CONFLICT",
-     ["--no-breadboard", "--platform breadboard"]),
-    (("--assembly-service", "--assembly", "customer"), "PURCHASE_OPTIONS_CONFLICT",
-     ["--assembly-service", "--assembly customer"]),
-    # three options: every flag given for a conflicting field, in the rule's order (two presets cannot be given
-    # together: the parser refuses them)
-    (("--mechanics", "none", "--platform", "breadboard", "--assembly", "opensci"), "PURCHASE_OPTIONS_CONFLICT",
-     ["--mechanics none", "--platform breadboard", "--assembly opensci"]),
-    (("--assembly-service", "--platform", "none"), "ASSEMBLY_SERVICE_REQUIRES_BREADBOARD",
-     ["--platform none", "--assembly-service"]),
-    # a board option beside a refused combination: the refusal names the conflicting options only (board options without
-    # OpenSci mechanics are left out by the service, not refused)
-    (("--mechanics", "none", "--platform", "breadboard", "--max-board-size-mm", "300", "300"), "PURCHASE_OPTIONS_CONFLICT",
-     ["--mechanics none", "--platform breadboard"]),
-])
-def test_conflicting_options_are_refused_before_anything_is_sent(env, capsys, stub, run_dir, argv, code, options):
-    status, doc, _ = run_cli(capsys, "resolve", str(run_dir), *argv)
-    error = doc["error"]
-    assert status == 64 and (error["code"], error["recovery"], error["family"]) == (code, "FIX_REQUEST", "LOCAL_INPUT")
-    assert error["details"]["conflicting_options"] == options
-    assert stub.state.requests == []
-
-
-@pytest.mark.parametrize("argv", [("--mechanics", "none", "--max-board-size-mm", "300", "300"),
-                                  ("--optics-only", "--require-all-retained-dofs")])
-def test_options_that_do_not_apply_to_optics_only_are_sent_and_left_out_by_the_service(env, capsys, stub, run_dir, argv):
-    """A board-size limit and the retained-DOF requirement have no effect on an optics-only purchase: the client sends
-    them, the service leaves them out and lists them in options_not_applied."""
-
-    code, _, out = run_cli(capsys, "resolve", str(run_dir), *argv)
-    assert code == 0, out
-    assert sent(stub)["customer_constraints"]["purchase_scope"] == "OPTICS_ONLY"
-
-
-def test_the_option_rule_is_the_clients_and_the_command_line_names_its_refusal_by_the_flags(env, capsys, stub, run_dir, monkeypatch):
-    """Which options go together is stated once, in ``client.design_order_constraints``: the command line sends its
-    refusal with the same code and recovery, the conflicting fields named by the flags given and the client's sentence
-    after them. A rule the client adds is refused the same way without a second copy in the command line."""
-    from os_optics import cli_commerce
-    from os_optics.client import LocalInputError, design_order_constraints
-
-    with pytest.raises(LocalInputError) as rule:
-        design_order_constraints(mechanical_supply="NONE", platform="BREADBOARD")
-    assert rule.value.details == {"conflicting_options": ["mechanical_supply", "platform"]}
-    status, doc, _ = run_cli(capsys, "resolve", str(run_dir), "--optics-only", "--platform", "breadboard")
-    error = doc["error"]
-    assert status == 64 and (error["code"], error["recovery"]) == (rule.value.code, rule.value.recovery.value)
-    assert error["details"]["conflicting_options"] == ["--optics-only", "--platform breadboard"]
-    assert error["message"] == f"--optics-only, --platform breadboard cannot be combined: {rule.value.message}"
-    assert "_design_options" in cli_commerce.__dict__ and "design_order_constraints" not in cli_commerce._design_options.__code__.co_names
-
-    def stricter(**options):  # (a rule only the client states)
-        if options["assembly"] == "OPENSCI":
-            raise LocalInputError("PURCHASE_OPTIONS_CONFLICT", "assembly OPENSCI is not offered", details={"conflicting_options": ["assembly"]},
-                                  recovery=rule.value.recovery)
-        return design_order_constraints(**options)
-
-    import os_optics.client as client_package
-
-    monkeypatch.setattr(client_package, "design_order_constraints", stricter)
-    status, doc, _ = run_cli(capsys, "resolve", str(run_dir), "--assembly-service")
-    assert status == 64 and doc["error"]["details"]["conflicting_options"] == ["--assembly-service"]
-    assert doc["error"]["message"] == "--assembly-service cannot be combined: assembly OPENSCI is not offered"
-    assert stub.state.requests == []
-
-
-def test_an_optical_system_design_takes_its_beam_heights_from_a_mounting_file(env, capsys, stub, run_dir, tmp_path):
-    mounting = {"L1": {"beam_height_mm": 125}, "M1": {"beam_height_mm": 125, "incidence_deg": 45}}
-    path = tmp_path / "mounting.json"
-    path.write_text(json.dumps(mounting), encoding="utf-8")
-    for argv in (("--mounting", str(path)), ("--mechanics", "derived", "--platform", "none", "--mounting", str(path))):
-        code, _, out = run_cli(capsys, "resolve", str(run_dir), *argv)
-        assert code == 0, out
-        assert sent(stub)["customer_constraints"] == {"include_breadboard": False, "mounting": mounting}
-    count = len(stub.state.requests)
-    for argv in (("--platform", "breadboard"), ("--optics-only",), ("--assembly", "opensci"), ("--assembly-service",)):
-        code, doc, _ = run_cli(capsys, "resolve", str(run_dir), "--mounting", str(path), *argv)
-        assert code == 64 and doc["error"]["code"] == "PURCHASE_OPTIONS_CONFLICT"
-        assert doc["error"]["details"]["conflicting_options"][0] == "--mounting"
-    for content in ("[]", "{}", '{"L1": 125}', "not json"):
-        path.write_text(content, encoding="utf-8")
-        code, _, out = run_cli(capsys, "resolve", str(run_dir), "--mounting", str(path))
-        assert code == 64 and "--mounting" in out
-    assert len(stub.state.requests) == count
 
 
 def test_there_is_still_no_beam_height_option(capsys, run_dir):
@@ -347,13 +216,8 @@ def _section(text: str, heading: str) -> list[str]:
     return out
 
 
-def test_the_mounting_sheet_is_read_as_json_or_text(env, capsys, stub, tmp_path):
-    stub.state.mounting_sheets[f"resolutions/{RESOLUTION_ID}"] = SHEET
-    stub.state.mounting_sheets[f"orders/{ORDER_ID}"] = DESIGN_SHEET
-    code, doc, _ = run_cli(capsys, "resolution", "mounting-sheet", RESOLUTION_ID)
-    assert code == 0 and doc == SHEET
-    code, _, out = run_cli(capsys, "resolution", "mounting-sheet", RESOLUTION_ID, "--locale", "en")
-    assert code == 0
+def test_historical_mounting_sheets_render_in_both_languages():
+    out = render_mounting_sheet(SHEET, "en")
     for phrase in ("Mounting sheet\n==============\n", "1. Optic: OS-OPT-LENS-PCX-D25P4-F100-T3P6-R51P5-NBK7-AR400-1100-"
                    "W587P6 (Plano-convex lens, D25.4 mm, f = 100 mm, N-BK7, AR 400-1100 nm)  [line L1]\n   Sets: 2 sets",
                    "Mount: OS-MECH-LENS-MOUNT-FIXED-D25 (Fixed lens mount for 25.4 mm optics) × 1 (2 in total)",
@@ -378,11 +242,7 @@ def test_the_mounting_sheet_is_read_as_json_or_text(env, capsys, stub, tmp_path)
     assert _section(out, "Assumed values:") == [insertion, insertion, outline, insertion]  # lens, mirror, splitter
     assert "MOUNT:" not in out and "POST_HOLDER" not in out and "TIP_TILT_MOUNT" not in out and "total:" not in out
 
-    target = tmp_path / "sheet.txt"
-    code, doc, _ = run_cli(capsys, "order", "mounting-sheet", ORDER_ID, "--locale", "zh-CN", "--out", str(target))
-    assert code == 0 and doc == {"out": str(target), "format": "text", "locale": "zh-CN", "units": 1, "order_id": ORDER_ID}
-    assert stub.state.requests[-1]["path"] == f"/api/v1/orders/{ORDER_ID}/mounting-sheet"
-    text = target.read_text(encoding="utf-8")
+    text = render_mounting_sheet(DESIGN_SHEET, "zh-CN")
     for phrase in ("安装说明\n========\n", "订单号: OS-ORD-20261014-000004", "[元件 L1]\n", "套数: 1 套", "镜架: OS-MECH-",
                    "支杆座: OS-MECH-", "Ty：在支杆座中上下滑动支杆，-10 / +15 mm。", "Tx：这组光机不提供该调节，装配时固定。",
                    "未做的检查:", "假定值:", "使用条件:", "沿光束方向的位置调节要求支杆座的槽沿光束方向固定。", "入射角: 0° (取自您的设计)",
@@ -394,15 +254,6 @@ def test_the_mounting_sheet_is_read_as_json_or_text(env, capsys, stub, tmp_path)
     assert "支杆插入深度在支杆座允许的范围内。" not in text
     for raw in ("MOUNT:", "POST_HOLDER", "BASE_SLOT_TRAVEL", "POST_HEIGHT_CLAMP", "Checks made", "Assumed values"):
         assert raw not in text, raw
-    code, doc, _ = run_cli(capsys, "order", "mounting-sheet", ORDER_ID, "--out", str(target))
-    assert code == 0 and doc["format"] == "json" and json.loads(target.read_text(encoding="utf-8")) == DESIGN_SHEET  # replaced
-    code, doc, _ = run_cli(capsys, "order", "mounting-sheet", ORDER_ID, "--out", str(target), "--overwrite")
-    assert code == 0 and json.loads(target.read_text(encoding="utf-8")) == DESIGN_SHEET  # the flag is accepted
-    assert sorted(p.name for p in target.parent.iterdir() if p.name.endswith(".partial")) == []
-    stub.state.mounting_sheets.clear()
-    code, doc, _ = run_cli(capsys, "order", "mounting-sheet", ORDER_ID)
-    assert code == 67 and doc["error"]["code"] == "MOUNTING_SHEET_NOT_PART_OF_PURCHASE"
-    assert "this purchase does not have one" in doc["error"]["hint"]
 
 
 def test_the_renderer_takes_what_the_service_adds():
@@ -449,9 +300,6 @@ def test_the_client_methods_use_the_documented_routes(stub):
     assert resolution["resolution_id"] == RESOLUTION_ID and client.submit_part_list(PART_LIST)["replayed"] is True
     with pytest.raises(ValueError):
         client.mechanical_products(kind="LENS")
-    with pytest.raises(OpenSciApiError) as refused:
-        client.resolution_mounting_sheet(RESOLUTION_ID)
-    assert refused.value.http_status == 409
 
 
 # ------------------------------------------------------------------------------------------ recovery

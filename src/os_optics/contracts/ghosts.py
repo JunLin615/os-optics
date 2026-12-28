@@ -1,6 +1,6 @@
 """A ghost-path analysis request (``ghost-request``): the ghost images of a run's image plane, with a bound on what is not listed.
 
-The run's light is traced again with the reflection of every transmitting interface (a lens or window face: its bare Fresnel
+The selected beam source lines are traced again with the reflection of every transmitting interface (a lens or window face: its bare Fresnel
 reflection, or its coating's stated reflectance) followed as a ghost branch, up to ``max_bounce_order`` such reflections per
 path. An even number of bounces sends the light on toward the image side, an odd number back toward the source. Ghost
 reflections at or below ``relative_power_floor`` of their line's input are not traced; they, the reflections beyond the bounce

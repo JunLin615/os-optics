@@ -38,8 +38,10 @@ os-optics project verify run
 每个像素在其有效孔径上对入射光束积分，因此在较窄或带曲率的光束下，像素包络零点附近的弱衍射级次更接近精确值。
 曲率很强的光束（相位在一个像素上的变化超过约 0.7 rad）达不到所述容差。此时
 `arrays.summary.validity.aperture_moments_unresolved` 列出该光束及其被略去的功率份额，检查项
-`aperture_moment_omitted_share` 不通过，`aperture_moment_error` 给出相对功率可能偏移的上限。该上限超过 0.01 时，
-各数值为 `OUT_OF_MODEL_SCOPE` 估计值（`MODULATOR_APERTURE_MOMENTS_UNRESOLVED`）。
+`aperture_moment_omitted_share` 不通过，`aperture_moment_error` 给出略去这些矩所致的绝对误差上限，
+以入射功率的份额表示（`aperture_moment_error_basis` = `ABSOLUTE_INCIDENT_POWER_SHARE`）。即使上限低于 0.01，
+弱衍射级次的误差仍可能超过该级次的全部功率，即使其状态为 `KNOWN`。上限超过 0.01 时，
+除入射功率外的所有数值均为 `OUT_OF_MODEL_SCOPE` 估计值（`MODULATOR_APERTURE_MOMENTS_UNRESOLVED`）。
 
 对于 LCOS，`arrays.summary.reflection_matrix` 表示各驱动级使用完整的偏振响应矩阵，
 `arrays.summary.subpixel_field` 记录像素内的场采样。使用任何调制器的功率结果前，请检查
@@ -244,6 +246,10 @@ os-optics results ghosts run-focus --monitor focal_plane
 `completeness.proven` 说明该上界是否已得到证明。两者都只追迹运行中的光束光源（在 `fields` 中以其 `source.source_id` 指定）：在 `fields` 中指定样品发射或其他扩展发光体时，
 得到一个原因为 `FIELD_NOT_A_BEAM_SOURCE` 的 `NOT_APPLICABLE` 物理量。两条命令默认都输出 `opensci.analysis_result`
 JSON 文档，包含各物理量的状态、区间和收敛依据、模型有效性检查及完整性说明。
+
+鬼像功率上界仅涵盖所选光束光源的谱线，不包括样品发射等扩展发光体的光。若运行中没有光束光源，
+默认请求返回 `GHOSTS_INVALID`（退出码 1）。若显式指定的视场或波长没有匹配任何光束谱线，
+文档会保留相应的视场诊断，并将 `completeness.proven` 设为 `false`，将 `unenumerated_power_upper_W` 设为 `null`。
 
 每条成像曲线的 JSON `scope` 都给出视场。声明系统孔径时，`field_reference` 为 `DESIGN_Z`。
 无限远物体的 `field_angle_deg` 为光束与 +Z 的夹角，有限距离物体的 `object_height_mm` 为物点到 Z 轴的径向距离。

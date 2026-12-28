@@ -25,7 +25,7 @@ from os_optics.contracts.materials import ConstantIndexLaw, ConstantIndexMateria
 from os_optics.contracts.optics import SurfaceScatter
 from os_optics.errors.status import QuantityState
 from os_optics.local import run_optical_project
-from os_optics.results import load_run
+from os_optics.results import GhostError, load_run
 from os_optics.results.ghost_trace import SINK_REASONS
 from os_optics.results.model import RunResults
 from os_optics.optics.rays.tracer import UNKNOWN_FATE_SINKS
@@ -119,6 +119,41 @@ def test_a_ghost_trace_does_not_meet_a_sample_s_underived_emission(sample_behind
         assert traced.out.power_flows and all(flow.kind != "SOURCE_NOT_DERIVED" for flow in traced.out.power_flows)
 
 
+def test_emitter_only_run_has_no_default_ghost_fields(tmp_path, capsys):
+    import json
+
+    from local_helpers import PCX_F50, element, project
+    from test_extended_source_radiometry import detector, emitter, run
+
+    from os_optics.cli import main
+
+    document = project([emitter(rays=256), element("L", "lens", PCX_F50, (50.0, 0.0, 0.0))], [detector("D", 100.0, 5.0)])
+    results = load_run(run(document, output_dir=str(tmp_path / "run")))
+    assert results.result.observations[0].sampled_light[0].power_W > 0
+    with pytest.raises(GhostError, match="beam source") as exc:
+        results.ghosts("D")
+    assert exc.value.code == "GHOSTS_INVALID"
+    assert main(["results", "ghosts", str(tmp_path / "run"), "--monitor", "D"]) == 1
+    assert json.loads(capsys.readouterr().out)["error"]["code"] == "GHOSTS_INVALID"
+
+    asked = results.ghosts("D", {"fields": ["EM"]})
+    assert asked.quantity("EM.field").reason == "FIELD_NOT_A_BEAM_SOURCE"
+    assert not asked.completeness.proven and asked.completeness.unenumerated_power_upper_W is None
+
+
+def test_beam_in_free_space_has_a_proven_bound_for_the_gaussian_tail():
+    doc = _results([_laser()], []).ghosts("image")
+    assert doc.completeness.enumerated == 0
+    assert doc.completeness.proven
+    assert doc.completeness.unenumerated_power_upper_W == pytest.approx(2 * math.exp(-2 * 4**2) * LINE_W, abs=0, rel=1e-8)
+
+
+def test_empty_wavelength_selection_does_not_prove_a_zero_power_bound(sample_behind_a_plate):
+    doc = sample_behind_a_plate.ghosts("sample_plane", {"wavelengths_nm": [680.0]})
+    assert not doc.completeness.proven and doc.completeness.unenumerated_power_upper_W is None
+    assert "No beam source line" in doc.completeness.statement
+
+
 def test_a_sample_s_emission_is_not_a_ghost_field(sample_behind_a_plate):
     """The sample's sampled rays are among the run's paths (``S#0.0``, ... at 680 nm), but the ghost trace follows the beam sources
     alone. Asked for, the sample is a field that is not a beam source; by default it is not among the fields."""
@@ -132,7 +167,11 @@ def test_a_sample_s_emission_is_not_a_ghost_field(sample_behind_a_plate):
     asked = results.ghosts("sample_plane", {"fields": ["S"]})
     assert [(q.quantity_id, q.state, q.reason) for q in asked.quantities] == [("S.field", QuantityState.NOT_APPLICABLE, "FIELD_NOT_A_BEAM_SOURCE")]
     assert asked.completeness.enumerated == 0
+    assert not asked.completeness.proven and asked.completeness.unenumerated_power_upper_W is None
     default = results.ghosts("sample_plane")
+    assert default.completeness == results.ghosts("sample_plane", {"fields": ["SRC"]}).completeness
+    assert default.completeness.unenumerated_power_upper_W is not None
+    assert "excludes extended emitters" in default.completeness.statement
     assert default.quantities and {q.scope.source_id for q in default.quantities} == {"SRC"}
 
 

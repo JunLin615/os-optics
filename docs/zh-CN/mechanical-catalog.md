@@ -2,7 +2,7 @@
 
 [用户指南](README.md) · [English](../en/mechanical-catalog.md) · 简体中文
 
-本地装配方案由两份公开目录推导。[光学目录](catalog.md)描述光学元件；机械目录描述承载它们的 OpenSci 镜架、立杆、杆座、叉形压板和面包板（`OS-MECH-*` 料号）。它是公开文档 `opensci.public_mechanical_catalog`，支持 `1.0`、`1.1`、`1.2` 和 `1.3`。每个料号列出：
+本地装配方案由两份公开目录推导。[光学目录](catalog.md)描述光学元件；机械目录描述承载它们的 OpenSci 镜架、立杆、杆座、叉形压板和面包板（`OS-MECH-*` 料号）。它是公开文档 `opensci.public_mechanical_catalog`，支持 `1.0`、`1.1`、`1.2`、`1.3` 和 `1.4`。每个料号列出：
 
 - 种类以及中英文名称；
 - 方案推导读取的工程参数，例如立杆的直径、长度和螺纹，镜架的中心高度、所夹持的光学元件和调整行程；
@@ -68,6 +68,8 @@ os-optics catalog import public_mechanical_catalog.json
 版本保存在目录存储中，即 `OPENSCI_CATALOG_DIR` 下的 `mechanical/`。每个版本只写入一次，之后不会被不同的内容替换。这些命令都不需要令牌。
 
 ## 使用自己的硬件
+
+版本 `1.4` 扩展了 `1.2` 的 USER 文档。已建模的螺纹转换和探测器安装板分别使用 `THREAD_ADAPTER` 和 `DETECTOR_ADAPTER`。其他转接件用 `ADAPTER`，线夹等未建模的硬件用 `OTHER`。这两种通用零件记录名称、单一规格、颜色和显示图元，将 `basis` 留空。可用 `catalog mechanical list --kind ADAPTER` 或 `--kind OTHER` 查看。它们没有可供自动放置的接口参数。碰撞数据仍仅适用于 OpenSci `1.3`。
 
 方案也可以使用你自己的硬件，用 USER 文档描述。在 USER 文档中：
 

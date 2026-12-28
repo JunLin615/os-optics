@@ -40,8 +40,10 @@ Each pixel integrates the incident beam over its active aperture, so the weak di
 envelope under a narrow or curved beam come much closer to their exact values. A strongly curved beam, whose phase changes by
 more than about 0.7 rad across a pixel, is not resolved to the stated tolerance. Then
 `arrays.summary.validity.aperture_moments_unresolved` names the beam and the share of its power left out, the check
-`aperture_moment_omitted_share` fails, and `aperture_moment_error` bounds how far a relative power may move. Above 0.01 the
-values are `OUT_OF_MODEL_SCOPE` estimates (`MODULATOR_APERTURE_MOMENTS_UNRESOLVED`).
+`aperture_moment_omitted_share` fails, and `aperture_moment_error` bounds the absolute error from those omitted moments
+as a share of incident power (`aperture_moment_error_basis` = `ABSOLUTE_INCIDENT_POWER_SHARE`). Even below 0.01, the
+error can exceed the entire power of a weak `KNOWN` order. Above 0.01 every value except incident power becomes an
+`OUT_OF_MODEL_SCOPE` estimate (`MODULATOR_APERTURE_MOMENTS_UNRESOLVED`).
 
 For LCOS, `arrays.summary.reflection_matrix` indicates a full per-level polarization response.
 `arrays.summary.subpixel_field` describes the field sampled within each pixel. Check
@@ -283,6 +285,11 @@ says whether it is proven. Both trace the run's beam sources only, named in `fie
 emitter named in `fields` gets a `NOT_APPLICABLE` quantity with reason `FIELD_NOT_A_BEAM_SOURCE`. Both commands default to an
 `opensci.analysis_result` JSON document with each quantity's state, interval and convergence
 evidence, model validity checks and a completeness statement.
+
+The ghost power bound covers only the selected beam source lines. It excludes extended emitters,
+including sample emission. With no beam source, the default request returns `GHOSTS_INVALID` (exit 1).
+If explicit field or wavelength selections match no beam line, the document keeps any field diagnostics
+and reports `completeness.proven` as `false` and `unenumerated_power_upper_W` as `null`.
 
 Each imaging curve’s JSON `scope` identifies the field. With a system aperture, `field_reference` is
 `DESIGN_Z`. Read `field_angle_deg` from +Z for an infinite object or radial `object_height_mm` from Z for a

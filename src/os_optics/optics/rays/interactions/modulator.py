@@ -185,11 +185,12 @@ class ModulatorInteractions:
         return self._emit(pk, surf, beams, from_pos)
 
     def _report_issue(self, pk: _Packet, surf: SurfaceG, cause: str, why: str, message: str, action: str, **context: Any) -> None:
-        """An OUT_OF_MODEL_SCOPE issue of a modulator (``cause``), once per surface, wavelength, cause and reason ``why``."""
-        key = (surf.surface_id, pk.wavelength_nm, f"modulator:{cause}:{why}")
-        if key in self.reported:
-            return
-        self.reported.add(key)
+        """Report every beam's power bound. Only diagnostics without powers can be shared across paths."""
+        if cause != MODULATOR_POWER_BOUNDED:
+            key = (surf.surface_id, pk.wavelength_nm, f"modulator:{cause}:{why}")
+            if key in self.reported:
+                return
+            self.reported.add(key)
         self.accounting.issue(make_issue(ErrorCode.OUT_OF_MODEL_SCOPE, Status.OUT_OF_MODEL_SCOPE, message, location=f"surface:{surf.surface_id}",
                                cause=cause, path_id=pk.path_id, wavelength_nm=pk.wavelength_nm, suggested_action=action, **context))
 
@@ -517,6 +518,7 @@ class ModulatorInteractions:
                                       f"{beam.why}: at most {power:.6g} W go on", "state the device's reflectance and response, and use the "
                                       "modulator analysis (results modulator) for the light its pixels and pattern diffract",
                                       power_upper_bound_W=power, beam=beam.kind.upper(),
+                                      **({"branched": True} if len(follow) > 1 else {}),
                                       **({"reason": MODULATOR_DIFFRACTION_IN_ANALYSIS} if beam.diffracted else {}),
                                       **({"polarization_coupling": MODULATOR_POLARIZATION_COUPLED} if beam.coupled else {}),
                                       **({"subpixel_field": MODULATOR_SUBPIXEL_FIELD} if beam.subpixel else {}))

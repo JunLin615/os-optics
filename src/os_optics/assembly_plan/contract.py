@@ -909,6 +909,8 @@ class PlacementSettingV1(StrictContractModel):
 
 class FixationV1(StrictContractModel):
     mode: Literal["SLOT"] = "SLOT"
+    kept_on_move: StrictBool | None = Field(
+        default=None, description="True when the chain last moved with KEEP_HOLE and retained this hole.")
     board_holes: tuple[BoardHole, ...] = Field(min_length=1, max_length=MAX_BOARD_HOLES, description="(i, j) grid holes, sorted.")
     thread: Thread
     slot_offset_mm: Mm = Field(description="Position of the fixing hole along the fork slot.")

@@ -20,6 +20,7 @@ curved the copies overlap the neighbouring cells (the curvature spreads each ove
 from __future__ import annotations
 
 import math
+from dataclasses import replace
 
 import numpy as np
 import pytest
@@ -40,9 +41,9 @@ WIDTH = 8 * PITCH
 ORDERS = {"roi_beam_radii": 5.0, "output": {"kind": "ORDERS", "period_px": [1, 1], "max_order": 3}}
 
 
-def lcos(count: int = 101) -> ModulatorModelV1:
+def lcos(count: int = 101, *, fill: float = FILL) -> ModulatorModelV1:
     return ModulatorModelV1.model_validate({"mechanism": "LCOS_PHASE", "pixel_count": [count, count], "pitch_mm": [str(PITCH)] * 2,
-                                            "fill_factor": str(FILL), "modulated_polarization_angle_deg": "0", "status": "DECLARED"})
+                                            "fill_factor": str(fill), "modulated_polarization_angle_deg": "0", "status": "DECLARED"})
 
 
 def curvature(phase_across: float) -> float | None:
@@ -88,13 +89,13 @@ def cell_nodes(p: int, step: float, panels: int = 32, per: int = 8) -> tuple[np.
     return (middles[:, None] + 0.5 * h * x[None, :]).ravel(), np.tile(0.5 * h * w, panels)
 
 
-def brute_orders(z: complex, centres: np.ndarray, max_order: int = 3) -> dict[tuple[int, int], float]:
+def brute_orders(z: complex, centres: np.ndarray, max_order: int = 3, *, aperture: float = APERTURE) -> dict[tuple[int, int], float]:
     """Each order cell's relative power from the apertures integrated by brute force (module docstring)."""
 
     x, w = np.polynomial.legendre.leggauss(64)
-    points = (centres[:, None] + 0.5 * APERTURE * x[None, :]).ravel()
-    samples = (np.exp(z * (centres[:, None] + 0.5 * APERTURE * x[None, :]) ** 2) * (0.5 * APERTURE * w)[None, :]).ravel()
-    on_apertures = float(np.sum(np.abs(np.exp(z * (centres[:, None] + 0.5 * APERTURE * x[None, :]) ** 2)) ** 2 @ (0.5 * APERTURE * w))) ** 2
+    points = (centres[:, None] + 0.5 * aperture * x[None, :]).ravel()
+    samples = (np.exp(z * (centres[:, None] + 0.5 * aperture * x[None, :]) ** 2) * (0.5 * aperture * w)[None, :]).ravel()
+    on_apertures = float(np.sum(np.abs(np.exp(z * (centres[:, None] + 0.5 * aperture * x[None, :]) ** 2)) ** 2 @ (0.5 * aperture * w))) ** 2
     on_array = float(np.sum(np.abs(np.exp(z * centres * centres)) ** 2) * PITCH) ** 2
     step = LAMBDA_MM / PITCH
     reach = int(1.0 / step) + 1
@@ -149,6 +150,26 @@ def test_a_strongly_curved_beam_states_the_share_its_aperture_moments_omit_and_i
         assert abs(found[pq] - share) <= 2.0 * math.sqrt(record["omitted_share"] * share) + record["omitted_share"], (pq, found[pq], share)
     if phase_across == 2.0:
         assert any(abs(found[pq] - share) > 2.0 * math.sqrt(1e-10 * share) for pq, share in reference.items())
+
+
+def test_a_weak_order_near_the_domain_limit_has_an_absolute_share_bound():
+    """#426. Near a pixel-envelope zero the absolute miss is small even when it exceeds the true order share."""
+    fill = 0.98
+    radius = 0.554921205553231
+    curved = replace(beam(0.0), curvature_radius_mm=(radius, radius))
+    result = modulator_field(lcos(fill=fill), 0.0, "PHASE_RAD", [curved], ORDERS)
+    validity = result.scalars["validity"]
+    assert validity["aperture_moments_in_domain"]
+    assert validity["aperture_moment_error_basis"] == "ABSOLUTE_INCIDENT_POWER_SHARE"
+    bound = validity["aperture_moment_error"]
+    assert 0.0099 < bound <= 0.01
+    z = -1.0 / WIDTH**2 + 1j * K / (2.0 * radius)
+    reference = brute_orders(z, centres_of(result), aperture=PITCH * math.sqrt(fill))
+    weak = reference[2, 2]
+    assert weak == pytest.approx(9.5984548e-9, rel=1e-5, abs=0.0)
+    miss = abs(orders_of(result)[2, 2] - weak)
+    assert miss < bound
+    assert weak < bound
 
 
 def test_a_beam_the_moments_resolve_keeps_its_payload():
