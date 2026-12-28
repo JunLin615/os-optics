@@ -4534,7 +4534,7 @@ numerical Fourier integral of the relief (2e-9), the matrix and the Abbe number,
   of the beam it leaves (its Gaussian state checked against them where it meets a surface; where a traced beam's power
   that passes is not computed it goes on with its whole power, an upper bound), within its own trace budget
   (`max_paths`, `max_trace_steps` for all probes together: the run's where the Project states a power rating or a target
-  whose assessment reads this light's bound, otherwise each at most the Engine default of 512 paths and 2048 steps;
+  whose assessment reads this light's bound, otherwise capped by `max_probe_paths` (512) and `max_probe_steps` (2048),
   KNOWN_LIMITATIONS). The probe's own untraced light (a ghost of
   the ghost, and so on) is followed the same way, recursively and strongest first, to every order above the negligible
   level; a branch at or below it is not followed. Probes inherit the optical history of the beam they leave.

@@ -33,7 +33,7 @@ def budget_usage(issues, cfg: NumericalConfig, analyses: tuple[ReturnAnalysisRec
     the probes' allowance, lower than the run's budget (``untraced.probe_budget``: no declared power rating or target
     reads its bound), names ``max_probe_paths`` / ``max_probe_steps`` there, with their values; it is recorded here under
     the run budget the allowance is taken from (``max_paths`` / ``max_trace_steps``), the result contract's vocabulary:
-    for ``untraced_light`` the limit reached is then min(that limit, the Engine default), and ``limits`` states the run's
+    for ``untraced_light`` the limit reached is then min(that limit, its matching probe allowance), and ``limits`` states the run's
     settings. The return-light analysis budget
     (``max_return_analysis_work``) reports itself through ``RETURN_ANALYSIS_BUDGET`` (phase ``return_analysis``) where a
     bound read what it withheld; ``analyses`` records every wavelength the analysis ran for (``return_analysis``: its

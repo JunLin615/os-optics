@@ -328,6 +328,15 @@ class NumericalConfig(BaseModel):
         description="Line segments representing one gradient-index chief-ray leg.",
     )
 
+    max_probe_paths: int = Field(
+        512, strict=True, ge=1, le=MAX_EXACT_JSON_INTEGER,
+        description="Paths per probe pass without a power rating or bound-dependent target.",
+    )
+    max_probe_steps: int = Field(
+        2_048, strict=True, ge=1, le=MAX_EXACT_JSON_INTEGER,
+        description="Steps per probe pass without a power rating or bound-dependent target.",
+    )
+
     max_emitter_samples: int = Field(
         65_536, strict=True, ge=1, le=MAX_EXACT_JSON_INTEGER, description="Sampled rays per emitter spectral line."
     )

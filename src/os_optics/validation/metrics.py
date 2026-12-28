@@ -531,7 +531,7 @@ METRIC_REQUIRES: dict[str, tuple[str, ...]] = {
 #: bounds' or the exposures' untraced light: power and coherent power, detector readings, two-beam irradiance and
 #: visibility, rating utilization), not only whether such light may reach a plane no traced beam it selects reaches. A
 #: Project that declares an assessable target of one keeps the run's trace budget for the probes that follow that light
-#: (``validation/untraced.py``, ``probe_budget``); without one, or a power rating, they trace on the Engine default.
+#: (``validation/untraced.py``, ``probe_budget``); without one, or a power rating, the probe settings cap the run limits.
 UNTRACED_BOUND_METRICS: frozenset[str] = frozenset(
     metric for metric, needs in METRIC_REQUIRES.items() if PLANE_BOUNDS in needs or UNTRACED_LIGHT in needs)
 #: Significant digits of the ends of a bounded value's interval in a target message: at least the usual 6, more (up to the

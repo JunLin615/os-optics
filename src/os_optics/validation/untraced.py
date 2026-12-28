@@ -50,9 +50,8 @@ whose fate the probe does not know (its trace budget, interaction limit, a path 
 power floor, a branch the budget did not reach -- then also a ``MAX_PATHS`` issue) may reach every plane. The probes'
 trace budget (``probe_budget``) is the run's ``max_paths`` / ``max_trace_steps`` where the Project declares a power rating
 or a target whose assessment reads the untraced light's bound (``metrics.UNTRACED_BOUND_METRICS``), and otherwise the
-run's, each at most the Engine's default: a run that raises its budget for its beam trace does not raise the probes'
-with it unless a declared requirement reads what they bound (a ghost cascade of uncoated optics grows by several
-branches per order and ends at the budget, whatever its size). Light at the
+run's limits capped by ``max_probe_paths`` and ``max_probe_steps``. A ghost cascade of uncoated optics can grow by
+several branches per order. Light at the
 interaction limit may be stored in a cavity: it is never left out as negligible, whatever its power
 (``STORED_KINDS``). A branch of light that passes beside an element (beyond its support) does not meet that element's
 surfaces on its way past.
@@ -247,10 +246,6 @@ class Probes:
     own_budget: tuple[int, int] | None = None
 
 
-#: The probe pass's trace budget when the run's is larger and nothing declared reads its bound: the Engine's default
-#: trace budget (``NumericalConfig``).
-PROBE_DEFAULT_PATHS: int = NumericalConfig.model_fields[MAX_PATHS].default
-PROBE_DEFAULT_STEPS: int = NumericalConfig.model_fields[MAX_TRACE_STEPS].default
 #: The names of the probe pass's own limits, where they are lower than the run's (issues, ``Probes.exhausted``), and the
 #: run budget each one is taken from: ``outcome.execution.budgets`` records a stop at one under the run budget's name
 #: (``validation/outcome.py``; the result contract's ``BudgetNameV1`` has no other names), the notice states its value.
@@ -262,43 +257,35 @@ PROBE_BUDGET_OF = {MAX_PROBE_PATHS: MAX_PATHS, MAX_PROBE_STEPS: MAX_TRACE_STEPS}
 def probe_budget(cfg: NumericalConfig, run_budget: bool = False) -> tuple[int, int]:
     """The (paths, steps) of a probe pass. ``run_budget`` (the Project declares a power rating or a target whose
     assessment reads the untraced light's bound: ``validation/pipeline.py``): the run's ``max_paths`` /
-    ``max_trace_steps``. Otherwise the probes' allowance: each of them at most the Engine's default
-    (``PROBE_DEFAULT_PATHS`` / ``PROBE_DEFAULT_STEPS``). The probes follow ghosts of ghosts strongest first down to the
+    ``max_trace_steps``. Otherwise the probes' allowance: each of them capped separately
+    (``cfg.max_probe_paths`` / ``cfg.max_probe_steps``). The probes follow ghosts of ghosts strongest first down to the
     negligible level; with uncoated optics that cascade grows by several branches per order and ends at the budget, so a
     run that raises its budget for its beam trace would otherwise pay for many more probes to tighten bounds nothing it
     declares reads. Light the probe budget leaves unfollowed is booked as before (``PROBE_BUDGET``; a ``MAX_PATHS``
     notice); the ghost analysis (``results.ghosts``) follows ghosts with a budget of its own."""
     if run_budget:
         return cfg.max_paths, cfg.max_trace_steps
-    return min(cfg.max_paths, PROBE_DEFAULT_PATHS), min(cfg.max_trace_steps, PROBE_DEFAULT_STEPS)
+    return min(cfg.max_paths, cfg.max_probe_paths), min(cfg.max_trace_steps, cfg.max_probe_steps)
 
 
 def probe_budget_raisable(cfg: NumericalConfig, exhausted) -> bool:
-    """Whether a larger run budget lets a probe pass on the probes' allowance (``probe_budget`` without ``run_budget``)
-    that stopped on the limits ``exhausted`` (``Probes.exhausted``, or the ``budget`` of its ``MAX_PATHS`` notice) follow
-    more of its light: one of them is the run's own limit, below the Engine default. A limit at the default (the run's at
-    or above it, ``max_probe_*`` where the run's is above) is the allowance's cap: no run budget raises it. Without a named
-    limit: whether the run's budget is below the default in either. (A pass on the run's budget always follows more with a
-    larger one.)"""
-    below = {MAX_PATHS: cfg.max_paths < PROBE_DEFAULT_PATHS, MAX_TRACE_STEPS: cfg.max_trace_steps < PROBE_DEFAULT_STEPS}
+    """Can raising the primary budget alone increase this auxiliary allowance?
+
+    A run limit strictly below the corresponding probe limit can bind independently. Tied limits require
+    raising both. A pass for a declared power requirement always uses the primary budget directly.
+    """
+    below = {MAX_PATHS: cfg.max_paths < cfg.max_probe_paths, MAX_TRACE_STEPS: cfg.max_trace_steps < cfg.max_probe_steps}
     names = tuple(exhausted)
     return any(below.get(name, False) for name in names) if names else any(below.values())
 
 
 def probe_budget_capped_action() -> str:
-    """What to do about light a probe pass at the allowance's cap left unfollowed (``probe_budget_raisable`` false): a
-    larger run budget follows no more of it; declaring the requirement that reads it keeps the run's budget for the
-    probes."""
-    return (f"without a power rating or a target that reads this light's bound, the probes' budget is the run's max_paths / "
-            f"max_trace_steps, each at most the Engine default ({PROBE_DEFAULT_PATHS} paths and {PROBE_DEFAULT_STEPS} steps): "
-            "a run budget above it follows no more of this light; declare the requirement it matters for (a power_W, "
-            "coherent_power_W, detector or two-beam irradiance target on the plane, or a power rating), which keeps the run's "
-            "budget for the probes, or analyse the ghosts with 'os-optics results ghosts' (its own max_paths / "
-            "max_trace_steps), or trace the reflections of the surfaces involved")
+    """An auxiliary pass reached its own limit or tied a run limit."""
+    return ("Raise compute_budget.max_probe_paths or max_probe_steps together with any matching run limit, "
+            "or inspect the paths with os-optics results ghosts.")
 
 
-#: The advice of a probe pass's ``MAX_PATHS`` notice: a larger run budget follows more of the light it left.
-PROBE_BUDGET_ACTION = "raise max_paths / max_trace_steps, or trace the reflections of the surfaces involved"
+PROBE_BUDGET_ACTION = "Raise the exhausted max_paths or max_trace_steps setting with set_compute_budget."
 
 
 def probe_budget_advice(issues: list[ValidationIssue], cfg: NumericalConfig, run_budget: bool) -> list[ValidationIssue]:
@@ -308,7 +295,7 @@ def probe_budget_advice(issues: list[ValidationIssue], cfg: NumericalConfig, run
     notice says what does (``probe_budget_capped_action``). Every other notice keeps ``PROBE_BUDGET_ACTION``, byte for byte.
 
     Which advice applies depends on whether the Project declares a requirement that reads the untraced bound, not only on
-    the budget the probes traced on: at or below the Engine default both rules trace the same probes. The probe pass is
+    the budget the probes traced on: at or below the probe limits both rules trace the same probes. The probe pass is
     therefore kept by the budget it traced on (``validation/pipeline.py``: the untraced light's node), and the advice is
     given here, where the result is assembled, over the issues of the pass (and of the plane bounds' own pass) as made.
     A design with a power rating traces every pass on the run's budget (``run_budget`` true), the exposures' deeper

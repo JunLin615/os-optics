@@ -89,6 +89,8 @@
    "max_mesh_patches": 1024,
    "max_path_boxes": 96000000,
    "max_paths": 3,
+   "max_probe_paths": 512,
+   "max_probe_steps": 2048,
    "max_region_boxes": 600000,
    "max_return_analysis_work": 4000000,
    "max_scatter_origins": 64,

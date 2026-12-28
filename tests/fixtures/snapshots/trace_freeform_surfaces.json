@@ -373,13 +373,13 @@
     "untraced_power_W": 8.999217225934918e-07
    },
    "status": "NOT_APPLICABLE",
-   "suggested_action": "without a power rating or a target that reads this light's bound, the probes' budget is the run's max_paths / max_trace_steps, each at most the Engine default (512 paths and 2048 steps): a run budget above it follows no more of this light; declare the requirement it matters for (a power_W, coherent_power_W, detector or two-beam irradiance target on the plane, or a power rating), which keeps the run's budget for the probes, or analyse the ghosts with 'os-optics results ghosts' (its own max_paths / max_trace_steps), or trace the reflections of the surfaces involved"
+   "suggested_action": "Raise compute_budget.max_probe_paths or max_probe_steps together with any matching run limit, or inspect the paths with os-optics results ghosts."
   }
  ],
  "layout": null,
  "manifest": {
   "design_projection_hash": "0e74b3223deb9eb972e4a95a23583b1bbce7ee1ddfc08ed24453bda97fe42b64",
-  "input_hash_identity_masked": "1b767aef12510a063c076b9754683e713f7a2676b0356dea4089feea5e0e3046",
+  "input_hash_identity_masked": "310629fb3f7ebafbfcf4580673fb664d7ed138260e385344787334b1e921d180",
   "manifest_version": "1.0.0",
   "model_scope": [
    "geometric_optics_3d: plane, sphere and sag surfaces (conic, even asphere, cylinder, off-axis sections), reflection, Snell refraction, TIR, ideal thin lens, apertures, grating order directions (vector grating equation)",
@@ -523,6 +523,8 @@
    "max_mesh_patches": 1024.0,
    "max_path_boxes": 96000000.0,
    "max_paths": 512.0,
+   "max_probe_paths": 512.0,
+   "max_probe_steps": 2048.0,
    "max_region_boxes": 600000.0,
    "max_return_analysis_work": 4000000.0,
    "max_scatter_origins": 64.0,
@@ -570,7 +572,7 @@
   "prng_id": null,
   "project_hash_identity_masked": "1167d6ddd21bfcf05bc7bb39e4b2fbabf3d080d037a96e28673b33baf6399fb9",
   "random_seed": null,
-  "result_hash": "d82006f231be1c7341eeb82a4c40a436e68e15aa0b428b328cd2e771c767d8cb",
+  "result_hash": "e22666905c5140471d370978c6b5888aa16c144c019117ef237e34dd8a2016bd",
   "trace_hash": "2a0074b8d822870861cc8f309cb58b1c684c8bb29f8077dffbf039f87c8e7600",
   "warnings": []
  },

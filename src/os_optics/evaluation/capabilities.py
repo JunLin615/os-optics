@@ -166,7 +166,7 @@ CAPABILITIES: tuple[Capability, ...] = (
                   "exposures.surfaces[].turned_light", RETURN_ANALYSIS_RECORDS),
         controls=("max_paths", "max_trace_steps", "max_interactions_per_path", "negligible_power_fraction",
                   "max_return_analysis_work", "max_fold_cones", "max_fold_widenings",
-                  "max_fold_levels", "max_fold_child_pairs", "max_fold_rounds"),
+                  "max_fold_levels", "max_fold_child_pairs", "max_fold_rounds", "max_probe_paths", "max_probe_steps"),
         phases=("untraced_light",), request_flag=FLAG_PHYSICS,
         method="Probe traces of every untraced branch, strongest first, down to the negligible level of its line."),
     Capability(

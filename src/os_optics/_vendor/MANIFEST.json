@@ -127,7 +127,7 @@
       "sha256": "59de8fdbe84efd0991b4cb4277bbf03aa23f99da13baa1a7380a868d5efbbaa8"
     },
     "shared_contracts/optical_design/compute_budget.py": {
-      "sha256": "5737fe9a8184ab81a0f58805c0ad9d6720898ecfa735f5ee98541316085bf00c"
+      "sha256": "90bca2302b4d82950cf976159dddc6f6ea1a78cd865ce00d4a0fee7201cd904a"
     },
     "shared_contracts/optical_design/configuration.py": {
       "sha256": "99f89e26425445428dcf20eb906884fedece04423da923f0f5248ad34113b18f"

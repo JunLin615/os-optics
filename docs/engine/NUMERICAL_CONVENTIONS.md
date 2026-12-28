@@ -230,6 +230,8 @@ Current runs use a native CPython process, including runs submitted through the 
 | `max_axial_panels` | `256` | Panels in an axial gradient-index path integral. |
 | `max_combined_panels` | `4096` | Panels in a combined radial and axial gradient-index path integral. |
 | `max_gradient_segments` | `256` | Line segments representing one gradient-index chief-ray leg. |
+| `max_probe_paths` | `512` | Paths per probe pass without a power rating or bound-dependent target. |
+| `max_probe_steps` | `2048` | Steps per probe pass without a power rating or bound-dependent target. |
 | `max_emitter_samples` | `65536` | Sampled rays per emitter spectral line. |
 | `max_density_lines` | `256` | Quadrature lines per continuous spectrum. |
 | `max_density_rows` | `4096` | Input rows per tabulated spectral density. |

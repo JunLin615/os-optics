@@ -137,25 +137,24 @@ behind it. Section letters are kept so that references to them stay valid.
   Probe traces follow untraced branches such as reflections, coating transmission and tails that
   reach an active area. These probes can carry pupil rays. They use the run's `max_paths` / `max_trace_steps` where the Project states a power rating or an assessable
   target whose metric reads this light's bound (`power_W`, `coherent_power_W`, the detector metrics, the two-beam irradiance and visibility metrics,
-  `power_rating_utilization`: `UNTRACED_BOUND_METRICS`); otherwise on an allowance of the run's limits, each at most the Engine default (512 paths, 2048
-  steps), so a `compute_budget` raised for the beam trace alone does not raise it ([`probe_budget`](../../src/os_optics/validation/untraced.py),
+  `power_rating_utilization`: `UNTRACED_BOUND_METRICS`); otherwise on an allowance of the run's limits, capped by `max_probe_paths` (default 512)
+  and `max_probe_steps` (default 2048), so a `compute_budget` raised for the beam trace alone does not raise it ([`probe_budget`](../../src/os_optics/validation/untraced.py),
   [tests](../../tests/test_probe_budget.py)). The rule reads which requirements the Project declares, never a target selection or threshold. Uncoated optics make
   a cascade the probes never finish: each of the ten uncoated faces of the five-element aspheric lens of issue #202 sends three to five ghosts above the
   negligible level per probe, and following them all would take about 2e5 probe paths. The probe pass then ends at its budget, and the light it leaves is
   recorded: a `MAX_PATHS` notice at `untraced_light` stating the budget (context `max_probe_paths` / `max_probe_steps` where the allowance is below the run's
   limit), the limit in `outcome.execution.budgets.exhausted_by_phase.untraced_light` under the run limit it derives from (`max_paths` or `max_trace_steps`: the
-  result contract has no other names, so for `untraced_light` the limit reached is min(that limit, the Engine default) unless a power requirement keeps the
+  result contract has no other names, so for `untraced_light` the limit reached is min(that limit, its probe counterpart) unless a power requirement keeps the
   run's), a `BUDGET` part with code `MAX_PATHS` in each plane's `value_basis` and `power_upper_bound_W`, and `MAX_PATHS` on the targets and exposures it leaves
-  undecided; dark planes stay `UNKNOWN`, and the execution stays `COMPLETED`. Where the probes stop at the allowance's cap, the notice's and a dark plane's
-  `suggested_action` say that a larger run budget follows no more of that light, and that declaring the power requirement it matters for keeps the run's
-  budget for the probes. Before the allowance that lens's case (8192 paths, 200000 steps, spot-size targets) followed 8192 probe paths (51895 steps; 217 to
+  undecided; dark planes stay `UNKNOWN`, and the execution stays `COMPLETED`. Where the probes stop at the allowance's cap, the notice and any affected dark plane
+  name the settings that increase the allowance. Before the allowance that lens's case (8192 paths, 200000 steps, spot-size targets) followed 8192 probe paths (51895 steps; 217 to
   445 s on a shared Linux host, 296 s in the issue) for an image-plane upper bound 1.8 % tighter, with each of its targets unchanged; on the allowance it
   follows 2048 steps. What the allowance leaves open: a target that is not a power requirement -- a beam metric such as `spot_rms_mm`, an alignment or a
   two-beam geometry metric -- reads the probes only where it selects no traced beam (pair) on its plane, to tell whether untraced light may reach it; there a
   cascade that a raised budget would have finished may leave it `UNKNOWN` (`MAX_PATHS`) where it would be `FAIL` (`OBSERVATION_NOT_REACHED`), and a power
   target on that plane keeps the run's budget. A plane's own bounds (`untraced_power_W`, `power_upper_bound_W`, irradiance maps, a reading of a quantity that
-  is no declared target) are those of the probes the declared requirements asked for. To follow ghost light further without a power requirement, analyse it
-  with `os-optics results ghosts` (its own `max_paths` / `max_trace_steps`) or trace the reflections of the surfaces involved. Light that a surface beside a beam's
+  is no declared target) are those of the probes the declared requirements asked for. To follow ghost light further without a power requirement, raise the
+  probe allowance and any matching run limits or use `os-optics results ghosts`. Light that a surface beside a beam's
   chief ray turns out of the beam (a mirror, a lens or plate face, a splitter) is bounded, not traced (`TURNED_LIGHT`; for a ghost, under the ghost's own kind), and so is light that passes beside the
   active area of the absorbing plane a beam ends on (`PAST_ACTIVE_AREA`): the bound is wide behind a curved
   surface (the whole beam may count as turned, and one cone holds what the surface sends on), and a transparent plane that other optics may send it across
