@@ -242,7 +242,7 @@ function render(lang) {
   return {notice, actual: rows(doc.facts), preview: rows({body_key: "lower", display_fidelity: "F1_PARAMETRIC"})};
 }
 console.log(JSON.stringify([render("en"), render("zh-CN")]));
-""", str(script)], capture_output=True, text=True, timeout=10)
+""", str(script)], capture_output=True, encoding="utf-8", timeout=10)
     assert result.returncode == 0, result.stderr
     for rendered, body, motion, estimate, retainers, cad, parametric in zip(
         json.loads(result.stdout), ("Body", "刚体"), ("Motion basis", "随动依据"),

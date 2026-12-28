@@ -129,6 +129,21 @@ def test_sync_is_index_only_then_offline_reads_only_verified_cached_assets(endpo
     assert online.read(ref) == endpoint.blob  # repair via the bound service
 
 
+def test_deep_display_cache_supports_atomic_writes_offline_reads_and_withdrawal(endpoint, env, tmp_path):
+    # The binding directory plus the GLB filename exceed the legacy Windows path limit.
+    env["OPENSCI_CATALOG_DIR"] = str(tmp_path / ("catalog-" + "x" * 104))
+    online = _open(env, fetch=True)
+    ref = _ref(online)
+    assert online.read(ref) == endpoint.blob
+    offline = _open(env)
+    assert offline.read(ref) == endpoint.blob
+    endpoint.blob_status = 404
+    with pytest.raises(ValueError, match="authorization withdrawn"):
+        online.read(ref)
+    with pytest.raises(OSError, match="offline cache"):
+        offline.read(ref)
+
+
 def test_cache_binding_refresh_transient_failure_and_revocation(endpoint, env):
     online = _open(env, fetch=True)
     ref = _ref(online)

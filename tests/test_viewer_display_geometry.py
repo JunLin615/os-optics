@@ -123,8 +123,8 @@ def test_glb_replaces_the_body_and_preserves_scene_state(tmp_path, assembly):
     np.testing.assert_array_equal(focused.focus_max, _part(focused, post.part_ref).bounds[1])
     assert _part(focused, post.part_ref).meshes[0].rgb == HIGHLIGHT_RGB
     paths = render_snapshots(focused, tmp_path, views=["iso"], width=280, height=240)
-    assert ref["sha256"] in paths["summary"].read_text()
-    assert "Display GLB" in paths["legend"].read_text()
+    assert ref["sha256"] in paths["summary"].read_text(encoding="utf-8")
+    assert "Display GLB" in paths["legend"].read_text(encoding="utf-8")
 
 
 @pytest.mark.parametrize("damage", ["nan", "bounds", "index", "range", "count", "hash"])
@@ -306,7 +306,7 @@ def test_fork_without_a_head_primitive_estimates_only_with_a_verified_seat(tmp_p
 
         monkeypatch.setattr(raster, "draw_text", record_text)
         paths = render_snapshots(view, tmp_path / "snapshot", views=("iso",), width=240, height=240, labels=False)
-        legend = paths["legend"].read_text()
+        legend = paths["legend"].read_text(encoding="utf-8")
         assert "Screw head marker (preview estimate)" in legend and "exact geometry" not in legend
         assert paths["iso"].read_bytes().startswith(b"\x89PNG")
         assert "Screw head: preview estimate" in text

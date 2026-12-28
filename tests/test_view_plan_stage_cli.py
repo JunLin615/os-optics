@@ -80,12 +80,12 @@ def test_view_mixed_plan_dir_with_explicit_stage_catalog(tmp_path, capsys, monke
     captured = capsys.readouterr()
     assert code == 0, captured
     assert "Stage component view only" in captured.err
-    summary = json.loads((shots / "scene_summary.json").read_text())
+    summary = json.loads((shots / "scene_summary.json").read_text(encoding="utf-8"))
     assert summary["identity"]["observation_id"] == "STAGE-OBS"
     assert summary["identity"]["positions_mm"]["upper"] == pytest.approx(3.0)
     assert any("Stage component view only" in note for note in summary["notes"])
     assert "MOUNT" not in summary["parts_by_class"]
-    assert "PLAN_TRANSLATION_STAGE_ONLY" in html.read_text()
+    assert "PLAN_TRANSLATION_STAGE_ONLY" in html.read_text(encoding="utf-8")
     assert summary["identity"]["plan_state"] == "INCOMPLETE"
     assert requests == [dict(zip(("mechanical_version", "mechanical_sha256"), _binding(plan.revision)),
                              usage="export", fetch=False)]

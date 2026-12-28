@@ -203,4 +203,4 @@ def test_derive_recovery_commands_preserve_evidence(tmp_path):
     refusal = SimpleNamespace(details={"run_configurations": ["config-a"]})
     retry, = run_directory_argvs(refusal, "runs", "derive", inputs=CommandInputs(),
                                  collision="new file.json", collision_sha256=pin).argvs
-    assert retry[-4:] == ["--collision", str(Path("new file.json").resolve()), "--collision-sha256", pin]
+    assert retry[-4:] == ["--collision", Path("new file.json").absolute().as_posix(), "--collision-sha256", pin]

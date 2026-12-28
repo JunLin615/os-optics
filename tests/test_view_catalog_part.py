@@ -41,7 +41,7 @@ def test_catalog_view_checks_identity_and_export_rights(publication, monkeypatch
     assert part["display_sha256"] == ref["sha256"] and part["display_source"] == "GLB"
     html = tmp_path / "export.html"
     assert _cli(*args, "--write-html", str(html))[0] == 0
-    assert ref["sha256"] not in html.read_text()
+    assert ref["sha256"] not in html.read_text(encoding="utf-8")
     assert [call["usage"] for call in calls] == ["internal_trial", "export"]
 
 

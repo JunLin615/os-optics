@@ -39,13 +39,13 @@ def test_branch_is_portable_and_replays_the_real_seat(tmp_path, bench):
     assert result["selected"] == 0 and result["status"] == "INCOMPLETE"
     assert not result["attempts"][0]["unsupported"]
     assert before == {f: f.read_bytes() for f in path.rglob("*") if f.is_file()}
-    assert request == expected == json.loads((out / "request.json").read_text())
+    assert request == expected == json.loads((out / "request.json").read_text(encoding="utf-8"))
     assert original == p.native[0] and p.path == path and p.pins["base_digest"] == original.content_digest
     plan = open_plan(out / "plan", catalog=p.optical, mechanical=p.sources)
     assert not plan.verify() and plan.head.parent_digest == original.content_digest
     assert plan.head.frame.yaw_deg == 90 and plan.project().content_hash() == p.native[1].project.content_hash()
     p.path = out / "plan"
-    snapshot = json.loads((out / "composition.json").read_text())
+    snapshot = json.loads((out / "composition.json").read_text(encoding="utf-8"))
     assert p.reopen(snapshot)["digest"] == result["digest"]
     assert snapshot["groups"]["extra"]["scope"] == "NOMINAL" and not snapshot["purchase_bom"]
     snapshot["request"]["groups"][0]["choices"][0]["approve"] = []

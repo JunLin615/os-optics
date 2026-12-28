@@ -15,7 +15,7 @@ from ..assembly_plan.mechanical.model import AssemblyCatalogEntryV1
 from . import remote
 from .errors import CatalogError, CatalogErrorCode
 from .mechanical import MechanicalStore
-from .store import CatalogStore, read_bounded_file, sha256_hex
+from .store import CatalogStore, cache_io_path, read_bounded_file, sha256_hex
 
 ENV_ASSEMBLY_ARCHIVE = "OPENSCI_ASSEMBLY_ARCHIVE"
 
@@ -33,7 +33,7 @@ def _active_optical(store: CatalogStore, digest: str) -> bytes | None:
 
 
 def _path(store: MechanicalStore, entry: AssemblyCatalogEntryV1) -> Path:
-    return store.root / "assembly" / f"{entry.sha256}.json"
+    return cache_io_path(store.root / "assembly" / f"{entry.sha256}.json")
 
 
 def _matches(data: bytes, entry: AssemblyCatalogEntryV1) -> bool:

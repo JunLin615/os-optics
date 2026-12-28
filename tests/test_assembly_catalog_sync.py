@@ -76,6 +76,16 @@ def publication(empty_catalog_store, monkeypatch, package):
     return service
 
 
+def test_assembly_cache_can_commit_a_long_digest_path_and_reopen_it(publication, monkeypatch, tmp_path):
+    # Keep the ordinary store short enough for Windows while the assembly's temporary filename exceeds MAX_PATH.
+    root = tmp_path / ("x" * max(1, 150 - len(str(tmp_path))))
+    monkeypatch.setenv("OPENSCI_CATALOG_DIR", str(root))
+    assert publication.install()["outcome"] == "DOWNLOADED"
+    assert publication.install()["outcome"] == "ALREADY_STORED"
+    assert load_assembly_catalog(publication.mechanical) == (publication.data, publication.entry["sha256"])
+    assert len(publication.downloads) == 1
+
+
 def test_catalog_sync_loads_the_additional_choice_once_and_can_replay_offline(publication, monkeypatch):
     p = publication
     assert p.install() == dict(p.entry, outcome="DOWNLOADED", recipes=1, identities=1)

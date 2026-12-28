@@ -237,4 +237,4 @@ def test_plan_display_access_follows_verified_binding(tmp_path, capsys, monkeypa
     assert all((r["mechanical_version"], r["mechanical_sha256"]) == (
         ctx.mechanical.opensci.document.mechanical_version, ctx.mechanical.opensci.sha256,
     ) for r in requests)
-    assert "x" * 40 not in html.read_text()
+    assert "x" * 40 not in html.read_text(encoding="utf-8")
