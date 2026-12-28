@@ -120,6 +120,8 @@ def optical_centre(facts: DrawingFacts, anchor) -> tuple[float, float, float] | 
     if envelope is None:
         return None
     frame = placement(tuple(anchor.position_mm), tuple(supply.orientation_wxyz))  # type: ignore[arg-type]
+    if envelope.shape == "BOX":
+        return tuple(frame.apply(tuple((lo + hi) / 2 for lo, hi in zip(envelope.min_mm, envelope.max_mm, strict=True))))
     return tuple(frame.apply((0.0, 0.0, (envelope.z_min_mm + envelope.z_max_mm) / 2.0)))  # type: ignore[return-value]
 
 

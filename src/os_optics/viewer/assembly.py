@@ -492,5 +492,5 @@ def _supply_facts(anchor) -> dict[str, str]:  # noqa: ANN001 - the vendored Desi
     if supply.opensci_sku:
         facts["opensci_sku"] = supply.opensci_sku
     if supply.reserved_envelope is not None:
-        facts["reserved_envelope"] = "CYLINDER"
+        facts["reserved_envelope"] = supply.reserved_envelope.shape
     return facts

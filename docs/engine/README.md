@@ -2418,17 +2418,24 @@ exit code of every `assembly plan` command: 0 `READY` or `READY_WITH_WARNINGS`, 
 (written: a check could not be evaluated; `draw`: a diagnostic sheet), 64 usage or file error, 65 refused (no new
 revision or drawing files, though opening a plan can restore `plan.json`), 66 inconsistent plan directory,
 70 internal error. `preview --out preview.zip` writes the plan's Assembly
-Preview Package (manifest 3.1, bound to the revision and its design BOM), `draw` the Detailed drawing 4.2 (title
+Preview Package (manifest 3.1, bound to the revision and its design BOM), `draw` the Detailed drawing 4.3 (title
 "Assembly drawing of your design", its parts legend from the design BOM with who supplies each row); neither is ever
 uploaded. `bom --design` lists every item of the plan; `bom --purchase` writes one `PLAN` line per part number you buy
 and one `SPARE` line per part number with spare units, and leaves out what you own or did not select (listed in its
-report). A plan with your own `USER-MECH` hardware is checked at plan level, but has no preview package or drawing yet.
+report). The [local projector](../../src/os_optics/assembly_plan/projection.py) writes scene 3.2 with `USER_MECH`
+identities, mate diameters and depths, and declared boxes in the anchor frame. The [layout check](../../src/os_optics/assembly/checks.py)
+tests mesh vertices and the axial line through the box centre with overlap tolerance. This sampling can miss edge-only
+intersections. The [CLI tests](../../tests/test_plan_cli.py) exercise customer hardware and invalid fixation.
+The [local detail supplement](../../src/os_optics/assembly_plan/detail.py) binds plan findings into its content hash
+so redrawing from files retains their severity and scope. Earlier supplements omit this field.
+Drawing 4.3 keeps layout status independent of `validation.plan_findings`. An error in either makes the diagnostic
+sheet failed, while an unknown without an error makes it incomplete. Neither sheet is delivery-ready.
 
 The `derive` summary, `check`, `derive_assembly_plan` and `check_assembly_plan` report `drawable` for an ordinary
 drawing of the checked revision. Only a drawable revision gets a `draw` command in the derive summary.
 If false, `drawing_refusal` gives the code. Missing dimensions also give `drawing_reason` and `remedy`.
 The check reuses the projection and lays out the default-language sheet in memory, including dimension lines,
-part numbers and assembly steps. It generates no SVG or PDF. If only layout validation blocks delivery,
+part numbers and assembly steps. It generates no SVG or PDF. If plan or layout findings block delivery and the diagnostic sheet fits,
 `diagnostic_available` is true.
 The revision schema and `derive --json` stay unchanged.
 

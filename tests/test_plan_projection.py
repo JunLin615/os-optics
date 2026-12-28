@@ -1,7 +1,7 @@
 """Plan revision -> LOCAL_PLAN Assembly Preview Package (``os_optics.assembly_plan.projection`` and ``glb``): part refs
 are the plan's item ids, the binding names the plan revision and its design BOM, design BOM lines are the parts' line
 refs, anchors carry the customer's own parts (a declared envelope included), an unresolved chain becomes an unrealized
-anchor, the user's own hardware is refused, and the bytes are deterministic. Synthetic data only (``OS-MECH-TEST-*``)."""
+anchor, the user's own hardware is included, and the bytes are deterministic. Synthetic data only (``OS-MECH-TEST-*``)."""
 
 from __future__ import annotations
 
@@ -129,8 +129,8 @@ def test_a_declared_envelope_is_a_customer_supplied_anchor_the_layout_check_keep
     supply = anchor.customer_supply
     assert anchor.customer_supplied and supply.reason.value == "NOT_IN_CATALOG" and supply.optical_role == "other_optical"
     envelope = supply.reserved_envelope
-    assert envelope.basis == "PROJECT_DECLARED_GEOMETRY" and (envelope.z_min_mm, envelope.z_max_mm) == (0.0, 40.0)
-    assert envelope.diameter_mm == pytest.approx(2 * (10.0 ** 2 * 2) ** 0.5, abs=1e-6)  # the box's circumscribed cylinder
+    assert envelope.basis == "USER_DECLARED" and envelope.shape == "BOX"
+    assert envelope.min_mm == (-10.0, -10.0, 0.0) and envelope.max_mm == (10.0, 10.0, 40.0)
     assert validate_assembly_layout(projection.package).status.value == "PASS"
     # moved onto the post, the envelope's space is intruded on by the chain
     entry = fx.item(data, "env-1")
@@ -153,12 +153,17 @@ def test_an_unresolved_chain_is_an_unrealized_anchor_and_its_hardware_is_omitted
     assert all(d.design_instance_id != "L1" for d in projection.package.scene.dof_implementations)
 
 
-def test_user_hardware_is_not_projectable():
+def test_user_hardware_and_mate_dimensions_are_projected():
     rev = fx.revision(fx.with_user_post(fx.content()))
-    with pytest.raises(AssemblyPlanError) as caught:
-        project_plan(rev, fx.context(rev, user=True))
-    assert caught.value.code is AssemblyPlanErrorCode.PLAN_USER_HARDWARE_NOT_PROJECTABLE
-    assert caught.value.details == {"item_ids": ["pst-1"]}
+    scene = project_plan(rev, fx.context(rev, user=True)).package.scene
+    assert scene.schema_version == "3.2"
+    post = next(p for p in scene.parts if p.part_ref == "pst-1")
+    assert post.identity.identity_kind.value == "USER_MECH"
+    assert post.identity.opensci_sku.startswith("USER-MECH-")
+    for link in rev.links:
+        mate = next(m for m in scene.mates if (m.part_a_ref, m.part_b_ref) == (link.a_item_id, link.b_item_id))
+        if link.interface:
+            assert (mate.diameter_mm, mate.depth_mm) == (link.interface.diameter_mm, link.interface.depth_mm)
 
 
 def test_the_context_must_be_the_revisions():

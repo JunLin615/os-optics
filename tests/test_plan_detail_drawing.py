@@ -1,4 +1,4 @@
-"""The detail (3.2) and the drawing (4.2) of a local assembly plan revision (``os_optics.assembly_plan.detail`` /
+"""The detail (3.2) and the drawing (4.3) of a local assembly plan revision (``os_optics.assembly_plan.detail`` /
 ``drawing``): the fixed dimension rule table over the plan's package, the provenance cross-check, the delivery /
 diagnostic / refusal matrix, the design BOM legend with supply rows, the "Assembly drawing of your design" wording in
 English and Simplified Chinese, the written files and byte determinism. Every drawing generated here also passes the
@@ -215,11 +215,11 @@ def test_the_detailed_drawing_of_your_design(reference, tmp_path):
     svg = outcome.drawing.files["assembly_drawing.svg"]
     root = svg_tree(svg)
     meta = metadata(root)
-    assert meta["schema_version"] == "4.2" and meta["plan_id"] == rev.plan_id and meta["commercial_resolution_id"] is None
+    assert meta["schema_version"] == "4.3" and meta["plan_id"] == rev.plan_id and meta["commercial_resolution_id"] is None
     assert b"Assembly drawing of your design" in svg and b"Customer Purchase BOM" not in svg
     assert b'data-source="DESIGN_BOM"' in svg and b'data-supply="OPENSCI"' in svg
     assert b"generated on your device from your assembly plan" in svg
-    assert outcome.summary()["schema_version"] == "4.2"
+    assert outcome.summary()["schema_version"] == "4.3"
 
 
 def test_the_chinese_sheet(reference):
@@ -247,7 +247,7 @@ def test_a_failed_layout_check_is_refused_or_drawn_as_a_diagnostic_sheet(monkeyp
     assert outcome.exit_code == EXIT_DIAGNOSTIC and outcome.drawing.result.drawing_status.value == "DIAGNOSTIC_VALIDATION_FAILED"
     assert drawability(rev, ctx, project_plan(rev, ctx), outcome.validation) == {
         "drawable": False, "drawing_refusal": caught.value.code.value, "diagnostic_available": True}
-    assert outcome.drawing.result.schema_version == "4.2"
+    assert outcome.drawing.result.schema_version == "4.3"
 
     def no_sheet(self):
         raise LayoutError("no supported sheet")
@@ -260,16 +260,29 @@ def test_a_failed_layout_check_is_refused_or_drawn_as_a_diagnostic_sheet(monkeyp
     assert diagnostic.value.code is DrawingErrorCode.LAYOUT_DOES_NOT_FIT
 
 
-def test_plan_findings_outside_the_layout_check_refuse_both_modes(reference):
+def test_plan_findings_outside_the_layout_check_require_diagnostic(reference):
     rev, ctx, _ = reference
     error = f.make_finding(PlanFindingCodeV1.HEIGHT_NOT_REACHABLE, item_ids=("opt-1", "pst-1"), check=FindingCheckV1.PLAN_INTERFACES,
                            basis=FindingBasisV1.FACT, source=FindingSourceV1.CHECK, details={"reachable_axis_height_mm": 100.0})
     assert blocking_findings([error]) == [error]
-    for diagnostic in (False, True):
-        with pytest.raises(AssemblyPlanError) as caught:
-            plan_drawing(rev, None, context=ctx, diagnostic=diagnostic, findings=[error])
-        assert caught.value.code is AssemblyPlanErrorCode.PLAN_HAS_FINDINGS
-        assert caught.value.details["findings"][0]["code"] == "HEIGHT_NOT_REACHABLE"
+    with pytest.raises(AssemblyPlanError) as caught:
+        plan_drawing(rev, None, context=ctx, findings=[error])
+    assert caught.value.code is AssemblyPlanErrorCode.PLAN_HAS_FINDINGS
+    outcome = plan_drawing(rev, None, context=ctx, diagnostic=True, findings=[error])
+    assert outcome.exit_code == 2
+    assert outcome.drawing.result.validation.plan_findings[0].item_ids == ("opt-1", "pst-1")
+    with pytest.raises(AssemblyDrawingError, match="blocking plan findings"):
+        generate_assembly_drawing(outcome.package, detail_file_bytes(outcome.detail), design_bom=ctx.design_bom)
+
+
+def test_unknown_plan_check_does_not_turn_a_passed_layout_into_a_detailed_drawing(reference):
+    rev, ctx, _ = reference
+    unknown = f.make_finding(PlanFindingCodeV1.LAYOUT_NOT_EVALUATED, item_ids=("pst-1",), check=FindingCheckV1.PLAN_LAYOUT,
+                             source=FindingSourceV1.CHECK, details={"reason": "COLLISION_GEOMETRY_UNVERIFIED"})
+    outcome = plan_drawing(rev, context=ctx, diagnostic=True, findings=[unknown])
+    assert outcome.exit_code == 2
+    assert outcome.validation.status.value == "PASS"
+    assert outcome.drawing.result.drawing_status.value == "DIAGNOSTIC_VALIDATION_INCOMPLETE"
 
 
 def test_nothing_to_dimension_is_refused_with_its_own_code_in_both_modes(tmp_path):
@@ -287,12 +300,12 @@ def test_blocking_findings_come_before_nothing_to_dimension():
     rev, ctx = _anchor_only()
     error = f.make_finding(PlanFindingCodeV1.HEIGHT_NOT_REACHABLE, item_ids=("opt-1", "brd-1"), check=FindingCheckV1.PLAN_INTERFACES,
                            basis=FindingBasisV1.FACT, source=FindingSourceV1.CHECK, details={"reachable_axis_height_mm": 100.0})
-    for diagnostic in (False, True):
-        with pytest.raises(AssemblyPlanError) as caught:
-            plan_drawing(rev, None, context=ctx, diagnostic=diagnostic, findings=[error])
-        assert caught.value.code is AssemblyPlanErrorCode.PLAN_HAS_FINDINGS
-        assert caught.value.details["findings"] == [{"finding_id": error.finding_id, "code": "HEIGHT_NOT_REACHABLE",
-                                                     "item_ids": ["brd-1", "opt-1"]}]
+    with pytest.raises(AssemblyPlanError) as caught:
+        plan_drawing(rev, None, context=ctx, findings=[error])
+    assert caught.value.code is AssemblyPlanErrorCode.PLAN_HAS_FINDINGS
+    with pytest.raises(AssemblyPlanError) as caught:
+        plan_drawing(rev, None, context=ctx, diagnostic=True, findings=[error])
+    assert caught.value.code is AssemblyPlanErrorCode.DRAWING_NOTHING_TO_DIMENSION
 
 
 def test_a_local_package_is_drawn_only_with_its_own_design_bom(reference):
@@ -307,8 +320,9 @@ def test_a_local_package_is_drawn_only_with_its_own_design_bom(reference):
     assert drawing.result.parts_legend.source == "DESIGN_BOM"
 
 
-def test_user_hardware_is_refused_before_drawing():
+def test_user_hardware_is_listed_on_drawing():
     rev = fx.revision(fx.with_user_post(fx.content()))
-    with pytest.raises(AssemblyPlanError) as caught:
-        plan_drawing(rev, None, context=fx.context(rev, user=True))
-    assert caught.value.code is AssemblyPlanErrorCode.PLAN_USER_HARDWARE_NOT_PROJECTABLE
+    # This synthetic swap leaves the shorter post separated from its mount.
+    outcome = plan_drawing(rev, None, context=fx.context(rev, user=True), diagnostic=True)
+    assert outcome.exit_code == 2 and any(i.code.value == "SUPPORT_GEOMETRY_SEPARATED" for i in outcome.validation.issues)
+    assert any(row.opensci_sku.startswith("USER-MECH-") for row in outcome.drawing.result.parts_legend.rows)
