@@ -69,9 +69,10 @@ def gradient_rays(scene: Scene, library: MaterialLibrary, medium: str, pk: _Pack
         return n
     laws = library.gradient(medium)
     assert laws is not None
-    n0, _issue = laws.base_index.index(pk.wavelength_nm)
-    n = n if n0 is None else n0  # (outside its band: the caller has already stopped on the medium's evaluator)
-    g, _dg = laws.gradient(pk.wavelength_nm)
+    wave = laws.base_index.trace_wavelength(pk.wavelength_nm)
+    n0, _issue = laws.base_index.index(wave)
+    n = n if n0 is None else n0
+    g, _dg = laws.gradient(wave)
     rel = np.where(np.isfinite(points), points, 0.0) - grin.origin
     if laws.axial is not None and g == 0.0:  # (an axial medium: its index at each point's position along the axis)
         return gradient.AxialProfile(n, laws.axial).index_z(dot(rel, grin.axis))
@@ -426,7 +427,8 @@ class GradientPropagation:
         first-order transfer about the chief ray (``gradient_gaussian``). Returns whether the path ended."""
         cfg, scene = self.cfg, self.scene
         grin = self.scene.gradients[pk.medium]
-        profile, issue = gradient_profile(self.library, pk.medium, pk.wavelength_nm)
+        wave = self.library.evaluator(pk.medium).trace_wavelength(pk.wavelength_nm)
+        profile, issue = gradient_profile(self.library, pk.medium, wave)
         if profile is None:
             if issue is not None:
                 self.accounting.issue(issue)
