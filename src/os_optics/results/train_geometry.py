@@ -55,8 +55,8 @@ from ..scene.model import ApertureG, SurfaceG
 Array = NDArray[np.float64]
 Json = dict[str, Any]
 
-#: Radial powers rho^0 .. rho^18 (the contract's eight even-asphere terms end at A18).
-ORDERS = 19
+#: Radial powers rho^0 .. rho^20 for the native radial aspheres.
+ORDERS = 21
 #: Taylor coefficient i about m is sum_n C(n + i, i) a_(n+i) m^n.
 SHIFT = np.minimum(np.add.outer(np.arange(ORDERS), np.arange(ORDERS)), ORDERS - 1)
 BINOMIAL = np.array([[float(math.comb(n + i, i)) if n + i < ORDERS else 0.0 for i in range(ORDERS)] for n in range(ORDERS)])
@@ -360,7 +360,7 @@ class _Face:
         s = self.surface
         for bad, what in ((s.cylindrical, "a cylindrical profile"), (radial_quadratic(s) is None, "a freeform profile"),
                           (s.linear != 0.0, "an axicon term"), (s.facet is not None, "a facet mesh"),
-                          (len(s.coefficients) > (ORDERS - 4 + 1) // 2, "more even-asphere terms than A18")):
+                          (len(s.coefficients) > (ORDERS - 4 + 1) // 2, "more even-asphere terms than A20")):
             if bad:
                 return f"{what} is not a conic or even-asphere surface of revolution"
         numbers = (*_vertex(s), *s.normal, s.radius, s.curvature, s.conic, *s.coefficients, *s.odd_coefficients, s.aperture.p1)

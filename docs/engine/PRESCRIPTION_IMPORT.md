@@ -25,14 +25,14 @@ Path("telescope.project.json").write_text(json.dumps(project.payload(), indent=2
 
 ### Reading `.zmx`
 
-The reader accepts sequential text in UTF-8 or byte-order-marked UTF-16. It supports standard, odd, even and extended aspheric surfaces through A18, conic mirrors in air, circular clear apertures, rectangular and decentred clear apertures of mirrors and planes in air, annular mirror openings, catalog glass, and real finite or infinite object conjugates. It converts design wavelengths in air to vacuum at the prescription's reference temperature and pressure. The image observation uses a clipping radius only when the file specifies a physical image aperture.
+The reader accepts sequential text in UTF-8 or byte-order-marked UTF-16. It supports standard, odd, even and extended aspheric surfaces through A20, conic mirrors in air, circular clear apertures, rectangular and decentred clear apertures of mirrors and planes in air, annular mirror openings, catalog glass, and real finite or infinite object conjugates. It converts design wavelengths in air to vacuum at the prescription's reference temperature and pressure. The image observation uses a clipping radius only when the file specifies a physical image aperture.
 
 The [ZMX guide](../en/zmx.md) covers the aperture, profile and rim settings. The [reader](../../src/os_optics/prescription/zmx.py)
 collects independent record and surface errors with source rows.
 [ODDASPHE](https://ansyshelp.ansys.com/public/Views/Secured/Zemax/v26103/en/OpticStudio_User_Guide/OpticStudio_Help/topics/Odd_Asphere.html)
 uses PARM 1 through 8 for A1 through A8.
 [XOSPHERE](https://ansyshelp.ansys.com/public/views/secured/zemax/v26103/en/opticstudio_user_guide/OpticStudio_Help/topics/Extended_Odd_Asphere.html)
-counts consecutive powers from A1 through at most A18. XDAT 1 gives the count, XDAT 2 the normalization
+counts consecutive powers from A1 through at most A20. XDAT 1 gives the count, XDAT 2 the normalization
 radius R, XDAT m+2 the coefficient multiplying (r/R)^m in lens units. Give active zeros explicitly.
 A1 and A2 cannot both be nonzero because the quadratic shape excludes a cone.
  `EVENASPH` uses `PARM 1..8` for A2 through A16.
@@ -41,7 +41,7 @@ terms at a normalization radius of 1 mm, preserving both principal curvatures.
 For [extended aspheres](https://ansyshelp.ansys.com/public/Views/Secured/Zemax/v251/en/OpticStudio_User_Guide/OpticStudio_Help/topics/Extended_Asphere.html),
 `XDAT 1` gives the term count and `XDAT 2` the positive normalization radius. Term i in `XDAT i+2` contributes
 αᵢ (r/R)²ⁱ. Convert both αᵢ and R from lens units to mm before forming A₂ᵢ = αᵢ / R²ⁱ. A2 uses the additive
-XY quadratic, A4 through A18 the native even polynomial. State active zero terms explicitly. `BINARY_2` is an even asphere (`PARM 1..8`) with a
+XY quadratic, A4 through A20 the native even polynomial. State active zero terms explicitly. `BINARY_2` is an even asphere (`PARM 1..8`) with a
 [diffractive phase](PHYSICS_SCOPE.md#p10o-diffractive-phases-on-refracting-faces-refractinteractiondiffractive-project-diffractive):
 `PARM 0` is the diffraction order, `XDAT 1` the number of terms, `XDAT 2` the normalization radius R in lens units, and `XDAT 3, 4, ...` the radians
 that multiply (r/R)², (r/R)⁴ ... A file without `PARM 0` is read in order 1 (`DIFFRACTION_ORDER_ASSUMED`). The format states no
@@ -233,8 +233,8 @@ One row per surface, in the order light meets them. Header names are not case-se
 | `mech_semi_diameter` | no | the radius this surface is edged to (its mechanical semi-diameter); also accepted as `edge_semi_diameter` |
 | `conic` | no | conic constant k |
 | `a2` | no | coefficient of r², in inverse lens units. Use a blank type, `ODD` or `EVENASPH`. See the drawing example below. |
-| `a3`, `a5`, ..., `a17` | no | odd radial coefficients, in lens units raised to 1 minus the power |
-| `a4`, `a6`, ..., `a18` | no | even-asphere coefficients (a4 multiplies r^4, ...) |
+| `a3`, `a5`, ..., `a19` | no | odd radial coefficients, in lens units raised to 1 minus the power |
+| `a4`, `a6`, ..., `a20` | no | even-asphere coefficients (a4 multiplies r^4, ...) |
 | `linear_sag` | no | the axicon term a (multiplies r: a cone of slope dz/dr = a, dimensionless); also accepted as `a1` or `axicon` |
 | `cylinder_axis` | no | `X` or `Y`: the axis a cylindrical surface is straight along |
 | `stop` | no | `yes` marks the aperture stop (same as the label `STO`) |
@@ -290,7 +290,7 @@ and aspheric terms give an acylinder, `linear_sag` a roof.
 use the CSV columns `a2,a4,a6`. A nonzero `a1` column still gives a cone slope and now produces
 `A1_IS_LINEAR_SAG`. The native `aspheric_coefficients` tuple starts at A4. The quadratic term changes
 the vertex curvature from c to c + 2 A2. It uses the same additive XY pair as `EVENASPH` in ZMX.
-The optional `odd_aspheric_coefficients` tuple holds A3, A5, ..., A17. Include any intermediate zeros.
+The optional `odd_aspheric_coefficients` tuple holds A3, A5, ..., A19. Include any intermediate zeros.
 At the vertex the odd terms contribute zero to both slope and curvature. In the ray solver the A3 term
 has a singular second derivative in squared radius, but its product with squared radius tends to zero.
 A nonzero `a2` requires a blank type or a radial asphere without `linear_sag` or `cylinder_axis`.

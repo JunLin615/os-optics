@@ -16,7 +16,7 @@ from .ir import (
 )
 
 FORMAT_ID = ".zmx"
-# EVENASPH has eight PARM slots (A2 .. A16). The IR holds A4 .. A18 and an optional XY quadratic.
+# EVENASPH has eight PARM slots (A2 .. A16). The IR holds A4 .. A20 and an optional XY quadratic.
 MAX_EVENASPH_TERMS = 7
 #: The surface type of a rotationally symmetric diffractive phase on an even asphere.
 BINARY_2 = "BINARY_2"

@@ -9,7 +9,7 @@ f-number, ``OBNA`` object-space NA, ``FLOA`` float by stop), ``ENVD`` (temperatu
 catalogues of the named glasses, first used first), ``FTYP`` with ``XFLN`` / ``YFLN`` (angles in degrees, or object
 heights in mm), ``WAVM`` (air wavelengths in um at the system temperature and pressure, with weights) and ``PWAV``; then
 ``SURF 0`` (the object), one ``SURF`` per table surface (``COMM`` element/surface, ``STOP``, ``TYPE STANDARD`` or
-``EVENASPH`` with ``PARM 1..8`` = the ``r^2 .. r^16`` coefficients, ``XASPHERE`` with ``XDAT`` through ``r^18`` or, with a
+``EVENASPH`` with ``PARM 1..8`` = the ``r^2 .. r^16`` coefficients, ``XASPHERE`` with ``XDAT`` through ``r^20`` or, with a
 diffractive phase, ``BINARY_2`` with ``PARM 0`` the order, ``PARM 1..8`` the profile and ``XDAT`` the phase's radians,
 ``CURV``, ``CONI``, ``DISZ``, ``GLAS``, ``DIAM`` and ``CLAP`` the clear semi-diameter, ``OEMA`` the radial chip zone,
 ``MEMA`` the mechanical semi-diameter), and the
@@ -327,6 +327,9 @@ class _Writer:
             self.add(C.IMAGE_NOT_STATED, DEGRADED, "the Project has no image plane: the file places the image at infinity "
                      "(DISZ INFINITY after the last surface), as for an afocal system", "observations")
         for s in t.surfaces:
+            if len(s.odd_aspheric_mm) > MAX_ASPHERIC_TERMS:
+                self.add(C.SURFACE_TYPE_UNREPRESENTABLE, REFUSED, f"the surface reaches A{1 + 2 * len(s.odd_aspheric_mm)}. "
+                         f"Odd powers end at A{1 + 2 * MAX_ASPHERIC_TERMS}.", s.where, "odd_aspheric_coefficients")
             if len(s.aspheric_mm) > MAX_ASPHERIC_TERMS:
                 self.add(C.SURFACE_TYPE_UNREPRESENTABLE, REFUSED, f"the surface reaches A{2 + 2 * len(s.aspheric_mm)}. "
                          f"The native XASPHERE subset holds through A{2 + 2 * MAX_ASPHERIC_TERMS}.", s.where, "aspheric_coefficients")

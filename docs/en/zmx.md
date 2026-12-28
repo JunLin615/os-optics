@@ -81,14 +81,14 @@ it with the rows. Read these entries of the report before using the design:
 
 ## Check even aspheres
 
-`EVENASPH` uses `PARM 1..8` for A2 through A16. An A18 term selects `XASPHERE` on export.
+`EVENASPH` uses `PARM 1..8` for A2 through A16. An A18 or A20 term selects `XASPHERE` on export.
 `XDAT 1` counts even powers starting at A2, `XDAT 2` is the normalization radius in lens units, and
-`XDAT 3..11` hold the corresponding coefficients. Export uses a 1 mm normalization radius. Check the
+`XDAT 3..12` hold the corresponding coefficients. Export uses a 1 mm normalization radius. Check the
 physical coefficients in the surface table when the original file used another radius.
 
 `ODDASPHE` reads `PARM 1..8` as A1 through A8. For mixed powers, `XOSPHERE` counts
 **every** power from A1 in `XDAT 1`, uses the normalization radius in `XDAT 2` and stores the terms
-from `XDAT 3`. State all terms including zeros through the highest power, up to A18. CSV accepts
+from `XDAT 3`. State all terms including zeros through the highest power, up to A20. CSV accepts
 `type=ODD` and columns named by power such as `a3,a4,a5`. The native `odd_aspheric_coefficients`
 list starts at A3. The same surface cannot combine nonzero A1 and A2.
 

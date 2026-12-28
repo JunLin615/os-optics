@@ -316,8 +316,8 @@ EXTRA_DESIGN_ROLES_BY_FORM: dict[OpticalForm, frozenset[str]] = {
 # Largest angle of incidence an AngleRangeV1 may state (grazing).
 MAX_AOI_DEG = Decimal(90)
 MAX_SURFACES = 16
-#: Even-asphere polynomial terms a surface may carry: A4 .. A18.
-MAX_ASPHERIC_TERMS = 8
+#: Terms per parity on a radial asphere, A3 .. A19 and A4 .. A20.
+MAX_ASPHERIC_TERMS = 9
 MAX_SPECTRUM_NODES = 4096
 #: The most (wavelength, angle) nodes one angle-resolved coating table holds.
 MAX_ANGULAR_SPECTRUM_NODES = 65536

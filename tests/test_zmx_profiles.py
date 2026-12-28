@@ -435,10 +435,11 @@ def test_report_multiple_blockers_in_file_order():
     assert all(source.splitlines()[p.row - 1].split()[0] == p.column for p in locations)
 
 
-def test_writer_refuses_terms_beyond_native_limit(catalog):
+@pytest.mark.parametrize("field, power", [("aspheric_mm", "A22"), ("odd_aspheric_mm", "A21")])
+def test_writer_refuses_terms_beyond_native_limit(catalog, field, power):
     project = project_from_prescription(read_zmx(_lens(_extended())), catalog=catalog)
     table, _ = extract_surface_table(project)
-    high = replace(table.surfaces[0], aspheric_mm=(D(0),) * 8 + (D("1e-16"),))
+    high = replace(table.surfaces[0], **{field: (D(0),) * 9 + (D("1e-16"),)})
     text, entries = write_zmx(replace(table, surfaces=(high, *table.surfaces[1:])))
     assert text is None
-    assert any(e.code == "SURFACE_TYPE_UNREPRESENTABLE" and "A20" in e.detail for e in entries)
+    assert any(e.code == "SURFACE_TYPE_UNREPRESENTABLE" and power in e.detail for e in entries)

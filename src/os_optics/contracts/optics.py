@@ -1356,9 +1356,9 @@ class SagSurface(_OptionalMountOutline, StrictModel):
     u_axis: Vector3
     curvature_per_mm: float = Field(description="Vertex curvature 1/R (signed, see the class docstring); 0 = no base curvature.")
     conic: float = 0.0
-    aspheric_coefficients: tuple[float, ...] = Field((), max_length=8, description="A4, A6, ... (even polynomial terms).")
+    aspheric_coefficients: tuple[float, ...] = Field((), max_length=9, description="A4, A6, ... (even polynomial terms).")
     cylindrical: bool = Field(False, description="Curved along u only (a cylinder / acylinder), straight along v.")
-    odd_aspheric_coefficients: tuple[float, ...] | None = Field(None, max_length=8, description="A3, A5, ... A17 in mm^(1-m) for power m.")
+    odd_aspheric_coefficients: tuple[float, ...] | None = Field(None, max_length=9, description="A3, A5, ... A19 in mm^(1-m) for power m.")
     linear_sag_coefficient: float | None = Field(
         None, description="Axicon term L (dz / d rho, dimensionless) added to the sag; None = no axicon term (0 is read as None). "
         "Serialized only when given.")
