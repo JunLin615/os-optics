@@ -211,6 +211,16 @@ Current runs use a native CPython process, including runs submitted through the 
 | `interference_det_tol` | `1e-30` | Determinant floor for the summed envelope matrix. |
 | `max_scatter_origins` | `64` | Work budget: scattering origins whose scattered light the run traces as rays, the strongest first; the light of the others stays booked as scattered at its surface (SCATTERED_LIGHT_NOT_FOLLOWED on the planes it may reach). |
 | `max_mesh_patches` | `1024` | Work budget: traced planar patches one faceted surface may have; a surface with more is refused. |
+| `max_lower_boxes` | `1500000` | Boxes across the whole leg for one refinement of a possible surface crossing. |
+| `max_region_boxes` | `600000` | Boxes examined in a sag surface region before using a coarser bound. |
+| `max_path_boxes` | `96000000` | Boxes examined over all surface crossing bounds on one beam path. |
+| `max_deeper_passes` | `4` | Extra probe passes to decide a power rating limited by faint light. |
+| `max_emitter_samples` | `65536` | Sampled rays per emitter spectral line. |
+| `max_density_lines` | `256` | Quadrature lines per continuous spectrum. |
+| `max_density_rows` | `4096` | Input rows per tabulated spectral density. |
+| `max_source_grid_samples` | `256` | Points per axis of a sampled intensity or field grid. |
+| `max_speckle_grid_samples` | `1024` | Points per axis of a generated speckle field. |
+| `max_speckle_realizations` | `256` | Realizations per speckle source. |
 | `rating_wavelength_tol_rel` | `0.02` | Relative distance from a rating's test wavelength within which the light's matches it. |
 | `rating_pulse_duration_tol_rel` | `0.1` | Relative distance from a rating's test pulse duration within which the light's matches it. |
 | `rating_repetition_rate_tol_rel` | `0.1` | Relative distance from a rating's test repetition rate within which the light's matches it. |

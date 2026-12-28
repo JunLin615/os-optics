@@ -162,6 +162,11 @@ JSON 摘要在 `exit_contract` 中注明所用规则。无法修改命令行的�
 `max_paths` 或 `max_trace_steps`。要进一步跟随鬼像光，请声明与之相关的功率目标，或使用
 `os-optics results ghosts`。
 
+Project 的 `compute_budget` 还控制光源采样。超出采样限额的输入会被拒绝。
+使用 `os-optics capabilities` 可查看每个设置的含义和预估计算开销。可调高 `max_lower_boxes`、
+`max_region_boxes` 或 `max_path_boxes`，以收紧光束到达观测面前被截获的功率界限。
+若微弱光导致功率额定值无法判定，可调高 `max_deeper_passes` 以允许更多轮探测追迹。
+
 有效请求若声明了追迹模型之外的内容，会以状态 `OUT_OF_MODEL_SCOPE` 被拒绝：在 `requirements` 和
 `aggregate` 下退出码为 3，在 `execution` 下为 1。对于不是有效请求的输入，`validate` 在任何规则下都以 1 退出。
 

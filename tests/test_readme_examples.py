@@ -108,7 +108,11 @@ def test_readme_python_block_runs(index, monkeypatch, capsys, tmp_path):
         assert namespace["edited"]["compute_budget"] == {
             **expected, "max_return_analysis_work": NumericalConfig().max_return_analysis_work,
             "pupil_ring_count": NumericalConfig().pupil_ring_count, "pupil_points_per_ring": NumericalConfig().pupil_points_per_ring,
-            "max_scatter_origins": NumericalConfig().max_scatter_origins, "max_mesh_patches": NumericalConfig().max_mesh_patches}
+            "max_scatter_origins": NumericalConfig().max_scatter_origins, "max_mesh_patches": NumericalConfig().max_mesh_patches,
+            "max_lower_boxes": NumericalConfig().max_lower_boxes, "max_region_boxes": NumericalConfig().max_region_boxes,
+            "max_path_boxes": NumericalConfig().max_path_boxes, "max_deeper_passes": NumericalConfig().max_deeper_passes,
+            "max_emitter_samples": 65_536, "max_density_lines": 256, "max_density_rows": 4096, "max_source_grid_samples": 256,
+            "max_speckle_grid_samples": 1024, "max_speckle_realizations": 256}
         assert namespace["project"]["compute_budget"] == expected
     elif "set_numerical_settings" in BLOCKS[index]:
         assert namespace["edited"]["numerical_settings"]["power_epsilon_W"] == 1e-20

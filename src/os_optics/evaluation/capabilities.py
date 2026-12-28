@@ -112,7 +112,8 @@ CAPABILITIES: tuple[Capability, ...] = (
     Capability(
         SCENE, ENGINE, COMPUTATION,
         "The Project lowered to traced surfaces, sources and media.",
-        controls=("max_mesh_patches",), request_flag=FLAG_PHYSICS,
+        controls=("max_mesh_patches", "max_emitter_samples", "max_density_lines", "max_density_rows",
+                  "max_source_grid_samples", "max_speckle_grid_samples", "max_speckle_realizations"), request_flag=FLAG_PHYSICS,
         method="Each component's surfaces placed in the design frame with its interaction model and materials."),
     Capability(
         BEAM_TRACE, ENGINE, COMPUTATION,
@@ -124,7 +125,8 @@ CAPABILITIES: tuple[Capability, ...] = (
                   "gaussian_max_w_over_radius", "gaussian_max_aoi_deg", "gaussian_clip_warn_fraction",
                   "gaussian_clip_scope_fraction", "nonlinear_depletion_rel_tol", "nonlinear_focusing_rel_tol",
                   "nonlinear_quadrature_rel_tol", "nonlinear_harmonic_gaussian_rel_tol", "nonlinear_beam_quality_tol",
-                  "nonlinear_linewidth_rel_tol", "aperture_quad_sector_nodes", "capture_min_power_fraction"),
+                  "nonlinear_linewidth_rel_tol", "aperture_quad_sector_nodes", "capture_min_power_fraction",
+                  "max_lower_boxes", "max_region_boxes", "max_path_boxes"),
         phases=("trace",), request_flag=FLAG_PHYSICS,
         method="Sequential-by-encounter exact ray trace of chief and pupil rays with paraxial Gaussian beam transport."),
     Capability(
@@ -182,7 +184,7 @@ CAPABILITIES: tuple[Capability, ...] = (
         "(untraced_light is then required): its report includes that light, the upper bounds and the comparison with the "
         "ratings. A design without ratings is reported on its traced beams.",
         requires=(POWER_LEDGER,), rated_requires=(UNTRACED_LIGHT,), produces=("exposures",),
-        controls=("negligible_power_fraction", "max_return_analysis_work", "rating_wavelength_tol_rel",
+        controls=("negligible_power_fraction", "max_return_analysis_work", "max_deeper_passes", "rating_wavelength_tol_rel",
                   "rating_pulse_duration_tol_rel", "rating_repetition_rate_tol_rel", "rating_beam_diameter_tol_rel",
                   "rating_polarization_fraction_tol", "rating_unlocated_light_share"),
         phases=("exposures", "return_analysis"), request_flag=FLAG_PHYSICS,

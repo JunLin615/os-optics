@@ -124,9 +124,6 @@ from .window_bound import surface_room
 from .polarization_mixture import with_polarization_mixtures
 from ..optics.polarization.partial import GROUP_MARK, component_pair
 
-#: The most deeper probe passes a run makes to follow light left out as negligible where it alone keeps a power-rating
-#: comparison from being decided (``validation/exposures.py``: ``ExposureOutcome.deeper_levels``).
-MAX_DEEPER_PASSES = 4
 #: Notices (status NOT_APPLICABLE: no effect on the run's status) the manifest's ``warnings`` list too.
 MANIFEST_NOTICE_CODES = frozenset({ErrorCode.POWER_RATING_EXCEEDED, ErrorCode.EXPOSURE_BOUND_WITHHELD})
 MAX_REPORTED_CONTRACT_ERRORS = 20  # first N pydantic errors are echoed in the INVALID_INPUT issue
@@ -785,7 +782,7 @@ def _exposures(trace, scene, library, cfg, project, watch, surface_hits, power_b
     exposure = build_exposure_report(surface_hits, project, cfg, power_budget, untraced, metric_scope, media, gains,
                                      room, converters, held)
     passes = 0
-    while untraced is not None and exposure.deeper_levels and passes < MAX_DEEPER_PASSES:
+    while untraced is not None and exposure.deeper_levels and passes < cfg.max_deeper_passes:
         # light left out as negligible alone keeps a rating comparison from being decided (its diffraction limit, or its
         # share of the light for a condition): follow those lines' light deeper, down to the level the decision needs,
         # and rebuild the exposures -- unless a pass runs out of its budget, meets light whose fate it cannot follow, or

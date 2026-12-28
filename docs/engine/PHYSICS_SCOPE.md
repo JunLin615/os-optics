@@ -1791,7 +1791,8 @@ as a sampled zero: a `sampled_light` entry with `power_W` 0.0 and no counted cro
 the plane's `power_sampling_resolution_W`. Its power is `KNOWN`, never `KNOWN_ZERO` (a finite number of rays does not show it dark); a
 `power_W` limit within the resolution of the value is not decided, and more rays resolve smaller fractions.
 
-**Limits.** `sample_count` is a power of two from 16 to 65536 per spectral line. A ray meets at most `max_interactions_per_path` physical
+**Limits.** `sample_count` is a power of two starting at 16 per spectral line. The Project budget
+`max_emitter_samples` defaults to 65536. The Sobol sequence has 2^32 distinct points. A ray meets at most `max_interactions_per_path` physical
 surfaces. Rays and their branches share a budget of `max_interactions_per_path` steps per declared sample, reached only by partially
 reflecting surfaces that send rays back and forth. When it is spent the ray being traced stops, the samples not yet launched are not
 launched, and their power is booked `PATH_LIMIT` with one `MAX_PATHS` issue; `samples_traced` says how many rays stand behind the
@@ -1811,8 +1812,9 @@ rectangle (aligned identical rectangles), an isotropic emitter (`Ω / 4π`) and,
 ## P8b. Sampled sources: intensity patterns, sampled complex fields, speckle
 
 Three source kinds state their emission on a grid of the source's local XY plane (`SourceGridV1`: `column_count` x `row_count`
-points at `pitch_mm`, centred on the local origin; arrays `[row][column]`, row 0 at the most negative y; up to 256 points per axis
-written in the Project, up to 1024 for a generated speckle field).
+points at `pitch_mm`, centred on the local origin; arrays `[row][column]`, row 0 at the most negative y; up to `max_source_grid_samples` points per axis
+written in the Project, up to `max_speckle_grid_samples` for a generated speckle field).
+See [computation budgets](README.md#computation-budgets) for defaults and costs.
 
 **`SAMPLED_INTENSITY`, an arbitrary intensity pattern** (`SampledIntensitySourceV1`). An incoherent, unpolarized emitter whose radiant
 exitance follows `intensity_map.values`: `PIECEWISE_CONSTANT` (each value over its cell; the emitting area is the grid's extent) or

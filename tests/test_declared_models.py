@@ -252,6 +252,9 @@ def test_existing_projects_keep_project_hashes_and_pin_the_implicit_loss_delta(k
     # a compiled coating carries its record (validation/coating_use.py: declared_validity); the pins predate the field
     request = _without_declared_validity(request)
     # the run's declared reach (NumericalConfig.laboratory_reach_mm, config 1.5.0); the pins predate the field
+    from identity_mask import restore_pre_box_budgets
+
+    restore_pre_box_budgets(request)
     numerical = request["configuration"]["numerical"]
     del numerical["laboratory_reach_mm"]
     # the crystal tolerances (config 1.6.0); the pins predate the fields

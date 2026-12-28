@@ -30,7 +30,8 @@ Operations (``PROJECT_OPS``; each is ``{"op": NAME, ...}``):
   component becomes the customer's own optic: ``product`` removed, ``custom_part`` set, default key ``own-<instance_id>``);
 * ``set_design_intent`` ``{design_intent: LAB_ASSEMBLY | OPTICAL_SYSTEM | null}``;
 * ``set_compute_budget`` ``{compute_budget: {max_interactions_per_path?, max_paths?, max_trace_steps?, max_interference_pairs?, max_return_analysis_work?,
-  pupil_ring_count?, pupil_points_per_ring?, max_scatter_origins?, max_mesh_patches?} | null}``: replace persisted
+  pupil_ring_count?, pupil_points_per_ring?, max_scatter_origins?, max_mesh_patches?, max_lower_boxes?, max_region_boxes?, max_path_boxes?, max_deeper_passes?,
+  max_emitter_samples?, max_density_lines?, max_density_rows?, max_source_grid_samples?, max_speckle_grid_samples?, max_speckle_realizations?} | null}``: replace persisted
   resource settings (the budgets, the pupil sampling and the scatter-origin and mesh-patch limits); omitted fields use
   defaults, ``null`` resets the block;
 * ``set_numerical_settings`` ``{numerical_settings: {power_epsilon_W?, negligible_power_fraction?, gaussian_*?, ..., rating_*?,
@@ -135,12 +136,13 @@ PROJECT_OPS: dict[str, dict[str, Any]] = {
         "fields": {"design_intent": "LAB_ASSEMBLY | OPTICAL_SYSTEM | null"},
     },
     "set_compute_budget": {
-        "summary": "Replace the Project's computation budget: all five budgets, the pupil sampling (rings x points per ring "
-                   "of pupil rays per beam; more rays narrow the sampling resolution of a cut power and cost time, memory and "
-                   "ray data in proportion) and the scatter-origin and mesh-patch limits. Omitted fields use the Engine "
-                   "defaults; null resets them all. The settings persist with the Project and apply to its next run.",
+        "summary": "Replace the Project's tracing, sampling and refinement budgets. Omitted fields use Engine defaults. "
+                   "Pass null to reset all budgets. See compute_budget.fields for each setting's meaning and preflight cost.",
         "fields": {"compute_budget": "{max_interactions_per_path?, max_paths?, max_trace_steps?, max_interference_pairs?, max_return_analysis_work?, "
-                                     "pupil_ring_count?, pupil_points_per_ring?, max_scatter_origins?, max_mesh_patches?} | null"},
+                                     "pupil_ring_count?, pupil_points_per_ring?, max_scatter_origins?, max_mesh_patches?, "
+                                     "max_lower_boxes?, max_region_boxes?, max_path_boxes?, max_deeper_passes?, "
+                                     "max_emitter_samples?, max_density_lines?, max_density_rows?, max_source_grid_samples?, "
+                                     "max_speckle_grid_samples?, max_speckle_realizations?} | null"},
     },
     "add_optical_model": {
         "summary": "Append a ProjectOpticalModelV1 to optical_models, with the materials / coatings it needs (an entry identical to one "

@@ -153,6 +153,7 @@ from ..contracts.materials import MaterialOpticalModel
 from ..contracts.optics import CircularAperture, RectangularAperture
 from ..contracts.polarization import JonesVector
 from ..config import NumericalConfig
+from ..source_limits import source_budget_problem
 from ..contracts.project import Observation, ProjectSnapshot, Target, TargetNotAssessable
 from ..contracts.request import EngineConfiguration, ValidationRequest
 from ..manifest import hash_exact
@@ -1165,6 +1166,9 @@ def lower_project(project: Any, catalog: Any = None, *, model_kind: str | None =
                 elif component.source_model is None:
                     problems.append(LocalRunProblem(LocalRunErrorCode.SOURCE_MODEL_MISSING, "a source needs an explicit source_model (GAUSSIAN_BEAM: wavelength, power, waist, M^2, polarization; EXTENDED_EMITTER: wavelength, power, emitting surface, angular law, sampling; SAMPLED_INTENSITY: wavelength, power, intensity map, angular law, sampling; SAMPLED_FIELD: wavelength, grid, amplitude, phase, polarization, ray sampling; SPECKLE: wavelength, power, illumination, phase screen, grid, polarization, ray sampling)", where))
                 else:
+                    problem = source_budget_problem(component.source_model, configuration.numerical)
+                    if problem is not None:
+                        raise fail(LocalRunErrorCode.ENGINE_INPUT_INVALID, problem, where)
                     sources[component.instance_id] = component.source_model
                 continue
             if component.product is None:
