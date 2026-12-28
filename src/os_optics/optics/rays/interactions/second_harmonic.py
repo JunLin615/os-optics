@@ -183,11 +183,12 @@ class SecondHarmonic:
                      converting_power_W=converting_W if known else None, length_mm=thickness,
                     temperature_c=None if state is None else state.temperature_c, qpm_period_um=spec.qpm_period_um)
 
-        def report(reasons: list[str]) -> None:
+        def report(reasons: list[str], **context: Any) -> None:
             self.accounting.issue(make_issue(ErrorCode.NONLINEAR_CONVERSION_OUT_OF_SCOPE, Status.OUT_OF_MODEL_SCOPE,
                                    f"the second harmonic generated in {surf.owner_id} is out of model scope: {'; '.join(reasons)}",
                                    location=location, path_id=pk.path_id, wavelength_nm=pk.wavelength_nm,
-                                   suggested_action="Use os-optics results nonlinear to inspect each pass and its model checks."))
+                                   suggested_action="Use os-optics results nonlinear to inspect each pass and its model checks.",
+                                   **context))
             if surf.surface_id not in pk.power_scope:
                 pk.power_scope = (*pk.power_scope, surf.surface_id)
 
@@ -352,15 +353,18 @@ class SecondHarmonic:
         focused = spec.focusing == "boyd_kleinman"
         rule = self.quad_rule_nl if self.quad_rule_nl is not None else gauss_legendre_rule(shg.PANEL_NODES)
         tol_q = cfg.nonlinear_quadrature_rel_tol
-        overlap = shg.overlap_factor(path, dk_path, rayleigh, offset, waist, walk, pair, focused, rule, tol_q, absorption)
+
+        def integrate(mismatch: float, follow_focus: bool, loss: tuple[float, float]) -> shg.Overlap:
+            return shg.overlap_factor(path, mismatch, rayleigh, offset, waist, walk, pair, follow_focus, rule, tol_q, loss, cfg=cfg)
+
+        overlap = integrate(dk_path, focused, absorption)
         focused_here = focused  # (the result taken: the focused one in boyd_kleinman, or near a tuning-curve zero)
         near_error = None
         if not focused:
-            exact = shg.overlap_factor(path, dk_path, rayleigh, offset, waist, walk, pair, True, rule, tol_q, absorption)
+            exact = integrate(dk_path, True, absorption)
             # (relative to the larger of the focused value and the focused value at phase matching: near a zero of the tuning
             # curve the harmonic is a negligible part of what the crystal gives)
-            peak = exact.value if dk_path == 0.0 else shg.overlap_factor(path, 0.0, rayleigh, offset, waist, walk, pair, True, rule,
-                                                                         tol_q, absorption).value
+            peak = exact.value if dk_path == 0.0 else integrate(0.0, True, absorption).value
             if exact.value > 0.0 and exact.value >= peak:
                 near_error = abs(overlap.value / exact.value - 1.0)
             elif peak > 0.0:
@@ -377,7 +381,7 @@ class SecondHarmonic:
         harmonic_W = shg.harmonic_power_W(coupling, power_a, power_b, two_waves, path, waist[0], waist[1], overlap.value)
         exit_W = harmonic_W
         if absorbing:  # (the depletion estimate and power check use the lossless reference model)
-            clear = shg.overlap_factor(path, dk_path, rayleigh, offset, waist, walk, pair, focused_here, rule, tol_q)
+            clear = integrate(dk_path, focused_here, (0.0, 0.0))
             harmonic_W = shg.harmonic_power_W(coupling, power_a, power_b, two_waves, path, waist[0], waist[1], clear.value)
         depletion = shg.depletion_estimate(harmonic_W / converting_W, power_a, power_b, two_waves)
         quadrature = overlap.quadrature_error / overlap.value if overlap.value > 0.0 else 0.0
@@ -413,7 +417,11 @@ class SecondHarmonic:
             reasons.append(f"the beam's radius changes along the crystal (L/b = {path / b_min:.3g}): the near-field result differs "
                            f"from the focused one by {near_error:.3g}, more than {cfg.nonlinear_focusing_rel_tol:g} (boyd_kleinman "
                            "focusing follows it for one fundamental wave)")
+        quadrature_facts = {}
         if quadrature > cfg.nonlinear_focusing_rel_tol:
+            setting, limit = shg.panel_budget(walk, cfg)
+            quadrature_facts = dict(setting=setting, panel_limit=limit, nodes_per_axis=overlap.nodes,
+                                    quadrature_error=quadrature, nonlinear_focusing_rel_tol=cfg.nonlinear_focusing_rel_tol)
             reasons.append(f"the overlap integral did not converge (its last two values differ by {quadrature:.3g} of it)")
         available = converting_W if not two_waves else 2.0 * min(p_a, p_b)
         if harmonic_W >= available:
@@ -435,7 +443,7 @@ class SecondHarmonic:
         self.accounting.flow(pk, SINK_NONLINEAR_CONVERSION, harmonic_W, surf, "second_harmonic")
         self.accounting.children_W += harmonic_W  # (booked here: not a loss of the interface)
         if reasons:
-            report(reasons)
+            report(reasons, **quadrature_facts)
         # --- the harmonic beam
         child_id = self.harmonic_child(pk, surf, medium, h_index, h_wavelength, harmonic_W, crystal_h, waves_h, g_a, walk_vector,
                                         path, normal, pupil)
