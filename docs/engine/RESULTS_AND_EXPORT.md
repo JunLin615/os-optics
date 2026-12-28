@@ -1227,6 +1227,18 @@ return pair, read the angle range and saturation cause before interpreting the b
 reports its component in `numerical_context.attached_to` and its frame in `pose_frame` (`COMPONENT_LOCAL`).
 See the [action checks](../../tests/test_issue_text_contract.py).
 
+The [issue facts registry](../../src/os_optics/errors/issue_facts.py) lists the keys common to each diagnostic in
+`numerical_context`. A result-only power code such as `FAINT_LIGHT_BOUNDED` has an empty entry. Read its parent
+record for the bound. For `POWER_RATING_EXCEEDED`, read `threshold_ratio` for exposure divided by the damage
+threshold and `utilization` for the ratio to the stated rating. The `unit` field applies to both values in the
+denominators and to `exposure_value`.
+
+Some fields depend on the cause. A coating refusal includes paired lists of wavelength limits in
+`valid_band_min_nm` and `valid_band_max_nm`. A grating response failure outside the table reports
+`incidence_deg`, `response_wavelength_nm`, `response_incidence_deg` and `interpolation`. A conical angle beyond
+the table limit reports `conical_angle_deg` and `max_conical_angle_deg`.
+See the [grating and power examples](../../tests/test_grating_power_facts.py).
+
 A surface notice has `element_id`, `surface_id`, `quantity` `exposure_upper_bound`, `wavelength_nm` and `suggested_action`, and names an undecided `power_rating_utilization` target of its element in `affected_targets`. The run's closed-return notice names the undecided `power_rating_utilization` targets of its `element_ids`. A plane notice has `observation_id`, `wavelength_nm` and `suggested_action`, and names no target.
 
 ### Coating data and returning light
