@@ -42,6 +42,8 @@ When the store is read-only, lookups use stored releases and skip automatic upda
 
 ## Open a prescription with a local AGF file
 
+A named ZMX catalog glass with default fields `1.5 40` needs a resolved designation or an explicit AGF substitution. Supply the corresponding glass record if import reports `GLASS_UNKNOWN`. Explicit model glasses retain their stated index.
+
 Pass the original bytes and a SHA-256 digest from your approved release record. Replace `LAB-A` with the
 catalogue tag in the prescription and `TEST-A` with the exact grade. The release label identifies your local
 selection. The public store stays unchanged.

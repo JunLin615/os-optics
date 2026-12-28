@@ -240,6 +240,8 @@ class MaterialRef:
     #: publishes). ``None`` when the source states no index; a resolver may use it only when no published material
     #: answers to the name, and must then report that dispersion is not modelled.
     source_index: Decimal | None = None
+    #: A named glass with default model fields needs a known designation or an explicit substitution.
+    catalog_required: bool = False
 
     @property
     def key(self) -> str:

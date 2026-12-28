@@ -541,8 +541,9 @@ def _glass(block: _Block, warnings: list[ImportWarning]) -> tuple[str, MaterialR
     glass = block.get("GLAS")
     name = glass.word().upper() if glass else "AIR"
     source_index = None
+    catalog_required = False
     if glass is not None and len(glass.args) > 4:
-        # GLAS <name> <kind> <flags> <index> <abbe> ...: the index the source computed for this medium.
+        # GLAS <name> <kind> <flags> <index> <abbe> ...
         stated = glass.number(3)
         if stated > 1:
             source_index = stated
@@ -562,9 +563,15 @@ def _glass(block: _Block, warnings: list[ImportWarning]) -> tuple[str, MaterialR
                 raise glass.unsupported("states a model glass without a usable index")
             stem = "MODEL" if name.startswith("___") else name
             name = f"{stem}-{glass.word(3)}-{glass.word(4)}"
+        elif source_index == Decimal("1.5") and glass.number(4) == 40:
+            # Kind 0 stores these model defaults even for named glasses with very different dispersion.
+            source_index = None
+            catalog_required = True
     if name.startswith("___") and source_index is None:
         raise glass.unsupported("states no material: neither a catalog designation nor an index")
-    return name, None if name in {"MIRROR", "AIR"} else MaterialRef(name, glass.where, source_index=source_index)
+    return name, None if name in {"MIRROR", "AIR"} else MaterialRef(
+        name, glass.where, source_index=source_index, catalog_required=catalog_required,
+    )
 
 
 def _surface(block: _Block, unit: str, warnings: list[ImportWarning], *, incident_glass: bool) -> IrSurface:

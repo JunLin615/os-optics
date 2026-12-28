@@ -78,7 +78,7 @@ from __future__ import annotations
 import difflib
 import re
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from decimal import Decimal
 
 from pydantic import ValidationError
@@ -595,7 +595,7 @@ def _resolve_glass(ref: MaterialRef, catalog: Catalog, index: MaterialNameIndex,
             return None
         pool = [m for m in catalog.materials if maker is None or index.materials[m.material_id.upper()].made_by(maker)]
         options = _suggest(ref.name, sorted({name for m in pool for name in _names(m)}))
-        if unknown_glass in _SUBSTITUTING:
+        if unknown_glass in _SUBSTITUTING and not ref.catalog_required:
             stand_in = _nearest_published(ref.name, catalog, index, order, maker)
             cross_maker = False
             if stand_in is None and maker is not None and any_maker:
@@ -705,9 +705,13 @@ def resolve_materials(prescription: Prescription, *, catalog: Catalog | CatalogS
     refused: set[str] = set()
     glasses: list[dict[str, object]] = []
     used_catalog = False
+    # A glass can recur with a short GLAS row before its full definition. Resolve it consistently.
+    required = {ref.key for ref in prescription.media if ref.catalog_required}
     for ref in prescription.media:
         if ref.key in material_ids:
             continue
+        if ref.key in required and not ref.catalog_required:
+            ref = replace(ref, catalog_required=True, source_index=None)
         exact = ref.name.upper()
         if exact == VACUUM:
             if ref.manufacturer is not None or ref.explicit_id:

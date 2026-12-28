@@ -192,6 +192,38 @@ def test_named_glass_uses_the_agf_reference_temperature_for_its_saved_constants(
     assert (Decimal(blank[4]), Decimal(blank[5])) == (table.materials[0].nd, table.materials[0].vd)
 
 
+def test_zmx_named_glass_defaults_require_a_resolved_material(tmp_path, empty_catalog_store):
+    import material_catalog36
+
+    named = LENS.replace("GLAS TEST-A", "GLAS TEST-A 0 0 1.50000 40.0")
+    # S-FPL51 is close enough to S-FPL53 for ordinary nearest-name substitution.
+    with pytest.raises(PrescriptionImportError, match="GLASS_UNKNOWN"):
+        _project(tmp_path, named.replace("TEST-A", "S-FPL51"), material_catalog36.catalog())
+    short_first = named.replace(" 0 0 1.50000 40.0", "", 1)
+    with pytest.raises(PrescriptionImportError, match="GLASS_UNKNOWN"):
+        _project(tmp_path, short_first.replace("TEST-A", "S-FPL51"), material_catalog36.catalog())
+    with pytest.raises(PrescriptionImportError, match="GLASS_UNKNOWN"):
+        _project(tmp_path, named, None)
+    catalog = _catalog()
+    original = _project(tmp_path, LENS, catalog)
+    assert _project(tmp_path, named, catalog).model_materials == original.model_materials
+    missing = named.replace("TEST-A", "TEST-X")
+    with pytest.raises(PrescriptionImportError, match="GLASS_UNKNOWN"):
+        _project(tmp_path, missing, catalog)
+    replacement = _catalog(substitutions={"TEST-X": "TEST-A"})
+    assert _project(tmp_path, missing, replacement).model_materials == original.model_materials
+    with pytest.raises(PrescriptionImportError, match="MATERIAL_INVALID"):
+        _project(tmp_path, named.replace("40.0", "41.0"), catalog)
+
+
+@pytest.mark.parametrize("declaration", ["MOD 1", "___BLANK 0", "___BLANK 1"])
+def test_zmx_explicit_model_keeps_default_index_and_abbe(tmp_path, declaration, empty_catalog_store):
+    model = LENS.replace("GLAS TEST-A", f"GLAS {declaration} 0 1.5 40")
+    project = _project(tmp_path, model, None)
+    material, = project.model_materials
+    assert Decimal(material.dispersion.refractive_index) == Decimal("1.5")
+
+
 def test_missing_or_wrong_record_does_not_fall_back_to_saved_or_nearest_index(tmp_path):
     catalog = _catalog()
     bad = LENS.replace("GLAS TEST-A", "GLAS TESTA 0 0 1.5 80")
