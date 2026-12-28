@@ -1,11 +1,11 @@
 """Small complex linear algebra from ``+ - x /`` and ``sqrt`` only, for values that must have the same bits in every runtime.
 
-LAPACK (``numpy.linalg``) is a different library in CPython builds (OpenBLAS, MKL, Accelerate) and in Pyodide, and its
+LAPACK (``numpy.linalg``) varies across CPython builds (OpenBLAS, MKL, Accelerate), and its
 results may differ in the last bits. The network export reports singular values and element Jones matrices; these helpers
 compute them deterministically. Accuracy: about ``1e-15`` relative to the largest singular value.
 
 Complex products: numpy's complex multiply and BLAS dot products may fuse ``a b - c d`` into one fused multiply-add on a
-CPU with FMA (native x86-64 builds) and not in WebAssembly (Pyodide), so the last bit of a complex product can differ.
+CPU with FMA, so the last bit of a complex product can differ.
 ``cmul`` and ``power2`` form them from separate real multiplications and additions (each correctly rounded on its own):
 the Jones arithmetic of the traced beams uses them.
 """

@@ -1,7 +1,7 @@
 """Rigid-body arithmetic of the composition operations, with ``+ - * /`` and ``sqrt`` only.
 
-Every number a composition operation writes into a Project is hashed exactly (osc1), and the same operation runs in
-CPython and in the browser runtime (Pyodide). Those IEEE-754 operations are correctly rounded on both, while the
+Every number a composition operation writes into a Project is hashed exactly (osc1). These IEEE-754 operations are
+correctly rounded across supported CPython builds, while the
 platform ``sin`` / ``cos`` may differ in the last bit, so they are never called here:
 
 * a rotation by a multiple of 90 degrees uses exact half-angle values (0, +-1, +-sqrt(1/2)), and a rotation whose matrix

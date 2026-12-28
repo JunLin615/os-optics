@@ -292,7 +292,7 @@ def test_gerchberg_saxton_mask_generates_a_uniform_array():
 ])
 def test_the_generator_does_not_amplify_rounding(spots, pixels, pitch, diameter):
     """A shift of the targets by 1e-13 mm, the size of a rounding error, moves the mask by no more than what such a shift gives directly (2 pi x du / (lambda f) ~ 1e-11 rad) times a modest factor:
-    it does not grow to a different mask, in ten iterations or thirty. This is what makes the mask the same in Pyodide and native Python."""
+    it does not grow to a different mask, in ten iterations or thirty. This keeps the mask stable across Python builds."""
 
     def mask(shift: float, iterations: int) -> np.ndarray:
         moved = [{**spot, "u_mm": spot["u_mm"] + shift} for spot in spots]

@@ -18,7 +18,7 @@ Construction (a "star" mesh around a centre that lies inside every boundary):
   triangle's centroid and edge midpoints) and refined (twice the directions, every station interval halved) until it is
   within the tolerance.
 
-Determinism: ``+ - * /`` and ``math.sqrt`` only (no libm trig, no ``math.hypot``), so CPython and Pyodide take the same
+Determinism: ``+ - * /`` and ``math.sqrt`` only (no libm trig, no ``math.hypot``), so CPython builds take the same
 decisions and write the same bits. Normals are analytic (the gradient of the sag), not finite differences.
 """
 

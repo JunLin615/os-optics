@@ -1,5 +1,5 @@
 """Parameters of the native classes added in phase B of the native library (fixture data), shared by test_native_library.py (every class
-builds; Pyodide parity) and test_native_library_classes_b.py (physics)."""
+builds) and test_native_library_classes_b.py (physics)."""
 
 from __future__ import annotations
 

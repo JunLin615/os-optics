@@ -7,9 +7,6 @@ elsewhere), taken with a bounded wait. The lock is re-entrant within one thread,
 in-process lock first, so nested store operations never dead-lock themselves. The lock file is never deleted (deleting
 a lock file lets two holders exist at once); it is empty and harmless.
 
-The browser runtime (Pyodide, ``sys.platform == "emscripten"``) has no store shared with other processes: there the
-lock is the in-process lock only.
-
 Temporary files get names unique per process, thread and call (``temporary_path``), so concurrent writers never write
 to the same temporary file.
 """
@@ -29,7 +26,7 @@ msvcrt: Any = None
 fcntl: Any = None
 if sys.platform == "win32":
     import msvcrt
-elif sys.platform != "emscripten":  # the browser runtime shares no store with other processes: the in-process lock only
+else:
     import fcntl
 
 LOCK_FILE = "store.lock"
@@ -68,11 +65,9 @@ def _busy(root: Path, timeout: float) -> CatalogError:
     )
 
 
-def _system_lock(root: Path, deadline: float, timeout: float) -> int | None:
-    """The descriptor of ``<root>/store.lock`` with an exclusive lock on it (None where processes share no store)."""
+def _system_lock(root: Path, deadline: float, timeout: float) -> int:
+    """The descriptor of ``<root>/store.lock`` with an exclusive lock on it."""
 
-    if msvcrt is None and fcntl is None:
-        return None
     try:
         root.mkdir(parents=True, exist_ok=True)
         descriptor = os.open(root / LOCK_FILE, os.O_RDWR | os.O_CREAT | getattr(os, "O_BINARY", 0), LOCK_FILE_MODE)

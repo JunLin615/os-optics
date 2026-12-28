@@ -95,7 +95,7 @@ def test_catalog_n_bk7_without_bulk_loss_cannot_be_exported_as_known_transmissio
                for p in response["error"]["problems"])
 
 
-def test_real_catalog_n_bk7_project_returns_structured_refusal_not_pyodide_type_error():
+def test_real_catalog_n_bk7_project_returns_structured_refusal_for_unknown_bulk_loss():
     # This goes through the Project/catalog lowering path of the browser JSON API,
     # not the Engine's historically ideal-lossless built-in N-BK7 tutorial medium.
     document = example_project_of_kind("focus").payload()

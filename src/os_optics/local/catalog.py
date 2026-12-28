@@ -3,7 +3,7 @@
 ``load_public_catalog()`` returns the ``PublicOpticalCatalogV2`` a local run uses, resolved in this order:
 
 1. an explicit catalog -- a published release given as a document, JSON text / bytes, a file path or a parsed model;
-2. a catalog installed in memory by the host (``install_catalog``; the browser runtime's ``json_api.install_catalog``):
+2. a catalog installed in memory by the host (``install_catalog`` or ``json_api.install_catalog``):
    the release a Project pins when it is installed, else the most recently installed one;
 3. the local catalog store (``os_optics.catalog``): the release a Project pins (``catalog_version=``; fetched
    once when it is missing and automatic catalog access is on, and then the active release of a store that held none),
@@ -45,7 +45,7 @@ from .._vendor.shared_contracts.optical_design import ProjectDocumentV2
 from ..assembly_plan.mechanical.model import MechanicalPlanBinding, MechanicalSources
 from ..catalog.errors import CatalogError, CatalogErrorCode
 from ..catalog.mechanical import resolve_sources
-from ..catalog.service import check_interval, mark_release_validated, network_available, release_bytes
+from ..catalog.service import check_interval, mark_release_validated, release_bytes
 from ..catalog.store import SUPPORTED_SCHEMA_VERSIONS, check_compatible, release_header, validated_here
 from ..project_document import parse_project_document, plain_location
 from .errors import LocalRunError, LocalRunErrorCode, fail
@@ -469,8 +469,6 @@ def catalog_resolution_status() -> dict[str, Any]:
         status.update(available=True, active={"catalog_version": active.catalog.catalog_version, "schema_version": active.catalog.schema_version,
                                               "sha256": active.sha256, "source": "installed"})
         return status
-    if not network_available():  # the browser runtime has no local store: its host installs the catalog
-        return status
     from ..catalog.service import status as store_status
 
     try:
@@ -542,19 +540,19 @@ RELEASE_UNREADABLE = "CATALOG_SCHEMA_RETIRED"
 def automatic_catalog_access_off() -> bool:
     """Whether automatic catalog access is turned off (``OPENSCI_CATALOG_CHECK_INTERVAL=0``) on this device."""
 
-    return network_available() and check_interval() == 0
+    return check_interval() == 0
 
 
 def exact_catalog_lookup(catalog_version: str) -> tuple[PublicOpticalCatalogV2 | None, str | None]:
     """``exact_catalog`` and, when the release cannot be obtained, why: the code of the last attempt to obtain it
     (``CATALOG_RELEASE_NOT_FOUND``: the catalog service does not distribute it; ``CATALOG_SERVICE_UNREACHABLE``, ...),
     ``RELEASE_UNREADABLE`` (it is in an earlier catalog schema this Engine no longer reads), else
-    ``CATALOG_NOT_AVAILABLE`` (not tried: automatic catalog access is off, or the browser runtime)."""
+    ``CATALOG_NOT_AVAILABLE`` (automatic checks disabled or the in-memory catalog set has no such release)."""
 
     installed = _INSTALLED_CATALOGS.get(catalog_version)
     if installed is not None:
         return installed.catalog, None
-    if _INSTALL_ORDER or not network_available():
+    if _INSTALL_ORDER:
         return None, CatalogErrorCode.CATALOG_NOT_AVAILABLE.value
     try:
         return _stored(catalog_version), None

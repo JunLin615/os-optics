@@ -28,7 +28,7 @@ from .validity import model_scope_issues
 
 
 def _catalog_sha256(catalog_version: str) -> str | None:
-    """SHA-256 of the release bytes when this runtime holds them installed (the browser runtime, ``install_catalog``) or
+    """SHA-256 of the release bytes when this runtime holds them installed (``install_catalog``) or
     as the local store's active release; ``None`` otherwise (never fetched for this)."""
 
     for item in installed_catalogs():

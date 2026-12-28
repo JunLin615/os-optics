@@ -1129,7 +1129,22 @@ def test_tampered_outputs_do_not_verify(ref, tmp_path):
     assert verify_assembly_drawing(tmp_path / "missing") != ()
 
 
-# ============================================================================== JSON API (the Designer's Pyodide worker)
+# ============================================================================== Local JSON API
+
+
+@pytest.mark.parametrize(("fixture", "locale"), [("four_lenses", "en"), ("customer_supplied", "zh-CN")])
+def test_json_api_drawing_delivers_large_sheets_and_localized_customer_components(fixture, locale):
+    from drawing_helpers import FIXTURES
+
+    package = (FIXTURES / f"{fixture}.assembly-preview.zip").read_bytes()
+    detail = (FIXTURES / f"{fixture}.assembly-detail.json").read_bytes()
+    reply = json_api.generate_assembly_drawing(package, detail, {"locale": locale})
+    assert reply["ok"] and reply["delivery_ready"] and reply["locale"] == locale
+    assert json_api.verify_assembly_drawing(reply["files"])["valid"]
+    if fixture == "four_lenses":
+        assert reply["result"]["sheet"] == "A2_LANDSCAPE_594x420_MM"
+    else:
+        assert "P1" in {row["design_instance_id"] for row in reply["result"]["customer_supplied_components"]}
 
 
 def test_json_api_generates_the_same_files_from_bytes_file_map_and_memoryview(ref):

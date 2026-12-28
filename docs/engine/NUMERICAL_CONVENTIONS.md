@@ -161,7 +161,7 @@ unnamed floats and large integers). The table below is generated from `Numerical
 | `basis_orthonormality_tol` | `1e-09` | Allowed deviation of a transported transverse basis before a warning. |
 | `max_interactions_per_path` | `64` | Guard against endless cavity loops: physical surface interactions per path (observation planes are virtual and do not count). A path that would exceed it stops (MAX_INTERACTIONS, UNKNOWN); its remaining power is the ledger's INTERACTION_LIMIT, so a result that light could still change is UNKNOWN. |
 | `max_paths` | `512` | Trace budget: beam paths per run (source spectral lines and every branch a splitting surface creates), the strongest first. Beyond it the weakest source lines and branches are not traced; one MAX_PATHS issue gives their count and power, and a target no traced beam reaches is UNKNOWN (MAX_PATHS), not 0 W. Each traced path also carries its pupil rays into the ray data (about 70 kB of run files per trace step). |
-| `max_trace_steps` | `2048` | Trace budget: chief-ray steps over all paths of a run (a path takes one step to each surface it reaches and one to leave the scene; a source line through N surfaces takes N + 1: 512 lines through one lens to a monitor plane). Once spent, the path being traced stops there and the weaker queued branches are not traced (one MAX_PATHS issue); with max_paths it bounds a run's time, memory and run files (about 150 MB) in a laptop process or a browser tab. |
+| `max_trace_steps` | `2048` | Trace budget: chief-ray steps over all paths of a run (a path takes one step to each surface it reaches and one to leave the scene; a source line through N surfaces takes N + 1: 512 lines through one lens to a monitor plane). Once spent, the path being traced stops there and the weaker queued branches are not traced (one MAX_PATHS issue); with max_paths it bounds a run's time, memory and run files (about 150 MB) in a local process. |
 | `retarder_warn_aoi_deg` | `20.0` | Retarder/polarizer AOI above which RETARDER_OBLIQUE_INCIDENCE warns. |
 | `birefringent_interface_warn_aoi_deg` | `2.0` | Angle of incidence (deg, the incident wave normal on a coated crystal face) above which the face's power split between the crystal's ordinary and extraordinary waves warns BIREFRINGENT_INTERFACE_APPROXIMATE: it gives each wave the coating's s and p powers, exact at normal incidence for any optic-axis direction. A bare face's split is exact. |
 | `birefringent_gaussian_rel_tol` | `0.01` | A Gaussian beam crossing a uniaxial crystal as an extraordinary wave is carried with one diffraction index while its two axes diffract with two: once the accumulated difference of its reduced q-parameter (the uncertainty of its waist position, mm of reduced path) exceeds this fraction of its reduced Rayleigh range the Gaussian state is out of model scope (GAUSSIAN_ANISOTROPIC_MEDIUM). |
@@ -326,11 +326,11 @@ computation as `q / |q|`, which may differ from the unit quaternion in its last 
   identifier `PCG64+BoxMuller-v1` and the seed used go into the manifest.
 * NumPy `BitGenerator` raw streams are stable across versions and platforms;
   `Generator` distribution methods are deliberately not used.
-* Same bits in every runtime. A native CPython / NumPy build and Pyodide (WebAssembly) share IEEE-754 binary64 with
+* Reproducibility across Python builds. CPython and NumPy builds share IEEE-754 binary64 with
   correctly rounded `+ − × ÷ √`; they do not share libm (`sin`, `cos`, `asin`, `atan2`, `exp`, `log`, `pow`; Python's
   `x ** 2` on a float is `pow`, `abs()` of a complex is `hypot`), NumPy's SIMD transcendental kernels (`numpy.exp`, also
   complex), BLAS / LAPACK, or fused multiply-add: on a CPU with FMA a native NumPy fuses products and sums in `einsum`,
-  `matmul` (`@` on 2-D or stacked operands) and complex multiplication, WebAssembly does not. Each changes last bits, and
+  `matmul` (`@` on 2-D or stacked operands) and complex multiplication. Each can change last bits, and
   `k₀·OPL` turns one last bit of a path length into 10⁻¹⁰ rad of phase. The trace and every quantity a run reports
   therefore use:
   * `math.vectors.dot` / `matvec` / `matmul` (separately rounded products summed in index order) for every projection,
@@ -357,12 +357,11 @@ computation as `q / |q|`, which may differ from the unit quaternion in its last 
   from 3.12, so its last bits depend on the interpreter.
 
   Where a value still passes a NumPy transcendental or LAPACK kernel, it is rounded to a stated resolution before it is
-  reported (`power_ledger_fraction_resolution`, `first_order_*_resolution`). Checked byte for byte
-  (`tests/test_packaging_and_pyodide.py`): run files of beams crossing
-  observation planes at oblique angles, tilted windows and attenuators, the catalog wedge prism with two lines, and those
-  benches turned as a whole about an oblique axis are identical natively and in Pyodide, apart from the runtime record
-  (`runtime_kind`, `manifest.runtime`). `compare_results` (`cross_runtime_rel_tol` / `_abs_tol`) remains the comparison
-  for results of different Engine builds or configurations.
+  reported (`power_ledger_fraction_resolution`, `first_order_*_resolution`). The arithmetic regressions in
+  `tests/test_runtime_identical_arithmetic.py` cover these building blocks. `tests/test_json_api_scenarios.py`
+  checks scientific outcomes and saved files for tilted benches, wedges, coatings and other optical systems.
+  It compares run files byte for byte with two summation algorithms to exercise differences between Python versions.
+  Use `compare_results` (`cross_runtime_rel_tol` / `_abs_tol`) to compare results from different Engine builds or configurations.
 * Hashed inputs never pass through libm: Project decimals become the nearest binary64, derived values are exact decimal
   arithmetic (`+ − × ÷ √`), and the trigonometric values of an elliptical source's Jones vector are decimal power series.
   Coating interpolation (bilinear tables, linear phase tables) is plain `+ − × ÷` on those inputs.

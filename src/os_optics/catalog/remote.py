@@ -1,4 +1,4 @@
-"""HTTP access to the catalog service (standard library ``urllib`` only; never inside the browser runtime).
+"""HTTP access to the catalog service (standard library ``urllib`` only).
 
 * ``GET <origin>/api/v1/catalog``: the ``CatalogManifestV1`` (conditional with ``If-None-Match``: ``304`` = unchanged);
 * ``GET <release path>``: the exact bytes of one release (``gzip`` accepted), checked against the manifest's SHA-256

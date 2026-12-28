@@ -28,7 +28,7 @@ CALCITE = {"ordinary": {"sellmeier": {"b": ["0.73358749", "0.96464345", "1.82831
            "extraordinary": {"sellmeier": {"b": ["0.35859695", "0.8242783", "0.14429128"], "c_um2": ["0", "0.0106689543", "120"]}},
            "valid_band_nm": [400, 2000], "material_id": "CALCITE", "display_name": "Calcite",
            "absorption_coefficient_per_mm": "0"}  # synthetic lossless crystal assumption for power/Snell tests
-#: Parameters of every crystal class (shared with test_native_library.py: every class builds; Pyodide parity).
+#: Parameters of every crystal class (shared with test_native_library.py: every class builds).
 CLASSES_CRYSTAL = {
     "splitter.beam_displacer": {"material": CALCITE, "design_wavelength_nm": "633", "length_mm": "10"},
     "polarizer.glan": {"material": CALCITE, "design_wavelength_nm": "633", "aperture_mm": "10"},

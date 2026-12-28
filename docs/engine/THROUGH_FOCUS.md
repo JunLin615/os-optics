@@ -11,7 +11,7 @@ See the [user guide](../en/through-focus.md) for a first request.
 | Caller | Call |
 | --- | --- |
 | Results of a run or evaluation | `RunResults.through_focus_imaging(monitor, request, *, catalog=None)` |
-| JSON or browser | `json_api.run_results(files, {"kind": "through_focus_imaging", "monitor": ID, "request": ...})` |
+| JSON API | `json_api.run_results(files, {"kind": "through_focus_imaging", "monitor": ID, "request": ...})` |
 | Command line | `os-optics results through-focus-imaging RUN --monitor ID --request FILE` |
 
 The request is [`ThroughFocusImagingRequestV1`](../../src/os_optics/contracts/through_focus.py)

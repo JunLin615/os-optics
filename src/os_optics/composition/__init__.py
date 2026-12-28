@@ -21,7 +21,7 @@ Workflow:
 
 Every changing operation is atomic and retry-safe (``op_id``, ``expected_base``; ``operations`` module docstring) and
 returns structured results; refusals raise ``CompositionError`` with stable codes (``CompositionErrorCode``). The
-rotation arithmetic uses ``+ - * /`` and ``sqrt`` only (``rotation``), so Python and the browser runtime write
+rotation arithmetic uses ``+ - * /`` and ``sqrt`` only (``rotation``), so different CPython builds write
 identical Projects. ``os_optics.local.json_api`` exposes the same operations as ``workspace_*`` JSON functions, and
 ``os-optics workspace ...`` as commands.
 """

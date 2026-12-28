@@ -12,7 +12,7 @@ See the [user guide](../en/sensor-imaging.md) for a first request.
 | Caller | Call |
 | --- | --- |
 | Project | `os_optics.local.sensor_imaging(project, request, *, configuration_id, catalog, session, clock)` |
-| JSON or browser | `json_api.sensor_imaging(document, request)`, and `run_results` with `{"kind": "sensor_imaging", "request": ...}` |
+| JSON API | `json_api.sensor_imaging(document, request)`, and `run_results` with `{"kind": "sensor_imaging", "request": ...}` |
 | Saved run | `RunResults.sensor_imaging(request)` |
 | Engine request | `os_optics.results.sensor_imaging(request, sensor_request, *, clock)` |
 | Command line | `os-optics project sensor-imaging PROJECT --request FILE`, `os-optics results sensor-imaging RUN --request FILE` |

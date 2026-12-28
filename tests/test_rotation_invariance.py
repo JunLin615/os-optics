@@ -59,7 +59,7 @@ def _turned(document: dict, axis, angle_deg: float, digits: int | None) -> dict:
 
 
 def _benches() -> dict[str, dict]:
-    from test_packaging_and_pyodide import _coating_and_polarization_project, _coherent_elliptical_case, _rated_oblique_rotary_case
+    from json_api_projects import _coating_and_polarization_project, _coherent_elliptical_case, _rated_oblique_rotary_case
 
     return {"oblique_window_rotary_nd": _rated_oblique_rotary_case(), "coatings_phases_polarization": _coating_and_polarization_project(),
             "coherent_elliptical_interference": _coherent_elliptical_case(), **pinned_to_seed(BENCHES["projects"])}

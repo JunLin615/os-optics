@@ -10,7 +10,7 @@ simulator: they are never inferred from the classical beam. `os-optics interop s
 tools, inputs and limits of this workflow.
 
 The exported network is a reproducible description of the physical layout as the Engine models it: the same Project
-gives the same document, with the same `contract_hash`, in Python and in the browser runtime (see "Precision and the
+gives the same document, with the same `contract_hash`, across supported Python builds (see "Precision and the
 contract hash" for what that rests on). What you compute with it in your simulator is your computation.
 
 The network holds amplitudes of Gaussian beams. An `EXTENDED_EMITTER` source has no phase relation between its rays and is not part of it; a Project whose only sources are extended emitters is refused `OUT_OF_MODEL_SCOPE`.
@@ -42,8 +42,8 @@ export leaves out) is listed in `validity.warnings` with its code and location, 
 outputs.
 
 `os_optics.local.export_linear_optical_network(project, options=...)` returns the same document as a
-`LinearOpticalNetworkV1` model; an Engine request (`ValidationRequest` JSON) is accepted too. The browser runtime runs
-the same function. A Project with a `FILE` modulator pattern needs the pattern's file, as for `check_project`: beside a Project
+`LinearOpticalNetworkV1` model. An Engine request (`ValidationRequest` JSON) is accepted too.
+A Project with a `FILE` modulator pattern needs the pattern's file, as for `check_project`: beside a Project
 given as a path, in `pattern_dir` (`project network --pattern-dir`), or in `pattern_files` (`{file name: bytes}`, the call's file map
 in JSON). `json_api.json_schema("linear-optical-network")` and `os-optics schema linear-optical-network`
 return the JSON Schema of the document.
@@ -165,7 +165,7 @@ optical path differences 1e-9 mm, delays 1e-9 ps; unit vectors 1e-12; element an
 distances (mm) 1e-6; refractive indices, M² and OPD / coherence-length ratios 1e-9; power fractions, singular values and
 check values 1e-9; element matrices 1e-9; `wavelength_nm`, `line_power_W` and `coherence_length_mm` 12 significant digits.
 
-The hash is the same in the Python Engine and in the browser runtime when their floating-point results agree before this
+The hash is the same across Python builds when their floating-point results agree before this
 rounding. The tracer and the export use `cos`, `sin`, `exp`, `log` and `sqrt` of the platform's math library, which can
 differ in the last bit between runtimes; rounding to the stated resolutions makes a different document unlikely (a value
 would have to lie within a last-bit difference of a rounding boundary) but not impossible. The test suite exports the

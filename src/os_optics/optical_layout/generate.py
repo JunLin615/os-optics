@@ -23,7 +23,7 @@ references and ``layout_content_hash``):
 The sheet is the smallest landscape A-series sheet (A3 .. A0) on which the views reach a legible scale and the text fits
 its columns (then any supported scale). Texts come from the message catalog (``messages``) in ``en`` or ``zh-CN``; the
 PDF writes Chinese with the predefined CID font (``assembly_drawing.pdf``). Only ``+ - * /`` and ``sqrt`` touch the
-geometry (``angles`` for azimuth / elevation), so the bytes are the same on every runtime, Pyodide included. Every output
+geometry (``angles`` for azimuth / elevation), so the bytes are the same on every supported platform. Every output
 token is a package field, a generator literal or a number (a property checked at build time over every layout the tests
 generate).
 """

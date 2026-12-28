@@ -17,7 +17,6 @@ checkpoints) and ``os_optics.run_monitor.RunMonitor`` (the host's clock, memory 
 from __future__ import annotations
 
 import json
-import sys
 from pathlib import Path
 
 import pytest
@@ -193,6 +192,7 @@ def test_a_run_whose_estimate_exceeds_a_limit_is_refused_before_the_trace(tmp_pa
 def test_the_estimate_grows_with_the_beams_and_the_recording_level():
     from os_optics.local.lowering import lower_project
     from os_optics.local.catalog import load_project
+    from os_optics.local.resources import RUN_MEMORY_PER_BEAM
 
     request = lower_project(load_project(_project()), None).request
     assert beam_count(request) == 3
@@ -201,13 +201,10 @@ def test_the_estimate_grows_with_the_beams_and_the_recording_level():
                                      files_in_memory=True)
     assert full["rays_per_beam"] == 97 and summary["artifact_bytes"] < full["artifact_bytes"] / 4
     assert summary["memory_bytes"] - full["memory_bytes"] == summary["artifact_bytes"]
-    from os_optics.local.resources import RUN_MEMORY_PER_BEAM_WASM
-    browser = estimate_run_resources(request, base_memory_bytes=10, browser=True)
-    assert browser["memory_bytes"] == 10 + 3 * RUN_MEMORY_PER_BEAM_WASM
+    assert full["memory_bytes"] == 10 + 3 * RUN_MEMORY_PER_BEAM
     assert estimate_run_resources(request)["memory_bytes"] is None
     # how each was made: the reference scene and whose memory costs (none without a memory estimate)
     assert (full["method"], full["reference"], full["memory_platform"]) == ("PER_BEAM_REFERENCE", "INDEPENDENT_BEAMS_2500", "CPYTHON")
-    assert (browser["reference"], browser["memory_platform"]) == ("INDEPENDENT_BEAMS_625_BROWSER", "BROWSER_WASM")
     assert estimate_run_resources(request)["memory_platform"] is None
     assert full["lower_bounds"] == [] and "basis" not in full  # (no bound in either direction; no sentence)
 

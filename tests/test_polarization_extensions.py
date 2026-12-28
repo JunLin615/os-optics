@@ -326,8 +326,7 @@ def test_golden_fresnel_rhomb_two_tir_reflections_give_a_quarter_wave():
 
 def coating_and_polarization_project() -> dict:
     """One Project with every feature of this module and of the coating tests: an elliptical source, a tilted window with
-    an angle-resolved coating and wavelength-tabulated phases, a banded half-wave plate and a banded polarizer (the
-    Pyodide parity harness runs it in the browser runtime too)."""
+    an angle-resolved coating and wavelength-tabulated phases, a banded half-wave plate and a banded polarizer."""
 
     from test_coating_tables_and_phases import angular, coating, window_project
 

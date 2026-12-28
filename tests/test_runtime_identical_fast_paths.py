@@ -26,7 +26,7 @@ from os_optics.scene.model import ApertureG
 
 def _bits(x) -> bytes:
     """The bytes of ``x`` as float64, every NaN written as one quiet NaN: which NaN an invalid operation yields (sign,
-    payload) is not specified by IEEE-754 or WebAssembly and never reaches a result; every other value is compared bit
+    payload) is not specified by IEEE-754 and never reaches a result; every other value is compared bit
     for bit (signed zeros, subnormals, infinities)."""
     a = np.array(x, dtype=np.float64)
     a[np.isnan(a)] = np.nan

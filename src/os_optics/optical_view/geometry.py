@@ -1,10 +1,10 @@
-"""Stdlib pose math and display meshes of the Optical Simulation View (no NumPy: presentation only, Pyodide-suitable).
+"""Stdlib pose math and display meshes of the Optical Simulation View (no NumPy: presentation only).
 
 Pose convention (the same as every OpenSci contract): Hamilton ``(w, x, y, z)`` unit quaternion, active rotation,
 ``x_global = R(q) x_local + position_mm``. Meshes are plain triangle lists in a local frame; they carry no optics.
 
 Determinism: every vertex is computed with ``+ - * /`` and ``math.sqrt`` only (both correctly rounded under IEEE 754),
-so CPython and Pyodide write the same bits. Points on a circle use ``turn_cos_sin`` (an octant reduction in integers and
+so supported Python builds write the same bits. Points on a circle use ``turn_cos_sin`` (an octant reduction in integers and
 a fixed Taylor polynomial) instead of the platform's ``math.cos`` / ``math.sin``; ``pseudo_angle`` orders directions
 without ``math.atan2``.
 """

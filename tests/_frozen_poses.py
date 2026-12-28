@@ -1,7 +1,7 @@
 """Frozen canonical pose constants used by the fixture factories and golden-test helpers.
 
 The engine reconstructs pose quaternions from axis/normal directions via ``matrix_to_quat`` then
-``quat_normalize`` (both libm-sensitive: the last bit can differ across Windows / Linux / Pyodide). To make the
+``quat_normalize`` (both libm-sensitive: the last bit can differ across Windows and Linux). To make the
 committed ``tests/fixtures/requests/*.json`` byte-exact and platform-independent, the fixture factories pin the
 reconstructed poses to these explicit constants (verified on Windows CPython 3.14.7).
 """

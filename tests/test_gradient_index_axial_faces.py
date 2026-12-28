@@ -553,9 +553,9 @@ def test_a_rod_in_a_surface_set_needs_its_round_body() -> None:
 
 @pytest.mark.parametrize("which", ["axial_curved", "slanted"])
 def test_a_bench_turned_about_an_oblique_axis_traces_the_same(which: str) -> None:
-    """The two Pyodide parity Projects, turned and not: the same status, power and arrival (turned back) -- a face across the
+    """The two JSON API regression Projects, turned and not: the same status, power and arrival (turned back) -- a face across the
     axis stays across it after the turn's rounding (``scene/lower.py`` takes a normal within 1e-12 of the axis as the axis)."""
-    from test_packaging_and_pyodide import OBLIQUE_TURN, _turned
+    from json_api_projects import OBLIQUE_TURN, _turned
 
     document = (rod_project(sequence_rod("AGRIN", "10", "8", "-12", edge="2", clear="1.9"), axial_material(), start=(0.4, -0.2), out_at=14.0)
                 if which == "axial_curved" else rod_project(slanted_rod("GRIN", 8.0), radial_material(), start=(0.0, 0.3)))

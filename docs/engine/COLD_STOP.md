@@ -7,7 +7,7 @@ first request.
 | Caller | Call |
 | --- | --- |
 | Project | `os_optics.local.cold_stop(project, request, *, configuration_ids, catalog, session)` |
-| JSON or browser | `json_api.cold_stop(document, request)`, which returns the document as `analysis` |
+| JSON API | `json_api.cold_stop(document, request)`, which returns the document as `analysis` |
 | Engine requests | `os_optics.results.cold_stop(request, cold_stop_request)`, or a list of `ColdStopCase` |
 | Command line | `os-optics project cold-stop PROJECT --request FILE` |
 

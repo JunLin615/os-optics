@@ -7,8 +7,7 @@ checkpoints); the monitor reads the clock and this process's memory, reports pro
 
 * ``cancel()`` was called (from another thread, a signal handler or ``on_progress`` itself): cause ``CALLER``;
 * the process's memory reaches ``max_memory_bytes`` (cause ``MEMORY_LIMIT``; checked at most every
-  ``memory_interval_s``): the resident set on Linux and Windows, the peak resident set elsewhere, and in a browser the
-  WebAssembly memory a ``memory_probe`` of the host reports;
+  ``memory_interval_s``): the resident set on Linux and Windows, the peak resident set elsewhere;
 * the run files would pass ``max_artifact_bytes`` (cause ``ARTIFACT_LIMIT``): checked against the bytes written so far
   (``artifact_bytes``), so no run directory larger than the limit is written.
 
@@ -87,13 +86,11 @@ def _posix_resident() -> Callable[[], int | None]:
 
 def process_memory_probe() -> Callable[[], int | None]:
     """A function returning this process's memory in bytes now (``None`` where it cannot be read): the working set on
-    Windows, the resident set from ``/proc`` on Linux, the peak resident set on other POSIX systems. A browser runtime has
-    none (``None``): its host passes its own ``memory_probe``."""
+    Windows, the resident set from ``/proc`` on Linux, the peak resident set on other POSIX systems."""
     try:
         if sys.platform == "win32":
             return _windows_working_set()
-        if sys.platform != "emscripten":
-            return _posix_resident()
+        return _posix_resident()
     except (ImportError, OSError, AttributeError):
         pass
     return lambda: None

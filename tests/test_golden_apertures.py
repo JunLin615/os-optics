@@ -164,7 +164,7 @@ def test_aperture_quadrature_is_converged():
 def test_an_unclipped_beam_is_transmitted_exactly_on_every_runtime(radius_mm, offset_uv):
     """A ~1 mm beam in a >10 mm aperture loses ~exp(-200) of its power: the quadrature sum lands a few ulps below 1 on
     some runtimes (SIMD cos/sin/sum) and exactly on 1 on others. A loss below cross_runtime_abs_tol is that noise and is
-    not applied, so the transmitted power is exactly the incident power everywhere (the native and browser (Pyodide) runtimes agree bit for bit)."""
+    not applied, so the transmitted power is exactly the incident power everywhere."""
 
     st = _state(1.0013140503265083, 1.0013140503265083, lam=780.0)
     u, v = np.array([1.0, 0, 0]), np.array([0, 1.0, 0])

@@ -1,7 +1,7 @@
 """Exact decimal arithmetic of the native component library.
 
 Every value a native class produces is computed with Python's ``decimal`` module in ``WORK_CONTEXT`` (no binary float,
-no libm function), so the same parameters give the same model bytes in CPython and in Pyodide. Results are written as
+no libm function), so the same parameters give the same model bytes across CPython builds. Results are written as
 canonical decimal strings (``DecimalString``) at a stated resolution:
 
 * surface radii and every derived length: ``LENGTH_QUANTUM_MM`` (1 nm);

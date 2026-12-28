@@ -27,7 +27,7 @@ catalog = interop.interop_catalog()                # schema, statuses, direction
 entry = interop.interop_entry("scalar-diffraction-imaging")
 ```
 
-From a JSON host (e.g. a browser running Pyodide): `json_api.interop_catalog(entry_id=None)`; `json_api.capabilities()
+From a local JSON host: `json_api.interop_catalog(entry_id=None)`; `json_api.capabilities()
 ["interop_catalog"]` names the schema version and the entry ids.
 
 Each entry (`opensci.interop_catalog` 1.0) has:

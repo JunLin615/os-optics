@@ -10,7 +10,7 @@ A matched pair: the input of the local Detailed Assembly Drawing generator for t
 
 v0.13 multi-chain pairs (several support chains on one breadboard; scene schema 2.0), produced by the service's
 generalized commercial resolution -> Assembly Preview projection -> Assembly Detail projection (released under the
-confirmed order policy), for `tests/test_assembly_drawing_multichain.py` and the Pyodide parity test:
+confirmed order policy), for `tests/test_assembly_drawing_multichain.py` and the local JSON API tests:
 
 | File | What it is |
 | --- | --- |
@@ -28,7 +28,7 @@ nothing else changed, digests recomputed by the contract builders.
 
 | File | What it is |
 | --- | --- |
-| `customer_supplied.assembly-preview.zip` / `.assembly-detail.json` | The reference pair with a customer-supplied (design-only, `NOT_ORDERABLE`) polarizer `P1` on the source's beam, with its reserved envelope and `CUSTOMER_SUPPLIED_COMPONENT` note (built by `tests/test_assembly_drawing_customer_supplied.add_customer_polarizer` + `drawing_helpers.rebound_detail(..., models=(MODEL,))`: the detail names the catalog model of the polarizer, `customer_supplied_models`), for the Pyodide byte-identity test of the customer-supplied drawing (drawn in zh-CN). |
+| `customer_supplied.assembly-preview.zip` / `.assembly-detail.json` | The reference pair with a customer-supplied (design-only, `NOT_ORDERABLE`) polarizer `P1` on the source's beam, with its reserved envelope and `CUSTOMER_SUPPLIED_COMPONENT` note (built by `tests/test_assembly_drawing_customer_supplied.add_customer_polarizer` + `drawing_helpers.rebound_detail(..., models=(MODEL,))`: the detail names the catalog model of the polarizer, `customer_supplied_models`), for the local JSON API test of the customer-supplied drawing (drawn in zh-CN). |
 
 These are synthetic sample packages of the reference design, made as test material and published with this repository under its MIT License. The `usage` block inside each package (permitted uses, "not for redistribution") is part of the sample: it is the text a real delivery carries, and the tests check that it is read and kept; it does not restrict these files.
 

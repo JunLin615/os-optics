@@ -15,7 +15,7 @@ A workspace (`opensci.optical_workspace` 1.0, `json_api.json_schema("optical-wor
 | `validations` | system runs of this workspace's Project, with their Project hash and Engine input hash. |
 
 The same operations are available as Python functions (`os_optics.composition`), as JSON calls
-(`os_optics.local.json_api.workspace_*`, also used by a browser (Pyodide) host) and as commands
+(`os_optics.local.json_api.workspace_*`) and as commands
 (`os-optics workspace ...`).
 
 ## 1. Make a module
@@ -136,7 +136,7 @@ os-optics workspace transform system.ws.json --group train --axis 0,0,1 --angle 
   move).
 * The result lists every moved object's pose before and after, in the design frame.
 * Rotation arithmetic uses `+ - * /` and `sqrt` only: quarter turns are exact, other angles use fixed polynomials, so
-  Python and a browser (Pyodide) host write the same Project bit for bit.
+  Supported Python builds write the same Project bit for bit.
 
 ## 4. Safe retries and atomic changes
 
@@ -233,7 +233,7 @@ Every changing operation either applies completely or is refused with structured
   discarding an edit at any depth leaves every enclosing instance unedited, also after a whole-instance rotation, and
   also when the enclosing instance was moved as a whole after the edit (the nested instance moved with it). A nested
   instance moved on its own no longer sits where the enclosing import put it, so the enclosing instance stays edited.
-* `workspace update-project WS PROJECT` takes a Project edited elsewhere (another tool, a browser host); groups drop the
+* `workspace update-project WS PROJECT` takes a Project edited elsewhere (for example by another tool); groups drop the
   objects it no longer has. A member of an instance that it no longer has stays in the instance's record as a deleted
   member: `status` lists it under the instance's `edited` members (`change: REMOVED`), and the result reports it once
   (`removed_instance_members`, warning `INSTANCE_MEMBERS_REMOVED`). An object of the same kind and id added back is
@@ -262,7 +262,7 @@ interface ports (`interfaces`: `point_mm`, `direction`, `wavelength_band_nm`, `a
 as the Project component it became, `null` once that component is deleted) in the Project's design frame at the
 instance's current placement, so after a transform of the whole instance they are where the instance now is; a composed
 module's nested instances report theirs through both placements. `workspace record WS RUN_DIR` records a
-run made elsewhere (for example in a browser host) when it ran on this exact Project, or on one of its configurations
+run made elsewhere when it ran on this exact Project, or on one of its configurations
 (`configured(id)`: `RUN_DIR` is `configurations/<id>/` of a run of the configurations). Such a validation's freshness
 is that configuration's: `CURRENT` while the configuration's Project hash and Engine input hash are the ones it ran on,
 so editing another configuration leaves it current; after an edit it is compared with the configuration that still has

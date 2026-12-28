@@ -9,9 +9,7 @@ ray, evaluated on the planes it reaches and drawn in the 3D scene. Two estimates
   scene (``REFERENCE``: 2500 independent 852 nm beams through a shared objective, two paths a beam, 8 x 12 pupil rays)::
 
       memory    = the process's memory once the Project is lowered (its catalog read) + beams x RUN_MEMORY_PER_BEAM x
-                  (pupil rays + 1) / REFERENCE_RAYS (+ the run files, when they are held in memory: the JSON API); in a
-                  browser (Pyodide) the WebAssembly memory once lowered + beams x RUN_MEMORY_PER_BEAM_WASM x (pupil rays + 1)
-                  / REFERENCE_RAYS
+                  (pupil rays + 1) / REFERENCE_RAYS (+ the run files when held in memory by the JSON API)
       run files = beams x (the bytes per beam of every file but ray_data.json, and ray_data.json's at the recording level)
 
   It holds for beams like the reference's and is a bound in neither direction: a beam that splits into more paths or
@@ -43,13 +41,12 @@ ray, evaluated on the planes it reaches and drawn in the 3D scene. Two estimates
 ``RunMonitor`` refuses a run before the trace when its estimate from its beams exceeds a limit, and after the trace only
 when the low end does: the run would write at least that much, or has used at least that much memory. The checks during
 the run (the memory in use, the bytes written) stop a run that reaches a limit whatever an estimate said. The memory costs
-are those of a CPython process (Linux resident set, Windows working set); after the trace they are used in a browser too,
-where they were not measured.
+are those of a CPython process (Linux resident set, Windows working set).
 
 Each estimate states how it was made, as fields (``estimate_basis``): ``method`` (``PER_BEAM_REFERENCE`` /
 ``COUNTED_PATHS_AND_STEPS``), ``reference`` (a key of ``REFERENCES``: the measured runs its costs come from),
 ``measured_ratio_low`` / ``measured_ratio_high`` (the run files the measured runs wrote, as multiples of their estimate's
-``artifact_bytes``), ``memory_platform`` (whose memory costs it uses: ``CPYTHON`` or ``BROWSER_WASM``; ``None`` without a
+``artifact_bytes``), ``memory_platform`` (``CPYTHON`` for the measured process costs, ``None`` without a
 memory estimate) and ``lower_bounds`` (the fields of the estimate that are counted, not fitted: the run needs at least
 that much). ``estimate_statement`` words a refusal from them.
 """
@@ -58,7 +55,6 @@ from __future__ import annotations
 
 import enum
 import json
-import sys
 import typing
 from typing import Any
 
@@ -77,9 +73,6 @@ REFERENCE_RAYS = 97
 #: Memory a beam adds to the run (bytes): the trace's recorded rays, results and 3D scene of the reference -- the resident
 #: set of a CPython process.
 RUN_MEMORY_PER_BEAM = 603_573
-#: The same in a browser (Pyodide): the WebAssembly memory a beam adds, run files held in memory included, measured with
-#: 625 beams of the reference scene in Chrome (Designer, os-optics 0.13.0).
-RUN_MEMORY_PER_BEAM_WASM = 327_262
 #: Run-file bytes a beam adds: ``ray_data.json`` at each recording level, and every other file together (the scene drawn
 #: with the outer ring of pupil rays, the default; without pupil rays it is ``SCENE_PUPIL_RING_BYTES_PER_BEAM`` less).
 RAY_DATA_BYTES_PER_BEAM = {"full": 314_786, "summary": 3_344}
@@ -131,13 +124,10 @@ COUNTED_PATHS_AND_STEPS = "COUNTED_PATHS_AND_STEPS"
 #: The measured runs an estimate's costs come from (its ``reference``): what was measured, as a refusal states it.
 REFERENCES = {
     "INDEPENDENT_BEAMS_2500": "2500 independent beams, two paths each, 8 x 12 pupil rays",
-    "INDEPENDENT_BEAMS_625_BROWSER": "625 independent beams, two paths each, 8 x 12 pupil rays, in a browser",
     "MEASURED_RUNS": AFTER_TRACE_MEASURED,
 }
-#: Whose memory costs an estimate uses (its ``memory_platform``): a CPython process (Linux resident set, Windows working
-#: set), or the WebAssembly memory of a browser runtime.
+#: Process memory costs for the estimate's ``memory_platform`` field.
 CPYTHON = "CPYTHON"
-BROWSER_WASM = "BROWSER_WASM"
 
 
 def estimate_basis(method: str, reference: str, ratio: tuple[float, float], memory_platform: str | None,
@@ -172,26 +162,22 @@ def beam_count(request: ValidationRequest) -> int:
 
 
 def estimate_run_resources(request: ValidationRequest, *, ray_data: str = RAY_DATA_FULL, pupil_rays_drawn: bool = True,
-                           base_memory_bytes: int | None = None, files_in_memory: bool = False,
-                           browser: bool | None = None) -> dict[str, Any]:
+                           base_memory_bytes: int | None = None, files_in_memory: bool = False) -> dict[str, Any]:
     """The estimate before the trace (module docstring): ``stage`` ``before_trace``, ``beams``, ``rays_per_beam``,
     ``memory_bytes`` (``None`` when ``base_memory_bytes``, the process's memory once the Project is lowered, is not
     known), ``artifact_bytes`` and how it was made (``estimate_basis``)."""
     cfg = request.configuration.numerical
-    browser = sys.platform == "emscripten" if browser is None else browser
     beams = beam_count(request)
     rays = cfg.pupil_ring_count * cfg.pupil_points_per_ring + 1
     scale = rays / REFERENCE_RAYS
     files = beams * (OTHER_FILE_BYTES_PER_BEAM - (0 if pupil_rays_drawn else SCENE_PUPIL_RING_BYTES_PER_BEAM)
                      + round(RAY_DATA_BYTES_PER_BEAM.get(ray_data, RAY_DATA_BYTES_PER_BEAM[RAY_DATA_FULL]) * scale))
     memory = None
-    if base_memory_bytes is not None and browser:  # (WebAssembly memory: the files held in memory are in the per-beam cost)
-        memory = base_memory_bytes + round(beams * RUN_MEMORY_PER_BEAM_WASM * scale)
-    elif base_memory_bytes is not None:
+    if base_memory_bytes is not None:
         memory = base_memory_bytes + round(beams * RUN_MEMORY_PER_BEAM * scale) + (files if files_in_memory else 0)
-    platform = None if memory is None else BROWSER_WASM if browser else CPYTHON
+    platform = None if memory is None else CPYTHON
     return {"stage": "before_trace", "beams": beams, "rays_per_beam": rays, "memory_bytes": memory, "artifact_bytes": files,
-            **estimate_basis(PER_BEAM_REFERENCE, "INDEPENDENT_BEAMS_625_BROWSER" if browser else "INDEPENDENT_BEAMS_2500",
+            **estimate_basis(PER_BEAM_REFERENCE, "INDEPENDENT_BEAMS_2500",
                              PRE_TRACE_MEASURED_RATIO, platform)}
 
 
@@ -326,11 +312,11 @@ def estimate_after_trace(request: ValidationRequest, *, paths: int, steps: int, 
 
 
 __all__ = ["AFTER_TRACE_FILES_HIGH", "AFTER_TRACE_MEASURED", "AFTER_TRACE_MEASURED_RATIO", "AFTER_TRACE_MEMORY_HIGH", "AFTER_TRACE_MEMORY_MARGIN",
-           "BROWSER_WASM", "COUNTED_PATHS_AND_STEPS", "CPYTHON",
+           "COUNTED_PATHS_AND_STEPS", "CPYTHON",
            "MEMORY_PER_ELEMENT", "MEMORY_PER_PATH", "MEMORY_PER_STEP", "OTHER_FILES_BYTES", "OTHER_FILES_BYTES_PER_ELEMENT",
            "OTHER_FILES_BYTES_PER_STEP", "OTHER_FILE_BYTES_PER_BEAM", "PER_BEAM_REFERENCE", "PRE_TRACE_MEASURED_RATIO", "REFERENCES",
            "RAY_DATA_BYTES_PER_BEAM", "RAY_FULL_BYTES_PER_PATH", "RAY_FULL_BYTES_PER_PUPIL_STEP", "RAY_SUMMARY_BYTES_PER_PATH",
-           "RAY_SUMMARY_BYTES_PER_STEP", "REFERENCE", "REFERENCE_RAYS", "RUN_MEMORY_PER_BEAM", "RUN_MEMORY_PER_BEAM_WASM",
+           "RAY_SUMMARY_BYTES_PER_STEP", "REFERENCE", "REFERENCE_RAYS", "RUN_MEMORY_PER_BEAM",
            "SCENE_PUPIL_RING_BYTES_PER_BEAM", "SCENE_PUPIL_RING_BYTES_PER_STEP", "after_trace_files", "after_trace_memory_growth",
            "beam_count", "certain_run_file_bytes", "estimate_after_trace", "estimate_basis",
            "estimate_run_resources", "estimate_statement", "optical_elements", "shortest_record_bytes"]

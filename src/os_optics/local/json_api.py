@@ -1,6 +1,6 @@
 """JSON-in / JSON-out entry points of the local optical workflow, for hosts that are not Python programs.
 
-These functions also work in a JSON host, including a local Pyodide runtime, as under CPython.
+These functions expose the local Python engine through JSON values.
 Each function takes and returns plain JSON-safe values (``dict`` / ``list`` /
 ``str`` / numbers / ``bool`` / ``None``; run files are ``bytes``), so a host never parses a Python exception or a
 pydantic model. Everything is computed on this device by the functions documented in ``os_optics.local``: this
@@ -84,7 +84,7 @@ The public optical catalog is versioned data, not part of the Engine: a JSON hos
 release itself can install its verified bytes with ``install_catalog(data,
 expected_sha256)`` -> ``{"ok": True, "catalog_version", "schema_version", "sha256", "size_bytes", "product_count"}``
 (refusals: ``CATALOG_INVALID``, ``ENGINE_UPGRADE_REQUIRED``). The installed release is used by every function below;
-off the browser runtime, without an installed release, the local catalog store is used (``os_optics.catalog``).
+without an installed release, the local catalog store is used (``os_optics.catalog``).
 ``catalog_status()`` -> ``{"ok": True, "available", "active": {"catalog_version", "schema_version", "sha256",
 "source": "installed" | "store"} | None, "installed": [...], "supported_schema_versions": [...]}`` (no network). Without
 any catalog, catalog functions give the error envelope with ``CATALOG_NOT_AVAILABLE``; ``capabilities()`` still answers
@@ -1280,8 +1280,8 @@ def _observations(result: ValidationResult, sig_digits: int, abs_floor: float, s
     numbered by ``crossing_index`` (0 = its first crossing).
 
     They are quantized exactly as the Engine quantizes its result for the result hash (``sig_digits`` / ``abs_floor``
-    of the run's numerical configuration), so Python and the browser show the same digits whenever their result hashes agree
-    (the full-precision values may differ in the last bits between CPython and Pyodide). ``scope_issues``: the run's
+    of the run's numerical configuration), so readers show the same digits whenever their result hashes agree
+    (full-precision values can differ in the last bits between builds). ``scope_issues``: the run's
     model-scope findings, whose checks the powers of the light they reach carry in their ``value_basis``
     (``results.basis.scoped_observation``)."""
 
@@ -1378,7 +1378,7 @@ def run_summary(run: LocalOpticalRun) -> dict[str, Any]:
     (``observations``) and the compact power budget (``power_budget``).
 
     Its Engine numbers -- the target values, the observed beams and the power budget -- carry the result hash's quantization
-    (``_observations``), so the summary is identical in Python and in the browser whenever their result hashes agree; the full
+    (``_observations``), so the summary is identical across builds whenever their result hashes agree. The full
     precision values are in ``simulation_result.json``."""
 
     numerical = run.request.configuration.numerical
@@ -1492,7 +1492,7 @@ def run_project(document: Any, view_settings: Any = None, output_dir: str | None
     ``output_dir`` the run may not write into is a
     refusal with nothing written: ``LOCAL_RUN_ERROR`` with ``RUN_DIRECTORY_OCCUPIED`` (a file there the Engine did not
     write) or ``RUN_DIRECTORY_LINK`` (a link on the way). A monitored
-    run interrupted by the host (``KeyboardInterrupt``: Pyodide's interrupt buffer) stops the same way; a stop or an
+    run interrupted by the host (``KeyboardInterrupt``) stops the same way. A stop or an
     interrupt that lands once the run's manifest is in place answers with the completed run, and no stop record is
     written. A monitored run that completes also returns ``progress`` (``RunMonitor.summary``: seconds per phase, elapsed time, peak memory read, run-file
     bytes, the estimate and the limits).
@@ -3096,7 +3096,7 @@ def linear_optical_network(document: Any, options: Any = None, configuration_id:
 
     ``document``: a Project document (as ``check_project`` takes it) or an Engine request; ``options``: ``{"wavelength_nm",
     "source_ids", "observation_ids", "mode_overlap_tolerance"}`` (all optional); ``catalog``: a catalog release to use instead
-    of the one the Project pins (Python hosts; the browser installs its catalog with ``install_catalog``);
+    of the one the Project pins (a host may install a release with ``install_catalog``);
     ``configuration_id`` (``project network --configuration``): the configuration to export, of a Project that declares
     configurations (named in the reply as ``configuration_id``; ``CONFIGURATION_UNKNOWN`` for an id it does not declare);
     the export equals that of the configured Project given as a Project of its own. ``pattern_files``

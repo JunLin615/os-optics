@@ -5,7 +5,7 @@ The group-delay dispersion of a path of length ``L`` is ``L k2`` with ``k2 = lam
 path): the second derivative of the phase ``k0 n L`` over the vacuum wavenumber ``k0`` (``d^2 (k0 n) / dk0^2``); divided by
 ``c^2`` it is the familiar group-velocity dispersion (N-BK7 at 532 nm: 8.0e-6 mm^2 per mm, 89 fs^2/mm).
 
-Analytic derivatives (``+ - * / sqrt`` only, so CPython and Pyodide give the same bits) for every formula law:
+Analytic derivatives (``+ - * / sqrt`` only, for identical bits across CPython builds) for every formula law:
 
 * constant index: ``n_g = n`` and ``k2 = 0`` (no dispersion), unless air enters through its index reference;
 * Sellmeier ``f = n^2 = 1 + sum B_i l^2 / (l^2 - C_i)`` (and a temperature Sellmeier law at its temperature):

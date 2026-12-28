@@ -18,7 +18,7 @@ ROOT = Path(__file__).resolve().parents[1]
 PROJECT = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"]
 CI = ROOT / ".github" / "workflows" / "ci.yml"
 PLANNER = ROOT / ".github" / "scripts" / "ci_plan.py"
-NEWEST_TESTED = (3, 14)  # the Pyodide line
+NEWEST_TESTED = (3, 14)
 
 
 def test_requires_python_is_min_python():

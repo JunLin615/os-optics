@@ -5,7 +5,7 @@ Pose authority is the verified Assembly Preview Package only: a part GLB (part f
 (``x_world = R(q / |q|) x_local + position_mm``, the quaternion normalized like the detail verifier and the viewers).
 Nothing here moves, sizes or re-poses a part.
 
-Only ``+ - * /`` and ``sqrt`` (correctly rounded by IEEE 754) are used, so CPython on every platform and Pyodide give
+Only ``+ - * /`` and ``sqrt`` (correctly rounded by IEEE 754) are used, so CPython on supported platforms gives
 bit-identical coordinates. Circles use ``UNIT_CIRCLE``: eight literal octant cosines expanded by exact symmetry (the
 same table the Assembly Preview geometry writer uses); view directions are fixed literal fractions.
 """

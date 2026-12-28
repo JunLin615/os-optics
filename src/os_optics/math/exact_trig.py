@@ -3,7 +3,7 @@ every runtime.
 
 IEEE-754 makes the basic operations and the square root correctly rounded on every platform (and scaling by a power of 2
 exact), while libm's ``acos``, ``atan2``, ``sin``, ``cos``, ``exp``, ``pow`` and ``log`` may differ in the last bit between
-CPython builds and Pyodide. The Engine uses these functions where a last-bit difference would reach a result: the angle
+CPython builds. The Engine uses these functions where a last-bit difference would reach a result: the angle
 of incidence at which an angle-resolved coating table is read and that a surface exposure reports, the phase factors
 ``exp(i phi)`` of stated coating phases and of the network export, an attenuator's azimuth and ``10^-OD``, the radii
 and angles of the pupil-ray samples, the Gaussian truncation integrals (and their Gauss-Legendre nodes), the phase and polarization ellipse of an arrival and the image rotation of its

@@ -221,11 +221,16 @@ def test_record_simulated_parts_and_retained_dofs(reference_run):
     assert [o.value for o in record.simulation.target_outcomes] == [t.value for t in reference_run.result.targets]
 
 
-def test_runtime_kind_override_changes_identity_not_hashes(reference_run):
-    browser = _run(reference_run.project, runtime_kind="BROWSER_PYTHON")
-    assert browser.local_validation.runtime.runtime_kind is LocalRuntimeKindV1.BROWSER_PYTHON
-    assert browser.local_validation.input_hash == reference_run.local_validation.input_hash
-    assert browser.local_validation.result_hash == reference_run.local_validation.result_hash
+def test_legacy_runtime_identity_round_trips_but_cannot_label_a_new_run(reference_run):
+    record = reference_run.local_validation
+    payload = record.payload()
+    payload["runtime"]["runtime_kind"] = "BROWSER_PYTHON"
+    legacy = LocalValidationRecordV1.model_validate(payload)
+    assert legacy.runtime.runtime_kind is LocalRuntimeKindV1.BROWSER_PYTHON
+    assert legacy.payload() == payload
+    assert legacy.input_hash == record.input_hash and legacy.result_hash == record.result_hash
+    with pytest.raises(LocalRunError, match="PYTHON_LOCAL"):
+        _run(reference_run.project, runtime_kind="BROWSER_PYTHON")
 
 
 def test_record_round_trips_through_its_payload(reference_run):

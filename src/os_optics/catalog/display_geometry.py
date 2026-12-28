@@ -21,7 +21,6 @@ from .._vendor.shared_contracts.display_geometry import (
 from ..assembly_plan.mechanical.model import OPENSCI_VERSION_PATTERN
 from . import remote
 from .errors import CatalogError
-from .service import network_available
 from .store import CatalogStore, display_store, read_bounded_file, sha256_hex
 
 ENV_DISPLAY_TRIAL_TOKEN = "OPENSCI_DISPLAY_TRIAL_TOKEN"
@@ -315,7 +314,7 @@ def open_display_catalog(
         return assets
     origin = remote.origin_of(location)
     assets._base = origin + remote.DISPLAY_PATH
-    assets._fetch = fetch and network_available()
+    assets._fetch = fetch
     if checked_usage is DisplayGeometryUsageV1.INTERNAL_TRIAL:
         if not assets._fetch:
             assets.reason = "display trial requires explicit network access"

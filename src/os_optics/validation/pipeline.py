@@ -1635,7 +1635,7 @@ def _assembled(request: ValidationRequest, plan: EvaluationPlan, ev: _Evaluation
 
 
 def validate_json(text: str | bytes) -> str:
-    """JSON in, JSON out (the Pyodide bridge / CLI entry). Malformed input yields a structured FAIL result."""
+    """JSON in, JSON out (the Python API and CLI entry). Malformed input yields a structured FAIL result."""
     try:
         request = ValidationRequest.model_validate_json(text)
     except ValidationError as exc:

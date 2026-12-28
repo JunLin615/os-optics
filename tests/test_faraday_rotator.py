@@ -673,7 +673,7 @@ def test_the_native_class_builds_from_the_rows_alone():
 
 def test_a_saved_project_authored_through_the_edit_operations_keeps_its_meaning(tmp_path):
     """Native build, ``add_optical_model`` and ``set_component_model``, the document saved as JSON and read back: same hash, same
-    isolator values. (``json_api`` is the browser runtime's entry too.)"""
+    isolator values."""
 
     built = json_api.build_native_model("rotator.faraday", _native_parameters(model_id="fr", length_mm="20"))
     base = isolator(polarizer_model("unused", 0.9, 100.0), ALONG_X)

@@ -1,8 +1,7 @@
 """Ray / surface intersection and aperture tests (vectorized, NumPy).
 
 Every projection is ``math.vectors.dot`` (separately rounded products summed in index order): an intersection has the
-same bits in every runtime (no ``einsum`` / ``matmul``, whose fused multiply-adds differ between native builds and
-Pyodide)."""
+same bits on different platforms (no ``einsum`` / ``matmul``, whose fused multiply-adds differ between builds)."""
 
 from __future__ import annotations
 

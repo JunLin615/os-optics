@@ -1,7 +1,7 @@
 """Rigid transforms for the assembly checker, in plain Python floats.
 
 Only ``+ - * /`` and ``sqrt`` (both correctly rounded by IEEE 754) are used on the checked path, so CPython on any
-platform and Pyodide produce bit-identical numbers and therefore identical result hashes. NumPy is deliberately
+supported platform produces bit-identical numbers and therefore identical result hashes. NumPy is deliberately
 not used here: its vectorised reductions may change the summation order between builds.
 
 Conventions are the Assembly Preview scene's: ``x_world = R(q) x_local + position_mm`` with ``q = (w, x, y, z)`` a

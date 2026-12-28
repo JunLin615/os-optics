@@ -28,7 +28,7 @@ classifiers = [
   "Typing :: Typed",
 ]
 # Dependency policy: lower bound = oldest tested version (the whole suite passes with exactly these floors on Python 3.11),
-# upper bound = next major (the Pyodide 314.0.x versions fit).
+# upper bound = next major.
 dependencies = [
   "numpy>=2.3,<3",
   "scipy>=1.16,<2",
@@ -102,7 +102,6 @@ testpaths = ["tests"]
 addopts = "-ra --strict-markers"
 markers = [
   "golden: physics golden cases with independent references",
-  "pyodide: requires node + pinned Pyodide (network on cold cache)",
   "install: builds a wheel and installs it into a clean venv",
 ]
 

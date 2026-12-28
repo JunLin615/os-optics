@@ -4,8 +4,8 @@ the nearest stated wavelength and angle together with a ``COATING_OUT_OF_RANGE``
 
 A ``TabulatedCoating`` table whose values do not depend on the angle of incidence (every AOI column of a wavelength row
 equal) is evaluated as a 1-D linear interpolation over wavelength only (``np.interp``): its result then cannot depend on the
-AOI at all, so a last-ulp difference of the AOI (an ``arccos`` evaluated by another libm, e.g. native CPython versus
-Pyodide) cannot change R / T. Tables that do depend on the AOI are interpolated bilinearly by explicit arithmetic
+AOI at all, so a last-ulp difference of the AOI (an ``arccos`` evaluated by another libm) cannot change R / T.
+Tables that do depend on the AOI are interpolated bilinearly by explicit arithmetic
 (``bilinear``: cell search, normalized distances, the four weighted corners summed in a fixed order -- only ``+ - x /``),
 so the same AOI gives the same bits in every runtime; the tracer reads such a table at an AOI computed without libm
 (``math.exact_trig.acos_deg``), so the value itself is the same in every runtime.

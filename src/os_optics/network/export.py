@@ -13,7 +13,7 @@ Method (one spectral line, ``wavelength_nm``):
    reference optical path length (its first path's), rounded to 1e-9 mm, a phase common to the beam's rows; each path's
    offset ``OPL - L_ref`` is rounded to 1e-12 mm, so the relative phases of the paths that interfere keep ~1e-8 rad and a
    lossless layout stays unitary. Lengths and amplitudes are quantized *before* the phases are formed and every phase is
-   reduced modulo one wave with exact decimal arithmetic, so runtimes whose float results agree (CPython, Pyodide) get the
+   reduced modulo one wave with exact decimal arithmetic, so Python builds whose float results agree get the
    same quantized entries.
 4. Classical-limit check per source: a third trace with the source's declared polarization, and the two probes; the Engine's
    coherent superposition on every output plane (``validation/superposition.py``, a closed-form whole-plane integral) must

@@ -112,7 +112,7 @@ Request a run in Actions by choosing a workflow and the branch to check. For exa
 the default branch. The result is advisory. Use heavy suites for owner-requested inspections
 and release qualification. Reuse relevant evidence and run focused examples locally as needed.
 
-Select `full`, `native`, `pyodide`, `browser`, `windows`, `evaluation`, `repository`, `candidate`, `docs`. For example, add `-f suite=native` to the dispatch command.
+Select `full`, `native`, `browser`, `windows`, `evaluation`, `repository`, `candidate`, `docs`. For example, add `-f suite=native` to the dispatch command.
 
 The following table is a menu for selecting focused checks. Broad suites remain available for inspection and release.
 Design records under [openspec](openspec) describe checks as they were designed; this section describes current practice.
@@ -122,12 +122,12 @@ Design records under [openspec](openspec) describe checks as they were designed;
 | Ordinary prose that runs nothing: no command, code block or install example a reader copies | None. The implementing agent reviews its own text diff, and that finishes the change: no approval, sign-off, required command or CI result. `python scripts/check_docs.py` is available to check links and anchors. |
 | A copyable command or code example | The check that runs that example. The Python examples in [docs/engine/README.md](docs/engine/README.md) and [COMPOSITION.md](docs/engine/COMPOSITION.md) run in `tests/test_readme_examples.py` and `tests/test_composition.py`. Run the Python example in `README.md`, or a CLI example, from the checkout (`uv run --no-sync python`, `uv run --no-sync os-optics …`) or through the test of that command. `scripts/check_quickstart.py` keeps its own copy of the quickstart steps, which a change to those steps keeps in step. Install a wheel built with `scripts/build_dist.py` into a clean environment only for an example about installation, such as `pip install`, `uv tool install` or an extra. |
 | Repository tools: `scripts/`, `.github/scripts/`, `.github/workflows/` | The `repository tooling` job (changed-line Ruff, `pytest .github/scripts/tests scripts/tests`) and whatever runs the changed tool: `check_docs.py` in `docs`; `build_dist.py`, `check_dist.py`, `check_quickstart.py` and `local_assembly_smoke.py` in `candidate`; `run_browser_tests.py` in the browser job; `ci_evaluation_comparison.sh` in `engine evaluation comparison`; the shard script and its weights in the engine shards; the test of a script that has one, such as `tests/test_release_parity_script.py`. [ci.yml](.github/workflows/ci.yml) and its planner `.github/scripts/ci_plan.py` define every job, so `full` covers a change to either. `release.yml` runs only for a published release and for its own manual build-only run. |
-| Tests and shared test inputs | The changed tests, and the jobs that read a changed input: the request fixtures in Pyodide parity, the fixture catalogs in the `candidate` assembly smoke, `benchmarks/bench_evaluation.py` in `tests/test_bench_evaluation.py` and the evaluation comparison, `tests/pyodide/` in the Pyodide jobs. `tests/conftest.py` and `tests/catalog_store_helpers.py` reach every engine test. |
+| Tests and shared test inputs | The changed tests, and the jobs that read a changed input: the request fixtures in the native regression and installation tests, the fixture catalogs in the `candidate` assembly smoke, `benchmarks/bench_evaluation.py` in `tests/test_bench_evaluation.py` and the evaluation comparison. `tests/conftest.py` and `tests/catalog_store_helpers.py` reach every engine test. |
 | One engine module, including one file under a broad directory such as `results/` or `validation/` | Its tests (see the [tracing guide](docs/engine/DEVELOPMENT.md#tracing-decisions-and-their-tests) and the [ray tracer map](docs/engine/DEVELOPMENT.md#working-on-the-ray-tracer)) and the tests of its callers, such as the CLI tests for a CLI change. Add `pytest -m install` when packaging, entry points or installed behavior change, and the evaluation comparison when evaluation time can move. |
 | Printed commands and review output: `src/os_optics/client/shell_words.py` and the modules that import it (or stop importing it), `client/bom_review.py`, `output_files.py`, `tests/shell_harness.py`, the tests that import it, the tests in `WINDOWS_TESTS` (`.github/scripts/ci_plan.py`) and the helper modules and `conftest.py` they load | Their tests, and the `engine (Windows shells)` job: on a Windows runner it runs the `WINDOWS_TESTS` with `OS_OPTICS_REQUIRE_SHELLS=1`, so the printed commands execute in Git Bash, Windows PowerShell 5.1 and PowerShell 7 and a missing shell fails. Other changes, such as Markdown, other engine modules, the lock or `pyproject.toml`, do not need it. |
-| The viewer (`src/os_optics/viewer`, `src/os_optics/optical_view`, the bundled three.js) or code that runs in Pyodide | The viewer and optical view tests, `scripts/run_browser_tests.py --require` for the page, and `pytest -m pyodide` for what the [parity harness](docs/engine/PYODIDE_COMPATIBILITY.md) runs: the JSON API, evaluation, assembly and the optical view payload. |
-| Dependencies | Runtime constraints in `pyproject.toml` or `uv.lock`: the native suite on each CI leg whose resolved versions change (3.11 takes the declared floors of numpy, scipy, pydantic and shapely and the rest from the lock, so a lock change reaches both; 3.14 takes the lock), and Pyodide parity when the range of a package Pyodide ships changes. The build and check pins in `scripts/*requirements*.txt`: the `candidate` build and checks, `pytest -m install` (it builds with those pins) and the build-pin test in `repository tooling`. The lint group: `repository tooling`. |
-| An input most results pass through: the tolerances in `config.py`, `units.py`, canonical hashing in `manifest`, the shared mathematics in `math/`, ray transport in `optics/rays/`, surface geometry in `optics/surfaces/`, the contract models with their vendored bundle, the steps every Project takes (lowering, `scene/`, the validation pipeline and its metrics), the suite's own setup (`SHARED_CORE` in `.github/scripts/ci_plan.py`), or the supported Python range | The full native suite on both CI legs, the whole Pyodide parity, and the evaluation comparison when evaluation time can move. |
+| The viewer (`src/os_optics/viewer`, `src/os_optics/optical_view`, the bundled three.js) | The viewer and optical view tests and `scripts/run_browser_tests.py --require` for the page. |
+| Dependencies | Runtime constraints in `pyproject.toml` or `uv.lock`: the native suite on each CI leg whose resolved versions change (3.11 takes the declared floors of numpy, scipy, pydantic and shapely and the rest from the lock, so a lock change reaches both; 3.14 takes the lock). The build and check pins in `scripts/*requirements*.txt`: the `candidate` build and checks, `pytest -m install` (it builds with those pins) and the build-pin test in `repository tooling`. The lint group: `repository tooling`. |
+| An input most results pass through: the tolerances in `config.py`, `units.py`, canonical hashing in `manifest`, the shared mathematics in `math/`, ray transport in `optics/rays/`, surface geometry in `optics/surfaces/`, the contract models with their vendored bundle, the steps every Project takes (lowering, `scene/`, the validation pipeline and its metrics), the suite's own setup (`SHARED_CORE` in `.github/scripts/ci_plan.py`), or the supported Python range | The full native suite on both CI legs and the evaluation comparison when evaluation time can move. |
 
 ### Which engine tests run
 
@@ -147,9 +147,8 @@ For a change to a package module it names, on Python 3.14 with the locked depend
 - the baseline: every test file measured at 2 seconds or less, about half of the files, and the anchor tests (source
   hygiene, references computed another way, reproducibility, one complete Project run).
 
-For the oldest supported Python, at the declared dependency floors, it names the quick files and the changed tests. It
-leaves the full JSON comparison out of the Pyodide tests unless the change touches the shared core or the browser JSON
-interface. When the selected tests take half of the suite's time, it names all of it. The plan's summary says how many
+For the oldest supported Python, at the declared dependency floors, it names the quick files and the changed tests.
+When the selected tests take half of the suite's time, it names all of it. The plan's summary says how many
 tests that reach a module from further away were not selected for it.
 
 For an input most results pass through, the dependencies, `ci.yml` or its planner, or a path no rule covers, it names the
@@ -227,16 +226,15 @@ pins the dependencies they use:
 ```bash
 uv sync --locked --extra test                         # .venv with the package (editable) and the test tools
 uv pip install --require-hashes -r scripts/build-requirements.txt   # build + hatchling: the wheel tests build the package
-uv run --no-sync pytest -m "not pyodide and not install"   # the native test suite
+uv run --no-sync pytest -m "not install"   # the native test suite
 uv run --no-sync pytest -m install                    # builds the wheel and runs the quickstart in a clean venv
-(cd tests/pyodide && npm ci) && uv run --no-sync pytest -m pyodide   # Pyodide parity; needs Node.js 20 or newer
 ```
 
 Tests that use the real public optical catalog download one pinned release (about 13 MB)
 into `.cache/public-catalog/` the first time they run; `python tests/catalog_store_helpers.py`
 fetches it ahead, and `OS_OPTICS_TEST_PUBLIC_CATALOG` can name a copy you already have.
 When the release cannot be obtained, each test module that needs it reports a failing test that names the reason
-(also under `-m install` or `-m pyodide`); no test is skipped silently.
+(also under `-m install`); no test is skipped silently.
 
 [Development notes](docs/engine/DEVELOPMENT.md) describe the fixtures, benchmarks and
 conventions. The documentation checks:
