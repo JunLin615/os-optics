@@ -295,7 +295,14 @@ computation as `q / |q|`, which may differ from the unit quaternion in its last 
   the last place of one component of `d̂` or `n̂` turns the exact `d̂×n̂` of those doubles by up to 2e-11 at 4.4e-6
   from normal, so no arithmetic holds these components to the cross-runtime tolerance under last-bit pose noise, and the
   pose-scale tests hold them to this resolution. Its powers, positions, directions and its field in the lab frame keep the
-  cross-runtime tolerance;
+  cross-runtime tolerance. Both the upright and rigidly turned fold-prism pose tests use this same basis resolution;
+* in those fold-prism tests the 9-digit hash boundary check also allows the following exposure differences.
+  The angle of incidence of an untraced ghost resolves to 1e-11 deg absolute (a few 1e-12 deg of accumulated
+  direction error at 0.034 deg). For beside hits above 89 deg, the beam radii, and for beam diameter rating
+  conditions, the `design_high` footprint extent, resolve to 5e-10 relative. Propagation distance and projection
+  each carry a factor of `1 / |cos(AOI)|`. Near the 1e-5 footprint cutoff a 1e-15 change in cosine can move a
+  radius by order 1e-10 relative, and both factors can enter a diameter. These limits apply when comparing
+  two pose scales. The engine retains each computed value and the test still requires every status to match;
 * a Gaussian beam's waist distance `z = Re q` is resolved to 1e-11 mm (`optics.gaussian.state.WAIST_DISTANCE_RESOLUTION_MM`),
   so its curvature radius `|q|² / z` carries a relative error of 1e-11 mm / `|z|`: within 0.01 mm of the waist
   (`FLAT_WAIST_DISTANCE_MM`, where that error exceeds the cross-runtime relative tolerance) the reported
@@ -305,7 +312,12 @@ computation as `q / |q|`, which may differ from the unit quaternion in its last 
 * a chief ray does not cross an observation plane with an active area beyond the scene's reach along it
   ([optics.rays.footprint.bounds.off_area_far](../../src/os_optics/optics/rays/footprint/bounds.py), section 2): such a crossing lies off the area, and it is where a ray nearly
   parallel to the plane meets it (1e14 mm on for a ray 2e-12 off parallel to a plane 200 mm away), so whether it exists
-  would follow the last bit of the ray's direction against `parallel_dot_tol`;
+  would follow the last bit of the ray's direction against `parallel_dot_tol`.
+  For an observation plane **without** an active area, the intersection requires
+  `|n̂·d̂| > parallel_dot_tol + 8 × 2^-52` (`optics.surfaces.geometry.OBSERVATION_PARALLEL_ROUNDOFF`).
+  The additional absolute margin covers a few last bits of the rotated unit vectors and their dot product. At the
+  default tolerance a dot of 1.00005e-12 reads parallel, while 1.01e-12 resolves a crossing even 2e14 mm away.
+  The decision still has a boundary at the edge of that margin;
 * queued packets, probe branches and scatter origins are taken strongest first by `optics.rays.scheduler.order_power`,
   their power on a binary grid of the run's launched power times 2^-40 (`order_quantum`: the largest power of two at most
   `power_ledger_fraction_resolution`), ties in queue order. Beams equal in exact arithmetic (the halves of

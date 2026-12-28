@@ -18,6 +18,7 @@ from ...scene.model import InteractionG, Scene, SurfaceG, line_coherence_length_
 from .. import apertures
 from ..gaussian import propagate
 from ..surfaces import Hits, aperture_inside, intersect
+from ..surfaces.geometry import plane_parallel_roundoff
 from .computation import (
     attenuate_field,
     bulk_loss,
@@ -117,11 +118,12 @@ class Observations:
         for si, incident_sign, surface_si in pending:
             surf = surfaces[si]
             along = float(dot(pk.d[0], surf.normal))
-            if abs(along) <= cfg.parallel_dot_tol or (along > 0.0) == (incident_sign > 0.0):
+            parallel = cfg.parallel_dot_tol + plane_parallel_roundoff(surf)
+            if abs(along) <= parallel or (along > 0.0) == (incident_sign > 0.0):
                 continue  # it continues past the plane (or along it): no second crossing here
             # an observation plane is virtual: crossing it is not a physical interaction (max_interactions_per_path)
             denom = dot(pk.d, surf.normal)
-            ok = np.abs(denom) > cfg.parallel_dot_tol
+            ok = np.abs(denom) > parallel
             t = np.where(ok, dot(surf.origin - pk.o, surf.normal) / np.where(ok, denom, 1.0), np.inf)
             reached = pk.alive & ok
             step = np.where(reached, t, 0.0)
