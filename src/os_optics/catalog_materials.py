@@ -482,7 +482,14 @@ def lookup_material(catalog: Any, name: str, *, manufacturer: str | None = None,
     if band_nm is not None or at_nm is not None:
         from .budget_options import discover, material_family
 
-        if material_family(material.material_id):
+        family = material_family(material.material_id)
+        if family and options["at_nm"] is not None:
+            from .absorption_references import absorption_references
+
+            rows = absorption_references(family, options["at_nm"], options["thickness_mm"])
+            if rows:
+                document["other_grade_absorption_references"] = rows
+        if family:
             document["material_budget_options"] = discover(material.material_id, options["band_nm"] or [options["at_nm"], options["at_nm"]])
     ir = ir_selection(material, **options)
     if ir is not None:
