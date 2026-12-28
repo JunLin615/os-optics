@@ -415,6 +415,7 @@ def _beam_trace_node(ev: _Evaluation) -> _Traced:
     # them (``SurfaceHit.miss_distance_mm``): their exposure is then bounded, never a known zero
     watch = rated_surfaces(ev.project) if ev.physics.rated_surfaces else frozenset()
     # (a ray-path recorder keeps the record of the trace that starts here, and of no earlier one)
+    ev.state.start_recording(ev.recorder)
     started = getattr(ev.recorder, "beam_trace_started", None)
     if started is not None:
         started()

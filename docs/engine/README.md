@@ -630,7 +630,17 @@ run = full.run()                       # the complete LocalOpticalRun (record, 3
 print(session.statistics()["executions"]["beam_trace"])        # 1
 ```
 
-A candidate loop keeps one session: a moved element invalidates the Engine's products and reuses the compiled elements; a
+A candidate loop keeps one session. [EvaluationState](../../src/os_optics/evaluation/state.py) and
+`EvaluationSession` keep two physical identities by default, including each trace recorder. Set
+`identity_cache_size` to a positive count including the active identity. The session's `catalog_cache_size`
+also defaults to two and accepts zero to disable retention. Each cache evicts its least recently used entry.
+`statistics()` reports `held_identities`, `catalogs`, both bounds, `evicted_identities` and `evicted_catalogs`.
+Prepared evaluations report `EVALUATION_CACHE_EVICTED` notices with the cache and eviction count for that call.
+[Alternating candidates](../../tests/test_local_evaluation_session.py) reuse retained products even after
+evaluating a different design. The [benchmark](../../benchmarks/bench_evaluation.py) compares one entry
+and the default on two alternating poses, checking each result against fresh JSON.
+
+A moved element selects a different set of Engine products and reuses the compiled elements. A
 changed prescription, material or coating of a declared model compiles again only the elements -- and the members of a
 `COMPOUND` unit -- whose model names it, and a candidate seen before (the base point of a finite-difference step) reuses
 the elements compiled for it. The session keeps the compiled elements of earlier candidates up to a bound, least recently

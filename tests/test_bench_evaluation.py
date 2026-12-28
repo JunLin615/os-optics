@@ -66,6 +66,7 @@ def test_the_whole_benchmark_runs_on_small_inputs_and_writes_its_report(tmp_path
     assert 0 < row["readings"]["allocation_peak_bytes"] < row["complete"]["allocation_peak_bytes"]
     assert row["complete"]["execution"] == {"outcome": "COMPLETED", "termination": "COMPLETED", "exhausted": []}
 
+    assert [row["beam_traces"] for row in report["alternating"]] == [4, 2]
     pose, prescription = report["candidates"]["pose"], report["candidates"]["prescription"]
     for loop in (pose, prescription):
         assert loop["candidates"] == 2 and loop["each_equals_its_run"]

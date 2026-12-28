@@ -85,9 +85,12 @@ def test_a_candidate_loop_through_one_handle_equals_fresh_evaluations():
     loosened = copy.deepcopy(document)
     loosened["targets"][1]["maximum"] = 0.5
     candidates = [_moved(document, 0.4), _moved(document, -1.25), loosened, document, _moved(document, 0.4)]
-    for candidate in candidates:
+    for i, candidate in enumerate(candidates):
         outputs = ["readings", "requirements"]
-        _same(json_api.evaluate_prepared(handle, outputs, document=candidate), json_api.evaluate_project(candidate, outputs))
+        reply = json_api.evaluate_prepared(handle, outputs, document=candidate)
+        _same(reply, json_api.evaluate_project(candidate, outputs))
+        if i == 2:
+            assert reply["notices"] == [{"code": "EVALUATION_CACHE_EVICTED", "handle": handle, "cache": "identity", "count": 1}]
     # (the last candidate is the handle's current Project: a call without a document evaluates it)
     _same(json_api.evaluate_prepared(handle, ["readings"]), json_api.evaluate_project(candidates[-1], ["readings"]))
     (row,) = json_api.evaluation_handles()["handles"]
@@ -480,10 +483,10 @@ def test_a_handle_of_a_design_that_pins_no_release_follows_the_active_release(_i
     _same(after, fresh)
     assert after["identity"]["catalog_version"] == "2026-01-01.9" != before["identity"]["catalog_version"]
     assert after["identity"]["result_hash"] != before["identity"]["result_hash"]
-    # (the session holds the release in force, not every release it has used)
+    # (the newly resolved release is the most recently used entry)
     session = PREPARED_EVALUATIONS._held[prepared["handle"]].session
-    assert list(session._catalogs) == [("release", "2026-01-01.9", installed["sha256"])]
-    assert session.statistics()["catalogs"] == 1
+    assert list(session._catalogs)[-1:] == [("release", "2026-01-01.9", installed["sha256"])]
+    assert session.statistics()["catalogs"] == 2
 
 
 def test_a_handle_evaluates_a_design_against_its_pin_once_that_release_is_installed(_installed_catalogs):
@@ -507,3 +510,27 @@ def test_a_handle_evaluates_a_design_against_its_pin_once_that_release_is_instal
     after = json_api.evaluate_prepared(prepared["handle"], ["readings"], document=pinned)
     _same(after, json_api.evaluate_project(pinned, ["readings"]))
     assert after["identity"]["catalog_version"] == "2026-01-01.8"
+
+
+def test_session_holds_two_pinned_releases_in_access_order(_installed_catalogs, monkeypatch):
+    from os_optics.local import run
+
+    document = _project("focus")
+    versions = ["2026-01-01.7", "2026-01-01.8", "2026-01-01.9"]
+    for version in versions:
+        assert json_api.install_catalog(_changed_release(document, version))["ok"]
+    session = EvaluationSession()
+    calls = []
+    load = run.load_public_catalog
+
+    def counting(source, *, catalog_version):
+        calls.append(catalog_version)
+        return load(source, catalog_version=catalog_version)
+
+    monkeypatch.setattr(run, "load_public_catalog", counting)
+    for index in (0, 1, 0, 1, 0, 2, 0, 1):
+        pin = versions[index]
+        assert session.evaluate(_unpinned(document, pin)).catalog_version == pin
+    assert calls == [*versions, versions[1]]
+    stats = session.statistics()
+    assert stats["catalogs"] == stats["catalog_cache_size"] == stats["evicted_catalogs"] == 2
