@@ -234,6 +234,7 @@ from ..contracts.analysis import (
 )
 from ..contracts.basis import Assumed, Omitted, ValueBasis, merge_bases
 from ..contracts.optics import CircularAperture, OpticalPath, RectangularAperture
+from ..contracts.result_limits import CavityWorkLimits
 from ..errors import ValidationIssue
 from ..errors.status import AssumedInput, OmittedPart, QuantityState, RequirementAssessment, ValueKind
 from ..math.exact_erf import erfc_float
@@ -247,7 +248,7 @@ from ..optics.materials.index import build_evaluator, law_material
 from ..optics.rays.tracer import BLOCKED_BACK, OBSERVATION_PREFIX
 from ..validation.scope import CAVITY_METRIC_UNITS, CAVITY_METRICS
 from .catalog import load_project
-from .cavity_build_up import (CHANNELS, TARGET_KEYS, CavityWorkLimits, Coupler, judge, lg_fractions, mode_fractions, steady_state,
+from .cavity_build_up import (CHANNELS, TARGET_KEYS, Coupler, judge, lg_fractions, mode_fractions, steady_state,
                               sum_left, swept_extremes, unresolved_bounds, unresolved_fraction)
 from .cavity_screen import CLEAR_RADII, Disc, HalfPlanes, Section, Shape, is_clear, mode_content, open_share
 from .compile import AIR, VACUUM, CompiledElement, Matrix, _media, _multiply, in_air, reflecting_surface, surrounding_index

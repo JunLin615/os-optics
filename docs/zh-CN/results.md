@@ -461,7 +461,7 @@ JSON API 的 `capabilities()["analysis_work_limits"]` 按请求列出这些信�
 - 调制器场请求可用 `work_limits` 限制输出网格、衍射级次表、归一化和偏振界限的计算量。要生成 2050 × 3 的方向图，
   将 `output.samples` 设为 `[2050, 3]`，并将 `work_limits.samples` 设为 `2050`。`work_limits.roi_beam_radii` 接受不小于 1.5 的实数。
 - 谐振腔请求可在顶层用 `work_limits` 限制模式阶数、失谐扫描和加密计算。例如，将 `work_limits.scan_points`
-  与 `injection.scan.points` 均设为 4003。默认值及开销见 `capabilities()["cavity_analysis"]["work_limits"]`。降低加密预算可能使区间变宽。
+  与 `injection.scan.points` 均设为 4003。默认值及开销见 `capabilities()["analysis_work_limits"]["cavity-work-limits"]`。降低加密预算可能使区间变宽。
 - 提高 `work_limits.max_bounce_order` 后可请求更多次反射。分支数可能随反射阶数呈指数增长。路径和步数预算及物理适用性检查仍生效。
 
 对 `results irradiance`，用 `--max-samples` 设置每轴点数上限（默认 1001），适用于指定网格和自动网格。

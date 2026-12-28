@@ -61,29 +61,14 @@ from typing import Any
 
 import numpy as np
 
-from .._vendor.shared_contracts.common.work_limits import WorkLimits, limit
 from ..contracts.basis import Requirement, grade_point
+from ..contracts.result_limits import CavityWorkLimits
 from ..errors.status import QuantityState, RequirementAssessment, assessment_of
 from ..math.exact_trig import cis, cos_sin
 from ..math.vectors import correctly_rounded_sum
 
 #: The channels of one mode's steady state (W), in the order the power budget lists them.
 CHANNELS = ("circulating_W", "at_output_mirror_W", "transmitted_W", "reflected_W", "input_mirror_loss_W", "output_mirror_loss_W", "inside_loss_W")
-
-
-class CavityWorkLimits(WorkLimits):
-    mode_order_max: int = limit(60, "Largest transverse order m + n requested for injection.",
-                                "Order N has at most (N + 1)(N + 2)/2 modes including lower orders. Coaxial unclipped beams use only even indices.")
-    scan_points: int = limit(4001, "Requested frequency samples in a detuning scan.",
-                             "P points and M modes take P × M channel evaluations and P reported values per channel.")
-    sweep_levels: int = limit(48, "Detuning interval halvings per bound.",
-                              "At most levels + 1 passes per bound, each testing both endpoints and the midpoint.")
-    sweep_intervals: int = limit(256, "Concurrent intervals per detuning bound.",
-                                 "I intervals and M modes take 8IM bytes per float64 matrix.")
-    tail_terms: int = limit(1_000_000, "Direct terms per unresolved mode tail before bounding the rest geometrically.",
-                            "At most floor(N/2) + 2 tails at order N. Each term takes one scalar recurrence.")
-    screen_nodes: int = limit(4096, "Quadrature nodes along one axis per screen integral.",
-                              "Up to N² sites per integration panel region, reusing section factors across modes.")
 
 
 @dataclass(frozen=True)
@@ -402,5 +387,5 @@ def sum_left(values: Sequence[float]) -> float:
     return total
 
 
-__all__ = ["CHANNELS", "Coupler", "CavityWorkLimits", "judge", "lg_fractions", "mode_fractions", "one_section_fractions", "one_section_tail",
+__all__ = ["CHANNELS", "Coupler", "judge", "lg_fractions", "mode_fractions", "one_section_fractions", "one_section_tail",
            "steady_state", "unresolved_bounds", "unresolved_fraction"]

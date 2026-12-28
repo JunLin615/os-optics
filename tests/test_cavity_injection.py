@@ -909,7 +909,7 @@ def test_cavity_work_limits_raise_the_requested_order_and_scan_size_independentl
 
 
 def test_cavity_work_limits_have_costs_and_reject_invalid_counts():
-    limits = json_api.capabilities()["cavity_analysis"]["work_limits"]
+    limits = json_api.capabilities()["analysis_work_limits"]["cavity-work-limits"]
     assert all(row["default"] > 0 and row["meaning"] and row["preflight_cost"] for row in limits.values())
     for bad in ({"tail_terms": False}, {"sweep_intervals": -1}, {"screen_nodes": 0}, {"unknown": 1}):
         with pytest.raises(CavityError) as caught:

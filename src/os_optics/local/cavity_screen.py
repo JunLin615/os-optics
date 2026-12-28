@@ -31,11 +31,12 @@ from typing import Any
 
 import numpy as np
 
+from ..contracts.result_limits import CavityWorkLimits
 from ..math.exact_trig import asin, cos_sin
 from ..math.exact_trig import exp as exact_exp
 from ..math.vectors import correctly_rounded_sum
 from ..optics.gaussian.truncation import gauss_legendre_rule
-from .cavity_build_up import CavityWorkLimits, mode_fractions
+from .cavity_build_up import mode_fractions
 
 #: The window's half width in radii (module docstring): a field amplitude there is exp(-36) of its peak.
 WINDOW_RADII = 6.0
