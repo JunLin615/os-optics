@@ -11,6 +11,10 @@ ghost and field analyses trace the run's own request again with their own sampli
 | `ray_data.json` | `opensci.ray_data` 2.1: per beam path, the chief ray and every pupil ray at each step of the trace (source or branch point, every surface reached): point, direction, optical path length, surface id; ring layout, launch offsets, equal power weight, how each ray ended. Bound to the result by `input_hash` / `trace_hash` |
 | `manifest.json` | schema 1.3: status, optional `inputs_not_simulated`, identities (`engine_run.engine_package`: the distribution that produced the run, `os-optics`), every file with its SHA-256, the ray data's trace hash; a 1.1 manifest (os-optics 0.10.0 / 0.11.0, without `engine_package`) still verifies |
 
+The JSON schema summarizes the model for each record. For the return screen's stop conditions and work counters,
+see `help(os_optics.contracts.outcome.ReturnAnalysisRecord)`. For the derivation and validity of a conversion,
+see `help(os_optics.contracts.results.NonlinearConversionResult)`. These docstrings ship with the Engine.
+
 The [run summary](../../src/os_optics/local/run.py) and [manifest](../../src/os_optics/local/artifacts.py) share a
 top-level `status_note`. It explains why a passing target can appear beside a more severe run status. The summary's
 `engine_status` matches `status.simulation_status` in the manifest. The summary's `status` matches
