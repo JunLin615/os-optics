@@ -65,7 +65,7 @@ class ExecutionOutcome(StrEnum):
     """Did the requested calculation run to its end?
 
     ``COMPLETED``: every launched spectral line and every branch the model follows was traced to a known
-    end, and every requested stage ran. ``PARTIAL``: the run produced results but a resource budget stopped part
+    end, and every requested stage ran. ``PARTIAL``: the run produced results but arithmetic or a resource budget stopped part
     of the primary trace, so some quantities may be missing or bounded only. A budget an auxiliary analysis exhausted
     (the probes of untraced light, the return-light analysis, the pair listing) is listed in the run's budget record and
     on the quantities that lost a bound; the execution is still ``COMPLETED``. ``FAILED``:

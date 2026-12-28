@@ -117,7 +117,7 @@ SINK_TERMINATED_OUT_OF_MODEL = "TERMINATED_OUT_OF_MODEL"  # grazing, medium mism
 SINK_PATH_LIMIT = "PATH_LIMIT"  # power the trace budget left untraced: a source line or branch not traced, a path cut short
 SINK_INTERACTION_LIMIT = "INTERACTION_LIMIT"
 SINK_BELOW_POWER_FLOOR = "BELOW_POWER_FLOOR"  # a path ended because its power fell to power_epsilon_W
-SINK_SOURCE_NOT_TRACED = "SOURCE_NOT_TRACED"  # a source line the tracer could not launch (medium data missing)
+SINK_SOURCE_NOT_TRACED = "SOURCE_NOT_TRACED"  # a line with unavailable medium data or failed arithmetic
 
 # 1 - T(lambda) of a tabulated thin lens: light its response model does not deliver into the focused beam (other orders,
 # reflection, scatter, absorption); the power of a grating's orders its response does not give, and of the orders it does not

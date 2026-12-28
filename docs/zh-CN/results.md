@@ -149,6 +149,9 @@ JSON 摘要在 `exit_contract` 中注明所用规则。无法修改命令行的�
 | `aggregate` | `PASS`、`WARNING` 或 `NOT_APPLICABLE` | `FAIL` | `UNKNOWN` | `OUT_OF_MODEL_SCOPE` |
 | `execution` | 计算完成 | 部分完成或失败 | | |
 
+如果一条光束谱线出现算术错误，引擎可保留其他谱线的结果，并报告 `PARTIAL` 和 `NUMERICAL_FAILURE`。
+被舍弃谱线的全部功率计入 `SOURCE_NOT_TRACED`，仍可能到达探测器。
+
 回返光分析达到 Project `compute_budget` 中的 `max_return_analysis_work` 时，运行报告
 `RETURN_ANALYSIS_BUDGET`：依赖该分析的上界保持 `UNKNOWN`，运行为 `PARTIAL`，因此在
 `requirements` 下退出码为 3，在 `aggregate` 下为 2。提高该限额即可得到这些上界。

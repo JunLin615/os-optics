@@ -72,6 +72,7 @@ def test_pending_per_item_refusals_name_codes_their_vocabulary_holds():
     for pending in PENDING:
         raised = by_name[pending.exception]
         assert pending.per_item_form
+        assert pending.whole_operation_reason.strip(), pending.exception
         if not pending.codes:
             assert raised.vocabulary is None, f"{pending.exception} carries a vocabulary: name the pending codes"
             continue
