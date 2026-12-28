@@ -23,7 +23,7 @@
   span; only the rows, exactly, for ``POINTS_ONLY`` and a one-row table): that light passes the element straight on, with
   its power and polarization not computed behind it (power ``None``, bounded by the incident power).
   ``details``: ``instance_id``, ``member_id``, ``source_ids`` and ``wavelengths_nm`` (every source and line of the
-  Project), ``lines`` (per source its lines), ``band_nm`` and ``reported_in`` (``model_scope_issues`` /
+  Project), ``lines`` (per source its lines), ``model_origin``, ``band_nm``, table rows and interpolation when applicable, and ``reported_in`` (``model_scope_issues`` /
   ``engine_issues``: both).
 
 * ``FRAME_SYMMETRY_DERIVED`` and ``DESIGN_GEOMETRY_EXTENDED`` (location ``optical model <model_id>``): a declared
@@ -101,21 +101,19 @@ def _unit_warnings(project: Any) -> list[dict[str, Any]]:
         metric_unit = units.get(target.metric)
         if target.unit is None or not metric_unit or target.unit == metric_unit:
             continue
-        consequence = ("the cavity analysis gives that target no value; its assessment is INDETERMINATE" if target.metric in CAVITY_METRIC_UNITS else
-                       f"the run reports that target's value in {metric_unit!r} and does not compare the target's bounds; its status is UNKNOWN "
-                       "(a target the run cannot evaluate at all keeps that outcome)")
         out.append({
             "code": TARGET_UNIT_MISMATCH,
-            "message": (f"target {target.target_id} declares unit {target.unit!r}; metric {target.metric} is in {metric_unit!r}, so "
-                        f"{consequence}. Set unit to {metric_unit!r} and give its bounds in {metric_unit}."),
+            "message": ("The target and metric use different units, so the cavity analysis leaves the target indeterminate."
+                        if target.metric in CAVITY_METRIC_UNITS else
+                        "The target and metric use different units, so the run skips the comparison with the declared bounds."),
             "location": f"target {target.target_id}",
             "details": {"target_id": target.target_id, "metric": target.metric, "unit": target.unit, "metric_unit": metric_unit},
         })
     return out
 
 
-def _wavelength_domain(body: Any) -> tuple[Callable[[float], bool], str, str]:
-    """``(in_domain(wavelength_nm), domain text, where the run reports a line outside it)`` of one optical body.
+def _wavelength_domain(body: Any) -> tuple[Callable[[float], bool], dict[str, Any], str]:
+    """``(in_domain(wavelength_nm), domain details, where the run reports a line outside it)`` of one optical body.
 
     A tabulated thin lens: its table exactly as the Engine applies it (``optics.surfaces.tabulated_lens.response_at``,
     as ``compile.paraxial_matrix`` does); the run's model-scope check skips it and the Engine reports the line as an
@@ -124,24 +122,25 @@ def _wavelength_domain(body: Any) -> tuple[Callable[[float], bool], str, str]:
     from ..optics.polarization.faraday import FaradayResponse
     from ..optics.surfaces.tabulated_lens import ThinLensTable, response_at
     from .compile import FARADAY_ROTATOR, TABULATED_THIN_LENS
-    from .validity import _band_text, _decimal, _in_band, wavelength_tolerance
+    from .validity import _decimal, _in_band, wavelength_tolerance
 
     if getattr(body.model, "model_kind", None) == TABULATED_THIN_LENS:
         interaction = body.surfaces[0].interaction
         table = ThinLensTable(interaction.wavelength_nm, interaction.focal_length_mm, interaction.transmittance,
                               interaction.focal_interpolation, interaction.transmittance_interpolation, interaction.point_tolerance)
-        return (lambda w: response_at(table, w)[2]), table.domain_text(), "engine_issues"
+        return (lambda w: response_at(table, w)[2]), {
+            "rows_nm": list(table.wavelength_nm), "focal_interpolation": table.focal_interpolation,
+            "transmittance_interpolation": table.transmittance_interpolation, "point_tolerance_rel": table.point_tolerance,
+        }, "engine_issues"
     if getattr(body.model, "model_kind", None) == FARADAY_ROTATOR:
         interaction = body.surfaces[0].interaction
         response = FaradayResponse(interaction.wavelength_nm, interaction.rotation_rad, interaction.transmittance, interaction.interpolation)
-        return (lambda w: response.at(w) is not None), response.domain_text(), "engine_issues"
+        return (lambda w: response.at(w) is not None), {
+            "rows_nm": list(response.wavelength_nm), "interpolation": response.interpolation, "point_tolerance_rel": 0.0,
+        }, "engine_issues"
     band, tolerance = body.valid_band_nm, wavelength_tolerance(body)
-    return ((lambda w: _in_band(band, _decimal(w), tolerance)), f"the {_band_text(band.min_nm, band.max_nm, tolerance)} band",
-            "model_scope_issues")
-
-
-_REPORTED_IN = {"model_scope_issues": "in model_scope_issues",
-                "engine_issues": "as an Engine issue of the run (result.issues, status OUT_OF_MODEL_SCOPE) and in model_scope_issues"}
+    details = {"point_tolerance_rel": float(tolerance)} if _decimal(band.min_nm) == _decimal(band.max_nm) else {}
+    return (lambda w: _in_band(band, _decimal(w), tolerance)), details, "model_scope_issues"
 
 
 def _band_warnings(project: Any, lowered: Any) -> list[dict[str, Any]]:
@@ -163,50 +162,55 @@ def _band_warnings(project: Any, lowered: Any) -> list[dict[str, Any]]:
             if any(in_domain(w) for w in wavelengths):
                 continue  # (some line fits: which of the others reach the body is known after the trace, and reported there)
             member = f" member {body.member_id}" if body.member_id is not None else ""
-            published = "published" if body.identity.is_catalog else "declared"
-            listed = ", ".join(f"{w:g} nm" for w in wavelengths)
             out.append({
                 "code": SOURCE_WAVELENGTH_OUTSIDE_COMPONENT_BAND,
-                "message": (f"no source line of the Project ({listed}) lies inside {domain} of the {published} model of "
-                            f"{element.instance_id}{member} ({body.label}): every beam that meets {element.instance_id} is outside "
-                            f"that model, and the run reports MODEL_WAVELENGTH_OUTSIDE_BAND {_REPORTED_IN[reported_in]}."),
+                "message": "Every declared source line lies outside the wavelength domain of this optical model.",
                 "location": f"component {element.instance_id}{member}",
                 "details": {"instance_id": element.instance_id, "member_id": body.member_id, "source_ids": source_ids,
-                            "wavelengths_nm": wavelengths, "lines": by_source,
+                            "wavelengths_nm": wavelengths, "lines": by_source, **domain,
+                            "model_origin": "published" if body.identity.is_catalog else "declared",
                             "band_nm": {"min_nm": band.min_nm, "max_nm": band.max_nm}, "reported_in": reported_in},
             })
     return out
 
 
-#: What the simulation reads instead of an input it passes over, by the input's field.
-_READ_INSTEAD = {
-    "selected_parameters": "a source is simulated from its source_model, a catalog product from its published model and a "
-                           "declared element from its optical model",
-    "materials": "the media of a declared model are the Project's model_materials, a catalog product's those of its release",
+_INPUT_MESSAGES = {
+    "selected_parameters": "The simulation reads the source or optical model and ignores this selected parameter.",
+    "materials": "The simulation uses model_materials and catalog media and ignores this materials entry.",
 }
 
 
 def _input_warnings(lowered: Any) -> list[dict[str, Any]]:
     out = []
     for row in lowered.inputs_not_simulated:
-        what = (f"selected parameter {row['key']!r} of {row['location']}" if row["field"] == "selected_parameters" else
-                f"materials entry {row['key']!r}")
         out.append({
             "code": INPUT_NOT_SIMULATED,
-            "message": f"{what} is not simulation input: {_READ_INSTEAD[row['field']]}. The run's results are those of the "
-                       "Project without it.",
+            "message": _INPUT_MESSAGES[row["field"]],
             "location": row["location"],
             "details": {"field": row["field"], "key": row["key"]},
         })
     return out
 
 
-def _target_warnings(lowered: Any) -> list[dict[str, Any]]:
+def _target_warnings(project: Any, lowered: Any) -> list[dict[str, Any]]:
     out = []
+    targets = {t.target_id: t for t in project.targets}
     for problem in lowered.target_problems:
         row = problem.as_dict()
-        row["message"] = f"{problem.message.rstrip('.')}. The run reports this target UNKNOWN (INDETERMINATE) until it is corrected."
-        row["details"] = {**row.get("details", {}), "target_id": problem.location.split(" ", 2)[1]}
+        target_id, _, parameter = problem.location.removeprefix("target ").partition(" parameters.")
+        target = targets[target_id]
+        details = {**row.get("details", {}), "target_id": target_id, "metric": target.metric, "problem": problem.message}
+        if parameter:
+            details["parameter"] = parameter
+            details["value"] = next((p.value for p in target.parameters if p.key == parameter), None)
+        if row["code"] == "UNKNOWN_SOURCE_REFERENCE":
+            details["source_ids"] = [s for s in (target.source_id, target.source_id_b) if s is not None]
+        row["details"] = details
+        row["message"] = {
+            "TARGET_INVALID": "The target cannot be evaluated as written and its assessment is indeterminate.",
+            "TARGET_PARAMETER_INVALID": "The target has an invalid metric parameter and its assessment is indeterminate.",
+            "UNKNOWN_SOURCE_REFERENCE": "The target refers to an unknown source and its assessment is indeterminate.",
+        }[row["code"]]
         out.append(row)
     return out
 
@@ -217,12 +221,9 @@ def _model_warnings(lowered: Any) -> list[dict[str, Any]]:
         details = {key: value for key, value in notice.items() if key != "code"}
         model_id = notice["model_id"]
         if notice["code"] == FRAME_SYMMETRY_DERIVED:
-            message = (f"model {model_id} states frame symmetry {notice['stated']}, but the model is {notice['derived']}: the run, "
-                       f"the view and the solid check use {notice['derived']}. Set frame.symmetry to {notice['derived']}.")
+            message = "The run, view and solid check use the model's derived frame symmetry because the declared symmetry differs."
         else:
-            message = (f"the design_geometry of model {model_id} does not hold its surfaces over the whole outline: the solid "
-                       f"check, the view and the reserved envelope use an extended {notice['used']['kind'].lower()} that holds "
-                       "both (details.used). Omit design_geometry to have it derived, or state a body that holds the surfaces.")
+            message = "The solid check, view and reserved envelope use an extended body because the stated geometry omits part of a surface."
         out.append({"code": notice["code"], "message": message, "location": f"optical model {model_id}", "details": details})
     return out
 
@@ -249,16 +250,9 @@ def _aperture_warnings(project: Any) -> list[dict[str, Any]]:
     off = misaligned_fields(project)
     if not off:
         return []
-    names = ", ".join(source_id for source_id, _ in off)
     return [{
         "code": SYSTEM_APERTURE_AXIS_MISMATCH,
-        "message": (f"the declared system_aperture puts the entrance pupil perpendicular to design Z at z = "
-                    f"{aperture.entrance_pupil_z_mm if aperture.entrance_pupil_z_mm is not None else 'the projected stop'}"
-                    f" mm, but field source(s) {names} do not propagate towards increasing design Z (details.beam_axes), as "
-                    "after the design was turned off design Z: the pupil cannot follow that turn. The pupil analyses "
-                    "(os-optics project pupil, system_aperture_analysis, trace_system_pupil), the cold stop, prescription "
-                    "export and the thermal sweep do not describe this design. Turn the design back, or remove the system aperture "
-                    "(set_value system_aperture null) or declare one that fits; the run does not read it."),
+        "message": "The listed field sources do not propagate toward increasing design Z as the declared entrance pupil requires.",
         "location": "system_aperture",
         "details": {"source_ids": [source_id for source_id, _ in off], "beam_axes": [axis for _, axis in off],
                     "entrance_pupil_z_mm": aperture.entrance_pupil_z_mm, "object_conjugate": aperture.object_conjugate},
@@ -270,7 +264,7 @@ def project_warnings(project: Any, lowered: Any) -> list[dict[str, Any]]:
     then the declared models' replaced facts, then the inputs the simulation does not read, then a system aperture its
     field sources do not propagate along."""
 
-    return (_target_warnings(lowered) + _unit_warnings(project) + _band_warnings(project, lowered) + _model_warnings(lowered)
+    return (_target_warnings(project, lowered) + _unit_warnings(project) + _band_warnings(project, lowered) + _model_warnings(lowered)
             + _input_warnings(lowered) + _aperture_warnings(project))
 
 
@@ -283,10 +277,7 @@ def configuration_warnings(project: Any, configuration_id: str) -> list[dict[str
             continue
         out.append({
             "code": CONFIGURATION_MOVES_FIXED_DOF,
-            "message": (f"configuration {cid}: component {instance_id} {'; '.join(motions)}. The configuration is simulated as "
-                        "declared; an assembly request is refused, because in a laboratory assembly a configuration moves a "
-                        "component only along and about its retained DOFs. Retain those DOFs, or declare design_intent "
-                        "OPTICAL_SYSTEM."),
+            "message": "The simulation allows this motion, but the assembly cannot move the component along or about a fixed axis.",
             "location": f"configuration {cid} component {instance_id}",
             "details": {"configuration_id": cid, "instance_id": instance_id, "motions": list(motions)},
         })

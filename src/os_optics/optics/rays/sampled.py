@@ -51,7 +51,8 @@ from ..materials.library import MaterialLibrary
 from ..surfaces import Hits
 from .decisions import counts_on_active_area
 from .emitter_samples import EmitterSamples, global_samples
-from .hits import SurfaceHit
+from .held import index_point
+from .hits import HeldData, SurfaceHit
 from .path_ids import root_path_id
 from .records import SINK_UNTRACED_REFLECTION, SINK_UNTRACED_TRANSMISSION
 from .scheduler import TraceScheduler
@@ -79,7 +80,6 @@ SAMPLES_NOT_LAUNCHED = "emitter samples not launched (ray-step budget)"
 SAMPLE_NOT_GAUSSIAN = "a sampled ray of an extended emitter is not a Gaussian beam"
 _PATH_PREFIX = "path:"
 _NO_PATH_LIMIT = 2 ** 62
-_PERCENT = 100.0
 #: The kinds of ``SampledScope.places``.
 PLANE, SURFACE = "plane", "surface"
 #: Below this length the emitter's x projected off a ray is taken as lying along the ray (its y is used instead).
@@ -102,6 +102,7 @@ class SampledRows:
     # Additional crossing data retained by an explicit geometric pupil analysis.
     path_ids: list[str] = field(default_factory=list)
     refractive_indices: list[float] = field(default_factory=list)
+    held: dict[HeldData, None] = field(default_factory=dict)
 
 
 @dataclass
@@ -151,6 +152,7 @@ class SampledScope:
     ``segment_behind`` by the key of ``segments``, one set per segment. Rays an analysis reads for itself (``results/own_rays.py``) have none."""
 
     meets: dict[tuple[str, str, int, str, float], list] = field(default_factory=dict)
+    held: set[tuple[str, str, int, str]] = field(default_factory=set)
     stops: set[tuple[str, str, int, str]] = field(default_factory=set)
     exits: dict[tuple[str | None, str | None, str, int, str], int] = field(default_factory=dict)
     segments: dict[tuple[str, int, str], list[float]] = field(default_factory=dict)
@@ -177,6 +179,7 @@ class SampledTrace:
     lines: list[SampledLine] = field(default_factory=list)
     rows: dict[tuple[str, str, int], SampledRows] = field(default_factory=dict)
     hit_W: dict[tuple[str, str, int], float] = field(default_factory=dict)
+    hit_scope: dict[tuple[str, str, int], set[str]] = field(default_factory=dict)
     # the path id of the one surface hit each (surface, line) keeps
     hit_paths: set[str] = field(default_factory=set)
     scope: SampledScope = field(default_factory=SampledScope)
@@ -296,7 +299,8 @@ class SampleTracer(Tracer):
         if emitter.pattern is not None and emitter.pattern.out_of_scope is not None:
             self._issue(emitter.pattern.out_of_scope)
             return None
-        n, issue = self.library.evaluator(emitter.medium).index(wavelength_nm, location=f"source:{emitter.source_id}")
+        evaluator = self.library.evaluator(emitter.medium)
+        n, issue = evaluator.index(evaluator.trace_wavelength(wavelength_nm), location=f"source:{emitter.source_id}")
         if issue is not None or n is None:
             if issue is not None:
                 self._issue(issue)
@@ -314,11 +318,13 @@ class SampleTracer(Tracer):
         else:
             jones = np.array([[0.0 + 0.0j, 1.0 + 0.0j]]) if samples.second_state[k] else np.array([[1.0 + 0.0j, 0.0 + 0.0j]])
         opl = np.zeros(1) if samples.opl is None else samples.opl[k:k + 1].copy()
-        return _Packet(
+        pk = _Packet(
             path_id=f"{root_path_id(emitter.source_id, j, emitter.polarization_component)}.{k}", src=emitter, spectral_index=j,  # type: ignore[arg-type]
             wavelength_nm=wavelength_nm, power0_W=weight_W, medium=emitter.medium, n=n, o=samples.points[k:k + 1].copy(), d=d.copy(),
             e1=e1, e2=e2, jones=jones, alive=np.ones(1, dtype=bool), opl=opl, length=np.zeros(1), gstate=gstate, lineage=[],
         )
+        index_point(pk, self.library.evaluator(emitter.medium), emitter.source_id, self._issue, source=True)
+        return pk
 
     def _close(self) -> None:
         """Turn the sums into the run's ledger entries, surface hits and its one budget issue."""
@@ -333,12 +339,11 @@ class SampleTracer(Tracer):
         fraction = untraced_W / launched_W if launched_W > 0.0 else 0.0
         self.out.issues.append(make_issue(
             ErrorCode.MAX_PATHS, Status.WARNING,
-            f"the sampled rays reached their budget of {self.sampled.step_budget} ray steps ({self.cfg.max_interactions_per_path} "
-            f"per declared sample): {untraced_W:.4g} W ({_PERCENT * fraction:.4g} % of the emitted power) was not traced, which the "
-            "results do not include", budget=["max_interactions_per_path"], untraced_power_W=untraced_W,
+            f"The sampled rays reached their limit of {self.sampled.step_budget} steps and left {untraced_W:.4g} W untraced.",
+            budget=["max_interactions_per_path"], untraced_power_W=untraced_W, step_budget=self.sampled.step_budget,
+            max_interactions_per_path=self.cfg.max_interactions_per_path,
             untraced_power_fraction=fraction, phase="primary", affected_source_ids=sorted({i.source_id for i in self.out.inputs}),
-            suggested_action="reduce what multiplies the rays (partially reflecting surfaces facing each other) or raise "
-                             "max_interactions_per_path"))
+            suggested_action="Raise max_interactions_per_path to increase the sample step budget."))
 
     # --------------------------------------------------------------------------------- what a ray records instead
     def _issue(self, issue: ValidationIssue) -> None:
@@ -417,6 +422,8 @@ class SampleTracer(Tracer):
             self._came_to(pk, SURFACE, surf.surface_id)
             self._did(pk, self.sampled.scope.met_behind, (surf.surface_id, pk.src.source_id, pk.spectral_index))
         termination = super()._interact(pk, surf, h)
+        for hold in pk.held:
+            self.sampled.scope.held.add((hold.surface_id, pk.src.source_id, pk.spectral_index, hold.code))
         self._meeting = None
         return termination
 
@@ -462,6 +469,8 @@ class SampleTracer(Tracer):
         """One ``SurfaceHit`` per surface and line, the first ray's, whose power becomes the sum over the rays
         (``validation/sampled_light.combine_surface_hits``): the exposure reads a power without a beam radius."""
         key = (surf.surface_id, pk.src.source_id, pk.spectral_index)
+        if pk.held:
+            self.sampled.hit_scope.setdefault(key, set()).update(item.surface_id for item in pk.held)
         if key not in self.sampled.hit_W:
             self.sampled.hit_paths.add(pk.path_id)
             super()._record_hit(pk, surf, h, p_in)
@@ -480,7 +489,7 @@ class SampleTracer(Tracer):
         if inter.observation_medium is not None and inter.observation_medium != pk.medium:
             self._issue(make_issue(ErrorCode.MEDIUM_MISMATCH, Status.WARNING,
                                    "the beam medium at the observation plane differs from the declared plane medium",
-                                   location=f"observation:{inter.observation_id}", tracked_medium=pk.medium,
+                                   location=f"observation:{inter.observation_id}", path_ids=[pk.path_id], tracked_medium=pk.medium,
                                    declared_medium=inter.observation_medium))
         half = inter.acceptance_half_angle_deg
         accepted = None if half is None else float(incidence_deg(cos_i, pk.d[0], surf.normal)) <= half
@@ -489,6 +498,8 @@ class SampleTracer(Tracer):
         if rows is None:
             rows = self.sampled.rows[key] = SampledRows()
         d = pk.d[0]
+        if on_area and pk.held:
+            rows.held.update(dict.fromkeys(pk.held))
         rows.sample_index.append(self._sample_index)
         rows.u_mm.append(float(h.u[0]))
         rows.v_mm.append(float(h.v[0]))

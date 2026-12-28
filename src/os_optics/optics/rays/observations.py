@@ -18,6 +18,7 @@ from ...scene.model import InteractionG, Scene, SurfaceG, line_coherence_length_
 from .. import apertures
 from ..gaussian import propagate
 from ..surfaces import Hits, aperture_inside, intersect
+from ..surfaces.geometry import plane_parallel_roundoff
 from .computation import (
     attenuate_field,
     bulk_loss,
@@ -117,11 +118,12 @@ class Observations:
         for si, incident_sign, surface_si in pending:
             surf = surfaces[si]
             along = float(dot(pk.d[0], surf.normal))
-            if abs(along) <= cfg.parallel_dot_tol or (along > 0.0) == (incident_sign > 0.0):
+            parallel = cfg.parallel_dot_tol + plane_parallel_roundoff(surf)
+            if abs(along) <= parallel or (along > 0.0) == (incident_sign > 0.0):
                 continue  # it continues past the plane (or along it): no second crossing here
             # an observation plane is virtual: crossing it is not a physical interaction (max_interactions_per_path)
             denom = dot(pk.d, surf.normal)
-            ok = np.abs(denom) > cfg.parallel_dot_tol
+            ok = np.abs(denom) > parallel
             t = np.where(ok, dot(surf.origin - pk.o, surf.normal) / np.where(ok, denom, 1.0), np.inf)
             reached = pk.alive & ok
             step = np.where(reached, t, 0.0)
@@ -311,7 +313,7 @@ class Observations:
         if inter.observation_medium is not None and inter.observation_medium != pk.medium:
             self.accounting.issue(make_issue(ErrorCode.MEDIUM_MISMATCH, Status.WARNING,
                                    "the beam medium at the observation plane differs from the declared plane medium",
-                                   location=f"observation:{inter.observation_id}", tracked_medium=pk.medium,
+                                   location=f"observation:{inter.observation_id}", path_ids=[pk.path_id], tracked_medium=pk.medium,
                                    declared_medium=inter.observation_medium))
         oid = inter.observation_id or ""
         if pk.chief_obstructed:
@@ -319,32 +321,35 @@ class Observations:
             # active area counts it whole or not at all; one that takes part of it has no computable share (diffraction
             # fills the geometric shadow, so a detector there is not dark either): the path is not followed
             whole, area_fraction, why, beside = obstruction.annulus_on_area(self.cfg, self.quad_rule, pk, surf, h, cos_i)
-            if whole is None and self.passes_area(pk, surf):
-                # (what reaches the area is not computed -- diffraction fills the shadow --: at most the annulus)
-                live = int((pk.alive & pk.pupil_mask()).sum())
-                on_area = int(aperture_inside(inter.active_aperture, h.u, h.v, self.cfg.aperture_edge_tol_mm)[pk.alive & pk.pupil_mask()].sum())
-                self.out.partial_crossings.append(PartialCrossing(
-                    oid, surf.surface_id, pk.src.source_id, pk.spectral_index, pk.wavelength_nm, pk.path_id, pk.chief_power(), on_area,
-                    live, None, inter.absorbing))
-                return None
             if whole is None:
+                live = pk.alive & pk.pupil_mask()
+                on_area = int(aperture_inside(inter.active_aperture, h.u, h.v, self.cfg.aperture_edge_tol_mm)[live].sum())
+                if self.passes_area(pk, surf):
+                    # Diffraction fills the shadow, so at most the annulus reaches the active area.
+                    self.out.partial_crossings.append(PartialCrossing(
+                        oid, surf.surface_id, pk.src.source_id, pk.spectral_index, pk.wavelength_nm, pk.path_id, pk.chief_power(), on_area,
+                        int(live.sum()), None, inter.absorbing))
+                    return None
                 # (where only the capture level decided, the issue names it: it decides what the plane's power leaves out)
                 level = ({"setting": "capture_min_power_fraction", "capture_min_power_fraction": self.cfg.capture_min_power_fraction,
                           "annulus_power_beside_bound": beside} if beside > 0.0 else {})
                 term = self.clipping.annulus_not_followed(
-                    pk, surf, f"observation {oid!r} has an active area that takes part of the annulus ({why})",
-                    envelope_on_area_fraction=area_fraction, **level)
+                    pk, surf, why, observation_id=oid, envelope_on_area_fraction=area_fraction,
+                    pupil_rays_live=int(live.sum()), pupil_rays_on_area=on_area, **level)
                 if term is not None:
                     return term
                 whole, beside = True, 0.0  # (the plane takes part of it: the arrival is recorded, its power not known)
             annulus = AnnulusOnArea(whole, area_fraction, beside)
             if beside > 0.0:
+                assert inter.active_aperture is not None
+                inside = aperture_inside(inter.active_aperture, h.u[:1], h.v[:1], self.cfg.aperture_edge_tol_mm)
                 self.accounting.issue(make_issue(
                     ErrorCode.INCOMPLETE_ENVELOPE, Status.WARNING,
                     f"at most {beside:.3g} of the annular beam's power ({beside * pk.chief_power():.4g} W) may fall beside the "
-                    f"active area of observation {oid!r} (less than capture_min_power_fraction); its whole power is counted",
+                    "active area, within the tolerance for counting its whole power.",
                     location=f"observation:{oid}", path_id=pk.path_id, annulus_power_beside_bound=beside,
-                    suggested_action="use a larger active area if the bound matters"))
+                    annulus_power_beside_upper_W=beside * pk.chief_power(), capture_min_power_fraction=self.cfg.capture_min_power_fraction,
+                    capture_margin_mm=None, active_area_power_fraction=None, chief_ray_inside=bool(inside[0])))
         else:
             annulus = None
         area_share, sampling = None, pk.sampling

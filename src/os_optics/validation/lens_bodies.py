@@ -30,7 +30,7 @@ halfway to it. ``K`` beam radii from its axis the beam carries at most an eighth
 The rays can witness total reflection or a repeated crossing. Absence of a witness does not bound the field.
 Use ``lens_enclosure`` for a separate all-orders bound on each lens face over the continuous launch envelopes,
 or withhold that face's bound with the reason a certificate is unavailable. A splitter tree can grow exponentially. Where its live rays exceed
-``MAX_LIVE_RAYS`` or paths remain after the walk's step limit, the screen is incomplete. Withhold the lens bounds
+``max_lens_live_rays`` or paths remain after the walk's step limit, the screen is incomplete. Withhold the lens bounds
 at this wavelength, without claiming any particular lens holds the light. The other
 surfaces of the scene keep their bounds: light a body holds leaves it only where it meets a face below the critical angle, and
 the counts hold what those partial reflections send on.
@@ -73,8 +73,6 @@ GRAZING_COS = 0.02
 #: to which a face's reflection is the only one.
 REFLECTIONS = 2
 WEAK_REFLECTION = 0.1
-#: Limit simultaneous rays before joining a branching walk's next layer. Every row stores the ray and one flag per surface.
-MAX_LIVE_RAYS = 262144
 #: Rays followed at once.
 BATCH_RAYS = 16384
 #: Rays whose distances to every surface are worked out at once (``_Walk.nearest``).
@@ -467,7 +465,7 @@ class _Walk:
                 if not len(here):
                     continue
                 parts += self.through(i, _Rays(h.point[on], rays.d[here], rays.n[here], rays.passed[here], rays.left[here]), h.normal[on])
-            if sum(len(part.d) for part in parts) > MAX_LIVE_RAYS:
+            if sum(len(part.d) for part in parts) > self.cfg.max_lens_live_rays:
                 self.incomplete = True
                 return
             joined = _joined(parts)

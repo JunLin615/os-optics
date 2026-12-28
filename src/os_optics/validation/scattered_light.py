@@ -67,9 +67,13 @@ def scattered_at_plane(scattered: ScatterTrace | None, observation_id: str) -> t
 
     if scattered is None:
         return ()
-    return tuple(_plane_line(line.line, line.rows.get(observation_id)).model_copy(update={
-        "scatter_surface_id": line.origin.surface_id, "parent_path_id": line.origin.path_id, "power_out_of_scope_at": line.origin.power_scope})
-        for line in scattered.lines)
+    results = []
+    for line in scattered.lines:
+        sample = _plane_line(line.line, line.rows.get(observation_id))
+        scope = tuple(dict.fromkeys((*line.origin.power_scope, *sample.power_out_of_scope_at)))
+        results.append(sample.model_copy(update={"scatter_surface_id": line.origin.surface_id,
+                                                  "parent_path_id": line.origin.path_id, "power_out_of_scope_at": scope}))
+    return tuple(results)
 
 
 def scattered_sources(scattered: ScatterTrace | None) -> tuple[SampledSourceLine, ...]:
@@ -126,21 +130,20 @@ def scatter_issues(trace: TraceOutput, library: MaterialLibrary, scattered: Scat
             continue
         beyond = [o for o in beyond_budget if o.surface_id == surface_id]
         action = "read power_upper_bound_W and untraced_power_W of the planes"
-        why = "light a scattered or sampled ray scatters again, or a calculation of the beams alone"
+        why = "outside the traced rays"
         context: dict[str, object] = {}
         if scattered is not None:
             context["max_scatter_origins"] = scattered.max_origins
             context["origins_beyond_budget"] = len(beyond)
         if beyond:
             context["power_beyond_budget_W"] = correctly_rounded_sum([o.power_W for o in beyond])
-            why = (f"{len(beyond)} of its scatter events lie beyond the {scattered.max_origins} strongest of the run, which "
-                   f"compute_budget.max_scatter_origins lets it trace; else {why}")
+            why = "beyond the scatter origin budget"
             action = (f"raise compute_budget.max_scatter_origins (set_compute_budget) to trace more than {scattered.max_origins} "
                       f"scatter events; {action}")
         issues.append(notice(
             ErrorCode.SCATTERED_LIGHT_NOT_FOLLOWED,
-            f"{power:.4g} W scattered by this surface is not followed as rays ({why}): it may "
-            "reach any plane, whose power is then not complete", location=f"surface:{surface_id}", scattered_power_W=power,
+            f"Surface scatter {why} leaves {power:.4g} W untraced that can reach observation planes.",
+            location=f"surface:{surface_id}", scattered_power_W=power,
             rays_traced=scattered is not None, suggested_action=action, **context))
     for medium, power in sorted(media.items()):
         if not above(f"material:{medium}", power):
@@ -148,12 +151,10 @@ def scatter_issues(trace: TraceOutput, library: MaterialLibrary, scattered: Scat
         ev = library.evaluator(medium)
         issues.append(notice(
             ErrorCode.SCATTERED_LIGHT_NOT_FOLLOWED,
-            f"{power:.4g} W is scattered out of the traced light in the bulk of {medium} (scattering coefficient "
-            f"{ev.scattering_per_mm:.6g} /mm) and not followed: it may reach any plane, whose power is then not complete",
+            f"Bulk scatter leaves {power:.4g} W untraced that can reach observation planes.",
             location=f"material:{medium}", scattered_power_W=power, scattering_coefficient_per_mm=ev.scattering_per_mm,
             anisotropy_g=ev.anisotropy_g,
-            suggested_action="read power_upper_bound_W and untraced_power_W of the planes; the transmitted beams carry "
-                             "exp(-(absorption + scattering) x path) of their power"))
+            suggested_action="Read power_upper_bound_W and untraced_power_W on the observation planes."))
     return issues
 
 

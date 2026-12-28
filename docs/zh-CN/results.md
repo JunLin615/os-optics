@@ -8,6 +8,10 @@
 
 ## 阅读运行目录
 
+`project run --out-dir RUN` 完成后会替换该目录中的上一次运行。若要保留两次运行，请指定新目录。
+运行中断后，可用 `project verify RUN` 检查保存的文件，用 `results freshness RUN --project P` 与项目比对。
+详见[运行目录参考](../engine/RESULTS_AND_EXPORT.md#run-directory-replacement-and-recovery)。
+
 | 文件 | 内容 |
 | --- | --- |
 | `manifest.json` | 整体状态、目标结果、标识和文件哈希 |
@@ -68,6 +72,10 @@ os-optics project verify run
 os-optics results targets run
 os-optics results freshness run --project project.json
 ```
+
+对于 Project 警告，可从 `details` 读取输入值和模型限制。`results targets` 按来源、代码和位置归并超出模型范围的问题。
+运行 `os-optics results describe run` 可逐条查看引擎问题的 `numerical_context` 和 `affected_targets`。
+焦场分析被拒绝时，`error.context` 可列出受影响的光束路径和可用的替代叠加方式。
 
 分别读取以下信息：
 
@@ -143,6 +151,12 @@ os-optics results freshness run --project project.json
 包括使其转向的表面（`turned_at`）以及它在该处可能产生的最大辐照度。这个上界较宽，因此即使到达的光很少，
 额定值也可能无法判定。将 `turned_at` 中的元件移出光束即可消除这部分光。
 
+表面额定值比较中的 `utilization_lower_bound` 和 `utilization_upper_bound` 分别为曝光量下界和上界除以标称额定值。
+请结合比较状态判断是否符合额定值。只有额定值明确覆盖所有光束直径和偏振态时，才能填写
+`"unrestricted_conditions": ["beam_diameter", "polarization"]`，并在 `basis` 中说明依据。
+此时，若仅有追迹中忽略的微弱光可能到达表面，且其他条件适用、曝光量上界不超过阈值，仍可判定符合额定值。
+未知条件请留空。若查表透镜后的曝光量缺少验证，`unvalidated_surfaces` 会列出相应表面。
+
 ## 退出码
 
 `project run`、`workspace run` 和 `validate` 通过 `--status-contract` 选择退出码规则；运行的
@@ -175,6 +189,9 @@ Project 的 `compute_budget` 还控制光源采样。超出采样限额的输入
 使用 `os-optics capabilities` 可查看每个设置的含义和预估计算开销。可调高 `max_lower_boxes`、
 `max_region_boxes` 或 `max_path_boxes`，以收紧光束到达观测面前被截获的功率界限。
 若微弱光导致功率额定值无法判定，可调高 `max_deeper_passes` 以允许更多轮探测追迹。
+每次散射事件的采样光线数上限为 `max_scatter_samples`。若回返光筛查无法给出上界，可查看工作量记录、
+单个实体的 `max_fold_*` 设置或 `max_lens_live_rays`。调高限额允许进行更多计算，仍可能无法得到有限上界。
+相位斜坡、光谱相干性、二次谐波和梯度折射率光路也有各自的采样或积分预算。
 
 有效请求若声明了追迹模型之外的内容，会以状态 `OUT_OF_MODEL_SCOPE` 被拒绝：在 `requirements` 和
 `aggregate` 下退出码为 3，在 `execution` 下为 1。对于不是有效请求的输入，`validate` 在任何规则下都以 1 退出。
@@ -432,6 +449,38 @@ print(results.describe())
 print(results.power_budget())
 Path("arrivals.csv").write_bytes(results.export("arrivals", "csv"))
 ```
+
+## 分析计算量上限
+
+成像、离焦扫描、传感器成像、鬼像、光瞳场、焦场和采样光源场分析均接受可选的 `work_limits` 对象。各项填写正整数，只影响本次请求。
+例如，在成像请求中用 `{"launch_grid":300,"convergence":false,"work_limits":{"launch_grid":300}}` 计算一次每边 300 点的网格。
+单独提高上限不会要求发射更多光线。每个发射圆盘有 90,000 个候选点，启用收敛性检查后，加密网格另有 360,000 个候选点。
+离焦扫描须将这些选项置于 `imaging` 中，在顶层用 `work_limits.focus_offsets_mm` 指定位置数量上限。
+
+用 `os-optics schema imaging-request` 或相应请求的结构定义查看默认值与 `preflight_cost`。
+JSON API 的 `capabilities()["analysis_work_limits"]` 按请求列出这些信息。估算只针对单项操作，未计入其他缓冲区、重复计算和解释器开销。
+提高上限前请检查内存和采样要求。
+
+- 光瞳场的 `fft_size` 按轴检查，自动补零时也生效。仅一个 4098 × 16 的 complex128 平面就占 1,049,088 字节。
+  `output_points` 限制返回矩形的总点数。采样光源场分别用 `padding`、`map_points`、`field_points` 控制各项上限。
+- 焦场检查输出图的边长 `samples` 和请求的采样数 `grid_cells`、`quadrature_nodes`，自动增大采样数和加密可能使用更多点。
+  成像分析的点扩散函数加密到 `work_limits.psf_samples` 为止，该上限须为偶数。
+- 调制器场请求可用 `work_limits` 限制输出网格、衍射级次表、归一化和偏振界限的计算量。要生成 2050 × 3 的方向图，
+  将 `output.samples` 设为 `[2050, 3]`，并将 `work_limits.samples` 设为 `2050`。`work_limits.roi_beam_radii` 接受不小于 1.5 的实数。
+- 谐振腔请求可在顶层用 `work_limits` 限制模式阶数、失谐扫描和加密计算。例如，将 `work_limits.scan_points`
+  与 `injection.scan.points` 均设为 4003。默认值及开销见 `capabilities()["analysis_work_limits"]["cavity-work-limits"]`。降低加密预算可能使区间变宽。
+- 提高 `work_limits.max_bounce_order` 后可请求更多次反射。分支数可能随反射阶数呈指数增长。路径和步数预算及物理适用性检查仍生效。
+
+对 `results irradiance`，用 `--max-samples` 设置每轴点数上限（默认 1001），适用于指定网格和自动网格。
+导出辐照度、用探测器读取运行结果时也可使用该选项。例如，`--samples 257 --max-samples 300` 选取 257 × 257 网格。
+在 Python 和 JSON 查询中用 `"work_limits":{"samples":300}` 设置上限。
+对 `results geometric-psf`，使用 `--max-launch-grid`（默认 512），在 Python 中可传入 `work_limits={"launch_grid": 600}`。
+辐射度分析请求使用 `work_limits` 对象，各积分方法可用的字段分别见
+`os-optics schema reverse-radiometry-work-limits` 和 `os-optics schema forward-radiometry-work-limits`。
+
+[冷光阑分析](cold-stop.md)也支持请求级上限。在探测器模型中（包括嵌套模型），
+`"work_limits": {"pixel_count": 8192}` 允许显式指定或按图幅计算的像素数每轴最多为 8192。
+如需更长的量子效率表，请在同一对象中设置 `qe_rows`。两项上限默认为 4096。
 
 ## 单位与约定
 

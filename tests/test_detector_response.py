@@ -395,3 +395,29 @@ def test_a_field_document_the_structure_check_misses_is_still_the_callers_input(
     out, err = capsys.readouterr()
     assert code == 64 and json.loads(out)["error"]["code"] == "IRRADIANCE_INVALID"
     assert "field.json" in json.loads(out)["error"]["message"] and "Traceback" not in err
+
+
+def test_pixel_limit_applies_to_stated_and_fitted_arrays():
+    light = uniform_map(1.0, samples=9)
+    detector = {"pixel_pitch_mm": [2 / 4098, 2], "fill_factor": 1.0}
+    assert detector_response(light, detector)["pixels"] is None
+    explicit = {**detector, "pixel_count": [4098, 1]}
+    with pytest.raises(DetectorError, match="work_limits.pixel_count"):
+        detector_response(light, explicit)
+    for spec in (detector, explicit):
+        response = detector_response(light, {**spec, "work_limits": {"pixel_count": 4098}})
+        assert response["work_limits"]["pixel_count"] == 4098
+        assert response["pixels"]["count"] == [4098, 1]
+        assert response["totals"]["power_on_pixels_W"] == pytest.approx(4.0, rel=1e-11)
+
+
+def test_qe_limit_preserves_interpolation_and_physical_range():
+    light = uniform_map(1.0)
+    with pytest.raises(DetectorError, match="work_limits.qe_rows"):
+        detector_response(light, {**FULL, "work_limits": {"qe_rows": 1}})
+    table = {"rows": [{"wavelength_nm": i, "qe": i / 5000} for i in range(1, 4098)]}
+    detector = {"quantum_efficiency": table, "work_limits": {"qe_rows": 4097}}
+    assert detector_response(light, detector)["inputs"]["quantum_efficiency"]["value"] == pytest.approx(LAMBDA_NM / 5000)
+    table["rows"][-1]["qe"] = 1.1
+    with pytest.raises(DetectorError):
+        detector_response(light, detector)

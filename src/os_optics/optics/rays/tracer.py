@@ -63,6 +63,7 @@ from typing import Any
 import numpy as np
 from numpy.typing import NDArray
 
+from .held import index_point
 from ...config import NumericalConfig
 from ...contracts.optics import OpticalPath, RaySegment
 from ...errors import ErrorCode, Status, ValidationIssue, make_issue
@@ -96,7 +97,7 @@ from .footprint.bounds import FootprintBounds, _max_radius
 from .footprint.clipping import GEOMETRIC_DIFFRACTION_RATIO, ApertureClipping
 from .footprint.obstruction import Obstruction
 from .footprint.pupil_cells import PupilCells
-from .hits import SurfaceHit
+from .hits import HeldData, SurfaceHit
 from .interactions import crystal as crystal_optics
 from .interactions import interfaces
 from .interactions.crystal import CrystalInteractions
@@ -283,14 +284,14 @@ class Tracer:
     def __init__(self, scene: Scene, library: MaterialLibrary, cfg: NumericalConfig, *, include_pupil: bool = True,
                  recorder: TraceObserver | None = None, watch: frozenset[str] = frozenset(),
                  quad_rule: tuple[Array, Array] | None = None, follow_W: dict[tuple[str, int], float] | None = None,
-                 keep_faint: bool = False, bounding: bool = False, hold_coating_data: bool = False,
+                 keep_faint: bool = False, bounding: bool = False, hold_coating_data: bool = True,
                  record_turned: bool = True) -> None:
         self.paths = PacketOperations(self)
         self.power = TraceAccounting(self)
         self.scene, self.library, self.cfg = scene, library, cfg
         # ``hold_coating_data``: a beam whose chief ray meets a coating outside its data goes on with the data's values at
-        # the nearest stated point, its power behind marked (``_live_coating``, ``ArrivalRecord.held``). Only for a caller
-        # that carries that mark to every quantity it reports (the beams of a run); elsewhere the path ends there.
+        # the nearest stated point, its power behind marked (``_live_coating``, ``ArrivalRecord.held``). Probes carry this mark too
+        # and keep the full root power as their bound.
         self.hold_coating_data = hold_coating_data
         # ``bounding``: a probe trace, whose light only ever raises the bounds of a result -- where a traced beam's power that
         # passes is not computed (a beam without a valid Gaussian state whose pupil rays an aperture cuts) it goes on with its
@@ -485,9 +486,9 @@ class Tracer:
             error = self.omitted_lines.get((src.source_id, j))
             if error is not None:
                 self._issue(make_issue(ErrorCode.NUMERICAL_FAILURE, Status.UNKNOWN,
-                                       f"source line {src.source_id}#{j} could not be traced ({error}). Its power is untraced.",
+                                       "A numerical error left the source line untraced.",
                                        location=f"source:{src.source_id}", spectral_index=j, wavelength_nm=wl,
-                                       error=error, discarded_line=True))
+                                       stage="source_line", error=error, discarded_line=True))
                 self.out.power_flows.append(PowerFlow(SINK_SOURCE_NOT_TRACED, src.power_W * weight, src.source_id,
                                                       j, wl, None, None, src.owner_id, ErrorCode.NUMERICAL_FAILURE.value))
         if self.omitted_lines:
@@ -529,7 +530,7 @@ class Tracer:
         self._report_budget()
         return self.out
 
-    def _drain(self) -> None:
+    def _drain(self, held: dict[HeldData, None] | None = None) -> None:
         """Trace the queued packets, strongest first, while the step budget lasts."""
         while self.schedule.pending():
             pk, traced = self.schedule.pop()
@@ -544,6 +545,8 @@ class Tracer:
                 # A generated second harmonic has the same source and an index offset by its spectrum length.
                 self.failed_line = (pk.src.source_id, pk.spectral_index % len(pk.src.spectrum))
                 raise
+            if held is not None and pk.held:
+                held.update(dict.fromkeys(pk.held))
             checkpoint()  # (one more beam path traced: the run's monitor may stop it here, os_optics/run_control.py)
 
     def trace_probes(self, roots: list[UntracedBranch]) -> list[ProbeOutcome]:
@@ -555,6 +558,7 @@ class Tracer:
         The budget (``max_paths``, ``max_trace_steps``) is the probes' together: a branch met after it is spent is not
         followed (``ProbeOutcome.not_followed_W``; a root itself not followed: ``traced`` False)."""
         traced = [False] * len(roots)
+        held: list[dict[HeldData, None]] = [{} for _ in roots]
         arrivals: list[list[ArrivalRecord]] = [[] for _ in roots]
         hits: list[list[SurfaceHit]] = [[] for _ in roots]
         partial: list[list[PartialCrossing]] = [[] for _ in roots]
@@ -582,7 +586,7 @@ class Tracer:
             self._enqueue(replace(seed, o=seed.o.copy(), d=seed.d.copy(), e1=seed.e1.copy(), e2=seed.e2.copy(),
                                   jones=seed.jones.copy(), alive=seed.alive.copy(), opl=seed.opl.copy(), length=seed.length.copy(),
                                   lineage=list(seed.lineage), segments=[], crossings=dict(seed.crossings)))
-            self._drain()
+            self._drain(held[root])
             arrivals[root].extend(self.out.arrivals[first_arrival:])
             hits[root].extend(self.out.surface_hits[first_hit:])
             partial[root].extend(self.out.partial_crossings[first_partial:])
@@ -592,7 +596,7 @@ class Tracer:
                 heapq.heappush(heap, (-order_power(child.power_W, quantum), order, root, child))
                 order += 1
         return [ProbeOutcome(traced[k], tuple(arrivals[k]), tuple(flows[k]), not_followed[k], not_followed_count[k], tuple(hits[k]),
-                             tuple(partial[k]), tuple(turned[k]))
+                             tuple(partial[k]), tuple(turned[k]), held=tuple(held[k]))
                 for k in range(len(roots))]
 
     def _report_budget(self) -> None:
@@ -616,7 +620,8 @@ class Tracer:
 
     def _root_packet(self, src: SourceG, index: int, wavelength_nm: float, weight: float) -> _Packet | None:
         cfg = self.cfg
-        n_src, issue = self.library.evaluator(src.medium).index(wavelength_nm, location=f"source:{src.source_id}")
+        evaluator = self.library.evaluator(src.medium)
+        n_src, issue = evaluator.index(evaluator.trace_wavelength(wavelength_nm), location=f"source:{src.source_id}")
         if issue is not None or n_src is None:
             if issue is not None:
                 self._issue(issue)
@@ -626,7 +631,8 @@ class Tracer:
             m2x=src.m2x, m2y=src.m2y, bx=src.e1, by=src.e2, cfg=cfg,
         ).located(src.source_id)
         if src.point_pupil_sine is not None and gstate.valid:
-            gstate = gstate.invalidated(ErrorCode.GAUSSIAN_POINT_PUPIL, "a point pupil has no paraxial Gaussian envelope")
+            gstate = gstate.invalidated(ErrorCode.GAUSSIAN_POINT_PUPIL, "a point pupil has no paraxial Gaussian envelope",
+                                       point_pupil_sine=src.point_pupil_sine)
         if gstate.reason is not None and gstate.status is not Status.PASS:
             self._issue(make_issue(gstate.reason, gstate.status, gstate.reason_text, location=f"source:{src.source_id}",
                                    wavelength_nm=wavelength_nm, **gstate.issue_facts(src.source_id)))
@@ -673,7 +679,7 @@ class Tracer:
                                               np.repeat(direction[None, :], n_rays, 0), d, cfg.antiparallel_tol)
         else:
             e1, e2 = e1c.copy(), e2c.copy()
-        return _Packet(
+        pk = _Packet(
             path_id=root_path_id(src.source_id, index, src.polarization_component), src=src, spectral_index=index, wavelength_nm=wavelength_nm,
             power0_W=src.power_W * weight, medium=src.medium, n=n_src, o=o, d=d, e1=e1, e2=e2,
             jones=np.repeat(src.jones[None, :], n_rays, 0).astype(np.complex128), alive=np.ones(n_rays, dtype=bool),
@@ -681,6 +687,8 @@ class Tracer:
             segment_normal=(float(direction[0]), float(direction[1]), float(direction[2])),  # (the source plane)
             launch_spread=launch_spread,
         )
+        index_point(pk, self.library.evaluator(src.medium), src.source_id, self._issue, source=True)
+        return pk
 
     def _flow(self, pk: _Packet, kind: str, power_W: float, surface: SurfaceG | None, detail: str) -> None:
         """Record traced power leaving the beams (``PowerFlow``). A branch whose power is not known books nothing: the power
@@ -1285,8 +1293,8 @@ class Tracer:
             left = int((pk.alive & pk.pupil_mask()).sum())
             if left < annulus_before:  # the interaction retired rays of the annulus (other side, TIR, grazing, coating range)
                 return self.clipping.annulus_not_followed(
-                    pk, surf, f"{annulus_before - left} of its {annulus_before} pupil rays do not take the interaction its reference "
-                    f"axis takes at {surf.surface_id}", pupil_rays_cut=annulus_before - left)
+                    pk, surf, f"{annulus_before - left} of {annulus_before} pupil rays diverge from the reference interaction",
+                    pupil_rays_cut=annulus_before - left, pupil_rays_live=annulus_before)
         return termination
 
     def _geometry_orders(self) -> bool:
@@ -1307,11 +1315,9 @@ class Tracer:
         if key not in self._grating_reported:
             self._grating_reported.add(key)
             self._issue(make_issue(ErrorCode.GRATING_RESPONSE_UNAVAILABLE, Status.UNKNOWN,
-                                   f"{pk.wavelength_nm!r} nm light from a grating order of mixed TE and TM meets {surf.surface_id}, whose share "
-                                   "depends on the polarization: the response states powers, not the relative phase of the two "
-                                   "components, so its power is not known from here on and its direction is",
-                                   location=f"surface:{surf.surface_id}", path_id=pk.path_id, wavelength_nm=pk.wavelength_nm, incident_power_W=power, reason="POLARIZATION",
-                                   suggested_action="send purely TE or purely TM light to the grating to keep the order's polarization known"))
+                                   "Power after this polarization-dependent surface is unknown because the grating response "
+                                   "omits the relative phase of the TE and TM components.",
+                                   location=f"surface:{surf.surface_id}", path_id=pk.path_id, wavelength_nm=pk.wavelength_nm, incident_power_W=power, reason="POLARIZATION"))
         self._flow(pk, SINK_UNMODELLED_RESPONSE, power, surf, "grating order of unknown polarization")
         pk.jones = np.zeros_like(pk.jones)
         pk.power_bound_W, pk.polarization_open = power, False
@@ -1433,9 +1439,7 @@ class Tracer:
             f"the power of beam {pk.path_id} behind {surf.surface_id} is not computed, at most {power:.4g} W: {why}",
             location=f"surface:{surf.surface_id}", path_id=pk.path_id, power_upper_bound_W=power, untraced_power_W=power,
             reason_code=reason.value, **pk.gstate.issue_facts(surf.surface_id), **ctx,
-            suggested_action="Read numerical_context.power_upper_bound_W as a bound. For geometry at monitor crossings, "
-                             "use 'os-optics results rays RUN --path PATH_ID' on a saved run with full ray data. "
-                             "The transmitted power remains unknown."))
+            suggested_action="Read numerical_context.power_upper_bound_W and inspect the geometry with os-optics results rays RUN --path PATH_ID."))
         self._power_not_computed(pk, surf, TRUNCATED_NOT_FOLLOWED)
         return None
 

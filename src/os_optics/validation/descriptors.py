@@ -82,21 +82,15 @@ def _geometric(name: str, unit: str, definition: str, *, gaussian: bool) -> Metr
                             model_basis=GEOMETRIC_PAIR, validity=validity)
 
 
-COHERENCE_VALIDITY = ("reads the source coherence (linewidth_nm or coherence_length_mm; a source that declares none is taken "
-                      "as monochromatic, the value stated with its value_basis entry at a degree of coherence of 1, or at the "
-                      "other source's coherence length where the other source of the pair declares one, and a target judged "
-                      "from 0 up to that value; where the two paths' group-delay dispersions differ, an ESTIMATE value_basis "
-                      "entry, coherence_factor_max the largest any shorter coherence length of the first source gives, and "
-                      "a target judged from 0 up to the value at coherence_factor_max) and the beams' relative group delay; where the delay is not "
-                      "determined (an element without a thickness, a coating without a stated phase or group-delay bound) the "
-                      "value is stated at no added delay at those passes with an ESTIMATE value_basis entry and decides no "
-                      "target; within the coatings' group-delay bounds the value is stated at the traced delay and a target "
-                      "is judged on the interval they leave, whatever its width (where only one source of the pair declares "
-                      "its coherence: an ESTIMATE value_basis entry, coherence_factor_max 1, no "
-                      "coherence_factor_min, and a target judged from 0 up to the value at coherence_factor_max); UNKNOWN (COHERENCE_UNDEFINED) where a medium "
-                      "states no group index at the wavelength, where a pulsed source states no coherence, or where the delay "
-                      "lies near a multiple of a pulsed source's period length c / f_rep (its pulses may be mutually "
-                      "coherent)")
+COHERENCE_VALIDITY = (
+    "Uses linewidth_nm or coherence_length_mm and relative group delay. For unstated continuous-wave coherence, "
+    "the estimate uses monochromatic light or the other source's stated coherence length. Grading includes zero "
+    "and the largest allowed coherence (coherence_factor_max accounts for differential dispersion). Coating delay "
+    "bounds give a grading interval around the traced delay. With only one declared coherence length and bounded "
+    "delay uncertainty, use [0, 1]. Unbounded delay gives an ungraded estimate at zero added delay. "
+    "UNKNOWN (COHERENCE_UNDEFINED) for missing group index, undeclared pulsed coherence or possible pulse overlap "
+    "near multiples of c / f_rep"
+)
 COHERENCE_LENGTH_VALIDITY = ("needs the source coherence (linewidth_nm or coherence_length_mm); a source that declares none has "
                              "no coherence length (UNKNOWN)")
 OVERLAP_VALIDITY = ("needs valid Gaussian states of both beams; two beams that do not overlap on the plane (BEAMS_NOT_OVERLAPPING) "
@@ -107,27 +101,23 @@ NO_OVERLAP_GEOMETRY = ("where the two beams do not overlap on the plane (BEAMS_N
                        "NOT_APPLICABLE, not graded")
 
 #: What a power on a plane with no traced arrival is, and what a plane through a surface's hit point reads.
-PLANE_POWER_VALIDITY = ("a plane with no traced arrival reads 0 W only where it is KNOWN_ZERO (every launched watt ended somewhere known and "
-                        "no light the trace does not follow reaches it above the line's negligible level, negligible_power_fraction of its input); where light the trace followed or light of unknown fate may reach "
-                        "it the plane has no power value (untraced_power_W and power_upper_bound_W stand beside it; BOUNDED from 0 where only "
-                        "followed light may arrive, else UNKNOWN), and the target is "
-                        "graded on [0, bound of the light followed to the plane] with any selector that selects no arrival: a maximum at or above "
-                        "the bound is MET, a minimum above it UNMET, else INDETERMINATE (INDETERMINATE where part of that light has an unknown fate "
-                        "or no finite bound); where only light left out as negligible may add, the target is decided when "
-                        "both ends of [0, bound] agree. A plane without an active area counts light within the scene's extent; a monitor beyond it needs "
-                        "its active area stated. A plane through a physical surface's chief-ray hit point reads the power arriving at "
-                        "that surface before the interaction (arrivals[].surface_coincidence, code SURFACE_COINCIDENT_ARRIVAL)")
+PLANE_POWER_VALIDITY = (
+    "Without a traced arrival, only KNOWN_ZERO reads 0 W. BOUNDED and UNKNOWN retain any supported "
+    "power_upper_bound_W beside untraced_power_W. Empty selections grade from zero to the bound for possible "
+    "arrivals. Unknown fate or no finite bound leaves the target INDETERMINATE. For negligible omissions both "
+    "ends must agree. A plane without active area covers the scene extent. At a coincident surface hit, read "
+    "incident power before the interaction (arrivals[].surface_coincidence, SURFACE_COINCIDENT_ARRIVAL)"
+)
 #: What the exposure bounds count inside solids and lenses, withhold and do not count (``EXPOSURE_MODEL``, ``power_rating_utilization``).
-EXPOSURE_NOT_COUNTED = ("the internal folds of a plane-faced solid (a cube's diagonal and faces, a penta prism's mirrors, total internal "
-                        "reflection there) counted: its certified closed walks add to the open paths' count, and a solid without a certified "
-                        "sum of them is a closed return, as is a plane-faced solid the fold analysis does not take (two or more media, a crystal, faces that "
-                        "bound no one convex body) whose faces may close a fold; exposure on curved lens bodies requires an "
-                        "all-orders count over the launch envelopes of left-out light. For certified spherical singlets the field "
-                        "count includes total and partial reflections and repeated sweeps through a train. Use at least this count "
-                        "in place of open-path crossings on those faces. A sampled total reflection or repeated refraction, "
-                        "an unfinished walk or no such certificate withholds the lens bound (EXPOSURE_BOUND_WITHHELD). "
-                        "A wedge that may return"
-                        " light by total internal reflection or a tilted stack without a certified sum is a closed return")
+EXPOSURE_NOT_COUNTED = (
+    "certified internal folds add to open paths. Treat possible folds without a certified sum, including "
+    "wedge and tilted-stack returns, as closed returns. The curved lens screen follows sampled light through "
+    "at most two lens reflections and includes weak turns at mirrors, splitters and planes. Lens faces also "
+    "require an all-orders count over the launch envelopes, including total and partial reflections and "
+    "return sweeps through a train. Use at least this field count on those faces. Critical-angle crossings, "
+    "repeated refraction at a face, unfinished walks or a missing certificate withhold lens bounds "
+    "(EXPOSURE_BOUND_WITHHELD)"
+)
 
 DESCRIPTORS: tuple[MetricDescriptor, ...] = (
     _obs("power_W", "W", "Power the plane receives from the matching beams, the sum of their powers with no interference term (counted "
@@ -255,7 +245,7 @@ DESCRIPTORS: tuple[MetricDescriptor, ...] = (
                    "the overlap below that limit"),
     _pair("coherence_length_mm", "mm", "Coherence length of the pair (the smaller of the two sources').", validity=COHERENCE_LENGTH_VALIDITY),
     _pair("coherence_margin", "1", "1 - |OPD| / L_c.", sign="positive = within the coherence length", validity=COHERENCE_VALIDITY),
-    _pair("coherence_factor", "1", "|gamma| = exp(-(OPD / L_c)^2) (Gaussian-spectrum model).", validity=COHERENCE_VALIDITY),
+    _pair("coherence_factor", "1", "Magnitude of Gaussian-spectrum coherence after group delay and dispersion (InterferenceResult.coherence_factor).", validity=COHERENCE_VALIDITY),
     _pair("spatial_overlap_ratio", "1", "Normalized overlap integral of the two Gaussian envelopes on the plane.", validity=OVERLAP_VALIDITY),
     _pair("polarization_overlap", "1", "|e_a* . e_b| of the two normalized 3D field vectors."),
     _pair("intensity_balance", "1", "min(I_a, I_b) / max(I_a, I_b) at the envelope-product maximum (peak_position_uv_mm: the centre of "
@@ -335,7 +325,7 @@ DESCRIPTORS: tuple[MetricDescriptor, ...] = (
                                  "series of its returns where one converges, and a possible return without one leaves every "
                                  "surface it may reach without an upper bound (OUT_OF_MODEL_SCOPE); a pair whose gain bound is 1 "
                                  "and a coating use outside its record leave a surface without one too (EXPOSURE_BOUND_WITHHELD); "
-                                 + EXPOSURE_NOT_COUNTED + "; no thermal or damage model",
+                                 + EXPOSURE_NOT_COUNTED + ". No thermal or damage model.",
                      validity="UNKNOWN when the element has no rating (POWER_RATING_MISSING), when no rating applies to the "
                               "light (POWER_RATING_CONDITIONS_MISMATCH: a condition differs with no established relationship), "
                               "when a rating states a condition the light cannot be checked against -- a pulse count (the Project "

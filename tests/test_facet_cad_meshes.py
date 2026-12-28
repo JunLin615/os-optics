@@ -16,6 +16,8 @@ import time
 import numpy as np
 import pytest
 
+from surface_fact_helpers import assert_facts
+
 from os_optics import validate
 from os_optics import builders as B
 from os_optics.contracts import FacetApproximation, MeshFacetGroup
@@ -158,7 +160,17 @@ def test_a_face_fitted_farther_than_its_stated_fraction_of_the_size_is_stated_in
     assert notice.status.value == "NOT_APPLICABLE" and notice.location == "component:P/surface:body"
     assert notice.numerical_context["faces"] == [f"P/body.t{bent.first}"] and notice.numerical_context["face_count"] == 1
     assert notice.numerical_context["max_face_deviation_mm"] == worst == bent.deviation_mm
-    assert notice.numerical_context["part_size_mm"] == extent
+    diagonal = np.linalg.norm(np.ptp(vertices, axis=0))
+    # The cross product of the diagonals gives each quadrilateral's area normal.
+    deviations = []
+    for face in CUBE_FACES:
+        points = np.array(vertices)[face]
+        a, b, c, d = points
+        deviations.append(np.ptp(points @ unit(np.cross(c - a, d - b))) / 2)
+    expected = [f"P/body.t{2 * k}" for k, gap in enumerate(deviations) if gap > 1e-5 * diagonal]
+    assert_facts(notice, faces=expected, face_count=len(expected), max_face_deviation_mm=pytest.approx(max(deviations), abs=1e-12),
+                 part_size_mm=pytest.approx(diagonal), notice_fraction=1e-5,
+                 coplanar_tolerance_mm=pytest.approx(min(4 * math.sqrt(3.0) * 0.001, 1e-4 * diagonal)))
     # the stated deviation is the farthest corner of the face from its traced plane (computed here), and the four corners do
     # not lie in one plane (the bend is in the data: the lifted corner is off the plane of the other three)
     n, o = np.array(bent.normal), np.array(bent.origin)
@@ -356,7 +368,7 @@ def test_a_beam_without_a_gaussian_state_on_a_ridge_books_the_pupil_share_beyond
         ctx = issue.numerical_context
         cut, live = ctx["pupil_rays_cut"], ctx["pupil_rays_live"]
         assert 0 < cut < live and ctx["loss_fraction"] == pytest.approx(cut / live, rel=1e-15)
-        assert issue.status.value == "OUT_OF_MODEL_SCOPE" and "no valid Gaussian state" in issue.message
+        assert issue.status.value == "OUT_OF_MODEL_SCOPE" and ctx["facet_surface"] == "P/prism"
         entries = result.power_budget.entries
         # (the light through the pinhole 10 mm behind the 0.3 mm waist; the light beside it goes on as a branch of its own)
         radius2 = 0.3 ** 2 * (1.0 + (10.0 * WL * 1e-6 / (math.pi * 0.3 ** 2)) ** 2)
@@ -381,11 +393,14 @@ def test_a_withheld_bound_notice_names_a_bounded_number_of_pairs_and_counts_them
     # (the cube is a convex plane-faced solid: its internal folds are analysed, and its lossless total internal reflections
     # leave them without a certified sum -- a closed return through its faces, named as one solid's)
     (folded,) = [i for i in notices if i.numerical_context["cause"] == "CLOSED_RETURN_NOT_BOUNDED"]
-    assert "the faces C/c.t0, C/c.t2, C/c.t4, C/c.t6, C/c.t8, C/c.t10 of one solid" in folded.message
+    faces = {f"C/c.t{k}" for k in range(0, 12, 2)}
+    assert folded.numerical_context["closed_return_kinds"] == "solid_folds"
+    assert [set(cycle.split(", ")) for cycle in folded.numerical_context["closed_return_surfaces"]] == [faces]
     ctx = notice.numerical_context
     # six faces facing each other inside the glass (total internal reflection: gain bound 1): 15 pairs, 12 named
     assert ctx["return_pair_count"] == 15 and len(ctx["return_pair_surfaces"]) == NAMED_RETURNS
-    assert notice.message.count(" and C/c.t") == NAMED_RETURNS and "15 pairs of surfaces (among them" in notice.message
+    pairs = {frozenset(pair.split(", ")) for pair in ctx["return_pair_surfaces"]}
+    assert len(pairs) == NAMED_RETURNS and all(len(pair) == 2 and pair <= faces for pair in pairs)
 
 
 def test_a_plane_of_two_thousand_corners_is_traced_as_one_patch():

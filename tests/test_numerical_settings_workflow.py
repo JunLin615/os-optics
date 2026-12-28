@@ -148,7 +148,8 @@ def test_an_engine_request_whose_rule_the_machine_cannot_hold_is_a_named_invalid
         assert result["status"] == "FAIL"
         (issue,) = result["issues"]
         assert issue["code"] == "INVALID_INPUT" and issue["location"] == QUADRATURE_SETTING
-        assert issue["message"].startswith(f"{QUADRATURE_SETTING} is {2**53 - 1}: ")
+        assert issue["numerical_context"]["reason"] == "QUADRATURE_MEMORY"
+        assert issue["numerical_context"]["nodes"] == 2**53 - 1
         assert result["outcome"]["execution"]["outcome"] == "FAILED"
 
 
@@ -359,10 +360,12 @@ def test_a_capability_descriptor_names_the_controls_a_project_sets():
     trace = capability_descriptor("beam_trace")
     assert {"power_epsilon_W", "gaussian_scope_divergence_rad"} <= set(trace["numerical_settings"])
     assert {"max_lower_boxes", "max_region_boxes", "max_path_boxes"} <= set(trace["compute_budget"])
-    assert "max_deeper_passes" in capability_descriptor("surface_exposures")["compute_budget"]
+    assert {"max_deeper_passes", "max_lens_live_rays"} <= set(capability_descriptor("surface_exposures")["compute_budget"])
+    assert {"max_fold_cones", "max_fold_widenings", "max_fold_levels", "max_fold_child_pairs", "max_fold_rounds"} <= set(
+        capability_descriptor("untraced_light")["compute_budget"])
     pairs = capability_descriptor("beam_pairs")
     assert {"interference_wavelength_tol_nm", "interference_min_overlap"} <= set(pairs["numerical_settings"])
-    assert pairs["compute_budget"] == ["max_interference_pairs"]
+    assert pairs["compute_budget"] == ["max_interference_pairs", "max_coherence_intervals"]
     # (the two work budgets the lowering and the scatter rays read)
     assert {"max_mesh_patches", "max_emitter_samples", "max_density_lines", "max_speckle_realizations"} <= set(
         capability_descriptor("scene")["compute_budget"])

@@ -155,7 +155,7 @@ def test_a_lens_between_the_source_and_the_input_mirror_bounds_the_injection_by_
     doc = _fed(extra=(lens,), models=(plano_convex_model("pcx"),), materials=[nbk7()])
     analysis = _analyse(doc, {"source_id": "S", "beam": "SOURCE", "detuning_Hz": 0.0})
     record = _beam_is_not_the_source_s(analysis)
-    assert "L/S1" in record["source_problem"]["message"] and record["traced_arrival"]["met"] == ["L/S1:refract", "L/S2:refract"]
+    assert record["traced_arrival"]["met"] == ["L/S1:refract", "L/S2:refract"]
     lam = LAMBDA_NM * 1e-3
     n = math.sqrt(1.0 + sum(float(b) * lam * lam / (lam * lam - float(c)) for b, c in zip(NBK7_SELLMEIER["b"], NBK7_SELLMEIER["c_um2"])))
     arriving = _value(analysis, "injected_power_W")
@@ -175,7 +175,7 @@ def test_a_source_of_several_lines_leaves_the_injection_without_a_power_and_the_
     model["spectral_lines"] = [{"wavelength_nm": LAMBDA_NM, "power_w": 1.0}, {"wavelength_nm": 532.0, "power_w": 1.0}]
     analysis = _analyse(doc, {"source_id": "S", "beam": "SOURCE", "detuning_Hz": 0.0})
     record = _beam_is_not_the_source_s(analysis)
-    assert "not a single-line Gaussian beam" in record["source_problem"]["message"]
+    assert record["source_problem"]["model_kind"] == "GAUSSIAN_BEAM" and record["source_problem"]["wavelength_nm"] is None
     for quantity_id in ("injected_power_W", *POWERS):
         assert analysis.quantity(quantity_id).state.value == "OUT_OF_MODEL_SCOPE" and analysis.quantity(quantity_id).value is None
     _own_quantities_stand(analysis, _analyse(doc, None))
@@ -319,7 +319,8 @@ def test_a_cavity_target_in_another_unit_is_not_assessed_and_the_check_warns():
         warnings = project_warnings(load_project(doc), lower_project(doc, None))
         assert [w["code"] for w in warnings] == (["TARGET_UNIT_MISMATCH"] if unit == "MHz" else [])
         if unit == "MHz":
-            assert row["reason"] == "TARGET_UNIT_MISMATCH" and "cavity analysis" in warnings[0]["message"]
+            assert row["reason"] == "TARGET_UNIT_MISMATCH" and row["unit"] == "MHz"
+            assert (warnings[0]["details"]["unit"], warnings[0]["details"]["metric_unit"]) == ("MHz", "Hz")
     assert json_api.capabilities()["cavity_analysis"]["target_metric_units"]["cavity_linewidth_Hz"] == "Hz"
 
 
@@ -593,7 +594,7 @@ def test_a_source_with_m2_above_one_is_bounded_as_light_not_resolved_by_its_own_
     for quantity_id in POWERS:
         quantity = analysis.quantity(quantity_id)
         assert quantity.state.value == "BOUNDED" and quantity.reason == "SOURCE_NOT_FUNDAMENTAL_MODE" and quantity.value is None
-        assert quantity.interval.kind.value == "PROVEN" and quantity.interval.lower == 0.0 and "M^2 is 1.3" in quantity.message
+        assert quantity.interval.kind.value == "PROVEN" and quantity.interval.lower == 0.0
     assert analysis.quantity("circulating_power_W").interval.upper == pytest.approx(POWER * 0.009 / (1.0 - 0.99) ** 2, rel=1e-12)
     assert analysis.quantity("transmitted_power_W").interval.upper == pytest.approx(POWER * PEAK, rel=1e-12)
     for quantity_id in ("transmitted_power_W", "reflected_power_W", "lost_power_W"):

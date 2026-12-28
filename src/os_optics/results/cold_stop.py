@@ -618,7 +618,7 @@ _NAMES = {
     "cold_stop_fill_ratio_within_tolerance": "Smallest cold_stop_fill_ratio over the nominal and all extreme cold stops",
 }
 _NOT_COUNTED = (
-    ("warm_emission_of_optics", "the lens, its coatings and the windows also emit. Their light is not counted"),
+    ("warm_emission_of_optics", "The model omits emission from the lens, its coatings and the windows."),
     ("reflections_of_the_cold_detector", "light the detector sees by reflection, narcissus included, is not followed"),
     ("scattered_light", "scatter from mounts, shield and surfaces is not followed"),
 )

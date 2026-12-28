@@ -191,7 +191,7 @@ def test_the_excitation_is_the_named_wavelength_delivered_to_the_plane():
     assert quantities["photocurrent_A"].value == 0.0 and quantities["lock_in_snr"].value == 0.0
 
 
-def test_an_excitation_that_is_not_known_refuses_the_project():
+def test_missing_excitation_is_a_bad_reference_but_unknown_excitation_leaves_emission_open():
     document = chain_project(fluorescence(excitation={"observation_id": "sample_plane", "wavelength_nm": 500.0}))
     with pytest.raises(LocalRunError) as error:
         run_optical_project(document)
@@ -205,10 +205,17 @@ def test_an_excitation_that_is_not_known_refuses_the_project():
     dark["optical_models"].append({"model_id": "g", "model": {
         "model_kind": "DIFFRACTION_GRATING", "model_version": "1", "mode": "TRANSMISSION", "line_density_per_mm": "300", "orders": [0],
         "clear_half_widths_mm": ["12", "12"], "edge_half_widths_mm": ["12.5", "12.5"], "status": "SPECIFIED"}})
-    with pytest.raises(LocalRunError) as error:
-        run_optical_project(dark)
-    (problem,) = error.value.problems
-    assert problem.code.value == "SAMPLE_EXCITATION_NOT_KNOWN" and "not complete" in problem.message
+    run = run_optical_project(dark)
+    record = sample_record(run)
+    assert record.excitation_unbounded_reason and record.emitted_power_W == 0.0
+    assert next(c for c in run.request.project.components if c.instance_id == "S").emitter is None
+    assert run.result.observations[2].power_upper_bound_W is None
+    assert run.result.observations[2].quantity_state.value == "UNKNOWN"
+    assert run.result.power_budget.conserved
+    lines = [line for line in run.result.power_budget.lines if line.source_id == "S"]
+    assert len(lines) == len(record.lines)
+    assert all(line.emission_unbounded_reason and line.input_power_W == 0.0 for line in lines)
+    assert "SOURCE_NOT_DERIVED" in run.result.observations[2].message
 
 
 RAMAN = {"model_kind": "RAMAN", "excitation": {"observation_id": "sample_plane", "wavelength_nm": 488.0},
@@ -296,15 +303,33 @@ def test_a_sample_only_untraced_light_may_excite_leaves_its_light_undecided():
     assert run.result.power_budget.conserved
 
 
-def test_an_excitation_nothing_bounds_needs_an_absorbing_plane():
+def test_unbounded_excitation_keeps_the_traced_lower_end_and_marks_what_it_omits():
     """Between the bare faces of a lens light may be held and cross a transparent plane again and again. An absorbing excitation plane, behind the
     sample, receives it once."""
 
-    with pytest.raises(LocalRunError) as error:
-        run_optical_project(_excitation_lens(chain_project(), coated=False))
-    (problem,) = error.value.problems
-    assert problem.code.value == "SAMPLE_EXCITATION_NOT_KNOWN" and "an absorbing excitation plane receives it once" in problem.message
-    document = _excitation_lens(chain_project(), coated=False)
+    model = fluorescence(sampling={"sample_count": 512, "seed": 1})
+    targets = [{"target_id": "sample", "metric": "power_W", "observation_id": "D", "source_id": "S", "maximum": 1.0},
+               {"target_id": "pump", "metric": "power_W", "observation_id": "dump", "source_id": "L", "maximum": 1.0},
+               {"target_id": "snr", "metric": "detector_snr", "observation_id": "D", "minimum": 1.0}]
+    detection = {"detector": {"quantum_efficiency": QE, "electrical": electrical()}}
+    document = _excitation_lens(chain_project(model, detection=detection, targets=targets), coated=False)
+    run = run_optical_project(document)
+    record = sample_record(run)
+    assert record.excitation_unbounded_reason and record.excitation_power_max_W is None
+    assert record.emitted_power_W > 0.0 and run.result.power_budget.conserved
+    detector = run.result.observations[2]
+    assert detector.quantity_state.value == "BOUNDED" and detector.power_upper_bound_W is None
+    current = detection_of(run)["photocurrent_A"]
+    assert current.value > 0.0 and current.interval is None
+    spectral = next(row for row in detector.power_by_wavelength if row.wavelength_nm == 520.0)
+    assert not spectral.complete and spectral.untraced_power_W is None
+    for basis in (detector.value_basis["total_power_W"], current.value_basis["value"], spectral.value_basis["power_W"]):
+        omitted = {part.part.value: part for part in basis.omitted}
+        assert omitted["SOURCE_NOT_DERIVED"].at == ("source:S",)
+        assert omitted["SOURCE_NOT_DERIVED"].upper is None
+    assert {t.target_id: t.assessment.value for t in run.result.targets} == {
+        "sample": "INDETERMINATE", "pump": "MET", "snr": "INDETERMINATE"}
+    document = _excitation_lens(chain_project(model), coated=False)
     document["observations"][0] = {**plane("sample_plane", (1.0, 0.0, 0.0), radius_mm=5.0), "absorbing": True}
     record = sample_record(run_optical_project(document))
     assert record.excitation_power_W < record.excitation_power_max_W <= 1e-3
@@ -775,6 +800,10 @@ def test_a_fluorescence_sample_beyond_the_thin_sample_limit_is_computed_and_its_
         assert record.validity == () and "validity" not in record.model_dump(mode="json")
         return
     (check,) = record.validity
+    issue = next(i for i in run.model_scope_issues if i.code == "SAMPLE_OUTSIDE_THIN_LIMIT")
+    assert issue.numerical_context["process"] == "FLUORESCENCE"
+    (row,) = issue.numerical_context["checks"]
+    assert (row["parameter"], row["maximum"], row["observed"]) == (parameter, pytest.approx(limit), observed)
     assert (check.parameter, check.maximum, check.observed, check.within, check.at) == (parameter, pytest.approx(limit), observed, False,
                                                                                         ("component S",))
 

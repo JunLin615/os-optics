@@ -234,7 +234,7 @@ def test_a_plane_without_an_active_area_far_from_the_beam_stays_a_known_zero_and
     assert result.targets[0].assessment.value == "MET" and result.targets[0].value == 0.0
     assert "within 1000 mm" in obs.message and "state an active area or end the leg on a dump" in obs.message
     (issue,) = [i for i in result.issues if i.code.value == "OBSERVATION_NOT_REACHED"]
-    assert "within 1000 mm" in issue.message
+    assert issue.numerical_context["laboratory_reach_mm"] == 1000.0
 
 
 def test_a_dark_plane_with_an_active_area_or_beside_no_escaping_beam_has_no_such_clause():
@@ -987,7 +987,7 @@ def test_a_diffracted_plane_is_told_what_makes_it_readable():
     side = B.observation_plane("T", position=(150.0, 5.0, 0.0), normal=Y, radius_mm=20.0)
     result = run(_pinhole(0.1, side))
     (issue,) = [i for i in result.issues if i.code.value == "OBSERVATION_NOT_REACHED"]
-    assert "open the aperture" in issue.suggested_action and "max_paths" not in issue.suggested_action
+    assert "power_upper_bound_W" in issue.suggested_action and "max_paths" not in issue.suggested_action
 
 
 # -------------------------------------------------------------------------------- a plane's issues and the threshold

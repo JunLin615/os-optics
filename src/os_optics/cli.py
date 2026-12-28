@@ -122,6 +122,7 @@ from .cli_exit import (
 )
 from .compare import compare_results
 from .contracts.outcome import ResultOutcome
+from .contracts.result_limits import RESULT_LIMIT_SCHEMAS
 from .contracts.request import ValidationRequest
 from .contracts.results import ValidationResult
 from .validation import validate_json
@@ -731,7 +732,7 @@ def _design_schema(which: str) -> dict:
     from .contracts.thermal import ThermalSweepRequestV1
     from .contracts.through_focus import ThroughFocusImagingRequestV1
 
-    model = {"project": ProjectDocumentV2, "local-validation": LocalValidationRecordV1, "catalog": PublicOpticalCatalogV2,
+    model = {**RESULT_LIMIT_SCHEMAS, "project": ProjectDocumentV2, "local-validation": LocalValidationRecordV1, "catalog": PublicOpticalCatalogV2,
              "optical-scene": OpticalSimulationSceneV1, "assembly-validation": AssemblyLocalValidationV1,
              "linear-optical-network": LinearOpticalNetworkV1, "pupil-field-request": PupilFieldRequestV1, "detector-model": DetectorModelV1,
              "focal-field-request": FocalFieldRequestV1, "imaging-request": ImagingRequestV1, "through-focus-imaging-request": ThroughFocusImagingRequestV1,
@@ -866,7 +867,7 @@ def _main(argv: list[str] | None, prog: str, started: dict | None = None) -> int
                                             "linear-optical-network", "pupil-field-request", "detector-model", "focal-field-request",
                                             "imaging-request", "through-focus-imaging-request", "sensor-imaging-request", "cold-stop-request", "ghost-request", "field-request", "modulator-field-request", "thermal-sweep-request", "analysis-result", "assembly-plan",
                                             "assembly-plan-ops", "design-bom", "purchase-bom", "bom-review", "public-mechanical-catalog",
-                                            "request", "result"])
+                                            *RESULT_LIMIT_SCHEMAS, "request", "result"])
     p_cmp = sub.add_parser("compare", help="compare two Engine result JSON files within the cross-runtime tolerances")
     p_cmp.add_argument("left")
     p_cmp.add_argument("right")
@@ -908,35 +909,9 @@ def _main(argv: list[str] | None, prog: str, started: dict | None = None) -> int
     p_run = proj_sub.add_parser("run", help="simulate the Project; with --out-dir write results, local validation record and 3D optical view",
                                 description=RUN_DESCRIPTION, epilog=EXIT_CODE_HELP)
     p_run.add_argument("project", help="path to a Project JSON file")
-    p_run.add_argument("--out-dir", help="write the run directory here (manifest.json, simulation_result.json, local_validation.json, "
-                                         "optical_scene.json, optical_scene.glb, ray_data.json, ...). A run that completes "
-                                         "replaces the run there: its files are written to temporary names first and moved "
-                                         "into place once all are written, and files of the earlier run the new one does not "
-                                         "write are removed. A run that does not complete -- a usage error, a refused Project, "
-                                         "a stop, a failure before the run is moved into place -- leaves the directory as it "
-                                         "found it: the earlier run there still verifies, and 'results freshness' says whether "
-                                         "it is current for a Project. A failure or Ctrl-C while the run is moved into place (a "
-                                         "file held open elsewhere) leaves what a process killed there leaves: past the move's "
-                                         "first step, no manifest.json, so no run that verifies, and the Engine's records of what "
-                                         "is there (.manifest.json.earlier, the staged .manifest.json.partial). The first step "
-                                         "removes the run files of each configuration that did not run this time, then the stop "
-                                         "records, then the configurations' manifests, then the directory's own. Stopped while "
-                                         "those run files are removed (one held open elsewhere), it leaves the directory's "
-                                         "manifest.json and that configuration's, without the run files removed before: "
-                                         "'project verify' then reports INCONSISTENT (exit 66), naming them as missing. Stopped "
-                                         "while the configurations' manifests are removed (a configuration's manifest.json held "
-                                         "open elsewhere), it leaves the directory's manifest.json beside a configuration whose "
-                                         "manifest is gone, recorded by its copy (configurations/<id>/.manifest.json.earlier): "
-                                         "'project verify' then reports INCONSISTENT (exit 66), naming that manifest. Either "
-                                         "way any run, the same one or the earlier design, then completes there. The "
-                                         "run replaces only what the Engine wrote: a file at a run-file name that no Engine manifest there "
-                                         "lists (nor the Engine's record of what a completed run could not remove, "
-                                         ".manifest.json.leftover), or a run kept under configurations/<id> that the manifest "
-                                         "does not name, is named and the run exits 64; other files are never touched. project.json is also the "
-                                         "name of a design file: one holding another design that no run manifest there lists "
-                                         "with its bytes is refused the same way (one holding the Project being run is written "
-                                         "again in canonical form). A run never writes through a symbolic link "
-                                         "or junction: --out-dir itself, or one under it (exit 64)")
+    p_run.add_argument("--out-dir", help="write the run directory here. A completed run replaces the previous run. "
+                                         "Choose a new directory to keep both. After an interruption check the saved "
+                                         "run with 'project verify' and 'results freshness'.")
     p_run.add_argument("-o", "--output", help="also write only the Local Validation record (JSON) to this file")
     add_pattern_dir_argument(p_run)
     add_status_contract_argument(p_run)

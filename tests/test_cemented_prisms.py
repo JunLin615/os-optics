@@ -277,7 +277,9 @@ def test_light_leaving_the_next_prism_through_its_side_is_reported() -> None:
     assert [s.medium_id for s in path.segments][2:] == ["project:CALCITE@X-B", "project:CALCITE@X-B"]
     (issue,) = [i for i in run.model_scope_issues if i.code == "RAY_LEFT_ELEMENT_THROUGH_EDGE"]
     assert (issue.instance_id, issue.member_id, issue.surface_id) == ("X", "B", "B-S1")
-    assert "reaches observation/OUT, then leaves the scene" in issue.message
+    assert issue.numerical_context["paths"] == [
+        {"path_id": pid, "wavelength_nm": 633, "crossed_observation_surfaces": ["observation/OUT"], "end_surface_id": None}
+        for pid in ("SRC#0", "SRC#0.0")]
     assert run.status in ("OUT_OF_MODEL_SCOPE", "FAIL")
 
 

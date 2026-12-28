@@ -2,14 +2,13 @@
 
 A coating read outside its wavelengths or angles: a traced beam goes on with the coating's values at the nearest stated
 point; where it goes is unchanged, its powers are estimates that name the surface (``value_basis``), and a power-derived
-target behind it reports its value without deciding. A sampled ray, which carries no such mark, still ends there. Local
+target behind it reports its value without deciding. A sampled ray carries the mark too. Local
 validity names the element and what the beam reaches behind it. A prescription whose stated band reaches beyond its
 materials is imported over the part they cover.
 """
 
 from __future__ import annotations
 
-import math
 from decimal import Decimal
 
 import pytest
@@ -109,21 +108,19 @@ def _narrow_mirror_run(first: dict):
     return lowered, validate(ValidationRequest.model_validate_json(request.model_dump_json()))
 
 
-def test_a_sampled_ray_still_ends_at_a_coating_outside_its_data():
-    """An extended emitter's rays carry no mark of a coating read outside its data: they end there (their power is booked as
-    ended outside the model), so the plane behind the mirror reports no power of them."""
-
+def test_a_sampled_ray_carries_the_hold_to_its_downstream_plane():
     emitter = {**sampled_component(sampled_intensity([[1.0, 1.0], [1.0, 1.0]], 0.5, rays=64)), "instance_id": "SRC"}
     emitter["nominal_pose"] = {"position_mm": [-100.0, 0.0, 0.0], "quaternion_wxyz": list(ALONG_X)}
     _lowered, result = _narrow_mirror_run(emitter)
     (issue,) = [i for i in result.issues if i.code.value == "COATING_OUT_OF_RANGE"]
-    assert issue.status.value == "OUT_OF_MODEL_SCOPE" and issue.numerical_context["sampled_ray_events"] == 64
+    assert issue.numerical_context["sampled_ray_events"] == 64
     by_id = {o.observation_id: o for o in result.observations}
-    assert any(line.counted_crossing_count for line in by_id["before"].sampled_light)
-    assert not by_id["screen"].arrivals and not any(line.counted_crossing_count for line in by_id["screen"].sampled_light)
-    assert by_id["screen"].total_power_W is None and by_id["screen"].quantity_state.value != "KNOWN"
-    (line,) = result.power_budget.lines
-    assert line.sinks["TERMINATED_OUT_OF_MODEL"] == pytest.approx(1e-3, rel=1e-9)
+    before, = by_id["before"].sampled_light
+    after, = by_id["screen"].sampled_light
+    assert before.counted_crossing_count and not before.value_basis
+    assert after.counted_crossing_count and after.value_basis["power_W"].assumed[0].value == 500
+    assert by_id["screen"].total_power_W == pytest.approx(0.9e-3)
+    assert basis_of(by_id["screen"], "total_power_W").kind.value == "ESTIMATE"
 
 
 def test_local_validity_names_the_element_and_what_the_beam_reaches_behind_it():
@@ -135,7 +132,7 @@ def test_local_validity_names_the_element_and_what_the_beam_reaches_behind_it():
     found = [i for i in element_scope_issues(result, lowered.elements, poses=element_poses(lowered)) if i.code == "COATING_DATA_OUTSIDE_RANGE"]
     (issue,) = found
     assert issue.instance_id == "M1" and issue.affected_observation_ids == ("screen",)
-    assert "780.0 nm light meets M1" in issue.message and "estimates" in issue.message and "stopped" not in issue.message
+    assert issue.numerical_context["wavelengths_nm"] == [780]
 
 
 SEED = load_public_catalog(REAL_CATALOG.read_bytes())
@@ -160,3 +157,46 @@ def test_a_stated_band_wider_than_the_glass_is_narrowed_to_what_the_glass_covers
         import_prescription(SINGLET, catalog=SEED, wavelength_band_nm=(Decimal(100), Decimal(200)))
     (problem,) = [p.as_dict() for p in refused.value.problems]
     assert problem["code"] == "MATERIAL_OUTSIDE_BAND" and problem["location"]["row"] == 2
+
+
+def test_a_probe_crosses_the_held_splitter_but_keeps_its_entire_root_power_as_a_bound():
+    from os_optics import NumericalConfig
+    from os_optics.contracts import ConstantIndexMaterial
+    from os_optics.optics.materials.library import MaterialLibrary
+    from os_optics.optics.rays.tracer import Tracer
+    from os_optics.scene.lower import lower_scene
+    from os_optics.validation.untraced import PROBE_OUT_OF_MODEL, follow_untraced, surface_reach
+
+    # Only the untraced reflection from the window travels back to the splitter.
+    glass = ConstantIndexMaterial(material_id="glass", valid_wavelength_nm=(400, 800), refractive_index=1.5,
+                                  absorption_coefficient_per_mm=0.0)
+    project = ProjectSnapshot(
+        components=(B.laser("L", wavelength_nm=501.0, waist_radius_mm=0.4),
+                    B.window("W", thickness_mm=2, clear_radius_mm=10, material="glass", position=(20, 0, 0)),
+                    B.beam_splitter("BS", position=(-20, 0, 0), normal=(1, 1, 0), coating=_table((400, 500)))),
+        observations=(B.observation_plane("d", position=(-40, 0, 0), normal=(1, 0, 0), radius_mm=10.0),),
+        materials=(glass,))
+    cfg = NumericalConfig()
+    library = MaterialLibrary(project.materials, cfg)
+    scene, _ = lower_scene(project, cfg, library)
+    trace = Tracer(scene, library, cfg).run()
+    probes = follow_untraced(trace, scene, library, cfg)
+    branch, result = next((b, o) for b, o in probes.results if o.arrivals)
+    assert result.held and result.arrivals[0].held
+    assert result.arrivals[0].power_W < branch.power_W
+    bound = surface_reach(trace, probes, cfg).unfollowed[("L", 0)][PROBE_OUT_OF_MODEL]
+    assert bound == pytest.approx(sum(b.power_W for b, o in probes.results if o.held))
+
+
+def test_imaging_rays_keep_the_held_source_index_and_compute_the_path():
+    from os_optics.results.imaging_trace import launch_grid, trace_fields
+    from os_optics.results.own_rays import held_marks
+
+    source = B.laser("L", medium="N-BK7", wavelength_nm=250.0, waist_radius_mm=0.5)
+    plane = B.observation_plane("d", position=(10, 0, 0), normal=(1, 0, 0), radius_mm=10.0)
+    request = ValidationRequest(project=ProjectSnapshot(components=(source,), observations=(plane,)))
+    rays = trace_fields(request, "d", {"L"}, {}, launch_grid(16, 2.0), None)[("L", 250.0)]
+    assert rays.arrived.any() and rays.opl_defined
+    (code, kinds, checks), = held_marks(rays.held)
+    assert code == "MATERIAL_OUT_OF_RANGE" and "GEOMETRY" in kinds
+    assert checks.assumed[0].value == 300.0 and checks[0].observed == 250

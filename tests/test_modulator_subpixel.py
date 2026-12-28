@@ -12,6 +12,7 @@ import hashlib
 import io
 import json
 import math
+from dataclasses import replace
 
 import numpy as np
 import pytest
@@ -215,13 +216,12 @@ def _sub(values: np.ndarray, oversampling: tuple[int, int], aperture: tuple[floa
 
 
 @pytest.mark.parametrize("oversampling", [(2, 2), (4, 4), (3, 2)])
-def test_a_piecewise_constant_field_propagates_exactly_as_its_pixels(monkeypatch, oversampling):
+def test_a_piecewise_constant_field_propagates_exactly_as_its_pixels(oversampling):
     """With the same field on every sample of a pixel, the samples' apertures tile the pixel's and their envelopes sum to its
     envelope (``sum_j (a / s) sinc(a alpha / (s lambda)) exp(-i k alpha dx_j) = a sinc(a alpha / lambda)``): the propagating
     integral of the normalization, on the same samples of the lattice period, and the far field equal the per-pixel ones to
     rounding, term by term."""
-    monkeypatch.setattr(kernel, "_zone_samples", lambda evaluations: 64)
-    dev = kernel.device_of(small("LCOS_PHASE", "0.81"))
+    dev = replace(kernel.device_of(small("LCOS_PHASE", "0.81")), limits=kernel.ModulatorFieldLimits(zone_samples=64))
     values = np.random.default_rng(3).normal(size=(12, 16)) + 1j * np.random.default_rng(4).normal(size=(12, 16))
     wavelength, light_dir = 500e-6, (-0.24, 0.24)
     k = math.tau / wavelength
@@ -448,7 +448,8 @@ def test_a_trace_refuses_a_field_whose_array_it_was_not_given():
     finer = ModulatorSubpixelField(wavelength_nm=532.0, oversampling=(2, 2), sha256="c" * 64, data_kind="assumed")
     surface = face(lcos(pattern=ModulatorPattern(content="phase_rad", uniform_value=0.0, subpixel_fields=(finer,))))
     (issue,) = [i for i in mirror_run(surface, {}).issues if i.code == "INVALID_INPUT"]
-    assert "sub-pixel field" in issue.message and "not in the pattern store" in issue.message
+    assert issue.numerical_context["reason"] == "MODULATOR_FIELD_NOT_SUPPLIED"
+    assert issue.numerical_context["sha256"] == "c" * 64
 
 
 # ------------------------------------------------------------------------------------------------ a run

@@ -413,9 +413,8 @@ def test_a_faint_line_without_launch_data_cannot_inherit_another_beams_certifica
     assert held[LAM]["L/front"].uncertified
 
 
-def test_lens_screen_exhaustion_leaves_the_bound_open(monkeypatch):
-    monkeypatch.setattr(lens_bodies, "MAX_LIVE_RAYS", 0)
-    result = run(_rated(_fed_at(0.0)))
+def test_lens_screen_exhaustion_leaves_the_bound_open():
+    result = run(_rated(_fed_at(0.0)), numerical=NumericalConfig(max_lens_live_rays=1))
     assert _bounds(result)["L/front"] is None and _bounds(result)["L/back"] is None
     assert {i.location for i in _withheld(result) if i.numerical_context["cause"] == "LENS_RETURN_SCREEN_INCOMPLETE"} == {
         "surface:L/front", "surface:L/back"}

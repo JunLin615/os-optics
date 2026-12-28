@@ -124,18 +124,17 @@ def facet_edge(cfg: NumericalConfig, accounting: TraceAccounting, pk: _Packet, s
     if severe:
         pk.gstate = pk.gstate.invalidated(
             ErrorCode.FACET_EDGE_DIVIDES_BEAM,
-            f"the edge of the facet patch {surf.surface_id} divides the beam ({share:.3g} of its power falls beyond the edge): the "
-            "part on the patch is not a Gaussian beam")
+            f"The facet edge leaves a power fraction of {share:.4g} outside the patch, so the remaining beam lacks Gaussian metrics.",
+            loss_fraction=share, facet_surface=surf.facet.mesh_id)
     if accounting.negligible(pk, lost):
         return
     accounting.issue(make_issue(
         ErrorCode.FACET_EDGE_DIVIDES_BEAM, Status.OUT_OF_MODEL_SCOPE if severe else Status.WARNING,
-        f"the edge of the facet patch {surf.surface_id} (facets {bounds._facet_list(surf)} of {surf.facet.mesh_id}) divides the beam: "
-        f"{share:.4g} of its power ({lost:.4g} W) falls beyond the edge (on the neighbouring facets, or past the part) and is "
-        "not followed by this beam, so its further fate is not known; the beam goes on with the rest"
-        + ("; its Gaussian beam metrics are not available behind the edge" if severe else ""),
+        f"The beam continues on the facet patch with {lost:.4g} W left untraced beyond the edge"
+        + (", so Gaussian metrics are unavailable." if severe else "."),
+        facet_indices=list(surf.facet.triangles[:8]), facet_count=len(surf.facet.triangles),
         location=f"surface:{surf.surface_id}", path_id=pk.path_id, loss_fraction=share, untraced_power_W=lost,
-        facet_surface=surf.facet.mesh_id, suggested_action="aim the beam inside one facet, or reduce its radius at the facets"))
+        facet_surface=surf.facet.mesh_id))
 
 
 def facet_edge_geometric(bounding: bool, accounting: TraceAccounting, pk: _Packet, surf: SurfaceG, h: Hits, p_in: float) -> str | None:
@@ -162,14 +161,11 @@ def facet_edge_geometric(bounding: bool, accounting: TraceAccounting, pk: _Packe
     reason = pk.gstate.reason or ErrorCode.OUT_OF_MODEL_SCOPE
     accounting.issue(make_issue(
         ErrorCode.FACET_EDGE_DIVIDES_BEAM, Status.OUT_OF_MODEL_SCOPE,
-        f"the beam has no valid Gaussian state ({pk.gstate.reason_text or reason.value}) and {beyond} of its {here + beyond} pupil "
-        f"samples meet other facets of {surf.facet.mesh_id} than the patch {surf.surface_id} its chief ray meets: their share "
-        f"({share:.4g}" + (f", {lost:.4g} W" if known else "") + ") falls beyond the patch's edge and is not followed by this "
-        "beam, so its further fate is not known; the beam goes on with the share of the samples on the patch",
+        f"{beyond} of {here + beyond} pupil rays meet other facets, leaving a power fraction of {share:.4g} untraced beyond the patch.",
+        reason_code=reason.value,
         location=f"surface:{surf.surface_id}", path_id=pk.path_id, loss_fraction=share, pupil_rays_cut=beyond,
         pupil_rays_live=here + beyond, facet_surface=surf.facet.mesh_id,
-        **({"untraced_power_W": lost} if known else {}),
-        suggested_action="aim the beam inside one facet, or reduce its radius at the facets"))
+        **({"untraced_power_W": lost} if known else {})))
     return None
 
 
@@ -263,10 +259,8 @@ def geometric_divergence(bounding: bool, accounting: TraceAccounting, pk: _Packe
     reason = pk.gstate.reason or ErrorCode.OUT_OF_MODEL_SCOPE
     accounting.issue(make_issue(
         ErrorCode.GEOMETRIC_POWER_BASIS, Status.WARNING,
-        f"the beam has no valid Gaussian state ({pk.gstate.reason_text or reason.value}) and {n_gone} of its {n_live} pupil "
-        f"rays part from it before {surf.surface_id} (beside the element or onto another surface): their share "
-        f"({n_gone / n_live:.4g}, {gone_W:.4g} W) leaves the beam there and goes on as untraced light, and the beam carries "
-        f"{p_in - gone_W:.4g} W within a sampling resolution of {pk.sampling * (p_in - gone_W):.3g} W",
+        f"Without a valid Gaussian profile, the beam loses {gone_W:.4g} W to the {n_gone} of "
+        f"{n_live} pupil rays that leave it before this surface.",
         location=f"surface:{surf.surface_id}", path_id=pk.path_id, reason_code=reason.value, pupil_rays_cut=n_gone,
         pupil_rays_live=n_live, pupil_rays_on_boundary=boundary, transmitted_fraction=n_stay / n_live,
         transmitted_power_W=p_in - gone_W, cut_power_W=gone_W, sampling_resolution_W=pk.sampling * (p_in - gone_W),
@@ -283,7 +277,7 @@ def report_clip(accounting: TraceAccounting, pk: _Packet, surf: SurfaceG, h: Hit
     u0, v0 = float(h.u[0]), float(h.v[0])
     ctx: dict[str, Any] = {
         "position_mm": [float(x) for x in h.point[0]], "aoi_deg": aoi, "aperture_shape": ap.shape,
-        "surface_uv_mm": [u0, v0], "path_id": pk.path_id,
+        "surface_uv_mm": [u0, v0], "path_id": pk.path_id, "reference_promoted": promoted is not None,
     }
     stated, required = apertures.clip_context(ap, u0, v0, chief_cos)
     # A side-wall AOI cannot be used to foreshorten the end aperture.
@@ -295,22 +289,20 @@ def report_clip(accounting: TraceAccounting, pk: _Packet, surf: SurfaceG, h: Hit
         live = pk.alive & pk.pupil_mask()
         ctx.update(contact="side_wall", pupil_rays_live=int(live.sum()), pupil_rays_on_wall=int((live & h.wall).sum()))
         reason = "chief ray meets the opaque side wall"
-        action = "check the glass outline and beam position"
+        action = "Inspect the wall contact in the ray data."
     else:
+        ctx["contact"] = "aperture_rim"
         ctx["suggested_min_aperture_radius_mm"] = required + (max(pk.gstate.radius("x"), pk.gstate.radius("y")) if pk.gstate.valid else 0.0)
         reason = "chief ray falls outside the clear aperture"
-        action = "move the element or enlarge the clear aperture"
+        action = "Inspect the blocked path in the ray data."
     message = f"{reason}: beam blocked"
     if promoted is not None:
         ctx.update(promoted)
-        message = (f"{reason}: {promoted['pupil_rays_passing']} of its "
-                   f"{promoted['pupil_rays_live']} pupil rays pass ("
-                   + (f"{promoted['transmitted_power_W']:.4g} W" if "transmitted_power_W" in promoted
-                      else f"power not computed, at most {promoted['power_upper_bound_W']:.4g} W")
-                   + "); the beam goes on as "
-                   "them, the one nearest their centroid its reference ray from here (the position, direction, angles of "
-                   "incidence and optical path reported behind this surface are that ray's), its Gaussian beam metrics not "
-                   "available")
+        power = (f"{promoted['transmitted_power_W']:.4g} W" if "transmitted_power_W" in promoted
+                 else f"at most {promoted['power_upper_bound_W']:.4g} W")
+        message = (f"{reason} and {promoted['pupil_rays_passing']} of {promoted['pupil_rays_live']} pupil rays pass "
+                   f"({power}), with the ray nearest their centroid as the new reference and no Gaussian metrics.")
+        action = "Inspect the passing pupil rays in the ray data."
     accounting.issue(make_issue(
         # (a physical outcome the calculation completes: the beam is stopped there, a target on what it reaches decides)
         ErrorCode.CLIPPED, Status.WARNING, message,
@@ -410,7 +402,7 @@ class ApertureClipping:
                     self.accounting.issue(make_issue(code, status, f"aperture truncates {1.0 - frac:.4g} of the beam power",
                                            location=f"surface:{surf.surface_id}", loss_fraction=1.0 - frac,
                                            beam_radius_x_mm=pk.gstate.radius("x") if pk.gstate.valid else None,
-                                           suggested_action="enlarge the clear aperture or reduce the beam radius"))
+                                           suggested_action="Read the power lost at the aperture in the power ledger."))
                 if frac < 1.0:
                     pk.jones = pk.jones.copy()
                     pk.jones[0] = pk.jones[0] * math.sqrt(max(frac, 0.0))
@@ -470,34 +462,32 @@ class ApertureClipping:
         cut = annulus & ~h.inside
         if bool(cut.any()):
             term = self.annulus_not_followed(
-                pk, surf, f"{int(cut.sum())} of its {int(annulus.sum())} pupil rays fall outside the clear aperture of "
-                f"{surf.surface_id}", pupil_rays_cut=int(cut.sum()), pupil_rays_live=int(annulus.sum()))
+                pk, surf, f"{int(cut.sum())} of {int(annulus.sum())} pupil rays miss the clear aperture",
+                pupil_rays_cut=int(cut.sum()), pupil_rays_live=int(annulus.sum()))
             if term is None:
                 pk.alive = pk.alive & ~cut  # (the rays the aperture cuts are retired; the rest goes on)
             return term
         if h.chief_on_wall:
-            return self.annulus_not_followed(pk, surf, f"the reference axis meets the opaque side wall of {surf.surface_id}")
+            return self.annulus_not_followed(pk, surf, "the reference axis hits the opaque side wall", contact="side_wall")
         if not apertures.bounded(surf.aperture):
             return None
         if not pk.gstate.valid:
             return self.annulus_not_followed(
-                pk, surf, f"the envelope of the unobstructed beam is not known at {surf.surface_id} ({pk.gstate.reason_text}), "
-                "so whether the whole annulus passes its clear aperture is not known")
+                pk, surf, "the unobstructed beam envelope is unknown at the aperture",
+                reason_code=(pk.gstate.reason or ErrorCode.OUT_OF_MODEL_SCOPE).value)
         aperture = surf.aperture
         if aperture.holes:
             if not obstruction.holes_in_shadow(self.cfg, pk, surf, h):
                 return self.annulus_not_followed(
-                    pk, surf, f"the holes of {surf.surface_id} are not proven to lie inside the shadow of the element the annulus "
-                    "passed, so the part of the annulus they pass is not computed")
+                    pk, surf, "the aperture holes may extend outside the obstruction's shadow", holes_in_shadow_proven=False)
             aperture = replace(aperture, holes=())  # (inside the shadow: no light of the annulus reaches them)
         ap_u, ap_v, ap_cos = aperture_frame(self.cfg, surf, h, chief_cos)
         inside = transmission_fraction(pk.gstate, aperture, (float(h.u[0]), float(h.v[0])), ap_u, ap_v, ap_cos, self.cfg,
                                        self.quad_rule)
         if not obstruction.whole_annulus_inside(self.cfg, pk, surf, h, surf.aperture, 1.0 - inside):
             return self.annulus_not_followed(
-                pk, surf, f"the clear aperture of {surf.surface_id} does not contain the whole envelope of the unobstructed beam "
-                f"({1.0 - inside:.4g} of its power falls outside) nor the image of the opening that cut the annulus, so the part "
-                "of the annulus it passes is not computed", envelope_outside_fraction=1.0 - inside)
+                pk, surf, f"a fraction of {1.0 - inside:.4g} of the unobstructed envelope falls outside the clear aperture",
+                envelope_outside_fraction=1.0 - inside)
         return None
 
     def clipped_branch(self, pk: _Packet, surf: SurfaceG, h: Hits, chief_cos: float, p_in: float) -> None:
@@ -563,13 +553,12 @@ class ApertureClipping:
                 return None
             beside = self.spill_beside(pk, surf, h, chief_cos, pk.gstate, p_in, frac)
             gstate, _code = mark_truncation(pk.gstate, 1.0 - frac, cfg)
-            text = (f"the chief ray falls outside the clear aperture of {surf.surface_id}, which passes {frac:.4g} of the beam "
-                    "power: the light that passes is not a Gaussian beam about the pupil ray that carries its reference from there")
+            text = "The chief ray misses the aperture, so the surviving pupil rays have no Gaussian beam metrics."
             behind = gstate if not gstate.valid else gstate.invalidated(ErrorCode.GAUSSIAN_SEVERE_TRUNCATION, text, loss_fraction=1.0 - frac)
             self.accounting.issue(make_issue(ErrorCode.GAUSSIAN_SEVERE_TRUNCATION, Status.OUT_OF_MODEL_SCOPE,
                                    f"aperture truncates {1.0 - frac:.4g} of the beam power", location=f"surface:{surf.surface_id}",
                                    loss_fraction=1.0 - frac, path_id=pk.path_id,
-                                   suggested_action="enlarge the clear aperture or reduce the beam radius"))
+                                   suggested_action="Read the power lost at the aperture in the power ledger."))
             pk.jones = pk.jones.copy()
             pk.jones[0] = pk.jones[0] * math.sqrt(frac)
             quantum = cfg.power_ledger_fraction_resolution
@@ -650,14 +639,11 @@ class ApertureClipping:
         pupil_cells.add_sampling(pk, frontier / n_live)
         known = pk.power_bound_W is None
         reason = pk.gstate.reason or ErrorCode.OUT_OF_MODEL_SCOPE
-        power_text = (f"its {p_in:.4g} W pass within a sampling resolution of {pk.sampling * p_in:.3g} W" if known
-                      else "its power is not known")
+        power_text = (f"sampled power {p_in:.4g} W at {pk.sampling * p_in:.4g} W resolution" if known else "power unknown")
         self.accounting.issue(make_issue(
             ErrorCode.GEOMETRIC_POWER_BASIS, Status.WARNING,
-            f"the beam has no valid Gaussian state ({pk.gstate.reason_text or reason.value}) and the edge of the clear aperture "
-            f"of {surf.surface_id} passes within one sample spacing beyond {frontier} of its {n_live} pupil rays, cutting none: "
-            f"part of those samples' cells may be cut, which the samples do not resolve ({power_text}); its rays are traced on "
-            "and its Gaussian beam metrics are not available", location=f"surface:{surf.surface_id}", path_id=pk.path_id,
+            f"The aperture cuts no live pupil ray but may clip the cells of {frontier} of the {n_live} samples "
+            f"({power_text}).", location=f"surface:{surf.surface_id}", path_id=pk.path_id,
             reason_code=reason.value, pupil_rays_cut=0, pupil_rays_live=n_live, pupil_rays_on_boundary=frontier,
             transmitted_fraction=1.0, **({"transmitted_power_W": p_in, "sampling_resolution_W": pk.sampling * p_in} if known else {}),
             suggested_action="read power_W within its sampling resolution; raise compute_budget.pupil_ring_count and pupil_points_per_ring together to narrow it (about as 1 / rings)"))
@@ -717,8 +703,7 @@ class ApertureClipping:
             context = dict(location=f"surface:{surface_id}", path_id=pk.path_id, surface_ids=[surface_id],
                            next_surface_id=target.surface_id, pupil_rays_met=count, pupil_rays_live=n_live,
                            met_fraction=count / n_live, **on_support,
-                           suggested_action="move the element or the beam so the beam passes the element whole or clears it, or "
-                                            "read the power at a plane before that surface")
+                           suggested_action="Read the incident power at a monitor before the surface.")
             bound = None
             if leg is not None and pk.medium not in self.interior.get(surfaces[si].owner_id, ()):
                 bound = possible_meeting_share(surfaces[si], leg, k_sigma, self.cfg,
@@ -727,15 +712,15 @@ class ApertureClipping:
                 pk.take(surface_id, p_in * bound)
                 self.accounting.issue(make_issue(
                     ErrorCode.POWER_TAKEN_BEFORE_PLANE, Status.WARNING,
-                    f"at most {p_in * bound:.4g} W of beam {pk.path_id} meets {surface_id} before {target.surface_id}",
+                    f"This surface intercepts at most {p_in * bound:.4g} W before the next chief-ray hit.",
                     taken_fraction_upper=bound, taken_power_upper_W=p_in * bound, **context))
                 continue
             pk.power_scope = (*pk.power_scope, surface_id)
             self.accounting.issue(make_issue(
                 ErrorCode.OUT_OF_MODEL_SCOPE, Status.OUT_OF_MODEL_SCOPE,
-                f"{count} of the {n_live} pupil rays of beam {pk.path_id} meet {surface_id} before {target.surface_id} and the "
-                f"share of the beam it takes {'is not bounded' if bound is None else 'is turned by it and may reach a plane behind'}: "
-                f"its power behind {target.surface_id} is not computed", **context))
+                f"{count} of {n_live} pupil rays meet this surface first, so downstream power is unknown because "
+                + ("the trace cannot bound the intercepted share." if bound is None else "redirected light may reach a later plane."),
+                interception="UNRESOLVED" if bound is None else "REDIRECTED", **context))
         return tuple(counted)
 
     def geometric_cut(self, pk: _Packet, surf: SurfaceG, h: Hits, cut: NDArray[np.bool_], p_in: float) -> str | None:
@@ -778,14 +763,12 @@ class ApertureClipping:
         pupil_cells.add_sampling(pk, boundary / n_pass)
         known = pk.power_bound_W is None
         reason = pk.gstate.reason or ErrorCode.OUT_OF_MODEL_SCOPE
-        power_text = (f"{p_in * fraction:.4g} W pass and {cut_W:.4g} W are cut, within a sampling resolution of "
-                      f"{pk.sampling * p_in * fraction:.3g} W" if known else "its power is not known")
+        power_text = (f"{p_in * fraction:.4g} W transmitted at {pk.sampling * p_in * fraction:.4g} W resolution"
+                      if known else "transmitted power unknown")
         self.accounting.issue(make_issue(
             ErrorCode.GEOMETRIC_POWER_BASIS, Status.WARNING,
-            f"the beam has no valid Gaussian state ({pk.gstate.reason_text or reason.value}) and the clear aperture of "
-            f"{surf.surface_id} cuts {n_cut} of its {n_live} pupil rays: its power behind this surface is the share of the "
-            f"equal-power pupil samples that pass ({fraction:.4g}; {power_text}); its rays are traced on and its Gaussian beam "
-            "metrics are not available", location=f"surface:{surf.surface_id}", path_id=pk.path_id, reason_code=reason.value,
+            f"Without a valid Gaussian profile, power follows the surviving pupil samples after the aperture "
+            f"cuts {n_cut} of {n_live} rays ({power_text}).", location=f"surface:{surf.surface_id}", path_id=pk.path_id, reason_code=reason.value,
             pupil_rays_cut=n_cut, pupil_rays_live=n_live, pupil_rays_on_boundary=boundary, transmitted_fraction=fraction,
             **({"transmitted_power_W": p_in * fraction, "cut_power_W": cut_W,
                 "sampling_resolution_W": pk.sampling * p_in * fraction} if known else {}),
@@ -825,12 +808,11 @@ class ApertureClipping:
         known = pk.power_bound_W is None
         reason = pk.gstate.reason or ErrorCode.OUT_OF_MODEL_SCOPE
         power = pk.chief_power() * share
-        power_text = f"{power:.4g} W within a sampling resolution of {sampling * power:.3g} W" if known else "its power is not known"
+        power_text = f"{power:.4g} W at {sampling * power:.4g} W resolution" if known else "power unknown"
         self.accounting.issue(make_issue(
             ErrorCode.GEOMETRIC_POWER_BASIS, Status.WARNING,
-            f"the beam has no valid Gaussian state ({pk.gstate.reason_text or reason.value}) and {n_on} of its {n_live} pupil rays "
-            f"fall on the active area of observation {oid!r}: the power it detects is the share of the equal-power pupil samples "
-            f"on it ({share:.4g}; {power_text})", location=f"observation:{oid}", path_id=pk.path_id, reason_code=reason.value,
+            f"Without a valid Gaussian profile, detected power follows the {n_on} of {n_live} pupil rays "
+            f"that reach the active area ({power_text}).", location=f"observation:{oid}", path_id=pk.path_id, reason_code=reason.value,
             pupil_rays_on_area=n_on, pupil_rays_live=n_live, pupil_rays_on_boundary=n_b, active_area_power_fraction=share,
             **({"detected_power_W": power, "sampling_resolution_W": sampling * power} if known else {}),
             suggested_action="read the detected power within its sampling resolution; raise compute_budget.pupil_ring_count and pupil_points_per_ring together to narrow it (about as 1 / rings)"))
@@ -863,10 +845,9 @@ class ApertureClipping:
         power = pk.chief_power()
         self.accounting.issue(make_issue(
             ErrorCode.ANNULAR_BEAM_NOT_FOLLOWED, Status.OUT_OF_MODEL_SCOPE,
-            f"the power of the annular beam {pk.path_id} behind a central obstruction is not computed from here on, at most "
-            f"{power:.4g} W: {why}", location=location, path_id=pk.path_id, power_upper_bound_W=power, untraced_power_W=power, **ctx,
-            suggested_action="enlarge the clear apertures behind the obstruction so the whole annulus passes, or read the "
-                             "power at a plane before this surface"))
+            f"Downstream annular power is unknown (at most {power:.4g} W) because {why}.",
+            location=location, path_id=pk.path_id, power_upper_bound_W=power, untraced_power_W=power, **ctx,
+            suggested_action="Read the incident power at a monitor before the surface."))
         if self.bounding:
             self.paths.end_event(pk, "annulus_not_followed")
             pk.alive[:] = False

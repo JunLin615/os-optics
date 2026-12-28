@@ -113,7 +113,7 @@ CAPABILITIES: tuple[Capability, ...] = (
     Capability(
         SCENE, ENGINE, COMPUTATION,
         "The Project lowered to traced surfaces, sources and media.",
-        controls=("max_mesh_patches", "max_emitter_samples", "max_density_lines", "max_density_rows",
+        controls=("max_mesh_patches", "max_scatter_samples", "max_emitter_samples", "max_density_lines", "max_density_rows",
                   "max_source_grid_samples", "max_speckle_grid_samples", "max_speckle_realizations"), request_flag=FLAG_PHYSICS,
         method="Each component's surfaces placed in the design frame with its interaction model and materials."),
     Capability(
@@ -127,7 +127,9 @@ CAPABILITIES: tuple[Capability, ...] = (
                   "gaussian_clip_scope_fraction", "nonlinear_depletion_rel_tol", "nonlinear_focusing_rel_tol",
                   "nonlinear_quadrature_rel_tol", "nonlinear_harmonic_gaussian_rel_tol", "nonlinear_beam_quality_tol",
                   "nonlinear_linewidth_rel_tol", "aperture_quad_sector_nodes", "capture_min_power_fraction",
-                  "max_lower_boxes", "max_region_boxes", "max_path_boxes"),
+                  "max_lower_boxes", "max_region_boxes", "max_path_boxes",
+                  "max_shg_panels_1d", "max_shg_panels_2d", "max_spot_pixels", "max_gradient_points",
+                  "max_axial_panels", "max_combined_panels", "max_gradient_segments"),
         phases=("trace",), request_flag=FLAG_PHYSICS,
         method="Sequential-by-encounter exact ray trace of chief and pupil rays with paraxial Gaussian beam transport."),
     Capability(
@@ -163,7 +165,8 @@ CAPABILITIES: tuple[Capability, ...] = (
         produces=("exposures.untraced_light_included", "exposures.faint_light", "exposures.surfaces[].untraced_hits",
                   "exposures.surfaces[].turned_light", RETURN_ANALYSIS_RECORDS),
         controls=("max_paths", "max_trace_steps", "max_interactions_per_path", "negligible_power_fraction",
-                  "max_return_analysis_work"),
+                  "max_return_analysis_work", "max_fold_cones", "max_fold_widenings",
+                  "max_fold_levels", "max_fold_child_pairs", "max_fold_rounds"),
         phases=("untraced_light",), request_flag=FLAG_PHYSICS,
         method="Probe traces of every untraced branch, strongest first, down to the negligible level of its line."),
     Capability(
@@ -185,7 +188,7 @@ CAPABILITIES: tuple[Capability, ...] = (
         "(untraced_light is then required): its report includes that light, the upper bounds and the comparison with the "
         "ratings. A design without ratings is reported on its traced beams.",
         requires=(POWER_LEDGER,), rated_requires=(UNTRACED_LIGHT,), produces=("exposures",),
-        controls=("negligible_power_fraction", "max_return_analysis_work", "max_deeper_passes", "rating_wavelength_tol_rel",
+        controls=("negligible_power_fraction", "max_return_analysis_work", "max_lens_live_rays", "max_deeper_passes", "rating_wavelength_tol_rel",
                   "rating_pulse_duration_tol_rel", "rating_repetition_rate_tol_rel", "rating_beam_diameter_tol_rel",
                   "rating_polarization_fraction_tol", "rating_unlocated_light_share"),
         phases=("exposures", "return_analysis"), request_flag=FLAG_PHYSICS,
@@ -195,7 +198,7 @@ CAPABILITIES: tuple[Capability, ...] = (
         "The two-beam interference of the beam pairs on each plane: crossing angle, fringe period, path and phase difference, "
         "coherence, overlap and visibility.",
         requires=(PLANE_READINGS,), produces=("interference", "incoherent_pairs"),
-        controls=("max_interference_pairs", "interference_wavelength_tol_nm", "interference_min_overlap",
+        controls=("max_interference_pairs", "max_coherence_intervals", "interference_wavelength_tol_nm", "interference_min_overlap",
                   "interference_min_crossing_deg"),
         phases=("interference",), request_flag=FLAG_PHYSICS,
         method="Analytic two-beam interference of the chief rays' plane waves with their Gaussian envelopes."),
@@ -332,7 +335,7 @@ ANALYSES: tuple[Capability, ...] = (
                "the coherent one is not computed. max_untraced_fraction is the share of the map's light that may be missing "
                "from it above which the coherent map and a uniformity are withheld (None: no limit).",
                requires=(PLANE_READINGS,), entry_point="os_optics.results.RunResults.irradiance_map(monitor, wavelength_nm=None, "
-               "half_extent_mm=None, samples=None, source_id=None, center_uv_mm=None, roi=None, max_untraced_fraction=0.1)",
+               "half_extent_mm=None, samples=None, source_id=None, center_uv_mm=None, roi=None, max_untraced_fraction=0.1, work_limits=None)",
                command="os-optics results irradiance RUN --monitor ID", controls=("interference_wavelength_tol_nm",),
                method="The arriving beams' Gaussian envelopes and the sampled rays' crossings binned on the plane."),
     Capability("detector_response", LOCAL, ANALYSIS, "Detector counts from an irradiance map: a plane's (it reads the plane "

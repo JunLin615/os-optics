@@ -68,8 +68,8 @@ def test_the_report_names_what_the_budget_left_untraced():
     assert not schedule.reserve_branch("A#0", "A")
     issue = schedule.report(1, 0.25, 1.0)
     assert issue is not None and issue.status is Status.WARNING and issue.code.value == "MAX_PATHS"
-    assert "1 beam branch not traced, 1 source spectral line not launched" in issue.message
     ctx = issue.numerical_context
+    assert ctx["untraced_branches"] == 1 and ctx["untraced_source_lines"] == 1
     assert ctx["budget"] == [MAX_PATHS] and ctx["untraced_power_fraction"] == 0.25 and ctx["traced_paths"] == 1
 
 

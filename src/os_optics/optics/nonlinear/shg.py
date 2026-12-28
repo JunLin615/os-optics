@@ -41,12 +41,13 @@ multiply-add, no BLAS): the same bits in every runtime.
 from __future__ import annotations
 
 import math
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 
 import numpy as np
 from numpy.typing import NDArray
 
+from ...config import DEFAULT_NUMERICAL_CONFIG, NumericalConfig
 from ...math.exact_trig import cos_sin
 from ...math.exact_trig import exp as exact_exp
 from ...math.vectors import correctly_rounded_sum, dot, matvec
@@ -80,9 +81,9 @@ COHERENCE_PER_LINEWIDTH = 0.5300207270387938
 #: line no wider than the spectral acceptance: the phase changes by about 1 rad per panel at most).
 LINE_PANELS = 16
 LINE_SIGMAS = 5.0
-#: The most nodes ``overlap_factor`` uses over the crystal: one dimension (no walk-off), two dimensions (walk-off).
-MAX_NODES_1D = 65536
-MAX_NODES_2D = 2048
+#: Target entries in one working array of the walk-off kernel (512 KiB of doubles).
+#: Each block contains whole rows. This changes only scratch space, never the number of terms.
+_KERNEL_BLOCK_ENTRIES = 1 << 16
 
 
 @dataclass(frozen=True)
@@ -224,24 +225,40 @@ def _overlap_on(length_mm: float, dk: float, rayleigh: tuple[float, float], offs
     if drift[0] == 0.0 and drift[1] == 0.0:
         tr, ti = correctly_rounded_sum(fr.tolist()), correctly_rounded_sum(fi.tolist())
         return (tr * tr + ti * ti) / (length_mm * length_mm)
-    gap = z[:, None] - z[None, :]
     rate = drift[0] * drift[0] / (waist[0] * waist[0]) + drift[1] * drift[1] / (waist[1] * waist[1])
-    kernel = exact_exp(-rate * gap * gap)
-    # Re F(u) F*(v) = Fr(u) Fr(v) + Fi(u) Fi(v)
-    terms = (fr[:, None] * fr[None, :] + fi[:, None] * fi[None, :]) * kernel
-    return correctly_rounded_sum(terms.ravel().tolist()) / (length_mm * length_mm)
+
+    def terms() -> Iterator[float]:
+        # One fsum across all rows preserves the rounding of the full matrix, including cancellations.
+        rows = max(1, _KERNEL_BLOCK_ENTRIES // z.size)
+        for start in range(0, z.size, rows):
+            block = slice(start, start + rows)
+            gap = z[block, None] - z[None, :]
+            kernel = exact_exp(-rate * gap * gap)
+            real = fr[block, None] * fr[None, :] + fi[block, None] * fi[None, :]
+            yield from (real * kernel).ravel().tolist()
+
+    return math.fsum(terms()) / (length_mm * length_mm)
+
+
+def panel_budget(drift: tuple[float, float], cfg: NumericalConfig) -> tuple[str, int]:
+    """The maximum panel count along one axis of a single refinement level."""
+    if drift == (0.0, 0.0):
+        return "max_shg_panels_1d", cfg.max_shg_panels_1d
+    return "max_shg_panels_2d", cfg.max_shg_panels_2d
 
 
 def overlap_factor(length_mm: float, dk_per_mm: float, rayleigh_mm: tuple[float, float], waist_offset_mm: tuple[float, float],
                    waist_mm: tuple[float, float], drift: tuple[float, float], pair: tuple[float, float], focused: bool,
-                   rule: tuple[Array, Array], rel_tol: float, absorption: tuple[float, float] = (0.0, 0.0)) -> Overlap:
+                   rule: tuple[Array, Array], rel_tol: float, absorption: tuple[float, float] = (0.0, 0.0), *,
+                   cfg: NumericalConfig = DEFAULT_NUMERICAL_CONFIG) -> Overlap:
     """``H`` of the module docstring over a crystal of path length ``length_mm`` with the phase mismatch ``dk_per_mm`` along
     it; per beam axis: Rayleigh range, ``waist_offset_mm`` (how far past its waist the beam is where it enters: ``tau(z) =
     (z + offset) / z_R``), waist radius, harmonic walk-off ``drift`` and type-II walk-off ``pair`` (per unit path);
     ``absorption``: the field attenuations ``(a, b)`` per unit path of the module docstring (``(0, 0)``: a transparent
     crystal). Composite Gauss-Legendre (``rule``: ``PANEL_NODES`` nodes on [-1, 1]) with panels enough to resolve the phase,
     the focusing, the walk-off and the absorption, doubled until two successive values agree to ``rel_tol`` of the larger
-    (or the node limit is reached)."""
+    or the configured panel limit is reached. Each axis has eight nodes per panel. The walk-off kernel
+    visits every pair of nodes, while the zero-drift integral separates into two one-dimensional sums."""
 
     variation = abs(dk_per_mm) * length_mm / math.pi
     if focused:
@@ -250,15 +267,15 @@ def overlap_factor(length_mm: float, dk_per_mm: float, rayleigh_mm: tuple[float,
     variation += max(abs(p) / w for p, w in zip(pair, waist_mm)) * length_mm
     variation += (absorption[0] + absorption[1]) * length_mm
     panels = 2 + int(math.ceil(variation))
-    limit = (MAX_NODES_1D if drift == (0.0, 0.0) else MAX_NODES_2D) // PANEL_NODES
-    panels = min(panels, limit // 2) if limit >= 2 else 1
+    _, limit = panel_budget(drift, cfg)
+    panels = min(panels, limit // 2)
     args = (length_mm, dk_per_mm, rayleigh_mm, waist_offset_mm, waist_mm, drift, pair, focused)
     previous = _overlap_on(*args, panels, rule, absorption)
     while True:
         finer = min(2 * panels, limit)
         value = _overlap_on(*args, finer, rule, absorption)
         error = abs(value - previous)
-        if error <= rel_tol * max(abs(value), abs(previous)) or finer == panels or finer >= limit:
+        if error <= rel_tol * max(abs(value), abs(previous)) or finer >= limit:
             return Overlap(value, error, finer * PANEL_NODES)
         panels, previous = finer, value
 
@@ -300,8 +317,6 @@ __all__ = [
     "GAUSSIAN_FWHM_PER_SIGMA",
     "LINE_PANELS",
     "LINE_SIGMAS",
-    "MAX_NODES_1D",
-    "MAX_NODES_2D",
     "Overlap",
     "PANEL_NODES",
     "SINC2_HALF_POWER_ARGUMENT",
@@ -313,6 +328,7 @@ __all__ = [
     "harmonic_power_W",
     "line_average",
     "overlap_factor",
+    "panel_budget",
     "plane_factor",
     "wave_index",
 ]

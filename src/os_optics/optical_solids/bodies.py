@@ -1046,7 +1046,7 @@ def body_of(element: Any, *, member_id: str | None = None, design_geometry: Any 
         pieces: list[Piece] = [Slab(m, surfaces[k], surfaces[k + 1], gaps[k]) for k, m in enumerate(model.media) if m not in SURROUNDINGS]
         if len(surfaces) == 1:
             (surface,) = surfaces
-            span = _design_z_range(design_geometry)
+            span = None if model.surfaces[0].substrate_free else _design_z_range(design_geometry)
             if span is not None:  # the unmodelled substrate: from the surface to the far face of the design body
                 reflects = str(getattr(model.surfaces[0].traced, "value", model.surfaces[0].traced)) == "REFLECTED"
                 far = substrate_face_z(surface.vertex_z, span[0], span[1], reflects)

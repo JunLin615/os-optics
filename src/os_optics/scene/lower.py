@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+from collections import Counter
 from dataclasses import replace
 from collections.abc import Mapping
 from typing import Any
@@ -11,20 +12,18 @@ import numpy as np
 from numpy.typing import NDArray
 
 from ..config import NumericalConfig
-from ..source_limits import source_budget_problem
+from ..source_limits import source_budget_excess
 from ..contracts import optics as co
 from ..contracts.optics import JONES_PASSIVITY_TOL
 from ..contracts.components import EngineeringComponentSnapshot, ExtendedEmitter, SourceSpec
 from ..contracts.project import Observation, ProjectSnapshot
 from .._vendor.shared_contracts.common.sag_shapes import (
     ADDITIVE_KINDS,
-    SAG_COMBINATION_NOT_SUPPORTED,
-    SAG_OUTSIDE_DOMAIN,
     ZERNIKE,
     sag_form,
     sag_value,
-    xy_terms_problem,
-    zernike_terms_problem,
+    check_xy_terms,
+    check_zernike_terms,
 )
 from .._vendor.shared_contracts.common.polygons import polygon_problem
 from ..errors import EngineInputError, ErrorCode, ModelScopeRefusal
@@ -78,7 +77,8 @@ def _unit(v: tuple[float, ...], cfg: NumericalConfig, what: str, location: str) 
     a = np.array(v, dtype=np.float64)
     n = math.sqrt(float(dot(a, a)))
     if n <= cfg.zero_vector_tol:
-        raise EngineInputError(ErrorCode.ZERO_LENGTH_VECTOR, f"{what} is a zero-length vector", location=location)
+        raise EngineInputError(ErrorCode.ZERO_LENGTH_VECTOR, f"{what} is a zero-length vector", location=location,
+                               vector_name=what, vector_norm=n, zero_vector_tol=cfg.zero_vector_tol)
     return a / n
 
 
@@ -92,7 +92,8 @@ def _lower_pose(pose3d: object, cfg: NumericalConfig, location: str) -> Pose:
     try:
         return pose3d.to_pose()  # type: ignore[attr-defined]
     except ValueError as exc:
-        raise EngineInputError(ErrorCode.ZERO_LENGTH_VECTOR, f"the pose's quaternion has no direction ({exc})", location=location) from exc
+        raise EngineInputError(ErrorCode.ZERO_LENGTH_VECTOR, f"the pose's quaternion has no direction ({exc})", location=location,
+                               vector_name="quaternion_wxyz") from exc
 
 
 def _source_jones(jones: object, cfg: NumericalConfig, location: str) -> Array:
@@ -100,8 +101,8 @@ def _source_jones(jones: object, cfg: NumericalConfig, location: str) -> Array:
     used as given; any other non-zero vector is divided by its norm (the source's power is stated separately)."""
     n = jones.norm  # type: ignore[attr-defined]
     if not math.isfinite(n) or n <= cfg.zero_vector_tol:
-        raise EngineInputError(ErrorCode.INVALID_INPUT, "source polarization Jones vector is zero: state the polarization as a "
-                               "non-zero vector (its length does not matter)", location=location)
+        raise EngineInputError(ErrorCode.INVALID_INPUT, "source polarization Jones vector has no usable norm", location=location,
+                               reason="INVALID_JONES_NORM", vector_norm=n, zero_vector_tol=cfg.zero_vector_tol)
     vector = np.array([complex(*jones.ex), complex(*jones.ey)])  # type: ignore[attr-defined]
     return vector if abs(n - 1.0) <= cfg.energy_conservation_tol else vector / n
 
@@ -150,7 +151,8 @@ def _with_holes(ap: ApertureG, outline: ApertureG | None, margin: float, holes: 
         problem = polygon_problem(apertures.offset_polygon(ap.vertices, margin))
         if problem is not None:
             raise EngineInputError(ErrorCode.DEGENERATE_SURFACE, f"the polygon grown by its mount ring ({margin:.6g} mm) is not a "
-                                   f"simple polygon ({problem}): state its mount_outline", location=loc)
+                                   f"simple polygon ({problem})", location=loc,
+                                   reason="MOUNT_POLYGON", mount_margin_mm=margin)
     if not holes:
         return ap, outline
     lowered = tuple(_lower_aperture(hole) for hole in holes)
@@ -159,13 +161,15 @@ def _with_holes(ap: ApertureG, outline: ApertureG | None, margin: float, holes: 
         if room + cfg.aperture_edge_tol_mm < apertures.reach(hole):
             raise EngineInputError(ErrorCode.DEGENERATE_SURFACE, f"hole {i} does not lie inside the clear aperture (it reaches "
                                    f"{apertures.reach(hole):.6g} mm from its centre, {max(room, 0.0):.6g} mm of the aperture lie around it)",
-                                   location=loc)
+                                   location=loc,
+                                   reason="HOLE_OUTSIDE", hole_index=i, hole_reach_mm=apertures.reach(hole), room_mm=max(room, 0.0))
         for j in range(i):
             other = lowered[j]
             du, dv = hole.offset_u - other.offset_u, hole.offset_v - other.offset_v
             if math.sqrt(du * du + dv * dv) < apertures.reach(hole) + apertures.reach(other):
                 raise EngineInputError(ErrorCode.DEGENERATE_SURFACE, f"holes {j} and {i} are not apart (their enclosing circles "
-                                       "about their centres overlap)", location=loc)
+                                       "about their centres overlap)", location=loc,
+                                       reason="HOLES_OVERLAP", hole_indices=[j, i])
     return replace(ap, holes=lowered), (None if outline is None else replace(outline, holes=lowered))
 
 
@@ -173,10 +177,17 @@ def _phases(inter: co.RefractInteraction | co.MirrorInteraction | co.BeamSplitte
     return PhaseEvaluator(inter.phases, cfg) if inter.phases is not None else None
 
 
-def _scatter(inter: co.RefractInteraction | co.MirrorInteraction | co.AbsorberInteraction) -> ScatterG | None:
+def _scatter(inter: co.RefractInteraction | co.MirrorInteraction | co.AbsorberInteraction,
+             cfg: NumericalConfig, location: str) -> ScatterG | None:
     spec = inter.scatter
     if spec is None:
         return None
+    if spec.sample_count > cfg.max_scatter_samples:
+        raise EngineInputError(
+            ErrorCode.INVALID_INPUT, "Surface scatter sampling exceeds the configured limit.", location=location,
+            reason="SCATTER_BUDGET", setting="max_scatter_samples", sample_count=spec.sample_count, limit=cfg.max_scatter_samples,
+            suggested_action=f"Raise compute_budget.max_scatter_samples to at least {spec.sample_count} with set_compute_budget.",
+        )
     return ScatterG(fraction=spec.fraction, side=spec.side, law=spec.bsdf, exponent=1.0 if spec.exponent is None else spec.exponent,
                     sample_count=spec.sample_count, seed=spec.seed)
 
@@ -186,23 +197,25 @@ def _check_diffractive(surf: SurfaceG, library: MaterialLibrary) -> None:
     where = f"surface:{surf.surface_id}"
     if surf.facet is not None or surf.cylindrical or surf.linear != 0.0 or surf.freeform is not None:
         raise EngineInputError(ErrorCode.INVALID_INPUT, f"surface {surf.surface_id} states a diffractive phase, which is modelled on a plane, "
-                               "a sphere or a rotationally symmetric asphere (no facets, cylinder, axicon or freeform profile)", location=where)
+                               "a sphere or a rotationally symmetric asphere (no facets, cylinder, axicon or freeform profile)", location=where,
+                               reason="DIFFRACTIVE_PROFILE", surface_id=surf.surface_id)
     for medium in (surf.medium_pos, surf.medium_neg):
         if library.uniaxial(medium) is not None or library.gradient(medium) is not None:
             raise EngineInputError(ErrorCode.INVALID_INPUT, f"surface {surf.surface_id} states a diffractive phase and bounds {medium}, a "
                                    "crystal or gradient-index medium: the structure is modelled between homogeneous isotropic media",
-                                   location=where, material=medium)
+                                   location=where, material=medium,
+                                   reason="DIFFRACTIVE_MEDIUM", surface_id=surf.surface_id)
 
 
 def _lower_interaction(inter: co.Interaction, pose: Pose, cfg: NumericalConfig, location: str) -> InteractionG:
     if isinstance(inter, co.RefractInteraction):
         return InteractionG("refract", coating=CoatingEvaluator(inter.coating, cfg) if inter.coating else None,
-                            trace_reflection=inter.trace_fresnel_reflection, phases=_phases(inter, cfg), scatter=_scatter(inter),
+                            trace_reflection=inter.trace_fresnel_reflection, phases=_phases(inter, cfg), scatter=_scatter(inter, cfg, location),
                             diffractive=lower_diffractive(inter.diffractive))
     if isinstance(inter, co.MirrorInteraction):
         return InteractionG("mirror", coating=CoatingEvaluator(inter.coating, cfg) if inter.coating else None,
                             reflective_side=inter.reflective_side, phase_s=inter.phase_s_rad, phase_p=inter.phase_p_rad,
-                            phases=_phases(inter, cfg), scatter=_scatter(inter))
+                            phases=_phases(inter, cfg), scatter=_scatter(inter, cfg, location))
     if isinstance(inter, co.ThinLensInteraction):
         return InteractionG("thin_lens", focal_length=inter.focal_length_mm, transmittance=inter.transmittance)
     if isinstance(inter, co.TabulatedThinLensInteraction):
@@ -243,7 +256,7 @@ def _lower_interaction(inter: co.Interaction, pose: Pose, cfg: NumericalConfig, 
             inter.mode == "reflection", inter.period_nm, _global_unit(pose, inter.grating_vector_local, cfg, "grating vector", location),
             np.zeros(3), inter.orders, inter.all_propagating, response))
     if isinstance(inter, co.AbsorberInteraction):
-        return InteractionG("absorber", scatter=_scatter(inter))
+        return InteractionG("absorber", scatter=_scatter(inter, cfg, location))
     if isinstance(inter, co.ApertureStopInteraction):
         return InteractionG("aperture_stop", transmittance=inter.transmittance)
     if isinstance(inter, co.NeutralDensityInteraction):
@@ -253,7 +266,8 @@ def _lower_interaction(inter: co.Interaction, pose: Pose, cfg: NumericalConfig, 
     if isinstance(inter, co.ModulatorInteraction):
         # (the plane's axes turn the in-plane angles into vectors: _lower_surface completes it, _modulator_on_plane)
         return InteractionG("modulator", modulator=_lower_modulator(inter))
-    raise EngineInputError(ErrorCode.INVALID_INPUT, f"unsupported interaction {type(inter).__name__}", location=location)  # pragma: no cover
+    raise EngineInputError(ErrorCode.INVALID_INPUT, f"unsupported interaction {type(inter).__name__}", location=location,
+                           reason="UNSUPPORTED_INTERACTION", interaction=type(inter).__name__)  # pragma: no cover
 
 
 def _lower_modulator(inter: co.ModulatorInteraction) -> ModulatorG:
@@ -283,11 +297,14 @@ def _with_pattern_values(surface: SurfaceG, patterns: Mapping[str, Array]) -> Su
         values = patterns.get(m.pattern.sha256)
         if values is None:
             raise EngineInputError(ErrorCode.INVALID_INPUT, f"modulator pattern {m.pattern.sha256} is not in the pattern store "
-                                   "passed with the request", location=loc)
+                                   "passed with the request", location=loc,
+                                   reason="MODULATOR_PATTERN_NOT_SUPPLIED", sha256=m.pattern.sha256)
         columns, rows = m.pixel_count
         if tuple(np.shape(values)) != (rows, columns):
             raise EngineInputError(ErrorCode.INVALID_INPUT, f"modulator pattern {m.pattern.sha256} is "
-                                   f"{list(np.shape(values))}, the pixel array is [{rows}, {columns}] (rows, columns)", location=loc)
+                                   f"{list(np.shape(values))}, the pixel array is [{rows}, {columns}] (rows, columns)", location=loc,
+                                   reason="MODULATOR_PATTERN_SHAPE",
+                                   sha256=m.pattern.sha256, shape=list(np.shape(values)), expected_shape=[rows, columns])
         shown = np.asarray(values, dtype=np.float64)
         if shown.flags.writeable:
             shown = shown.copy()
@@ -309,15 +326,18 @@ def _with_subpixel_values(stated: SubpixelFieldG, patterns: Mapping[str, Array],
     values = patterns.get(stated.sha256)
     if values is None:
         raise EngineInputError(ErrorCode.INVALID_INPUT, f"modulator sub-pixel field {stated.sha256} is not in the pattern store "
-                               "passed with the request", location=loc)
+                               "passed with the request", location=loc,
+                               reason="MODULATOR_FIELD_NOT_SUPPLIED", sha256=stated.sha256)
     problem = subpixel_problem(values, stated.oversampling, pixel_count, JONES_PASSIVITY_TOL)
     if problem is not None:
-        raise EngineInputError(ErrorCode.INVALID_INPUT, f"modulator sub-pixel field {stated.sha256}: {problem}", location=loc)
+        raise EngineInputError(ErrorCode.INVALID_INPUT, f"modulator sub-pixel field {stated.sha256}: {problem}", location=loc,
+                               reason="MODULATOR_FIELD_INVALID",
+                               sha256=stated.sha256, shape=list(np.shape(values)), oversampling=list(stated.oversampling))
     response = response_at(responses, stated.wavelength_nm)
     if np.ndim(values) == 2 and response is not None and response.states_jones:
-        raise EngineInputError(ErrorCode.INVALID_INPUT, f"modulator sub-pixel field {stated.sha256} states the a-a element alone, and the "
-                               f"modulator's phase response at {stated.wavelength_nm:g} nm states its reflection matrix: state each "
-                               "sample's whole matrix (shape (rows s_y, columns s_x, 2, 2))", location=loc)
+        raise EngineInputError(ErrorCode.INVALID_INPUT, "the sub-pixel field states only the a-a element of the "
+                               f"reflection matrix at {stated.wavelength_nm:g} nm", location=loc,
+                               reason="MODULATOR_MATRIX_REQUIRED", sha256=stated.sha256, wavelength_nm=stated.wavelength_nm)
     kept = np.array(values, dtype=np.complex128)
     kept.setflags(write=False)
     return replace(stated, values=kept, trace=subpixel_trace(kept, stated.oversampling))
@@ -328,25 +348,28 @@ def _modulator_on_plane(surf: co.PlaneSurface, ap: ApertureG, m: ModulatorG, nor
     """A modulator's active face: its plane states the device's +X (``aperture_u_axis``) and its clear aperture is the pixel
     array (a rectangle centred on the origin); its in-plane angles become global vectors."""
     if surf.aperture_u_axis is None:
-        raise EngineInputError(ErrorCode.INVALID_INPUT, "a modulator's plane states aperture_u_axis (the device's +X)", location=loc)
+        raise EngineInputError(ErrorCode.INVALID_INPUT, "a modulator's plane states aperture_u_axis (the device's +X)", location=loc,
+                               reason="MODULATOR_AXIS_MISSING")
     half_u, half_v = m.pixel_count[0] * m.pitch_mm[0] * 0.5, m.pixel_count[1] * m.pitch_mm[1] * 0.5
     tol = cfg.aperture_edge_tol_mm
     if ap.shape != "rectangle" or abs(ap.offset_u) > tol or abs(ap.offset_v) > tol or abs(ap.p1 - half_u) > tol or abs(ap.p2 - half_v) > tol:
         raise EngineInputError(ErrorCode.INVALID_INPUT, f"a modulator's clear aperture is its pixel array: a rectangle of half widths "
-                               f"{half_u:.6g} x {half_v:.6g} mm centred on the origin", location=loc)
+                               f"{half_u:.6g} x {half_v:.6g} mm centred on the origin", location=loc,
+                               reason="MODULATOR_APERTURE", half_width_mm=half_u, half_height_mm=half_v)
     if m.mechanism == "lcos_phase":
         return replace(m, modulated_axis=in_plane_axis(u_axis, v_axis, m.modulated_polarization_angle_deg))  # type: ignore[arg-type]
     on, off, axis = dmd_normals(normal, u_axis, v_axis, m.tilt_axis_angle_deg, m.on_tilt_deg, m.off_tilt_deg)  # type: ignore[arg-type]
     return replace(m, on_normal=on, off_normal=off, tilt_axis=axis)
 
 
-def _refuse_mesh(surf: co.MeshSurface, why: str, loc: str, action: str, **context: object) -> None:
+def _refuse_mesh(surf: co.MeshSurface, why: str, loc: str, action: str, refusal: str, **context: object) -> None:
     approximation = surf.approximation.kind + ("" if surf.approximation.max_chord_deviation_mm is None
                                                else f", chord deviation {surf.approximation.max_chord_deviation_mm:g} mm")
     raise ModelScopeRefusal(
         ErrorCode.FACET_SURFACE_NOT_TRACED,
         f"surface {surf.surface_id} is a facet surface ({len(surf.triangles)} triangles, {approximation}) the trace does not take: {why}",
-        location=loc, suggested_action=action, **context)
+        location=loc, suggested_action=action, refusal=refusal, triangle_count=len(surf.triangles),
+        approximation=surf.approximation.kind, max_chord_deviation_mm=surf.approximation.max_chord_deviation_mm, **context)
 
 
 #: The most fitted faces a FACET_FACE_FITTED notice names (it counts them all).
@@ -393,11 +416,11 @@ def _lower_mesh(owner: str, surf: co.MeshSurface, pose: Pose, cfg: NumericalConf
                      f"{surf.medium_negative}: a solid of {surf.medium_negative} is bounded by closed facets, and light that enters "
                      "through an open sheet has no face to leave by", loc,
                      "close the facet surface around the solid (closed true, every edge on two facets), or give the open sheet "
-                     "the same medium on both sides (a reflecting or absorbing sheet)")
+                     "the same medium on both sides (a reflecting or absorbing sheet)", "OPEN_REFRACTING_SHEET")
     crystals = sorted(m for m in {surf.medium_positive, surf.medium_negative} if library.uniaxial(m) is not None)
     if crystals:
         _refuse_mesh(surf, f"the uniaxial crystal {crystals[0]} lies on a side of its facets: crystal faces are traced on declared "
-                     "plane surfaces", loc, "state the crystal's faces as plane surfaces", material=crystals[0])
+                     "plane surfaces", loc, "state the crystal's faces as plane surfaces", "CRYSTAL", material=crystals[0])
     vertices = tuple(tuple(float(x) for x in v) for v in surf.vertices_mm)
     patches = planar_patches(vertices, surf.triangles, surf.facet_group_of())
     # (each patch is a plane every trace step tests: the run's compute budget bounds them)
@@ -406,14 +429,14 @@ def _lower_mesh(owner: str, surf: co.MeshSurface, pose: Pose, cfg: NumericalConf
                      "takes on one surface (compute_budget.max_mesh_patches)", loc,
                      "merge coplanar facets, tessellate the surface more coarsely within its stated chord deviation, or raise "
                      f"compute_budget.max_mesh_patches to at least {len(patches)} (set_compute_budget; every trace step then "
-                     "tests that many planes)", patch_count=len(patches), limit=cfg.max_mesh_patches,
+                     "tests that many planes)", "PATCH_BUDGET", patch_count=len(patches), limit=cfg.max_mesh_patches,
                      setting="max_mesh_patches")
     if surf.closed:
         problem = solid_problem(vertices, surf.triangles, [p.triangles for p in patches])
         if problem is not None:
             _refuse_mesh(surf, f"its facets do not bound one solid: {problem}", loc,
                          "state each solid's surface once (shells that do not touch or cross; the surface of a cavity facing into "
-                         "it), or state touching or overlapping parts as separate components")
+                         "it), or state touching or overlapping parts as separate components", "TOPOLOGY", problem=problem)
     notice = _fitted_face_notice(owner, surf, vertices, patches, loc)
     if notice is not None and notices is not None:
         notices.append(notice)
@@ -425,7 +448,8 @@ def _lower_mesh(owner: str, surf: co.MeshSurface, pose: Pose, cfg: NumericalConf
     for patch in patches:
         problem = face_problem(patch.polygon, patch.hole_polygons)
         if problem is not None:  # pragma: no cover - a valid (non-degenerate) facet is a simple triangle
-            raise EngineInputError(ErrorCode.DEGENERATE_SURFACE, f"facet {patch.first} has no simple outline ({problem})", location=loc)
+            raise EngineInputError(ErrorCode.DEGENERATE_SURFACE, f"facet {patch.first} has no simple outline ({problem})", location=loc,
+                                   reason="FACET_OUTLINE", facet_index=patch.first)
         normal = matvec(pose.rotation, np.array(patch.normal, dtype=np.float64))
         u_axis = matvec(pose.rotation, np.array(patch.u_axis, dtype=np.float64))
         v_axis = np.cross(normal, u_axis)
@@ -454,19 +478,20 @@ def facet_patch_ids(owner: str, surf: co.MeshSurface) -> tuple[str, ...]:
 def _check_profile_domain(s: SurfaceG, edge: ApertureG) -> None:
     """An opaque rim still needs a real endpoint on the face. Check walls with implicit edges too."""
     if s.geometry == "sphere" and not conic.cap_contains(s.radius, edge.p1):
-        raise EngineInputError(ErrorCode.DEGENERATE_SURFACE, "wall exceeds the spherical cap domain", location=s.surface_id)
+        raise EngineInputError(ErrorCode.DEGENERATE_SURFACE, "wall exceeds the spherical cap domain", location=s.surface_id,
+                               reason="WALL_CAP_DOMAIN")
     if s.geometry != "sag":
         return
     if s.freeform is not None and not s.freeform.form.additive:
         for a, b in _aperture_samples(edge):
             height, ok = sag_value(s.freeform.form, a, b)
             if not ok or not math.isfinite(float(height)):
-                _refuse_shape(f"{SAG_OUTSIDE_DOMAIN}: the {s.freeform.kind} profile is not defined at "
-                              f"({a:.6g}, {b:.6g}) mm on the profile edge", s.surface_id)
+                _outside_domain(s.freeform.kind, a, b, "PROFILE_EDGE", s.surface_id)
         return
     reach = _aperture_reach(edge, s.cylindrical)
     if not conic.sqrt_term(s, np.array([reach * reach]))[1][0]:
-        raise EngineInputError(ErrorCode.DEGENERATE_SURFACE, "profile edge exceeds the sag domain", location=s.surface_id)
+        raise EngineInputError(ErrorCode.DEGENERATE_SURFACE, "profile edge exceeds the sag domain", location=s.surface_id,
+                               reason="PROFILE_EDGE_DOMAIN")
 
 
 def _profile_edge(s: SurfaceG, profile: co.ProfileEdge, cfg: NumericalConfig) -> SurfaceG:
@@ -474,25 +499,29 @@ def _profile_edge(s: SurfaceG, profile: co.ProfileEdge, cfg: NumericalConfig) ->
     if profile.edge is None:
         return s
     if profile.explicit_flat and not rim.rotational(s):
-        raise EngineInputError(ErrorCode.DEGENERATE_SURFACE, "an explicitly flat flange needs a rotational profile", location=s.surface_id)
+        raise EngineInputError(ErrorCode.DEGENERATE_SURFACE, "an explicitly flat flange needs a rotational profile", location=s.surface_id,
+                               reason="FLANGE_PROFILE")
     edge = _lower_aperture(profile.edge)
     outer = s.outline or apertures.dilate(s.aperture, s.mount_margin)
     tol = cfg.aperture_edge_tol_mm
     if (not apertures.bounded(s.aperture) or outer.shape != edge.shape or outer.offset_u or outer.offset_v
             or edge.p1 > outer.p1 + tol or edge.p2 > outer.p2 + tol):
         raise EngineInputError(ErrorCode.DEGENERATE_SURFACE, "profile edge needs a matching centred mount containing it",
-                               location=s.surface_id)
+                               location=s.surface_id,
+                               reason="PROFILE_MOUNT")
     if edge.shape == "circle":
         fits = apertures.rho_range(s.aperture)[1] <= edge.p1 + tol
     else:
         x0, x1, y0, y1 = apertures.bounds(s.aperture)
         fits = max(abs(x0), abs(x1)) <= edge.p1 + tol and max(abs(y0), abs(y1)) <= edge.p2 + tol
     if not fits:
-        raise EngineInputError(ErrorCode.DEGENERATE_SURFACE, "clear aperture exceeds the profile edge", location=s.surface_id)
+        raise EngineInputError(ErrorCode.DEGENERATE_SURFACE, "clear aperture exceeds the profile edge", location=s.surface_id,
+                               reason="APERTURE_PROFILE")
     _check_profile_domain(s, edge)
     flange_z = rim.constant_height(s, edge)
     if flange_z is not None and not math.isfinite(flange_z):
-        raise EngineInputError(ErrorCode.DEGENERATE_SURFACE, "non-finite profile height at the edge", location=s.surface_id)
+        raise EngineInputError(ErrorCode.DEGENERATE_SURFACE, "non-finite profile height at the edge", location=s.surface_id,
+                               reason="PROFILE_HEIGHT_NONFINITE")
     return replace(s, profile_edge=edge, flange_z=flange_z)
 
 
@@ -506,7 +535,8 @@ def _connect_walls(surfaces: list[SurfaceG], links: dict[int, tuple[str, ...]], 
         for name in names:
             face = by_id.get(f"{s.owner_id}/{name}")
             if face is None or face is s or face.facet is not None:
-                raise EngineInputError(ErrorCode.UNKNOWN_REFERENCE, f"invalid wall endpoint {name!r}", location=s.surface_id)
+                raise EngineInputError(ErrorCode.UNKNOWN_REFERENCE, f"invalid wall endpoint {name!r}", location=s.surface_id,
+                                       reference_kind="WALL_ENDPOINT", reference=name)
             edge = face.profile_edge or face.outline or apertures.dilate(face.aperture, face.mount_margin)
             own = s.profile_edge or s.outline or apertures.dilate(s.aperture, s.mount_margin)
             delta = (face.center if face.geometry == "sphere" else face.origin) - (s.center if s.geometry == "sphere" else s.origin)
@@ -515,26 +545,31 @@ def _connect_walls(surfaces: list[SurfaceG], links: dict[int, tuple[str, ...]], 
                     or abs(abs(float(dot(s.normal, face.normal))) - 1.0) > cfg.unit_vector_tol
                     or abs(float(dot(delta, s.u_axis))) > cfg.aperture_edge_tol_mm
                     or abs(float(dot(delta, s.v_axis))) > cfg.aperture_edge_tol_mm):
-                raise EngineInputError(ErrorCode.DEGENERATE_SURFACE, "wall endpoints must be coaxial with matching edges", location=s.surface_id)
+                raise EngineInputError(ErrorCode.DEGENERATE_SURFACE, "wall endpoints must be coaxial with matching edges", location=s.surface_id,
+                                       reason="WALL_ENDPOINTS")
             pair = frozenset((s.surface_id, face.surface_id))
             if pair in seen:
-                raise EngineInputError(ErrorCode.INVALID_INPUT, "a wall belongs to one face only", location=s.surface_id)
+                raise EngineInputError(ErrorCode.INVALID_INPUT, "a wall belongs to one face only", location=s.surface_id,
+                                       reason="DUPLICATE_WALL")
             seen.add(pair)
             outer = s.outline or apertures.dilate(s.aperture, s.mount_margin)
             u, v = abs(float(dot(face.u_axis, s.u_axis))), abs(float(dot(face.u_axis, s.v_axis)))
             if edge.shape == "rectangle" and abs(max(u, v) - 1.0) > cfg.unit_vector_tol:
-                raise EngineInputError(ErrorCode.DEGENERATE_SURFACE, "rectangular walls need aligned edges", location=s.surface_id)
+                raise EngineInputError(ErrorCode.DEGENERATE_SURFACE, "rectangular walls need aligned edges", location=s.surface_id,
+                                       reason="WALL_ALIGNMENT")
             width, height = (edge.p2, edge.p1) if edge.shape == "rectangle" and v > u else (edge.p1, edge.p2)
             tol = cfg.aperture_edge_tol_mm
             if (width < own.p1 - tol or height < own.p2 - tol or width > outer.p1 + tol or height > outer.p2 + tol):
-                raise EngineInputError(ErrorCode.DEGENERATE_SURFACE, "wall must lie between the profile and mount", location=s.surface_id)
+                raise EngineInputError(ErrorCode.DEGENERATE_SURFACE, "wall must lie between the profile and mount", location=s.surface_id,
+                                       reason="WALL_OUTSIDE_MOUNT")
             if s.profile_edge is None:
                 _check_profile_domain(s, own)
             if face.profile_edge is None:
                 _check_profile_domain(face, edge)
             wall = rim.wall(s, face, edge)
             if wall.axial_limits is not None and not all(map(math.isfinite, wall.axial_limits)):
-                raise EngineInputError(ErrorCode.DEGENERATE_SURFACE, "non-finite side wall limits", location=s.surface_id)
+                raise EngineInputError(ErrorCode.DEGENERATE_SURFACE, "non-finite side wall limits", location=s.surface_id,
+                                       reason="WALL_LIMITS_NONFINITE")
             walls.append(wall)
         surfaces[index] = replace(s, walls=tuple(walls))
 
@@ -552,11 +587,12 @@ def _lower_surface(owner: str, surf: co.OpticalSurface, pose: Pose, cfg: Numeric
             u_raw = matvec(pose.rotation, np.array(surf.aperture_u_axis, dtype=np.float64))
             u, ok = normalize((u_raw - float(dot(u_raw, normal)) * normal)[None, :], cfg.zero_vector_tol)
             if not bool(ok[0]):
-                raise EngineInputError(ErrorCode.DEGENERATE_SURFACE, "aperture_u_axis is parallel to the normal", location=loc)
+                raise EngineInputError(ErrorCode.DEGENERATE_SURFACE, "aperture_u_axis is parallel to the normal", location=loc,
+                                       reason="APERTURE_AXIS_PARALLEL")
             u_len = math.sqrt(float(dot(u_raw, u_raw)))
             tilt = math.asin(min(1.0, abs(float(dot(u_raw, normal))) / u_len)) if u_len > 0.0 else 0.0
             if tilt > cfg.unit_vector_tol and notices is not None:
-                notices.append(_u_axis_notice(surf, tilt, cfg, loc, "aperture_u_axis", "The aperture's u direction"))
+                notices.append(_u_axis_notice(tilt, cfg, loc, "aperture_u_axis"))
             u_axis = u[0]
             v_axis = np.cross(normal, u_axis)
         else:
@@ -564,12 +600,14 @@ def _lower_surface(owner: str, surf: co.OpticalSurface, pose: Pose, cfg: Numeric
             u_axis, v_axis = e1[0], e2[0]
         ap = _lower_aperture(surf.aperture)
         if ap.shape == "circle" and ap.p1 <= 0:  # pragma: no cover - contract prevents
-            raise EngineInputError(ErrorCode.DEGENERATE_SURFACE, "zero-size aperture", location=loc)
+            raise EngineInputError(ErrorCode.DEGENERATE_SURFACE, "zero-size aperture", location=loc,
+                                   reason="ZERO_APERTURE")
         ap, outline = _with_holes(ap, _lower_outline(surf.mount_outline), surf.mount_margin_mm, surf.holes, cfg, loc)
         if inter.grating is not None:
             k_axis, ok = normalize((inter.grating.k_axis - float(dot(inter.grating.k_axis, normal)) * normal)[None, :], cfg.zero_vector_tol)
             if not bool(ok[0]):
-                raise EngineInputError(ErrorCode.DEGENERATE_SURFACE, "the grating vector is parallel to the normal", location=loc)
+                raise EngineInputError(ErrorCode.DEGENERATE_SURFACE, "the grating vector is parallel to the normal", location=loc,
+                                       reason="GRATING_AXIS_PARALLEL")
             inter = replace(inter, grating=replace(inter.grating, k_axis=k_axis[0], groove_axis=np.cross(normal, k_axis[0])))
         if inter.table is not None:  # a tabulated thin lens judges polarization along the plane's in-plane axes
             inter = replace(inter, table=replace(inter.table, u_axis=u_axis.copy(), v_axis=v_axis.copy()))
@@ -599,7 +637,8 @@ def _attenuator(inter: co.NeutralDensityInteraction, pose: Pose, origin: Array, 
     x_raw = _global_unit(pose, inter.x_axis_local, cfg, "attenuator x axis", location)
     x, ok = normalize((x_raw - float(dot(x_raw, normal)) * normal)[None, :], cfg.zero_vector_tol)
     if not bool(ok[0]):
-        raise EngineInputError(ErrorCode.DEGENERATE_SURFACE, "the attenuator's x axis is parallel to its normal", location=location)
+        raise EngineInputError(ErrorCode.DEGENERATE_SURFACE, "the attenuator's x axis is parallel to its normal", location=location,
+                               reason="ATTENUATOR_AXIS_PARALLEL")
     x_axis = x[0]
     law = inter.law
     params: dict = {}
@@ -621,21 +660,26 @@ def _check_transmission_map(surf: co.PlaneSurface, ap: ApertureG, m: Transmissio
     covers and its Zernike terms' normalization radius holds."""
     if surf.medium_positive != surf.medium_negative:
         raise EngineInputError(ErrorCode.INVALID_INPUT, "a complex-transmission element is thin: it has the same medium on both sides",
-                               location=loc)
+                               location=loc,
+                               reason="TRANSMISSION_MEDIUM")
     if not apertures.bounded(ap):
-        raise EngineInputError(ErrorCode.INVALID_INPUT, "a complex-transmission element states a clear aperture", location=loc)
+        raise EngineInputError(ErrorCode.INVALID_INPUT, "a complex-transmission element states a clear aperture", location=loc,
+                               reason="TRANSMISSION_APERTURE")
     u_min, u_max, v_min, v_max = apertures.bounds(ap)
     if m.grid is not None:
         g_u0, g_u1, g_v0, g_v1 = grid_extent(m.grid)
         tol = cfg.aperture_edge_tol_mm
         if u_min < g_u0 - tol or u_max > g_u1 + tol or v_min < g_v0 - tol or v_max > g_v1 + tol:
             raise EngineInputError(ErrorCode.INVALID_INPUT, f"the sampled map (u {g_u0:.6g} .. {g_u1:.6g}, v {g_v0:.6g} .. {g_v1:.6g} mm) does not "
-                                   f"cover the clear aperture (u {u_min:.6g} .. {u_max:.6g}, v {v_min:.6g} .. {v_max:.6g} mm)", location=loc)
+                                   f"cover the clear aperture (u {u_min:.6g} .. {u_max:.6g}, v {v_min:.6g} .. {v_max:.6g} mm)", location=loc,
+                                   reason="TRANSMISSION_MAP_COVERAGE",
+                                   map_bounds_mm=[g_u0, g_u1, g_v0, g_v1], aperture_bounds_mm=[u_min, u_max, v_min, v_max])
     if m.zernike_radius_mm is not None:
         reach = max(math.sqrt(u * u + v * v) for u in (u_min, u_max) for v in (v_min, v_max))
         if reach > m.zernike_radius_mm + cfg.aperture_edge_tol_mm:
             raise EngineInputError(ErrorCode.INVALID_INPUT, f"the clear aperture reaches {reach:.6g} mm from the origin, beyond the Zernike "
-                                   f"phase's normalization radius {m.zernike_radius_mm:.6g} mm", location=loc)
+                                   f"phase's normalization radius {m.zernike_radius_mm:.6g} mm", location=loc,
+                                   reason="ZERNIKE_RADIUS", aperture_reach_mm=reach, normalization_radius_mm=m.zernike_radius_mm)
 
 
 def _lower_outline(outline) -> ApertureG | None:
@@ -677,28 +721,33 @@ def _aperture_samples(ap: ApertureG) -> list[tuple[float, float]]:
     return points
 
 
-def _refuse_shape(problem: str, loc: str) -> None:
-    """Raise a refused shape's reason (``CODE: message``) as its error code."""
-    code, _, message = problem.partition(": ")
-    raise EngineInputError(ErrorCode(code), message, location=loc)
+def _outside_domain(kind: str, u: float, v: float, region: str, loc: str) -> None:
+    where = "on the profile edge" if region == "PROFILE_EDGE" else "in the clear aperture"
+    raise EngineInputError(ErrorCode.SAG_OUTSIDE_DOMAIN,
+                           f"the {kind} profile is undefined at ({u:.6g}, {v:.6g}) mm {where}",
+                           location=loc, sag_kind=kind, u_mm=u, v_mm=v, region=region)
 
 
 def _lower_freeform(surf: co.SagSurface, ap: ApertureG, cfg: NumericalConfig, loc: str) -> FreeformG:
     """A surface's two-variable sag shape: every combination, term and aperture it cannot honour is refused with its reason."""
     shape = surf.sag_shape
     assert shape is not None
-    if surf.cylindrical or surf.linear_sag_coefficient is not None:
-        _refuse_shape(f"{SAG_COMBINATION_NOT_SUPPORTED}: a {shape.kind} sag shape does not combine with a cylinder or an axicon term", loc)
-    if shape.kind not in ADDITIVE_KINDS and (surf.curvature_per_mm != 0.0 or surf.conic != 0.0 or surf.aspheric_coefficients or surf.odd_aspheric_coefficients):
-        _refuse_shape(f"{SAG_COMBINATION_NOT_SUPPORTED}: a {shape.kind} sag shape replaces the vertex curvature, conic and aspheric terms", loc)
+    incompatible = [key for key in ("cylindrical", "linear_sag_coefficient") if getattr(surf, key)]
+    if shape.kind not in ADDITIVE_KINDS:
+        incompatible.extend(key for key in ("curvature_per_mm", "conic", "aspheric_coefficients", "odd_aspheric_coefficients")
+                            if getattr(surf, key))
+    if incompatible:
+        raise EngineInputError(ErrorCode.SAG_SHAPE_COMBINATION_NOT_SUPPORTED,
+                               f"{shape.kind} is incompatible with {', '.join(incompatible)}",
+                               location=loc, sag_kind=shape.kind, incompatible_fields=incompatible)
     if shape.kind == ZERNIKE:
-        problem = zernike_terms_problem(shape.indexing, shape.normalization, [term.index for term in shape.terms])
+        problem = check_zernike_terms(shape.indexing, shape.normalization, [term.index for term in shape.terms])
     elif shape.kind in ADDITIVE_KINDS:
-        problem = xy_terms_problem([(term.x_power, term.y_power) for term in shape.terms])
+        problem = check_xy_terms([(term.x_power, term.y_power) for term in shape.terms])
     else:
         problem = None
     if problem is not None:
-        _refuse_shape(problem, loc)
+        raise EngineInputError(ErrorCode(problem.code), problem.message, location=loc, **problem.facts)
     # (a Zernike sum is a polynomial defined at every radius: a clear aperture beyond its normalization radius evaluates the
     # stated terms there; the reach is stated on the surface's evidence, ``SurfaceProfileEvidence.aperture_reach_mm``)
     reach = None
@@ -708,23 +757,21 @@ def _lower_freeform(surf: co.SagSurface, ap: ApertureG, cfg: NumericalConfig, lo
     form = sag_form(shape)
     for a, b in _aperture_samples(ap):
         if not sag_value(form, a, b)[1]:
-            _refuse_shape(f"{SAG_OUTSIDE_DOMAIN}: the {shape.kind} profile is not defined at ({a:.6g}, {b:.6g}) mm in the clear aperture", loc)
+            _outside_domain(shape.kind, a, b, "CLEAR_APERTURE", loc)
     return FreeformG(form, shape.kind, getattr(shape, "indexing", None), getattr(shape, "normalization", None),
                      getattr(shape, "normalization_radius_mm", None), float(sag_value(form, 0.0, 0.0)[0]) + 0.0, aperture_reach=reach)
 
 
-def _u_axis_notice(surf: co.SagSurface | co.PlaneSurface, tilt_rad: float, cfg: NumericalConfig, loc: str,
-                   field: str = "u_axis", what: str = "The profile's u direction"):
+def _u_axis_notice(tilt_rad: float, cfg: NumericalConfig, loc: str, field: str = "u_axis"):
     """The notice (``U_AXIS_PROJECTED``, NOT_APPLICABLE) for a surface whose stated in-plane axis (a sag surface's
     ``u_axis``, a plane's ``aperture_u_axis``) lies ``tilt_rad`` out of the surface plane: the direction used is the axis'
     projection onto the plane, the tilt removed."""
     degrees = math.degrees(tilt_rad)
     return make_issue(
         ErrorCode.U_AXIS_PROJECTED, Status.NOT_APPLICABLE,
-        f"surface {surf.surface_id}: {field} lies {degrees:.6g} deg out of the surface plane. {what} is its "
-        "projection onto that plane.",
-        location=loc, suggested_action=f"state {field} perpendicular to the surface normal",
-        tilt_deg=degrees, tolerance_rad=cfg.unit_vector_tol)
+        f"The engine projected {field} onto the surface plane, removing a tilt of {degrees:.6g} deg.",
+        location=loc,
+        axis_field=field, tilt_deg=degrees, tolerance_rad=cfg.unit_vector_tol)
 
 
 def _lower_sag(owner: str, surf: co.SagSurface, pose: Pose, cfg: NumericalConfig, inter: InteractionG, loc: str,
@@ -737,10 +784,11 @@ def _lower_sag(owner: str, surf: co.SagSurface, pose: Pose, cfg: NumericalConfig
     u_raw = _global_unit(pose, surf.u_axis, cfg, "u_axis", loc)
     u, ok = normalize((u_raw - float(dot(u_raw, normal)) * normal)[None, :], cfg.zero_vector_tol)
     if not bool(ok[0]):
-        raise EngineInputError(ErrorCode.DEGENERATE_SURFACE, "u_axis is parallel to the normal", location=loc)
+        raise EngineInputError(ErrorCode.DEGENERATE_SURFACE, "u_axis is parallel to the normal", location=loc,
+                               reason="PROFILE_AXIS_PARALLEL")
     tilt = math.asin(min(1.0, abs(float(dot(u_raw, normal)))))
     if tilt > cfg.unit_vector_tol and notices is not None:
-        notices.append(_u_axis_notice(surf, tilt, cfg, loc))
+        notices.append(_u_axis_notice(tilt, cfg, loc))
     u_axis = u[0]
     v_axis = np.cross(normal, u_axis)
     ap, outline = _with_holes(_lower_aperture(surf.aperture), _lower_outline(surf.mount_outline), surf.mount_margin_mm, surf.holes,
@@ -752,7 +800,7 @@ def _lower_sag(owner: str, surf: co.SagSurface, pose: Pose, cfg: NumericalConfig
             raise EngineInputError(
                 ErrorCode.DEGENERATE_SURFACE,
                 f"the clear aperture reaches {reach:.6g} mm from the vertex, beyond the profile's domain ({limit:.6g} mm)",
-                location=loc,
+                location=loc, reason="APERTURE_DOMAIN", aperture_reach_mm=reach, domain_limit_mm=limit,
             )
     zeros = np.zeros(3)
     return SurfaceG(f"{owner}/{surf.surface_id}", owner, "sag", pose.apply_points(np.array(surf.origin_mm)), normal, u_axis, v_axis,
@@ -763,11 +811,17 @@ def _lower_sag(owner: str, surf: co.SagSurface, pose: Pose, cfg: NumericalConfig
                     freeform=None if surf.sag_shape is None else _lower_freeform(surf, ap, cfg, loc))
 
 
+def _check_source_budget(spec: SourceSpec | ExtendedEmitter, cfg: NumericalConfig, loc: str) -> None:
+    excess = source_budget_excess(spec, cfg)
+    if excess is not None:
+        setting, count, limit = excess
+        raise EngineInputError(ErrorCode.INVALID_INPUT, f"source requires {count}, above compute_budget.{setting} = {limit}", location=loc,
+                               reason="SOURCE_BUDGET", setting=setting, required=count, limit=limit)
+
+
 def _lower_source(owner: str, pose: Pose, spec: SourceSpec, cfg: NumericalConfig, library: MaterialLibrary) -> SourceG:
     loc = f"component:{owner}/source:{spec.source_id}"
-    problem = source_budget_problem(spec, cfg)
-    if problem is not None:
-        raise EngineInputError(ErrorCode.INVALID_INPUT, problem, location=loc)
+    _check_source_budget(spec, cfg, loc)
     sp = pose.compose(_lower_pose(spec.local_pose, cfg, loc))
     library.evaluator(spec.medium, location=loc)
     if spec.spectrum:
@@ -832,7 +886,8 @@ def _lower_pattern(spec: ExtendedEmitter, cfg: NumericalConfig, library: Materia
                                correlation_length_mm=sp.correlation_length_mm, seed=sp.seed)
         weights = illumination_weights(params, grid)
         if not float(weights.max()) > 0.0:
-            raise EngineInputError(ErrorCode.INVALID_INPUT, "the speckle illumination does not reach any grid point", location=loc)
+            raise EngineInputError(ErrorCode.INVALID_INPUT, "the speckle illumination does not reach any grid point", location=loc,
+                                   reason="SPECKLE_GRID_MISSED")
         pattern = PatternG(kind="speckle", grid=grid, interpolation="PIECEWISE_CONSTANT", weights=weights, jones=jones,
                            speckle=params, realizations=sp.realizations)
     wavelength = spec.spectrum[0].wavelength_nm
@@ -850,29 +905,22 @@ def _lower_pattern(spec: ExtendedEmitter, cfg: NumericalConfig, library: Materia
     if worst_step > MAX_PHASE_STEP_RAD:
         return replace(pattern, out_of_scope=make_issue(
             ErrorCode.SOURCE_FIELD_UNDERSAMPLED, Status.OUT_OF_MODEL_SCOPE,
-            f"source {spec.source_id}: the field's phase changes by {worst_step:.4g} rad between neighbouring lit grid points"
-            + (f" (realization {where})" if pattern.realizations > 1 else "")
-            + f"; its rays need at most {MAX_PHASE_STEP_RAD:.4g} rad (four grid points per 2 pi of phase), so this source is not traced",
-            location=loc, suggested_action="sample the field on a finer grid" + (
-                " (a speckle screen: a smaller pitch, a longer correlation length or a smaller phase_rms_rad)" if spec.speckle else ""),
-            largest_phase_step_rad=worst_step, **context))
+            f"The source was not traced because the largest phase step between adjacent lit grid points "
+            f"was {worst_step:.4g} rad, above the limit of {MAX_PHASE_STEP_RAD:.4g} rad.",
+            location=loc, suggested_action="Resample the stated field on a finer grid and check largest_phase_step_rad.",
+            largest_phase_step_rad=worst_step, phase_step_limit_rad=MAX_PHASE_STEP_RAD, realization=where, **context))
     if worst_sine >= 1.0:
         return replace(pattern, out_of_scope=make_issue(
             ErrorCode.SOURCE_FIELD_EVANESCENT, Status.OUT_OF_MODEL_SCOPE,
-            f"source {spec.source_id}: the field's phase gradient reaches {worst_sine:.4g} times the medium's wavenumber at a grid "
-            "point the rays take their directions from (a point of an emitting cell or its neighbour): that light is evanescent "
-            "and does not propagate, so this source is not traced", location=loc,
-            suggested_action="state a field whose transverse wavevector stays below the medium's wavenumber wherever its amplitude "
-                             "is not zero (set the amplitude of unused grid points to 0 and keep their neighbours' phase smooth)",
+            f"The source was not traced because the phase gradient at a grid point used for ray directions "
+            f"reaches {worst_sine:.4g} times the medium's wavenumber.", location=loc,
             largest_transverse_sine=worst_sine, **context))
     return pattern
 
 
 def _lower_emitter(owner: str, pose: Pose, spec: ExtendedEmitter, cfg: NumericalConfig, library: MaterialLibrary) -> EmitterG:
     loc = f"component:{owner}/source:{spec.source_id}"
-    problem = source_budget_problem(spec, cfg)
-    if problem is not None:
-        raise EngineInputError(ErrorCode.INVALID_INPUT, problem, location=loc)
+    _check_source_budget(spec, cfg, loc)
     sp = pose.compose(_lower_pose(spec.local_pose, cfg, loc))
     library.evaluator(spec.medium, location=loc)
     total = correctly_rounded_sum(line.weight for line in spec.spectrum)
@@ -896,7 +944,8 @@ def observation_global_pose(obs: Observation, component_poses: dict[str, Pose], 
         return local
     if obs.device_id not in component_poses:
         raise EngineInputError(ErrorCode.UNKNOWN_REFERENCE, f"observation attached to unknown component {obs.device_id!r}",
-                               location=f"observation:{obs.observation_id}")
+                               location=f"observation:{obs.observation_id}",
+                               reference_kind="COMPONENT", reference=obs.device_id)
     return component_poses[obs.device_id].compose(local)
 
 
@@ -965,7 +1014,9 @@ def lower_scene(
             _check_diffractive(s, library)
     scene.surface_index = {s.surface_id: i for i, s in enumerate(scene.surfaces)}
     if len(scene.surface_index) != len(scene.surfaces):
-        raise EngineInputError(ErrorCode.DUPLICATE_ID, "duplicate surface ids in the scene")
+        counts = Counter(s.surface_id for s in scene.surfaces)
+        raise EngineInputError(ErrorCode.DUPLICATE_ID, "duplicate surface ids in the scene",
+                               duplicate_ids=sorted(key for key, count in counts.items() if count > 1))
     scene.optic_axes = _crystals(scene, project, poses, cfg, library)
     scene.nonlinear = _nonlinear_crystals(scene, poses, cfg, library)
     scene.gradients = _gradients(scene, project, poses, cfg, library)
@@ -1014,7 +1065,8 @@ def _nonlinear_crystals(scene: Scene, poses: dict[str, Pose], cfg: NumericalConf
             x = x - float(np.dot(x, axis)) * axis
             unit, ok = normalize(x[None, :], cfg.zero_vector_tol)
             if not bool(ok[0]):  # pragma: no cover - the contract holds a perpendicular unit vector
-                raise EngineInputError(ErrorCode.ZERO_LENGTH_VECTOR, "crystal_x_axis along the optic axis", location=where)
+                raise EngineInputError(ErrorCode.ZERO_LENGTH_VECTOR, "crystal_x_axis along the optic axis", location=where,
+                                       vector_name="crystal_x_axis")
             frame = np.vstack([unit[0], np.cross(axis, unit[0]), axis])
         out[material_id] = NonlinearG(spec, frame, (faces[0], faces[1]), thickness)
     return out
@@ -1049,12 +1101,11 @@ def _gradients(scene: Scene, project: ProjectSnapshot, poses: dict[str, Pose], c
     for src in (*scene.sources, *scene.emitters):
         if library.gradient(src.medium) is not None:
             refuse(f"source {src.source_id} starts inside the gradient-index medium {src.medium}", f"source:{src.source_id}",
-                   material=src.medium, suggested_action="place the source outside the rod")
+                   material=src.medium)
     for obs in project.observations:
         if library.gradient(obs.medium) is not None:
             refuse(f"observation {obs.observation_id} lies inside the gradient-index medium {obs.medium}: light is observed outside "
-                   "it", f"observation:{obs.observation_id}", material=obs.medium,
-                   suggested_action="place the observation plane outside the rod")
+                   "it", f"observation:{obs.observation_id}", material=obs.medium)
     out: dict[str, GradientG] = {}
     for material_id in sorted(faces):
         laws = library.gradient(material_id)
@@ -1066,7 +1117,8 @@ def _gradients(scene: Scene, project: ProjectSnapshot, poses: dict[str, Pose], c
         if frame is not None:
             if frame not in poses:
                 raise EngineInputError(ErrorCode.UNKNOWN_REFERENCE, f"the axis of {material_id} is given in the frame of the "
-                                       f"unknown component {frame!r}", location=f"material:{material_id}")
+                                       f"unknown component {frame!r}", location=f"material:{material_id}",
+                                       reference_kind="COMPONENT", reference=frame)
             origin = poses[frame].apply_points(origin[None, :])[0]
             axis = poses[frame].apply_dirs(axis[None, :])[0]
         unit, _ok = normalize(axis[None, :], cfg.zero_vector_tol)
@@ -1102,8 +1154,7 @@ def _gradients(scene: Scene, project: ProjectSnapshot, poses: dict[str, Pose], c
         if local[lo].z_max >= local[hi].z_min:
             refuse(f"the end faces {scene.surfaces[indices[lo]].surface_id} and {scene.surfaces[indices[hi]].surface_id} of the "
                    f"gradient-index medium {material_id} overlap along its axis within the rod's radius ({material.radius_mm:.6g} mm): "
-                   "a rod is traced between faces that do not reach past each other", f"material:{material_id}", material=material_id,
-                   suggested_action="lengthen the rod or reduce the slant or curvature of its end faces")
+                   "a rod is traced between faces that do not reach past each other", f"material:{material_id}", material=material_id)
         across = all(f.kind == "plane" and f.normal[2] >= 1.0 - GRADIENT_FACE_TOL for f in local)
         out[material_id] = GradientG(material_id, origin, axis, ex, ey, material.radius_mm, indices[lo], indices[hi], z[lo], z[hi],
                                      None if across else (local[lo], local[hi]))
@@ -1140,8 +1191,7 @@ def _gradient_face(surf: SurfaceG, origin: Array, axis: Array, ex: Array, ey: Ar
     if not plain or abs(along) < 1.0 - GRADIENT_FACE_TOL or off_axis > GRADIENT_VERTEX_TOL_MM:
         refuse(f"surface {surf.surface_id} bounds the gradient-index medium {material_id} and is not a sphere or conic surface of "
                "revolution about its axis: a curved end face is traced centred on the rod's axis, without aspheric, cylindrical, "
-               "axicon or two-variable terms", where, material=material_id,
-               suggested_action="centre the curved end face on the rod's axis, or use a plane end face")
+               "axicon or two-variable terms", where, material=material_id)
     if surf.geometry == "sphere":
         centre = local(surf.center - origin)
         curvature, conic = 1.0 / (centre[2] - vertex[2]), 0.0
@@ -1177,27 +1227,24 @@ def _crystals(scene: Scene, project: ProjectSnapshot, poses: dict[str, Pose], cf
         where = f"surface:{surf.surface_id}"
         if surf.geometry != "plane":
             refuse(f"surface {surf.surface_id} bounds the uniaxial crystal {crystals[0]} and is curved: crystal faces are traced as "
-                   "planes only", where, material=crystals[0], geometry=surf.geometry,
-                   suggested_action="give the crystal plane faces (a curved crystal surface is outside the model)")
+                   "planes only", where, material=crystals[0], geometry=surf.geometry)
         if surf.interaction.kind != "refract":
             refuse(f"surface {surf.surface_id} bounds the uniaxial crystal {crystals[0]} with a {surf.interaction.kind} interaction: a "
                    "crystal face is traced as a refracting interface only", where, material=crystals[0],
-                   interaction=surf.interaction.kind,
-                   suggested_action="model the element on the crystal's face as a separate element in the surrounding medium")
+                   interaction=surf.interaction.kind)
         used.update(crystals)
     for src in scene.sources:
         if library.uniaxial(src.medium) is not None:
             refuse(f"source {src.source_id} starts inside the uniaxial crystal {src.medium}", f"source:{src.source_id}",
-                   material=src.medium, suggested_action="place the source outside the crystal")
+                   material=src.medium)
     for emitter in scene.emitters:
         if library.uniaxial(emitter.medium) is not None:
             refuse(f"source {emitter.source_id} starts inside the uniaxial crystal {emitter.medium}", f"source:{emitter.source_id}",
-                   material=emitter.medium, suggested_action="place the source outside the crystal")
+                   material=emitter.medium)
     for obs in project.observations:
         if library.uniaxial(obs.medium) is not None:
             refuse(f"observation {obs.observation_id} lies inside the uniaxial crystal {obs.medium}: light is observed outside "
-                   "crystals", f"observation:{obs.observation_id}", material=obs.medium,
-                   suggested_action="place the observation plane outside the crystal")
+                   "crystals", f"observation:{obs.observation_id}", material=obs.medium)
     axes: dict[str, Array] = {}
     for material_id in sorted(used):
         laws = library.uniaxial(material_id)
@@ -1207,11 +1254,13 @@ def _crystals(scene: Scene, project: ProjectSnapshot, poses: dict[str, Pose], cf
         if frame is not None:
             if frame not in poses:
                 raise EngineInputError(ErrorCode.UNKNOWN_REFERENCE, f"the optic axis of {material_id} is given in the frame of the "
-                                       f"unknown component {frame!r}", location=f"material:{material_id}")
+                                       f"unknown component {frame!r}", location=f"material:{material_id}",
+                                       reference_kind="COMPONENT", reference=frame)
             axis = matvec(poses[frame].rotation, axis)
         unit, ok = normalize(axis[None, :], cfg.zero_vector_tol)
         if not bool(ok[0]):  # pragma: no cover - the contract holds a unit vector
-            raise EngineInputError(ErrorCode.ZERO_LENGTH_VECTOR, "zero optic axis", location=f"material:{material_id}")
+            raise EngineInputError(ErrorCode.ZERO_LENGTH_VECTOR, "zero optic axis", location=f"material:{material_id}",
+                                   vector_name="optic_axis")
         axes[material_id] = unit[0]
     return axes
 
@@ -1220,4 +1269,5 @@ def find_component(project: ProjectSnapshot, instance_id: str) -> EngineeringCom
     for comp in project.components:
         if comp.instance_id == instance_id:
             return comp
-    raise EngineInputError(ErrorCode.UNKNOWN_REFERENCE, f"unknown component {instance_id!r}")
+    raise EngineInputError(ErrorCode.UNKNOWN_REFERENCE, f"unknown component {instance_id!r}",
+                           reference_kind="COMPONENT", reference=instance_id)

@@ -153,7 +153,10 @@ Ray `r(t) = o + t d̂`, `|d̂| = 1`, `t > t_min`.
     The contract refuses a mismatch between indexing and normalization
     (`SAG_NORMALIZATION_MISMATCH`), any shape with `cylinder_axis` or an axicon term
     (`SAG_SHAPE_COMBINATION_NOT_SUPPORTED`) and a profile undefined somewhere in the
-    clear aperture (`SAG_OUTSIDE_DOMAIN`).
+    clear aperture (`SAG_OUTSIDE_DOMAIN`). Engine issues identify conflicting surface fields, stated
+    and required normalization, or the offending index or powers with their inclusive bounds.
+    Undefined profiles report the local sample (`u_mm`, `v_mm`) and whether it lies in the
+    clear aperture or on the profile edge.
   - Numerics: each Zernike term is expanded once into integer monomials of
     `(a/R, b/R)`, so no trigonometric function is evaluated and one Cartesian evaluator
     serves every polynomial shape. The intersection is the bracketed solver of the
@@ -169,7 +172,8 @@ Ray `r(t) = o + t d̂`, `|d̂| = 1`, `t > t_min`.
     normalization, radius, units, vertex sag, the rays solved, the most iterations,
     the largest residual `|z − sag|` and the rays that did not converge. A ray that does
     not converge within `sag_max_iterations` continues as if it missed the surface,
-    and the run says so: `SAG_INTERSECTION_NOT_CONVERGED`, status `UNKNOWN`.
+    and the run reports `SAG_INTERSECTION_NOT_CONVERGED` with status `UNKNOWN`. Its
+    `numerical_context` gives `non_converged_rays` and `max_iterations` for that surface.
   - An element with a Zernike or XY polynomial surface has no paraxial matrix
     (`PARAXIAL_SURFACE_NOT_SUPPORTED`: its low-order terms move, tilt and bend the
     surface at the vertex); a biconic or a toroid has one per section along local X
@@ -366,6 +370,11 @@ Ray `r(t) = o + t d̂`, `|d̂| = 1`, `t > t_min`.
   probe trace ends there instead (path termination `ANNULAR_BEAM_NOT_FOLLOWED`), as does an obstruction
   that no pupil ray passes beside. The bounds are paraxial and geometric: diffraction by the obstruction (annular
   PSF, Poisson spot in the shadow, spreading beyond the bounds) is not modelled.
+  The obstruction finding records `diffraction_modelled` as false. When rays split from the annulus,
+  `ANNULAR_BEAM_NOT_FOLLOWED` gives `reference_surface_id` (null if the axis leaves the scene),
+  `surface_ids` for the other surfaces and `pupil_rays_escaping` for departing samples that leave the scene.
+  A detector that cannot count the annulus whole reports `pupil_rays_on_area` and `pupil_rays_live`
+  as geometric counts. They do not determine the annular power fraction.
 * Geometric pupil-sample basis. A beam without a valid Gaussian state (`GAUSSIAN_SEVERE_TRUNCATION` upstream,
   `GAUSSIAN_SURFACE_TOO_STRONG`, or another reason) whose chief ray passes a clear aperture that cuts some of
   its pupil rays: the pupil samples carry equal shares of the line's power (equal-power rings and azimuths,
@@ -750,13 +759,13 @@ the gamma difference falling by about four per doubling of the lines.
   the power's `value_basis` entry states `HELD_AT_NEAREST_STATED_POINT`, the
   value the data was read at and the data's range), a power-derived target on
   it reports the value and is undecided, and a `COATING_OUT_OF_RANGE` notice
-  names the path. A sampled ray of an extended emitter, a probe of untraced
-  light and the rays of an analysis end there instead. A retarder, a Faraday
-  rotator or an attenuator whose response at the line is not stated passes the
-  light straight on with a power and polarization that are not computed (its
-  issue states `power_upper_bound_W`): what arrived is booked once to
-  `TERMINATED_OUT_OF_MODEL`, and each plane behind records the light with no
-  power and the bound (a probe of untraced light ends there).
+  names the path. Sampled rays and analysis traces also carry the estimate.
+  A probe continues with the held data. Its full branch power remains available
+  at every plane and surface as light of unknown fate. Estimated crossings
+  cannot reduce the bound. A tabulated retarder or Faraday rotator reads the
+  nearest row outside its domain. Its downstream polarization and power carry
+  the estimate. For an attenuator with no stated response, the light continues
+  with unknown power and polarization and the upper bound at the element.
 * Discrete spectrum: `{(λⱼ, wⱼ)}` with `Σ wⱼ = 1`; each component is traced
   independently with `n(λⱼ)`; powers `wⱼ P`. Different λ never interfere.
 * Continuous spectrum (`SourceSpec.spectral_density`, `optics/interference/spectrum.py`): a density `S(λ)` over the vacuum
@@ -792,8 +801,13 @@ the gamma difference falling by about four per doubling of the lines.
 
 ### Applicability / failure modes
 
-Outside `[λ_min, λ_max]` a material returns `MATERIAL_OUT_OF_RANGE` (`OUT_OF_MODEL_SCOPE`: a data-coverage limit
-for the light behind it) — never extrapolated. Sellmeier poles (`λ² ≈ Cᵢ`), non-positive `n²`,
+Outside `[λ_min, λ_max]`, a direct index query reports `MATERIAL_OUT_OF_RANGE`.
+A trace reads the nearest band endpoint for the index, retaining the actual wavelength
+of the light. This applies at launch and at interfaces, including gratings, crystals
+and gradient-index media. The trace records where it read the index. Positions,
+directions, optical paths, Gaussian states and powers downstream are estimates and
+cannot decide targets. Loss data and other response functions keep their own domains.
+Sellmeier poles (`λ² ≈ Cᵢ`), non-positive `n²`,
 non-monotone wavelength tables, coating grid outside range, negative
 absorption → structured errors. Coherence length undefined ⇒ coherence-based
 metrics are `UNKNOWN`.
@@ -830,7 +844,11 @@ skew, is exactly
   (its rays at `K` beam radii, beyond which its share past any line is negligible, from its waist's position and angle
   spread, followed in closed form), the same holds. Reference (`tests/test_gradient_index.py`, the ray equation integrated by
   RK4 over 12 000 rays sampled from the beam's Wigner distribution): the 0.02 mm beam tilted 0.5 rad in a 1 mm rod leaves
-  44 % through the side (the samples: 40 of 96), 0.49 rad 1.7 % (no sample; the envelope), 0.45 rad none (nothing flagged);
+  44 % through the side (the samples: 40 of 96), 0.49 rad 1.7 % (no sample; the envelope), 0.45 rad none (nothing flagged).
+  The propagation issue's `grin_limit` distinguishes retired pupil rays (`PUPIL_RETIRED`), a possible loss outside the
+  sampled pupil (`ENVELOPE_AT_SIDE`) and a chief ray reaching the side (`ROD_SIDE`). A chief ray without a supported
+  crossing names the limit as `AXIAL_TURN`, `TRANSVERSE_RAY`, `END_FACE_CROSSING`, `INTERNAL_SURFACE` or `MISSED_END_FACE`.
+  `INDEX_BELOW_MINIMUM` gives the minimum index in the rod and the model's lower bound.
 * polarization carried along the ray without turning about it (the Rytov law, parallel transport), by the double-reflection
   rotation-minimizing frame on 256 points per period;
 * faces: Snell's law and the Fresnel coefficients with each ray's own index `n(r)` where it meets the face;
@@ -1387,7 +1405,11 @@ wave-vector spread `κ ⊥ S` adds `−κᵀ M κ / (2 |M K|)` to its longitudin
 isotropic media of indices `1/D₁`, `1/D₂` (`D₁ = B/|MK|`, `D₂ = (B + (A − B)|c⊥|²)/|MK|`). The state is carried with
 `2/(D₁ + D₂)`; the footprint maps across each face as for a grating order (`apply_grating`, twisted astigmatism refused);
 the accumulated `|D₁ − D₂|/2 × L` (reduced mm) beyond `birefringent_gaussian_rel_tol` (1 %) of the reduced Rayleigh range
-puts the Gaussian state out of model scope (`GAUSSIAN_ANISOTROPIC_MEDIUM`; rays and powers stay traced).
+puts the Gaussian state out of model scope (`GAUSSIAN_ANISOTROPIC_MEDIUM`). The rays and powers remain traced.
+The notice reports `reduced_path_error_mm`, `reduced_rayleigh_range_mm` and `birefringent_gaussian_rel_tol`.
+For a point pupil, `GAUSSIAN_POINT_PUPIL` reports the specified `point_pupil_sine`.
+[Beam notice tests](../../tests/test_issue_facts_beams.py) check the context fields against independent calculations.
+The issue reports `reduced_path_error_mm`, `reduced_rayleigh_range_mm` and the active `birefringent_gaussian_rel_tol`.
 
 Refused before tracing (`BIREFRINGENT_MEDIUM_UNSUPPORTED`): a curved surface bounding a crystal, a crystal face that does
 not refract (a mirror, splitter or thin element on it), a source or emitter in a crystal, an observation plane declared in
@@ -1432,8 +1454,10 @@ in the element frame, each with the optic axis of its crystal (`optic_axes`), jo
 (its extraordinary index law; `dispersion` is the ordinary index). The local runtime compiles the model as a `COMPOUND` unit of
 its bodies at the identity pose: surfaces `<body>-<surface_id>` (`A-S1`), each body's crystal the `UniaxialMaterial`
 `catalog:<MATERIAL_ID>@<instance>-<body>`, the joints applied as above; the 3D view draws the product as an `OPTICAL_UNIT` of its
-bodies (basis `PUBLIC_CATALOG_DESIGN_GEOMETRY`). A joined product is not copied into a Project as one declared model
-(`catalog_model` refuses it; a Project declares the same prism as a `COMPOUND` unit). References
+bodies (basis `PUBLIC_CATALOG_DESIGN_GEOMETRY`). [declared_models](../../src/os_optics/local/declared.py) and `catalog_model`
+copy the prism as a `COMPOUND` unit with one `SURFACE_SET` per body. The members keep the cuts,
+the unit's wavelength band and their contacts or cement layers. Copy all of `optical_models`
+into the Project and place the first model. References
 (`tests/test_catalog_polarizing_prisms.py`, on a synthetic test catalog): a Glan-Thompson's transmitted power against the exact
 s-Fresnel product of its four faces (rel 1e-9); a Glan-Taylor's (optic axes in the plane of incidence at its air gap) against
 the exact transverse-magnetic transmittance of a uniaxial / isotropic face from the boundary conditions, times its coating's
@@ -2086,17 +2110,22 @@ usually just before it) and the excitation's vacuum wavelength `lambda_ex`.
 
 1. The Project without the samples' emission and without targets is traced (the excitation trace, identified by
    `excitation_input_hash`). The power `P_ex` of `lambda_ex` arriving at the plane is read from `power_by_wavelength` (every
-   source that emits `lambda_ex` adds; the other wavelengths do not excite the sample). It is known, or lies between two ends:
+   source that emits `lambda_ex` adds; the other wavelengths do not excite the sample). It may be known or bounded between two ends:
    the light the trace does not follow, such as the reflections between the faces of a lens before the sample, may arrive too, up to
    the plane's `power_upper_bound_W`, and a share taken before the plane or beside its active area may not. The emission is linear in
    `P_ex`, so it is traced from the least excitation (`excitation_power_W`); what the rest may add (`excitation_power_max_W`,
    `power_max_W` of each line) is part of the emission line's input and booked as the ledger's `SOURCE_NOT_DERIVED`, power of unknown fate.
    Every reading of the emission is then a lower bound with that part named in its `value_basis`; an excitation that may be 0 traces no
-   emission and leaves the emission's planes undecided up to that power. Where nothing bounds the excitation from above (light that may
-   cross a transparent plane again and again; an absorbing excitation plane receives it once), or a beam of it is out of model scope, the Project is refused
-   with `SAMPLE_EXCITATION_NOT_KNOWN` (`details`: `observation_id`, `wavelength_nm`, `quantity_state`): the emission is never
-   guessed. A source that emits no `lambda_ex` is refused the same way; light that does not reach the plane is a known zero,
-   and the sample then emits nothing.
+   emission and leaves the emission's planes undecided up to that power. When a transparent plane may receive light
+   repeatedly, the upper end can remain open. The sample still emits from the supported lower end. If the excitation
+   itself is outside model scope, that lower end is zero. `excitation_unbounded_reason` explains both cases. The ledger
+   balances only the launched power and marks each affected line with `emission_unbounded_reason`. The additional emission
+   may reach any plane, even an absorbing one. Readings that include the line name the sample under `SOURCE_NOT_DERIVED`
+   and have no finite upper bound on that extra light. Power and detection targets on it are indeterminate. A target
+   selecting a different source or wavelength still uses its own lines. See the bare lens and grating controls in
+   [test_weak_signal_chain.py](../../tests/test_weak_signal_chain.py).
+   If no source emits `lambda_ex`, the run reports `SAMPLE_EXCITATION_NOT_KNOWN`. Light known to miss the plane
+   yields a known zero, and the sample then emits nothing.
 2. Photon numbers: the excitation photon rate is `N_ex = P_ex lambda_ex / (h c)` (exact SI `h`, `c`).
    * Fluorescence: the absorbed share is `a = 1 - 10^-A` from the decadic `absorbance` `A`, or `absorbed_fraction` as stated.
      When both are supplied, the reader keeps absorbance if the fraction agrees within four ulps of
@@ -2744,10 +2773,10 @@ A thin plane whose field axis is the plane's normal `z` (local +Z of a `FARADAY_
 A reciprocal rotation or retarder has no such sign: its matrix does not depend on `d . z`, so going through it and coming back
 undoes the turn, while a Faraday rotator doubles it. `theta` and `T` are the stated rows of the model: linear in the vacuum
 wavelength between rows (`LINEAR`, over the rows' span) or at the rows' exact wavelengths (`POINTS_ONLY`, and a one-row
-table). A wavelength outside that domain has no response: the light passes the plane straight on with a power and
-polarization that are not computed (`MODEL_WAVELENGTH_OUTSIDE_BAND`, `OUT_OF_MODEL_SCOPE`, with `power_upper_bound_W`; power
-ledger `TERMINATED_OUT_OF_MODEL`, an unknown fate, once), so no power of that line exists behind it, only its bound and
-geometry; other lines keep theirs. Nothing is extrapolated or held from a nearby row, and no
+table). Outside that domain a trace uses the nearest row as an estimate
+(`MODEL_WAVELENGTH_OUTSIDE_BAND`). In a gap between exact rows the shorter wavelength
+wins a tie. This rule also applies to tabulated retardance. The transmitted power
+and polarization behind the element are estimates for that path alone. No
 Verdet constant, magnet field or temperature law is applied: the rotation at a condition other than the stated
 `operating_conditions` is not computed. `valid_aoi_deg`, `operating_conditions` and `evidence` are optional statements of
 the model: without `valid_aoi_deg` no angle of incidence is checked, and a table without `evidence` is an assumed response
@@ -3115,6 +3144,12 @@ resonance (`local/cavity_build_up.py`):
   q_b*|` into `HG_0`, `η C(2k, k) 4^-k (1 - η²)^k` into `HG_2k` and nothing into odd orders (the overlap integral of `H_2k` with a
   Gaussian; completeness gives `|μ|² = 1 - η²`); `HG_mn` takes the product of the sections and resonates at `δ00 - m θx - n θy`; a
   round beam in a round cavity has `LG_p0` fractions `η2 (1 - η2)^p` (`η2 = ηx ηy`), the sum of its `HG` group of order `2p`.
+* Cavity requests accept an optional top-level `work_limits` object. The `mode_order_max` and `scan_points` budgets
+  default to 60 and 4001. A coaxial input without clipping produced 528 even-index mode pairs through order 62.
+  A scan evaluates every retained mode at each point. `sweep_levels` (48) and `sweep_intervals` (256) limit detuning
+  bound refinement when detuning is unknown. `tail_terms` (1,000,000 per series) limits direct summation before the
+  geometric remainder bound. `screen_nodes` (4096 per axis) limits screen quadrature. Exhaustion can leave higher
+  orders unresolved or the injected power bounded. Explicit budgets appear in `settings.work_limits`.
 * Resolved orders: `N = m + n ≤ mode_order_max` and every element's clear radius at least `3 √(N + 1)` mode radii (three classical
   radii `w √(N + 1)` of the order), its far-field angle `√(N + 1) θ0` and its radius over a mirror's radius of curvature inside the
   paraxial limits. The rest is bounded for any phase and any extra loss: circulating `[T1/(1 + a)², T1/(1 - a)²]`, transmitted
@@ -3276,7 +3311,7 @@ image-space sine of 0.2 the field is scalar; above it each ray carries the vecto
 orthogonal pupil polarizations added in irradiance). From the map: the Strehl ratio (the peak, found by golden-section searches, over that of the same rays without their phase at the
 reference point), and the radii holding 50 % and 80 % of the light (Gauss-Legendre annuli over the map's cubic
 spline, each at most `1 / cutoff` wide: at least 32 out to the map's half width, with 32 azimuths) with the diffraction-limited 80 % radius. `psf_samples` is doubled until the map's Nyquist frequency
-reaches the cut-off `2 NA / λ`, the last step to the 512-sample limit. The MTF along the tangential and sagittal axes and the diffraction-limited MTF of the same rays without
+reaches the cut-off `2 NA / λ`, the last step to the `work_limits.psf_samples` limit (default 512). The MTF along the tangential and sagittal axes and the diffraction-limited MTF of the same rays without
 their phase come from the pupil (below; values beyond the map's Nyquist frequency are null). The geometric MTF is `|Σ_j p_j exp(-i 2π f (r_j - r_c))|` of the ray spot.
 
 **MTF from pairs of pupil points.** Every MTF, per line and polychromatic, is the autocorrelation of the pupil's field, `H(f) = Σ_j ΔΩ_j E(s_j) E*(s_j − λf/n) / Σ_j ΔΩ_j |E(s_j)|²`
@@ -3320,7 +3355,7 @@ plane, 2.5e-3 for one filled evenly across the light), a mirror telescope on a d
 
 **Validity.** The diffraction quantities need the rays' optical paths (`RAY_OPL_UNDEFINED` after an ideal or tabulated thin lens, a Faraday rotator or a grating), an image (light
 converging at the plane after a surface: `EXIT_PUPIL_UNDEFINED`), neighbouring rays at most π apart in phase and a map half width at most half the period `λ / (n Δs)` the ray
-spacing `Δs` in direction sines gives the summed field (`PUPIL_UNDERSAMPLED`), and a map holding at least 95 % of the light (`PSF_WINDOW_TOO_SMALL`). A map still coarser than the cut-off's Nyquist pitch at the 512-sample limit does not resolve the point spread function: its MTF is null
+spacing `Δs` in direction sines gives the summed field (`PUPIL_UNDERSAMPLED`), and a map holding at least 95 % of the light (`PSF_WINDOW_TOO_SMALL`). A map still coarser than the cut-off's Nyquist pitch at the `work_limits.psf_samples` limit (default 512) does not resolve the point spread function: its MTF is null
 above `2 Nyquist − cutoff`, where the folded transfer begins, and the encircled energy is not computed (its radii are `PSF_UNDERSAMPLED`); below half that rate, or where the map's samples sum to more than all
 the light (`window_light_share` at most `1 + 1e-4`), the MTF is `PSF_UNDERSAMPLED` too. The geometric MTF needs a
 wavefront error of at least one wave RMS (`GEOMETRIC_REGIME_NOT_MET`): below it diffraction sets the MTF; where no wavefront is defined (`RAY_OPL_UNDEFINED`) whether it holds is
@@ -3597,11 +3632,15 @@ Gauss-Legendre rule in the radius (3 panels to `aperture_quad_extent_sigmas` bea
 along the chief ray onto the plane; the same mean from half the nodes per axis must agree within 1e-9, else the power behind is out of
 model scope (`TRANSMISSION_MAP_VARIES_ACROSS_BEAM`). Without a Gaussian footprint the chief ray's `A²` is used and the power is out of
 scope where `A²` varies across the live pupil rays. Pupil rays carry their own `A`.
+The issue's `variation_basis` identifies the comparison. `QUADRATURE` gives the full and coarse estimates in
+`power_factor` and `coarse_power_factor`. `PUPIL_RAYS` gives the range of sampled values in `power_spread`.
+A patterned mirror array uses `MIRROR_STATES`, with `mirror_state` and its `state_share` (null when unknown).
 
 **Gaussian beam.** A phase that is a plane across the footprint (uniform phase, linear ramp) steers the beam (`apply_grating`: the
 anamorphic map of a constant tangential wavevector) and keeps it Gaussian. When the phase less its best-fitting plane varies by more
 than 0.01 rad RMS over the footprint, the beam behind the element is not a Gaussian beam: its Gaussian quantities are unavailable
-(`TRANSMISSION_MAP_PHASE_STRUCTURE`) and it goes on as rays with its power.
+(`TRANSMISSION_MAP_PHASE_STRUCTURE`) and it goes on as rays with its power. The notice carries
+`phase_residual_rad` and `tolerance_rad` through any later report of that Gaussian failure.
 
 **Diffraction.** The element turns rays by the local phase gradient; diffraction by structure finer than the beam is not computed in the
 run. The imaging analysis (P10h) and the wavefront read the rays' optical paths, which carry `φ`; its sampling checks (`PUPIL_UNDERSAMPLED`)
@@ -3668,6 +3707,9 @@ flat facets, not the curved surface, which lies within `max_chord_deviation_mm` 
 and the direction error this makes is not bounded by the chord deviation alone. Flat facets carry none of the surface's curvature, so a
 beam's Gaussian state ends at the first one (`GAUSSIAN_UNDEFINED_AFTER_FACETS`, with the chord deviation) and the first-order ray-transfer
 matrix is not reported behind it; rays, powers and polarization are traced on.
+
+Mesh refusals identify the cause in `refusal` (`OPEN_REFRACTING_SHEET`, `CRYSTAL`, `PATCH_BUDGET` or `TOPOLOGY`).
+They include `triangle_count` and `approximation`. Tessellated surfaces also give `max_chord_deviation_mm`.
 
 Domain. Refused as out of the model's scope (status `OUT_OF_MODEL_SCOPE`, termination `OUT_OF_MODEL_SCOPE`, issue
 `FACET_SURFACE_NOT_TRACED` naming the surface, its approximation and the reason): an open sheet (`closed` false) that refracts between two
@@ -3780,7 +3822,17 @@ G   = exp(-sum_j p_j^2 z^2 / (2 w0_j^2 (1 + i tau_j)))   (type II: the two funda
   axes. `focusing` `near_field` freezes `tau` at the crystal's middle (the thin crystal: the beam radius is constant along
   it; then `H = (w0x w0y / (wx wy)) sinc^2(dk L / 2)` without walk-off); `boyd_kleinman` follows the beam's focusing through the
   crystal (Boyd and Kleinman, J. Appl. Phys. 39, 3597 (1968), with one beam axis per transverse direction). The integral is a
-  composite Gauss-Legendre rule refined until two node counts agree to `nonlinear_quadrature_rel_tol`.
+  composite Gauss-Legendre rule. Each panel uses eight nodes. Without harmonic walk-off,
+  `max_shg_panels_1d` caps the panels for the separated integral. With walk-off, `max_shg_panels_2d` caps
+  the panels on each axis. At a cap of `p`, a refinement level evaluates at most `8p` axial samples
+  and, for walk-off, `(8p)^2` pairs. The pair sum processes blocks of whole rows without dropping terms.
+  The initial count accounts for phase, focusing, walk-off and loss, leaving room for a comparison.
+  Counts double up to the cap until successive values agree to `nonlinear_quadrature_rel_tol`.
+  Including the last, possibly clipped doubling, one integral uses fewer than `24p` axial samples and
+  `7(8p)^2/3` pairs at most. A pass may require four integrals including the focused, phase-matched
+  and lossless comparisons. If the reported integral's relative error exceeds `nonlinear_focusing_rel_tol`,
+  the conversion stays out of scope. Its issue names the active `setting`, `panel_limit`, `nodes_per_axis`,
+  `quadrature_error` and tolerance.
   The harmonic diffracts with the fundamental's confocal parameter (the same reduced q-parameter, per transverse axis the
   extraordinary wave's own index model of the fundamental): exact for birefringent phase matching (`n_2 = n_1`). Under
   quasi-phase matching the harmonic's own index differs by `eps = (n_2 - n_1) / n_1` (0.036 for LiNbO3 at 1064 nm): a full
@@ -3848,7 +3900,10 @@ G   = exp(-sum_j p_j^2 z^2 / (2 w0_j^2 (1 + i tau_j)))   (type II: the two funda
   names those surfaces), with no harmonic power or efficiency. Example: a dump taking 30 % of a 1 W beam beside its chief ray
   before a 2 mm PPLN -- the harmonic of the light that enters is at most 0.49 of the chief ray's conversion (`P2 ~ P1^2`).
 * Walk-off spreads the harmonic over a strip: past `nonlinear_harmonic_gaussian_rel_tol` of growth of its width the harmonic is
-  traced without a Gaussian state (`HARMONIC_BEAM_NOT_GAUSSIAN`); its power is known.
+  traced without a Gaussian state (`HARMONIC_BEAM_NOT_GAUSSIAN`). Its power is known.
+  The notice gives the relative widening estimate `walkoff_widening` and the active tolerance.
+  For each harmonic axis, square the ratio of the walk-off displacement to the waist radius and divide by three.
+  The reported estimate is the larger of the two values.
 * Where a pass is out of model scope the harmonic is still traced with the undepleted value, and the powers behind the
   crystal (harmonic and fundamental) are out of model scope (`ArrivalResult.power_out_of_scope_at`): a power target there is
   `OUT_OF_MODEL_SCOPE`, and so are the exposure of every surface that light reaches (`ExposureHit` `OUT_OF_MODEL_SCOPE`,
@@ -4388,11 +4443,11 @@ numerical Fourier integral of the relief (2e-9), the matrix and the Abbe number,
   merging paths.
 * Termination reasons: `ESCAPED, CLIPPED, ABSORBED, DETECTED, OUTSIDE_ACCEPTANCE, BLOCKED_BY_BACK_SIDE, MAX_INTERACTIONS,
   ZERO_POWER, GRAZING_INCIDENCE, MEDIUM_MISMATCH, MATERIAL_OUT_OF_RANGE, COATING_OUT_OF_RANGE, DEGENERATE_SURFACE,
-  TRACE_BUDGET, LEFT_THROUGH_SIDE, ANNULAR_BEAM_NOT_FOLLOWED, TRUNCATED_BEAM_NOT_FOLLOWED, ND_UNCOATED_REGION, FARADAY_RESPONSE_UNAVAILABLE`
+  TRACE_BUDGET, LEFT_THROUGH_SIDE, ANNULAR_BEAM_NOT_FOLLOWED, TRUNCATED_BEAM_NOT_FOLLOWED, ND_UNCOATED_REGION`
   (`TRUNCATED_BEAM_NOT_FOLLOWED` is no longer produced, and `ANNULAR_BEAM_NOT_FOLLOWED` only where no pupil ray passes beside
-  an obstruction: a beam whose power is not computed goes on as geometry and ends where the geometry does, with
-  `final_power_W` null; `COATING_OUT_OF_RANGE`, `ND_UNCOATED_REGION`, `FARADAY_RESPONSE_UNAVAILABLE` and
-  `RETARDANCE_UNAVAILABLE` end only a probe of untraced light). `OUTSIDE_ACCEPTANCE`: an absorbing plane stops a
+  an obstruction. A beam whose power is not computed goes on as geometry with `final_power_W` null.
+  `ND_UNCOATED_REGION` ends only a probe of untraced light. Older traces can also end with
+  `FARADAY_RESPONSE_UNAVAILABLE` or `RETARDANCE_UNAVAILABLE`). `OUTSIDE_ACCEPTANCE`: an absorbing plane stops a
   beam on its active area outside its acceptance cone without detecting it.
 * Observation planes have no front: a plane observes (and an absorbing one absorbs) a beam from either side, and its
   acceptance cone is two-sided -- the AOI is measured from the normal line, `arccos |d . n|`, so a beam travelling

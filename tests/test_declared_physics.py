@@ -218,7 +218,7 @@ def test_a_member_issue_names_its_member():
     assert run.status is LocalValidationStatusV1.OUT_OF_MODEL_SCOPE
     (issue,) = run.model_scope_issues
     assert (issue.instance_id, issue.member_id, issue.code) == ("OBJ", "L1", "MODEL_WAVELENGTH_OUTSIDE_BAND")
-    assert "OBJ member L1 (doublet)" in issue.message and "700-900 nm" in issue.message
+    assert issue.numerical_context["model_label"] == "doublet" and issue.numerical_context["model_band_nm"] == [700, 900]
     assert issue.as_dict()["member_id"] == "L1"
 
 

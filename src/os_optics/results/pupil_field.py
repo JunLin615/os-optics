@@ -80,8 +80,6 @@ from .._vendor.shared_contracts.optical_design.pupil_field import (
     FileMaskV1,
     GaussianIlluminationV1,
     HandoffBeamsIlluminationV1,
-    MAX_FFT_SAMPLES,
-    PupilBeamV1,
     PupilCircleV1,
     PupilFieldRequestV1,
     SampledMaskV1,
@@ -91,7 +89,6 @@ from .._vendor.shared_contracts.optical_design.pupil_field import (
 from ..units import NM_TO_MM
 from .export import arrays_of
 from .handoff import handoff_scope, mark_document
-from .irradiance import MAX_SAMPLES
 from .quantity import (BEAM_POWER_UNKNOWN, PARAMETER_NOT_STATED, POWER_OUT_OF_MODEL_SCOPE, POWER_TAKEN_BEFORE_PLANE, UNAVAILABLE, modeled,
                        power_scope_message, stated, taken_before_message,
                        unavailable)
@@ -110,9 +107,6 @@ AIR_INDEX_TOLERANCE = 1e-3
 WAVELENGTH_TOLERANCE_NM = 1e-6
 #: Share of the window's power the default output grid holds.
 DEFAULT_ENCLOSED_FRACTION = 0.99
-#: Most points of the default output grid without target spots; with them, and of any output grid, ``MAX_OUTPUT_POINTS``.
-DEFAULT_MAX_OUTPUT_POINTS = 251001
-MAX_OUTPUT_POINTS = MAX_SAMPLES * MAX_SAMPLES
 #: Rounding step of the focal maps, relative to their peak: below it is the transform's rounding noise.
 MAP_ROUNDING = 1e-12
 #: Airy radius in units of lambda f / D (the first zero of 2 J1(x) / x).
@@ -235,10 +229,10 @@ def _unusable(beam: Any, focal_length_mm: float) -> tuple[str, str, dict[str, An
                  "v_mm": focal_length_mm * float(beam["chief_ray"]["direction_uvn"][1])}
         return BEAM_POWER_UNKNOWN, "", {"spot_position": where}
     if not validity["tem00_field_applicable"] or beam["gaussian"] is None:
-        return BEAM_NOT_TEM00, f"beam {label}: {validity['statement']}", {"beam_parameters": validity["beam_parameters"],
-                                                                         "truncated_power_fraction": validity.get("truncated_power_fraction")}
+        return BEAM_NOT_TEM00, "The selected beam has no usable fundamental Gaussian field", {
+            "beam_parameters": validity["beam_parameters"], "truncated_power_fraction": validity.get("truncated_power_fraction")}
     if abs(float(beam["medium_index"] or 1.0) - 1.0) > AIR_INDEX_TOLERANCE:
-        return BEAM_NOT_IN_AIR, f"beam {label} is not in air on this plane; the ideal lens of this model is in air", {}
+        return BEAM_NOT_IN_AIR, "The selected beam travels outside air at this plane", {"medium_index": beam["medium_index"]}
     return None
 
 
@@ -253,19 +247,21 @@ def _refuse(unusable: list[tuple[Any, tuple[str, str, dict[str, Any]]]], others:
     same = [(beam, why) for beam, why in unusable if why[0] == code]
     path_ids = [str(beam["path_id"]) for beam, _why in same]
     # (coherent fields add with their phases, so a field left out could cancel the others: only an incoherent sum can leave one out)
-    leave_out = "" if not others else (f"; composition INCOHERENT builds the field of the other beams and lists the beams left out "
-                                       f"({', '.join(str(beam['path_id']) for beam, _why in unusable)}) as excluded")
+    alternative = ({"alternative_composition": "INCOHERENT",
+                    "excluded_path_ids": [str(beam["path_id"]) for beam, _why in unusable]} if others else {})
     if code == POWER_OUT_OF_MODEL_SCOPE:
         behind = sorted({surface for _beam, why in same for surface in why[2]["power_out_of_scope_at"]})
-        return _Unavailable(code, power_scope_message(behind, "a field built from it") + leave_out, path_ids=path_ids, power_out_of_scope_at=behind)
+        return _Unavailable(code, "The beam power falls outside the model behind the listed surfaces.",
+                            path_ids=path_ids, power_out_of_scope_at=behind, **alternative)
     if code == POWER_TAKEN_BEFORE_PLANE:
         surfaces = sorted({surface for _beam, why in same for surface in why[2]["power_taken_before_at"]})
-        return _Unavailable(code, taken_before_message(surfaces, "a field built from it") + leave_out, path_ids=path_ids, power_taken_before_at=surfaces)
+        return _Unavailable(code, "Upstream surfaces remove an unknown part of the beam before the plane.",
+                            path_ids=path_ids, power_taken_before_at=surfaces, **alternative)
     if code == BEAM_POWER_UNKNOWN:
-        return _Unavailable(code, f"{len(same)} beams reach this plane with a known direction and no known power: state the element's efficiency, or choose other beams "
-                                  "with path_ids" + leave_out, spot_positions=[why[2]["spot_position"] for _beam, why in same])
+        return _Unavailable(code, "The listed spots have known directions but unknown beam powers.",
+                            spot_positions=[why[2]["spot_position"] for _beam, why in same], **alternative)
     beam, (code, message, context) = first
-    return _Unavailable(code, message + leave_out, path_id=str(beam["path_id"]), **context)
+    return _Unavailable(code, message + ".", path_id=str(beam["path_id"]), **context, **alternative)
 
 
 def _excluded_rows(unusable: list[tuple[Any, tuple[str, str, dict[str, Any]]]], focal_length_mm: float) -> list[dict[str, Any]]:
@@ -300,7 +296,8 @@ def beams_of_handoff(handoff: Any, wavelength_nm: float, path_ids: tuple[str, ..
     chosen = [beam for beam in handoff["beams"] if abs(float(beam["wavelength_nm"]) - wavelength_nm) <= WAVELENGTH_TOLERANCE_NM
               and (path_ids is None or str(beam["path_id"]) in path_ids)]
     if not chosen:
-        raise _Unavailable(NO_BEAMS, f"no beam of {wavelength_nm} nm in the handoff document" + ("" if path_ids is None else f" among path_ids {list(path_ids)}"))
+        raise _Unavailable(NO_BEAMS, "No handoff beam matches the selected wavelength and paths.",
+                           wavelength_nm=wavelength_nm, path_ids=None if path_ids is None else list(path_ids))
     judged = [(beam, _unusable(beam, focal_length_mm)) for beam in chosen]
     unusable = [(beam, why) for beam, why in judged if why is not None]
     usable = [beam for beam, why in judged if why is None]
@@ -334,10 +331,8 @@ def check_phases(beams: tuple[Any, ...], coherent: bool) -> str | None:
     if len(beams) == 1:
         return UNDETERMINED_CONSTANT
     without = [beam.label or f"beam {index}" for index, beam in enumerate(beams) if beam.phase_rad is None]
-    raise _Unavailable(PHASE_NOT_DEFINED, "COHERENT beams add with their phases; every beam must state phase_rad "
-                                          "(a beam behind an ideal or tabulated thin lens, a Faraday rotator or a grating has none in a handoff): "
-                                          f"{', '.join(without)} do not. Composition INCOHERENT adds their irradiances and needs none",
-                       path_ids=without)
+    raise _Unavailable(PHASE_NOT_DEFINED, "The relative phase needed to combine these beams coherently is undefined.",
+                       path_ids=without, alternative_composition="INCOHERENT")
 
 
 def _aperture(request: PupilFieldRequestV1, xx: np.ndarray, yy: np.ndarray) -> np.ndarray:
@@ -531,7 +526,7 @@ def _rounded(values: np.ndarray, largest: float | None = None) -> np.ndarray:
 
 
 def _default_half_widths(irradiance: np.ndarray, u: np.ndarray, v: np.ndarray, center: tuple[float, float], spots: list[tuple[float, float]],
-                         spot_radius: float) -> tuple[float, float]:
+                         spot_radius: float, limit: int) -> tuple[float, float]:
     """The centred box holding ``DEFAULT_ENCLOSED_FRACTION`` of the power on each axis and every spot, shrunk in both axes to the most points a default grid holds."""
 
     widths = []
@@ -546,7 +541,6 @@ def _default_half_widths(irradiance: np.ndarray, u: np.ndarray, v: np.ndarray, c
             chosen = max(chosen, abs(spot[along] - c) + SPOT_MARGIN_RADII * spot_radius)
         widths.append(chosen)
     points = (2.0 * widths[0] / float(u[1] - u[0]) + 1.0) * (2.0 * widths[1] / float(v[1] - v[0]) + 1.0)
-    limit = MAX_OUTPUT_POINTS if spots else DEFAULT_MAX_OUTPUT_POINTS
     shrink = 1.0 if points <= limit else math.sqrt(limit / points)
     return shrink * widths[0], shrink * widths[1]
 
@@ -610,6 +604,7 @@ def _pupil_field(request: PupilFieldRequestV1, mask_files: Any, handoff: Any) ->
     k = 2.0 * math.pi / wavelength_mm
     scale = wavelength_mm * f
     sampling = request.sampling
+    limits = request.limits
     nx, ny = sampling.pixel_count
     dx, dy = sampling.pitch_mm
     x = (np.arange(nx) - 0.5 * (nx - 1)) * dx
@@ -673,20 +668,21 @@ def _pupil_field(request: PupilFieldRequestV1, mask_files: Any, handoff: Any) ->
         targets += [{"u_mm": s.u_mm, "v_mm": s.v_mm} for s in request.mask.spots]
     elif isinstance(request.mask, BlazedRampMaskV1) and active is None:
         targets.append({"u_mm": f * request.mask.sin_theta[0], "v_mm": f * request.mask.sin_theta[1]})
-    if any(abs(t["u_mm"]) >= window[0] or abs(t["v_mm"]) >= window[1] for t in targets):
-        raise _Unavailable(GRID_INVALID, f"a spot lies beyond the window |u| < {window[0]}, |v| < {window[1]} mm of this grid (half of lambda f / pitch) and would fold back into "
-                                         "it; use a smaller pitch_mm or smaller deflections")
+    for spot in targets:
+        if abs(spot["u_mm"]) >= window[0] or abs(spot["v_mm"]) >= window[1]:
+            raise _Unavailable(GRID_INVALID, "A spot outside the sampled window would fold back into the map.",
+                               window_half_width_mm=list(window), spot_uv_mm=[spot["u_mm"], spot["v_mm"]])
     lit = pupil_irradiance >= RIM_INTENSITY_SHARE * peak
     rim_mm = float(np.sqrt(xx[lit] ** 2 + yy[lit] ** 2).max())
     columns, rows = np.nonzero(lit.any(axis=0))[0], np.nonzero(lit.any(axis=1))[0]
     spans = (int(columns[-1] - columns[0]) + 1, int(rows[-1] - rows[0]) + 1)
     fft_x, fft_y = sampling.fft_size or (_next_power_of_two(2 * nx), _next_power_of_two(2 * ny))
-    if fft_x > MAX_FFT_SAMPLES or fft_y > MAX_FFT_SAMPLES:
-        raise _Unavailable(GRID_INVALID, f"pixel_count {nx} x {ny} needs a transform of {fft_x} x {fft_y} points; the most is {MAX_FFT_SAMPLES} per axis: "
-                                         "state fft_size with at least twice the illuminated span, or use a smaller grid")
+    if fft_x > limits.fft_size or fft_y > limits.fft_size:
+        raise _Unavailable(GRID_INVALID, "The Fourier transform exceeds the grid size limit.",
+                           fft_size=[fft_x, fft_y], max_samples_per_axis=limits.fft_size)
     if fft_x < 2 * spans[0] or fft_y < 2 * spans[1]:
-        raise _Unavailable(GRID_INVALID, f"fft_size {fft_x} x {fft_y} does not sample the focal irradiance fully: the illuminated span is {spans[0]} x "
-                                         f"{spans[1]} points and fft_size must be at least twice it")
+        raise _Unavailable(GRID_INVALID, "The Fourier grid is too small to sample the focal irradiance fully.",
+                           fft_size=[fft_x, fft_y], illuminated_span_samples=list(spans), min_fft_size=[2 * s for s in spans])
     du, dv = scale / (fft_x * dx), scale / (fft_y * dy)
     u = (np.arange(fft_x) - fft_x // 2) * du
     v = (np.arange(fft_y) - fft_y // 2) * dv
@@ -745,16 +741,18 @@ def _pupil_field(request: PupilFieldRequestV1, mask_files: Any, handoff: Any) ->
     center = request.output.center_uv_mm
     half = request.output.half_extent_mm
     if half is None:
-        half = _default_half_widths(focal_irradiance, u, v, center, [(t["u_mm"], t["v_mm"]) for t in spot_targets], spot_radius)
+        limit = limits.output_points if spot_targets else min(limits.auto_output_points, limits.output_points)
+        half = _default_half_widths(focal_irradiance, u, v, center, [(t["u_mm"], t["v_mm"]) for t in spot_targets], spot_radius, limit)
     elif not all(h > 0.0 for h in half):
         raise _Unavailable(GRID_INVALID, "output.half_extent_mm must be two positive numbers")
     first_u, last_u = _crop_window(u, center[0], half[0])
     first_v, last_v = _crop_window(v, center[1], half[1])
     if last_u - first_u < 2 or last_v - first_v < 2:
-        raise _Unavailable(GRID_INVALID, f"the output grid holds fewer than 2 points per axis: the focal step is {du} x {dv} mm and the window's half "
-                                         f"widths are {0.5 * scale / dx} x {0.5 * scale / dy} mm")
-    if (last_u - first_u) * (last_v - first_v) > MAX_OUTPUT_POINTS:
-        raise _Unavailable(GRID_INVALID, f"the output grid holds {last_u - first_u} x {last_v - first_v} points; the most is {MAX_OUTPUT_POINTS} in all: use a smaller half_extent_mm")
+        raise _Unavailable(GRID_INVALID, "The output window contains too few samples to form a map.",
+                           focal_step_mm=[du, dv], window_half_width_mm=list(window), min_samples_per_axis=2)
+    if (last_u - first_u) * (last_v - first_v) > limits.output_points:
+        raise _Unavailable(GRID_INVALID, "The output grid exceeds the total sample limit.",
+                           samples_per_axis=[last_u - first_u, last_v - first_v], max_output_points=limits.output_points)
     grid_u, grid_v = u[first_u:last_u], v[first_v:last_v]
     pupil_na = rim_mm / f
     field_sine = math.hypot(max(abs(float(grid_u[0])), abs(float(grid_u[-1]))), max(abs(float(grid_v[0])), abs(float(grid_v[-1])))) / f
@@ -778,6 +776,8 @@ def _pupil_field(request: PupilFieldRequestV1, mask_files: Any, handoff: Any) ->
                   "x_mm": [float(x[0]), float(x[-1])], "y_mm": [float(y[0]), float(y[-1])]},
         "mask": mask_doc, "power": ledger, "validity": validity, "quantities": quantities,
     }
+    if request.work_limits is not None:
+        doc["work_limits"] = request.work_limits.model_dump(mode="json")
     if request.output.include_mask and phase is not None:
         doc["mask"] = {**doc["mask"], "phase_rad": np.broadcast_to(phase, (ny, nx)).tolist()}
     if phase_reference is not None:
@@ -790,8 +790,7 @@ def _pupil_field(request: PupilFieldRequestV1, mask_files: Any, handoff: Any) ->
         doc.update(illumination_complete=False, excluded_beams=excluded, map_complete=False, untraced_power_W=left_out,
                    untraced_fraction=None if left_out is None else left_out / incident, interference_open=False)
     if not in_domain:
-        message = (f"the marginal-ray sine {marginal:.3f} is above the scalar model's limit {SCALAR_SINE_LIMIT}; use a longer focal length, a smaller "
-                   "pupil or a smaller output grid, or 'results focal-field' (the vector focal field of an ideal objective) for this focus")
+        message = "The marginal ray sine exceeds the scalar model's limit."
         for name, unit in (("focal_irradiance", "W/mm^2"), ("focal_phase", "rad")):
             quantities[name] = unavailable(unit, NA_ABOVE_SCALAR_LIMIT, message)
         doc.update(reason=NA_ABOVE_SCALAR_LIMIT, message=message)

@@ -94,6 +94,8 @@ def test_a_power_target_within_the_sampling_resolution_is_not_decided(minimum: f
     (got,) = result.targets
     assert got.assessment.value == assessment
     assert "GEOMETRIC_POWER_BASIS" in got.issue_codes
+    assert got.numerical_context["sampled_beam_count"] == 1
+    assert got.numerical_context["sampling_resolution_W"] == one_arrival(result, "after").power_sampling_resolution_W
 
 
 def test_a_stop_that_cuts_every_pupil_sample_leaves_the_power_not_computed():

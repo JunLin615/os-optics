@@ -341,7 +341,7 @@ def test_a_plane_without_bounds_is_not_computed_never_a_known_zero_or_a_bound():
         assert "power_upper_bound_W" not in dumped and "absorbed_power_upper_bound_W" not in dumped and "detection" not in dumped
     (issue,) = [i for i in readings.issues if i.location == "observation:beside"]
     assert issue.code == "OBSERVATION_NOT_REACHED" and issue.status == "NOT_APPLICABLE"
-    assert issue.message.endswith("was not computed (the evaluation did not run the plane bounds)")
+    assert issue.numerical_context["plane_bounds_evaluated"] is False
     # (nothing that was not computed grades the result; the complete run's dark plane is a notice too)
     assert complete.status == "PASS" and readings.status == "PASS"
     assert [n.capability for n in readings.evaluation.not_computed] == [
@@ -386,10 +386,9 @@ def test_a_plane_part_of_a_traced_beam_reaches_says_so_without_the_plane_bounds(
         assert (plane.status, plane.quantity_state, plane.total_power_W, plane.untraced_power_W) == (
             "NOT_APPLICABLE", "NOT_COMPUTED", None, None)
         (issue,) = [i for i in readings.issues if i.location == "observation:T" and i.code == "OBSERVATION_NOT_REACHED"]
-        assert issue.message == plane.message and issue.status == "NOT_APPLICABLE"
+        assert issue.numerical_context["plane_bounds_evaluated"] is False and issue.status == "NOT_APPLICABLE"
         assert issue.numerical_context["partial_before_surface_ids"] == ["observation/D"]
-        assert issue.suggested_action == ("place the plane where the beam's chief ray crosses it, or outside the beam's envelope, "
-                                          "to read its power; evaluate with plane_bounds for the upper bound of the power there")
+        assert "plane_bounds" in issue.suggested_action
         assert not any("no traced beam reaches" in o.message or "no beam reaches" in o.message for o in readings.observations
                        if o.observation_id == "T")
 

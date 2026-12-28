@@ -14,6 +14,21 @@ first request.
 The request is [`ColdStopRequestV1`](../../src/os_optics/contracts/cold_stop.py) (`os-optics schema cold-stop-request`). It is not
 part of the Project, so it changes no Project or Engine input hash. Pixels are stated with the existing `DetectorModelV1`.
 
+## Sampling cost
+
+Set `work_limits` on the request to change the allowed counts. The defaults allow 256 detector
+points, 256 coarse directions per axis, six refinements, eight layers and eight faces per layer.
+`detector_points` bounds the explicit list or the product of the requested `point_grid` dimensions
+when sampling an array. Each extra layer or face adds geometry records. The detector model's
+[own limits](RESULTS_AND_EXPORT.md#detector-response) apply independently.
+
+For each point and configuration, including tolerance cases, an initial grid with N directions
+per axis uses N² classifications. At refinement R the dense classification grid and edge mask
+each take N² × 4^R bytes, even though only the edge directions are traced again. For example,
+the [seven-refinement case](../../tests/test_cold_stop.py) starts at N = 16 and reaches a
+2048 × 2048 classification grid of 4,194,304 bytes. Allow additional memory for ray batches,
+indices and temporary arrays. A convergence tolerance can end refinement early.
+
 ## Exit pupil
 
 - The lens's aperture stop is the stated one, else the only `aperture_stop` surface besides the cold stop, else the face that

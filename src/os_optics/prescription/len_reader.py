@@ -179,10 +179,14 @@ def _special_aperture(data: dict[str, _Record], unit: str) -> dict:
     centre = to_mm((high_x + low_x) / 2, unit), to_mm((high_y + low_y) / 2, unit)
     if action == _HOLE and shape == _ELLIPSE and half[0] == half[1] and not any(centre) and any(key in data for key in _MIRRORS):
         return {"hole_radius_mm": half[0]}
-    if action != _TRANSMIT or shape not in (_ELLIPSE, _RECTANGLE) or shape == _ELLIPSE and half[0] != half[1]:
+    if action != _TRANSMIT or shape not in (_ELLIPSE, _RECTANGLE):
         raise problem
     fields: dict = {"aperture_center_mm": centre} if any(centre) else {}
-    if shape == _RECTANGLE:
+    if half[0] != half[1] and shape == _ELLIPSE:
+        if any(key in data for key in _MIRRORS):
+            raise problem
+        fields["elliptical"] = True
+    if shape == _RECTANGLE or fields.get("elliptical"):
         return {**fields, "clear_half_widths_mm": half, "clear_semi_diameter_mm": (half[0] ** 2 + half[1] ** 2).sqrt()}
     return {**fields, "clear_semi_diameter_mm": half[0]}
 

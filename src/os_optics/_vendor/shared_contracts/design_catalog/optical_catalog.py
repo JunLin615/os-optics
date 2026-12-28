@@ -1810,8 +1810,7 @@ class SurfaceHoleV1(StrictContractModel):
         return tuple((cx + sx * reach_x, cy + sy * reach_y) for sx in (-_ONE, _ONE) for sy in (-_ONE, _ONE))
 
 
-#: The most rays a scattering surface sends out per beam that meets it, and the largest exponent of a COSINE_POWER lobe.
-MAX_SCATTER_SAMPLE_COUNT = 65536
+#: The largest exponent of a COSINE_POWER lobe.
 MAX_SCATTER_EXPONENT = Decimal(1000)
 
 
@@ -1831,7 +1830,7 @@ class SurfaceScatterV1(StrictContractModel):
     fraction: OpticalDecimal
     side: Literal["REFLECT", "TRANSMIT"]
     exponent: OpticalDecimal | None = None
-    sample_count: int | None = Field(None, ge=2, le=MAX_SCATTER_SAMPLE_COUNT)
+    sample_count: int | None = Field(None, ge=2, le=2**32)
     seed: int | None = Field(None, ge=0)
 
     @model_validator(mode="after")
@@ -2346,7 +2345,8 @@ class PrescriptionSurfaceV1(_SurfaceProfile, OmitAbsentFields, StrictContractMod
     linear_sag_coefficient: OpticalDecimal | None = None
     cylinder_axis: CylinderAxis | None = None
     sag: SagShapeV1 | None = None
-    _omit_when_none = ("surface_quality", "odd_aspheric_coefficients", "rim_finish")
+    _omit_when_none = ("surface_quality", "odd_aspheric_coefficients", "rim_finish", "substrate_free")
+    substrate_free: Literal[True] | None = Field(None, description="Single transmitting sheet with no material behind its surface.")
     surface_quality: SurfaceQualityV1 | None = None
     clear_radius_mm: OpticalDecimal | None = None
     clear_half_widths_mm: DecimalPair | None = None
@@ -2524,9 +2524,12 @@ class SurfaceSequenceModelV1(StrictContractModel):
                 for x, y in points:
                     if back_z + back.sag_at(x, y) - front_z - front.sag_at(x, y) <= 0:
                         raise ValueError(f"surfaces {front.surface_id} and {back.surface_id} intersect inside the clear aperture")
-        if len(self.surfaces) == 1 and not self.surfaces[0].is_plane and self.surfaces[0].traced is not TracedBranches.REFLECTED:
+        if any(s.substrate_free for s in self.surfaces):
+            if len(self.surfaces) != 1 or self.surfaces[0].traced is not TracedBranches.TRANSMITTED:
+                raise ValueError("substrate_free requires one transmitting surface")
+        elif len(self.surfaces) == 1 and not self.surfaces[0].is_plane and self.surfaces[0].traced is not TracedBranches.REFLECTED:
             raise ValueError(f"surface {self.surfaces[0].surface_id}: a single curved surface has no glass behind it: trace it REFLECTED "
-                             "(a mirror), or add the second surface of the lens; a single transmitting surface is a coated plane")
+                             "(a mirror), declare a substrate_free sheet, or add the second surface of the lens")
         cylinder_axes = {s.cylinder_axis for s in self.surfaces if s.cylinder_axis is not None}
         if len(cylinder_axes) > 1:
             raise ValueError("the cylindrical surfaces of one element share one cylinder_axis")
@@ -4298,6 +4301,9 @@ class PowerRatingV1(StrictContractModel):
         "TOTAL_PER_1E2_AREA (the test pulse's total energy, or the beam's total power, divided by pi (d/2)^2 with d the test "
         "beam's 1/e^2 diameter: half the peak of a Gaussian test beam). Omitted when the rating does not state it: the value "
         "then establishes no damage threshold for a peak exposure.")
+    unrestricted_conditions: tuple[Literal["beam_diameter", "polarization"], ...] | None = Field(
+        None, min_length=1, max_length=2, description="Conditions the rating explicitly covers for all values, including "
+        "mixtures. Cite this scope in basis. Omit a condition when the scope is unknown.")
     polarization_condition: AuthorText | None = None
     status: FactStatus
     basis: AuthorText
@@ -4316,6 +4322,13 @@ class PowerRatingV1(StrictContractModel):
                 raise ValueError("a PULSED rating is a fluence in J/cm2 and states pulse_duration_s")
         elif self.unit not in ("W/cm", "W/cm2") or any(value is not None for value in pulse_fields):
             raise ValueError("a CW rating is in W/cm or W/cm2 and has no pulse_duration_s, repetition_rate_hz or pulse_count")
+        unrestricted = self.unrestricted_conditions or ()
+        if len(set(unrestricted)) != len(unrestricted):
+            raise ValueError("duplicate unrestricted condition")
+        if "beam_diameter" in unrestricted and self.beam_diameter_mm is not None:
+            raise ValueError("state a test beam diameter or unrestricted beam diameter, not both")
+        if "polarization" in unrestricted and (self.polarization_condition is not None):
+            raise ValueError("state a test polarization or unrestricted polarization, not both")
         if self.value_definition is not None and self.unit == "W/cm":
             raise ValueError("value_definition applies to a J/cm2 or W/cm2 value; a W/cm value is a power per beam diameter")
         if self.test_protocol is not None and self.pulse_count is None:

@@ -25,7 +25,7 @@ import numpy as np
 from numpy.typing import NDArray
 
 from ..config import NumericalConfig
-from ..contracts.basis import Assumed, Omitted, ValidityCheck, ValueBasis
+from ..contracts.basis import Omitted, ValidityCheck, ValueBasis, merge_bases
 from ..contracts.optics import BeamState
 from ..contracts.polarization import JonesVector, PolarizationBasis
 from ..contracts.project import Observation
@@ -43,7 +43,7 @@ from ..contracts.results import (
     SurfaceCoincidence,
 )
 from ..errors import ErrorCode, Status, ValidationIssue, make_issue, notice, worst
-from ..errors.status import AssumedInput, OmittedPart, ValueKind
+from ..errors.status import OmittedPart, ValueKind
 from ..math.exact_linalg import cmul, det2
 from ..math.exact_trig import atan2, atan2_deg, cis
 from ..math.phase import reported_phase
@@ -58,6 +58,7 @@ from ..optics.surfaces.geometry import aperture_miss_distance
 from ..scene.model import ApertureG, Scene, SurfaceG
 from ..units import NM_TO_MM
 from ..run_control import checkpoint
+from .held import held_basis, qualify_arrival
 from .power import DIFFRACTED_BEAM_ACTION, PARTIAL_CROSSING_ACTION, PAST_ACTIVE_AREA_ACTION, TURNED_LIGHT_ACTION, LineFate, left_out_parts, line_fate
 from .sampled_light import sampled_at_plane
 from .scattered_light import scattered_at_plane
@@ -202,7 +203,7 @@ DOMINANT_COMPONENT_REL_TOL = 1e-9
 def beam_state(rec: ArrivalRecord, cfg: NumericalConfig, issues: list[ValidationIssue]) -> tuple[BeamState, ValueBasis | None]:
     d, e1, e2, dev = orthonormal_basis(rec.direction, rec.e1, rec.e2)
     if dev > cfg.basis_orthonormality_tol:
-        issues.append(make_issue(ErrorCode.POLARIZATION_BASIS_DRIFT, Status.WARNING, "transported polarization basis drifted from orthonormality; re-orthonormalized",
+        issues.append(make_issue(ErrorCode.POLARIZATION_BASIS_DRIFT, Status.WARNING, "The transported polarization basis required re-orthonormalization.",
                                  location=f"observation:{rec.observation_id}", deviation=dev, path_id=rec.path_id))
     jones = rec.jones
     k0 = 2.0 * math.pi / (rec.wavelength_nm * NM_TO_MM)
@@ -340,10 +341,9 @@ def check_gaussian_aberration(arrivals: list[ArrivalRecord], cfg: NumericalConfi
         if spread is None or spread.ratio <= cfg.gaussian_max_ray_spread_ratio:
             checked.append(rec)
             continue
-        where = (f"on the plane of the beam's {spread.axis} waist, {abs(spread.distance_mm):.4g} mm "
-                 f"{'before' if spread.distance_mm < 0.0 else 'after'} the observation plane" if spread.at_waist else "on the observation plane")
-        text = (f"the Engine's pupil rays spread {spread.ratio:.3g} times as wide as an aberration-free beam with this Gaussian envelope can "
-                f"({where}; limit {cfg.gaussian_max_ray_spread_ratio:g}): the beam is aberration dominated and its Gaussian metrics are not valid")
+        where = f"at the {spread.axis} waist" if spread.at_waist else "on the observation plane"
+        text = (f"The pupil ray spread {where} is {spread.ratio:.4g} times the aberration-free bound, "
+                f"above the limit of {cfg.gaussian_max_ray_spread_ratio:g} for Gaussian metrics.")
         checked.append(replace(rec, gstate=rec.gstate.invalidated(ErrorCode.GAUSSIAN_ABERRATION_DOMINATED, text)))
         issues.append(make_issue(
             ErrorCode.GAUSSIAN_ABERRATION_DOMINATED, Status.OUT_OF_MODEL_SCOPE, text, location=f"observation:{rec.observation_id}",
@@ -406,9 +406,10 @@ def build_observation_results(
                     # notice: the arrival's own fields carry it (within_acceptance, acceptance_margin_deg)
                     issues.append(notice(
                         ErrorCode.MONITOR_MISSED,
-                        "the beam arrives outside the detector acceptance angle: it is not detected (the plane receives 0 W from it)",
+                        f"The beam arrives at {rec.aoi_deg:.4g} deg, outside the detector's acceptance half-angle "
+                        f"of {inter.acceptance_half_angle_deg:.4g} deg.",
                         location=f"observation:{oid}", aoi_deg=rec.aoi_deg, acceptance_half_angle_deg=inter.acceptance_half_angle_deg,
-                        path_id=rec.path_id, **({"incident_power_W": rec.power_W} if rec.power_bound_W is None else {"power_upper_bound_W": rec.power_bound_W})))
+                        path_id=rec.path_id, detected_power_W=0.0, **({"incident_power_W": rec.power_W} if rec.power_bound_W is None else {"power_upper_bound_W": rec.power_bound_W})))
             frac, margin = None, None
             if inter.active_aperture is not None:
                 if rec.gstate.valid:
@@ -418,9 +419,9 @@ def build_observation_results(
                     # partial capture is a measured fraction, not a failure: a pinhole or a bucket may take part of a beam on
                     # purpose. Full capture is required by a target (active_area_power_fraction / capture_margin_mm minimum).
                     # A notice: the arrival's own fields carry it (active_area_power_fraction, capture_margin_mm)
-                    captured = "" if frac is None else f": {frac:.4g} of its power falls on it"
+                    captured = "" if frac is None else f", which covers {frac:.4g} of its power"
                     issues.append(notice(
-                        ErrorCode.INCOMPLETE_ENVELOPE, f"the beam is not fully inside the detector active area{captured}",
+                        ErrorCode.INCOMPLETE_ENVELOPE, f"The beam extends beyond the detector active area{captured}.",
                         location=f"observation:{oid}", capture_margin_mm=margin, active_area_power_fraction=frac,
                         chief_ray_inside=inside_active(rec, inter.active_aperture, cfg), path_id=rec.path_id,
                         suggested_action="state the requirement as an active_area_power_fraction target"))
@@ -469,6 +470,8 @@ def build_observation_results(
                     reference_ray_promoted_at=rec.reference_promoted,
                 )
             )
+            if rec.held:
+                arr_results[-1] = qualify_arrival(arr_results[-1], rec.held)
             if rec.gstate.status is not Status.PASS:
                 statuses.append(rec.gstate.status)
         issues.extend(_coincidence_issues(oid, recs))
@@ -477,16 +480,15 @@ def build_observation_results(
             statuses.append(Status.NOT_APPLICABLE)
             missed = [r for r in (rejected or []) if r.observation_id == oid]
             ap = inter.active_aperture
-            ctx: dict = {}
+            ctx: dict = {"observation_id": oid, "beams_crossing_outside_active_area": len(missed)}
             if missed and ap is not None:
-                ctx = {"beams_crossing_outside_active_area": len(missed), "nearest_miss_mm": min(_miss_distance(r, ap) for r in missed)}
+                ctx["nearest_miss_mm"] = min(_miss_distance(r, ap) for r in missed)
+            if surf.owner_id != "observation":
+                ctx.update(attached_to=surf.owner_id, pose_frame="COMPONENT_LOCAL")
             issues.append(make_issue(ErrorCode.OBSERVATION_NOT_REACHED, Status.NOT_APPLICABLE,
                                      "no beam reaches this observation plane's active area" if missed else "no beam reaches this observation plane",
                                      location=f"observation:{oid}",
-                                     suggested_action="check the beam path, apertures and element orientations upstream, or recentre the detector"
-                                     + ("" if surf.owner_id == "observation" else
-                                        f"; this plane is attached to {surf.owner_id!r}, so its pose is in that component's "
-                                        "local frame (the identity pose puts it at the component's position), not in the design frame"),
+                                     suggested_action="Inspect the paths and crossings with os-optics results rays RUN.",
                                      **ctx))
         spectral: dict[float, float] = {}
         # (a wavelength some of whose light's power is out of model scope: the surfaces, ArrivalResult.power_out_of_scope_at)
@@ -505,7 +507,10 @@ def build_observation_results(
                 at, shares = spectral_taken.setdefault(rec.wavelength_nm, (set(), []))
                 at.update(rec.taken_at)
                 shares.append(min(rec.taken_upper_W, received_power_W(rec)))
+        sampled_bases = {}
         for line in sampled_lines:
+            if line.value_basis:
+                sampled_bases.setdefault(line.wavelength_nm, []).append(line.value_basis["power_W"])
             if line.counted_crossing_count:
                 spectral[line.wavelength_nm] = spectral.get(line.wavelength_nm, 0.0) + line.power_W
             if line.power_out_of_scope_at:
@@ -542,7 +547,7 @@ def build_observation_results(
             # before the plane: that entry)
             power_by_wavelength=tuple(SpectralPower(
                 wavelength_nm=w, power_W=p, power_out_of_scope_at=tuple(sorted(spectral_scope.get(w, ()))),
-                value_basis=(_line_basis(sorted(spectral_scope[w]), spectral_held.get(w, ())) if w in spectral_scope
+                value_basis=(_line_basis(sorted(spectral_scope[w]), spectral_held.get(w, ()), sampled_bases.get(w, ())) if w in spectral_scope
                              else _taken_basis(spectral_taken.get(w))))
                 for w, p in sorted(spectral.items())),
             outside_active_area=tuple(outside),
@@ -550,31 +555,9 @@ def build_observation_results(
     return results, issues
 
 
-def held_basis(scope: tuple[str, ...] | list[str], held) -> ValueBasis | None:
-    """The entry of a power behind the surfaces ``scope`` (``power_out_of_scope_at``) some of which are there because the
-    beam met their coating outside its data and went on with the data's values at the nearest stated point (``held``:
-    ``ArrivalRecord.held``). An ``ESTIMATE``: per held surface and parameter one ``HELD_AT_NEAREST_STATED_POINT`` assumption
-    with the value the data was read at and one failed validity check with the stated range and the value asked for;
-    ``BEAM_PART_ELSEWHERE`` for the other surfaces of ``scope``. ``None`` when no surface is held (the flat field says it)."""
-    assumed: list[Assumed] = []
-    validity: list[ValidityCheck] = []
-    for item in held:
-        at = (item.surface_id,)
-        for parameter, unit, asked, read_at, minimum, maximum in item.parameters:
-            assumed.append(Assumed(input=AssumedInput.HELD_AT_NEAREST_STATED_POINT, at=at, value=read_at, unit=unit, code=item.code))
-            validity.append(ValidityCheck(parameter=parameter, unit=unit, minimum=minimum, maximum=maximum, observed=asked,
-                                          within=False, at=at, code=item.code))
-    if not assumed:
-        return None
-    held_at = {item.surface_id for item in held}
-    rest = tuple(surface for surface in scope if surface not in held_at)
-    return ValueBasis(kind=ValueKind.ESTIMATE, assumed=tuple(assumed), validity=tuple(validity),
-                      omitted=(Omitted(part=OmittedPart.BEAM_PART_ELSEWHERE, at=rest),) if rest else ())
-
-
-def _line_basis(scope: list[str], held: list) -> dict[str, ValueBasis] | None:
+def _line_basis(scope: list[str], held: list, sampled=()) -> dict[str, ValueBasis] | None:
     """The stored entry of a wavelength's power some of whose beams met a coating outside its data (``held_basis``)."""
-    entry = held_basis(scope, held)
+    entry = merge_bases(held_basis(scope, held), *sampled)
     return None if entry is None else {"power_W": entry}
 
 
@@ -622,13 +605,12 @@ def _met_first_issue(oid: str, rec: ArrivalRecord) -> ValidationIssue:
     of that part -- e.g. a beam whose chief ray passes a hole or beside an element that the rest of the beam meets. The beam's
     power follows its chief ray, so the power recorded here is the whole beam's and the power that reaches the plane is not
     computed (``ArrivalResult.power_out_of_scope_at``; the plane's power is ``OUT_OF_MODEL_SCOPE``)."""
-    how = ([f"meets {', '.join(rec.met_first)} before this plane"] if rec.met_first else []) + (
-        [f"is reflected by {', '.join(rec.left_beyond)} beyond this plane"] if rec.left_beyond else [])
     return make_issue(
         ErrorCode.OUT_OF_MODEL_SCOPE, Status.OUT_OF_MODEL_SCOPE,
-        f"part of beam {rec.path_id} {' or '.join(how)}, while its chief ray does not: the beam's power follows its chief ray, "
-        "so the power recorded here is the whole beam's, and the power that reaches the plane is not computed",
+        "A surface intercepts or redirects part of the beam away from its chief ray, so the recorded whole-beam power "
+        "cannot determine the power at this plane.",
         location=f"observation:{oid}", path_id=rec.path_id, surface_ids=sorted({*rec.met_first, *rec.left_beyond}),
+        met_first_surface_ids=list(rec.met_first), left_beyond_surface_ids=list(rec.left_beyond),
         suggested_action="read the power at a plane before that surface")
 
 
@@ -640,9 +622,8 @@ def _coincidence_issues(oid: str, recs: list[ArrivalRecord]) -> list[ValidationI
         if rec.coincidence is not None:
             roles.setdefault(rec.coincidence.surface_id, set()).add(rec.coincidence.role)
     return [make_issue(ErrorCode.SURFACE_COINCIDENT_ARRIVAL, Status.NOT_APPLICABLE,
-                       f"this observation plane passes through the hit point of {surface} (within ray_min_advance_mm): an ARRIVING "
-                       "arrival is the power arriving at that surface before the interaction, a RETURNING arrival the beam that "
-                       "leaves it back across the plane", location=f"observation:{oid}", surface_id=surface, roles=sorted(roles[surface]))
+                       "The observation plane intersects the surface at the ray hit, where arriving and returning "
+                       "crossings record power before and after the interaction respectively.", location=f"observation:{oid}", surface_id=surface, roles=sorted(roles[surface]))
             for surface in sorted(roles)]
 
 
@@ -716,8 +697,11 @@ def complete_power_by_wavelength(observations: list[ObservationResult], budget: 
             if entry is not None and complete and not scoped_at.get(wavelength):
                 # (a bounded share taken before the plane and no other light adds: the value is the upper end)
                 entry = entry.model_copy(update={"kind": ValueKind.UPPER_BOUND})
+            if fate.unbounded_sources and power is not None:
+                entry = _open_spectral_basis(entry, fate.omitted_emission())
             spectral.append(SpectralPower(wavelength_nm=wavelength, power_W=power, complete=complete,
-                                          untraced_power_W=fate.untraced_W, power_out_of_scope_at=scoped_at.get(wavelength, ()),
+                                          untraced_power_W=None if fate.unbounded_sources else fate.untraced_W,
+                                          power_out_of_scope_at=scoped_at.get(wavelength, ()),
                                           value_basis=None if entry is None else {"power_W": entry}))
         extra = [s for s in obs.power_by_wavelength if s.wavelength_nm not in by_wavelength]  # (none: arrivals are launched lines)
         open_lines = [(w, ErrorCode.BULK_LOSS_NOT_ESTABLISHED) for w in unknown_harmonics_nm]
@@ -733,7 +717,8 @@ def complete_power_by_wavelength(observations: list[ObservationResult], budget: 
                         wavelength_nm=wavelength, power_W=known, complete=False, untraced_power_W=None,
                         power_out_of_scope_at=previous.power_out_of_scope_at if previous is not None else (),
                         value_basis=None if known is None else {
-                            "power_W": _open_harmonic_basis((previous.value_basis or {}).get("power_W") if previous is not None else None, reason)})
+                            "power_W": _open_spectral_basis((previous.value_basis or {}).get("power_W") if previous is not None else None,
+                                                            Omitted(part=OmittedPart.OUT_OF_MODEL, code=reason.value))})
             spectral = list(by_reported_wavelength.values())
             extra = []
         overall = plane_fate(obs, budget.lines, cfg, reach)
@@ -747,7 +732,9 @@ def complete_power_by_wavelength(observations: list[ObservationResult], budget: 
         sampled = obs.power_sampling_resolution_W is not None
         if not sampled and math.isfinite(overall.faint_W) and (not overall.unbounded or absorbing):
             upper = (total or 0.0) + overall.untraced_W + overall.faint_W
-        if absorbing:
+        if overall.unbounded_sources:
+            upper = None
+        elif absorbing:
             upper = capped_by_launch(upper, max(overall.input_W, total or 0.0))
         faint_once = faint_once_sum(reach, obs.observation_id, [(line.source_id, line.spectral_index) for line in budget.lines])
         # (light of unknown fate may go on crossing a plane that does not absorb, as in a cavity: nothing bounds that, whatever one crossing brings)
@@ -770,6 +757,8 @@ def complete_power_by_wavelength(observations: list[ObservationResult], budget: 
             message = _unbounded_text(obs, overall)
         bases = dict(obs.value_basis or {})
         entry = None if scope else open_power_basis(obs, overall, budget, total, upper, lower, absorbing)
+        if scope and overall.unbounded_sources and total is not None:
+            entry = _open_spectral_basis(bases.get("total_power_W"), overall.omitted_emission())
         if entry is not None:
             bases["total_power_W"] = entry
         out.append(obs.model_copy(update={
@@ -781,15 +770,13 @@ def complete_power_by_wavelength(observations: list[ObservationResult], budget: 
     return out
 
 
-def _open_harmonic_basis(entry: ValueBasis | None, reason: ErrorCode) -> ValueBasis:
-    """``entry`` of a line's power that a harmonic of unestablished power may add to: the value is a lower end, or stays an
-    estimate where ``entry`` does not leave it one, and the harmonic is a part it does not count."""
-    harmonic = Omitted(part=OmittedPart.OUT_OF_MODEL, code=reason.value)
+def _open_spectral_basis(entry: ValueBasis | None, omitted: Omitted) -> ValueBasis:
+    """Additional light of unknown power leaves a lower end where the existing basis supports one."""
     if entry is None:
-        return ValueBasis(kind=ValueKind.LOWER_BOUND, omitted=(harmonic,))
+        return ValueBasis(kind=ValueKind.LOWER_BOUND, omitted=(omitted,))
     lower_end = entry.kind in (ValueKind.MODEL, ValueKind.LOWER_BOUND)
     return entry.model_copy(update={"kind": ValueKind.LOWER_BOUND if lower_end else ValueKind.ESTIMATE,
-                                    "omitted": (*entry.omitted, harmonic)})
+                                    "omitted": (*entry.omitted, omitted)})
 
 
 def open_power_basis(obs: ObservationResult, fate: LineFate, budget: PowerBudget, total: float | None, upper: float | None,
@@ -831,6 +818,8 @@ def _unbounded_text(obs: ObservationResult, fate: LineFate) -> str:
     times, or light left out as negligible that surfaces facing each other may send across the plane without bound
     (``validation/untraced.py``, ``FAINT_POWER``)."""
     traced = f"the traced beams bring {obs.total_power_W:.6g} W"
+    if fate.unbounded_sources:
+        return f"{traced}. Additional emission has no upper bound ({fate.describe()})"
     if obs.power_sampling_resolution_W is not None:
         traced += (f", a value sampled by pupil rays within {obs.power_sampling_resolution_W:.4g} W (convergence evidence, "
                    "not a bound)")
@@ -924,6 +913,7 @@ def grade_unlit_planes(observations: list[ObservationResult], issues: list[Valid
         if obs.arrivals:  # (its beams' positions and directions are known, their powers are not)
             fate = plane_fate(obs, budget.lines, cfg, reach)
             bound = (f"between 0 W and {obs.power_upper_bound_W:.4g} W" if obs.power_upper_bound_W is not None else
+                     "without an upper bound" if fate.unbounded_sources else
                      "without an upper bound, since this plane does not absorb and that light may cross it more than once")
             out_obs.append(obs.model_copy(update={"status": worst([obs.status, Status.UNKNOWN]), "message": (
                 f"{unknown_power_reach(len(obs.arrivals))} ({fate.describe()}): the plane receives {bound}")}))
@@ -943,6 +933,9 @@ def grade_unlit_planes(observations: list[ObservationResult], issues: list[Valid
             message = ("no traced beam reaches this observation plane; omitted faint light may reach it: "
                        + ("received power has no supported finite upper bound" if obs.power_upper_bound_W is None else
                           f"received power lies between 0 W and {obs.power_upper_bound_W:.4g} W"))
+        elif fate.unbounded_sources:
+            status = Status.UNKNOWN
+            message = f"No traced light reaches this observation plane. Additional light may reach it ({fate.describe()})."
         elif obs.power_lower_bound_W == 0.0:
             # (only light the probes followed reaches it, under a supported bound: a stated interval, which decides a power target
             # there only in the direction it proves -- validation/metrics.py _no_arrival)
@@ -982,20 +975,16 @@ def grade_unlit_planes(observations: list[ObservationResult], issues: list[Valid
         context = dict(issue.numerical_context)
         action = issue.suggested_action
         fate = fates[oid]
-        partial = None
-        if fate.partial_only:  # (the surfaces part of a traced beam reaches the plane before, for the reader to name)
-            before = (partial_before or {}).get(oid, ())
-            names = sorted({s for s in before if s})
+        if fate.partial_only:
+            names = sorted({s for s in (partial_before or {}).get(oid, ()) if s})
             context.update(partial_before_surface_id=names[0] if names else None, partial_before_surface_ids=names)
-            partial = _partial_text(next(o for o in out_obs if o.observation_id == oid), fate, before)
         # (light the probes left at their cap: a larger max_paths follows no more of it, so it is offered only for the
         # run's own trace budget's light)
         capped = probe_capped and PROBE_BUDGET in fate.unknown_W
         larger = ("a larger max_paths or max_interactions_per_path" if not capped or SINK_PATH_LIMIT in fate.unknown_W else
                   "a larger max_interactions_per_path")
-        follow = (f"let the trace follow that light ({larger}, the issue that ended a "
-                  "path out of model scope, or a traced reflection / a beam that passes the aperture whole), then read "
-                  "this plane again" + (f"; if light should reach it: {issue.suggested_action}" if issue.suggested_action else ""))
+        follow = (f"For a trace limit, rerun with {larger}. "
+                  "Inspect untraced_causes for the other paths.")
         own = [action for kind, action in ((DIFFRACTED_BEAM, DIFFRACTED_BEAM_ACTION), (TURNED_LIGHT, TURNED_LIGHT_ACTION),
                                            (PAST_ACTIVE_AREA, PAST_ACTIVE_AREA_ACTION),
                                            (TURNED_LIGHT_RETURNING, TURNED_LIGHT_ACTION), (PROBE_BUDGET, probe_budget_capped_action()))
@@ -1003,17 +992,21 @@ def grade_unlit_planes(observations: list[ObservationResult], issues: list[Valid
         if own:
             follow = "; ".join(own) if len(fate.unknown_W) == len(own) else f"{'; '.join(own)}; for the other light: {follow}"
         plane = next(o for o in out_obs if o.observation_id == oid)
+        context.update(plane_bounds_evaluated=True, power_upper_bound_W=plane.power_upper_bound_W)
         if fate.complete and plane.power_sampling_resolution_W is not None:
             status = Status.NOT_APPLICABLE  # (a notice: the plane's sampled 0 W and its resolution carry the fact)
-            text = plane.message
+            text = (f"No sampled ray was counted on this plane at a power resolution "
+                    f"of {plane.power_sampling_resolution_W:.4g} W.")
             context.update(power_sampling_resolution_W=plane.power_sampling_resolution_W,
                            sampled_lines_not_counted=sum(1 for line in plane.sampled_light if not line.counted_crossing_count))
             action = None
         elif fate.complete and fate.faint_accounted:
             status = Status.NOT_APPLICABLE  # (a notice: the plane's KNOWN_ZERO and its 0 W carry the fact)
-            text = (f"{issue.message}{_beyond_the_reach(plane, budget, cfg)}: all launched light was traced to known ends, and no untraced "
-                    "reflection, coating transmission or clipped light reaches it (followed through the optics to every order above "
-                    "negligible_power_fraction of its line's power), so the plane receives 0 W")
+            text = "This plane receives zero power within the trace's negligible-power allowance."
+            if _beyond_the_reach(plane, budget, cfg):
+                context["laboratory_reach_mm"] = cfg.laboratory_reach_mm
+                text = (f"This plane receives zero power within the trace's negligible-power allowance and the "
+                        f"observation range set by the scene extent and {cfg.laboratory_reach_mm:g} mm laboratory reach.")
             if fate.faint_W > 0:
                 # (the light left out below that level: the most it brings here, null where nothing bounds its returns)
                 context.update(faint_power_upper_bound_W=fate.faint_W if math.isfinite(fate.faint_W) else None)
@@ -1021,16 +1014,25 @@ def grade_unlit_planes(observations: list[ObservationResult], issues: list[Valid
             # (only followed light under a supported bound: a notice; the plane's BOUNDED power, its bounds and its
             # followed_light carry the fact)
             status = Status.NOT_APPLICABLE
-            text = next(o.message for o in out_obs if o.observation_id == oid)
+            source = "Only part of a traced beam crosses" if fate.partial_only else "Untraced light may reach"
+            text = f"{source} this plane, where the power lies between zero and {plane.power_upper_bound_W:.4g} W."
             context.update(untraced_power_W=fate.untraced_W, untraced_causes=list(fate.cause_codes()), untraced_light=fate.causes(),
                            **({"faint_power_upper_bound_W": fate.faint_W} if fate.faint_W > 0 else {}))
             if issue.code is ErrorCode.OBSERVATION_NOT_REACHED:
                 action = PARTIAL_CROSSING_ACTION if fate.partial_only else follow
+        elif fate.unbounded_sources:
+            status = Status.UNKNOWN
+            text = "The power at this plane is unknown because sample emission may reach it without a supported upper bound."
+            action = "Check the samples' excitation_unbounded_reason and the light reaching their excitation planes."
+            context.update(untraced_power_W=fate.untraced_W, untraced_causes=list(fate.cause_codes()), untraced_light=fate.causes(),
+                           unbounded_sample_sources=list(fate.unbounded_sources))
         elif fate.faint_W > 0:
             status = Status.UNKNOWN
-            text = next(o.message for o in out_obs if o.observation_id == oid)
-            if not fate.complete and not fate.partial_only:
-                text += f"; {fate.describe()}"
+            reach_text = ("Omitted faint light may reach this plane" if not fate.partial_only else
+                          "Part of a traced beam crosses this plane and omitted faint light may also reach it")
+            text = (f"{reach_text}, leaving the received power without a supported upper bound."
+                    if plane.power_upper_bound_W is None else
+                    f"{reach_text}, with at most {plane.power_upper_bound_W:.4g} W received.")
             context.update(faint_power_upper_bound_W=fate.faint_W if math.isfinite(fate.faint_W) else None,
                            untraced_power_W=fate.untraced_W,
                            untraced_causes=list(fate.cause_codes()),
@@ -1040,12 +1042,11 @@ def grade_unlit_planes(observations: list[ObservationResult], issues: list[Valid
         else:
             status = Status.UNKNOWN
             if issue.code is ErrorCode.ZERO_POWER:  # (attribute_power_floor: every source is at the floor) already says why
-                text = f"{issue.message}: whether that light reaches the plane is not known"
-            elif partial is not None:
-                text = partial
+                text = "The source power is at or below the trace's power floor, so the power at this plane is unknown."
+            elif fate.partial_only:
+                text = "Only part of a traced beam crosses this plane, so its received power is unknown."
             else:
-                text = (f"{issue.message}; part of the launched power was not followed ({fate.describe()}): whether light reaches "
-                        "it is not known")
+                text = "No beam was counted on this plane and untraced light may still reach it."
             context.update(untraced_power_W=fate.untraced_W,
                            untraced_causes=list(fate.cause_codes()), untraced_light=fate.causes())
             if issue.code is ErrorCode.OBSERVATION_NOT_REACHED and fate.partial_only:
