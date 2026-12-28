@@ -129,7 +129,7 @@ def test_untraced_light_whose_fate_is_not_known_is_named_by_why():
     assert (target.status, target.value, target.issue_codes) == (Status.UNKNOWN, None, ("OUT_OF_MODEL_SCOPE",))
     (issue,) = [i for i in result.issues if i.code.value == "OBSERVATION_NOT_REACHED"]
     assert issue.numerical_context["untraced_light"] == ["UNTRACED_LIGHT_OUT_OF_MODEL"]
-    assert "reached a path ended out of model scope" in issue.message and "surface reflections" not in issue.message
+    assert issue.numerical_context["untraced_causes"] == ["OUT_OF_MODEL_SCOPE"]
 
 
 def test_a_narrow_interval_is_printed_with_ends_that_differ():

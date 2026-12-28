@@ -82,7 +82,7 @@ from ..contracts.results import SurfaceProfileEvidence
 from ..units import NM_TO_MM
 from .affected import lit_reach_issues, name_affected_targets
 from .coating_use import coating_uses, declared_air_equivalent
-from .exposures import (POWER_RATING_UTILIZATION, build_exposure_report, closed_return_kinds, closed_return_text, kinds_context,
+from .exposures import (POWER_RATING_UTILIZATION, build_exposure_report, closed_return_kinds, kinds_context,
                         named_returns, pair_facts, rated_surfaces, spectral_factor, unbounded_pairs, closed_return_facts,
                         SCENE_WIDE)
 from .detection import detect
@@ -128,12 +128,10 @@ from ..optics.polarization.partial import GROUP_MARK, component_pair
 MANIFEST_NOTICE_CODES = frozenset({ErrorCode.POWER_RATING_EXCEEDED, ErrorCode.EXPOSURE_BOUND_WITHHELD})
 MAX_REPORTED_CONTRACT_ERRORS = 20  # first N pydantic errors are echoed in the INVALID_INPUT issue
 MAX_PARSE_ERROR_CHARS = 200  # the JSON parser's own message is echoed up to this length
-MAX_FIRST_ERROR_CHARS = 140  # the INVALID_INPUT sentence names the first contract error up to this length
 #: Where the refusal of an aperture rule the machine cannot hold is located (``quadrature_refusal``).
 QUADRATURE_SETTING = "configuration.numerical.aperture_quad_sector_nodes"
 NUMERICAL_FAILURE_MESSAGE = (
-    "a number of the design (a position, a size or a beam parameter) is too large or too small to compute with; "
-    "the result is withheld -- use values of a realistic magnitude"
+    "A design value exceeds the numerical range of this calculation, so the result is withheld."
 )
 
 
@@ -894,7 +892,7 @@ def _interference(project, cfg, kept, obs_ids, sources, issues, interference, in
             # (a notice: the pair listing is an auxiliary analysis; the planes it truncates are named in the run's budget
             # record and a pair target beyond the cap is UNKNOWN by itself)
             issues.append(notice(ErrorCode.MAX_BEAM_PAIRS,
-                                 f"{pair_count} beam pairs reach this plane; only the first {cfg.max_interference_pairs} are analysed",
+                                 f"The pair limit restricts analysis to the first {cfg.max_interference_pairs} of {pair_count} beam pairs on this plane.",
                                  location=f"observation:{oid}", pair_count=pair_count, limit=cfg.max_interference_pairs,
                                  suggested_action="raise compute_budget.max_interference_pairs to analyse the other pairs"))
             pairs = pairs[: cfg.max_interference_pairs]
@@ -909,9 +907,8 @@ def _interference(project, cfg, kept, obs_ids, sources, issues, interference, in
         if components > 0:
             issues.append(make_issue(
                 ErrorCode.PARTIAL_POLARIZATION_COMPONENTS, Status.NOT_APPLICABLE,
-                f"same-wavelength beam pairs of the two polarization components of a partially polarized source's line on "
-                f"this plane: {components}; the two components of one line are mutually incoherent (an unpolarized share and "
-                "a polarized one), form no fringes and their powers add, so they are counted here, not analysed pair by pair",
+                f"This plane counts {components} beam pairs from mutually incoherent polarization components "
+                "of the same spectral line, whose powers add without fringes.",
                 location=f"observation:{oid}", observation_id=oid, pair_count=components))
         if unlisted > 0:
             # (the sources' coherence groups; where the sources share one, the group of a partially polarized source's
@@ -922,9 +919,8 @@ def _interference(project, cfg, kept, obs_ids, sources, issues, interference, in
             incoherent.append(IncoherentPairs(observation_id=oid, pair_count=unlisted, coherence_group_count=groups))
             issues.append(make_issue(
                 ErrorCode.INCOHERENT_SOURCES, Status.NOT_APPLICABLE,
-                f"same-wavelength beam pairs of mutually incoherent sources on this plane: {unlisted} ({groups} coherence "
-                "groups); they form no fringes and their irradiances add, so they are counted in incoherent_pairs, not "
-                "analysed pair by pair (a pair-metric target naming two of these sources analyses its pair)",
+                f"This plane counts {unlisted} same-wavelength beam pairs across {groups} coherence groups "
+                "whose irradiances add without fringes.",
                 location=f"observation:{oid}", observation_id=oid, pair_count=unlisted, coherence_group_count=groups))
 
 
@@ -971,17 +967,10 @@ def return_work_issues(gains: Mapping[float, ReturnGains] | None, scene: Scene) 
     surfaces = sorted(s for s in read if s and s not in planes)
     first = spent[0].work
     limit = None if first.limit is None else first.before + first.limit  # (the run's limit)
-    wavelengths = ", ".join(f"{g.wavelength_nm:g}" for g in spent)
-    held = "; ".join(part for part in (
-        f"the power upper bounds of {', '.join(power_planes)}" if power_planes else "",
-        f"the coherent-power and irradiance upper bounds of {', '.join(observations)}" if observations else "",
-        f"the exposure upper bounds of {', '.join(surfaces)}" if surfaces else "") if part) or "the upper bounds that read it"
     action = "raise compute_budget.max_return_analysis_work to continue the analysis"
     return [make_issue(
         ErrorCode.RETURN_ANALYSIS_BUDGET, Status.NOT_APPLICABLE,
-        f"the return-light analysis at {wavelengths} nm cannot fit within the run's work limit of {limit} units to bound "
-        f"how often surfaces facing each other or a closed path of three or more surfaces may return the light left out of "
-        f"the trace: {held} are withheld",
+        f"The return-light analysis reached its work limit of {limit} units, leaving some upper bounds unavailable.",
         phase="return_analysis", budget=["max_return_analysis_work"], limit=limit,
         wavelength_nm=[g.wavelength_nm for g in spent], work_done=[g.work.steps for g in spent],
         stage=[g.work.stage for g in spent], skipped_pair_work_min=[g.work.skipped_pair_work_min for g in spent],
@@ -1028,29 +1017,23 @@ def plane_bound_notices(gains: Mapping[float, ReturnGains] | None, reach: PlaneR
                         if line in wavelengths and not math.isfinite(kinds.get(FAINT_POWER, 0.0))})
         held = [w for w in found if w in gains and not math.isfinite(gains[w].factor(planes[oid])) and unbounded_pairs(gains[w])]
         if held:
-            pairs, named, counted = named_returns(sorted({pair for w in held for pair in unbounded_pairs(gains[w])}),
-                                                  lambda pair: f"{pair[0]} and {pair[1]}", "pairs of surfaces")
+            pairs, counted = named_returns(sorted({pair for w in held for pair in unbounded_pairs(gains[w])}), "return_pair_count")
             action, facts = pair_facts(pairs, [record for w in held for record in gains[w].saturated_pairs()])
             out.append(make_issue(
                 ErrorCode.EXPOSURE_BOUND_WITHHELD, Status.NOT_APPLICABLE,
-                f"The power upper bound on the plane {oid} is withheld at {', '.join(f'{w:g}' for w in held)} nm because {named} return left-out "
-                f"light with a round-trip gain bound of 1.",
+                "The upper bound on plane power is unavailable because a surface pair may return all the omitted light on each round trip.",
                 location=f"observation:{oid}", observation_id=oid, quantity="power_upper_bound", wavelength_nm=held,
                 return_pair_surfaces=[", ".join(pair) for pair in pairs], cause="RETURN_PAIR_GAIN_BOUND_1", suggested_action=action,
                 **counted, **facts))
         closed = [w for w in found if w in gains and gains[w].closed_cycles and gains[w].closed_series is None]
         if closed:
             kinds = closed_return_kinds(gains, closed)
-            cycles, named, counted = named_returns(sorted({cycle for w in closed for cycle in gains[w].closed_cycles}),
-                                                   closed_return_text(kinds, ", "), "closed paths")
+            cycles, counted = named_returns(sorted({cycle for w in closed for cycle in gains[w].closed_cycles}), "closed_return_count")
             counted = {**counted, **kinds_context(cycles, kinds)}
-            # (the search names the shortest closed return it finds; the groups it screens say where any other can be: a fact of
-            # the message. No step inside the tool obtains this bound, so the notice has no action)
-            where, facts = closed_return_facts(gains, closed)
+            facts = closed_return_facts(gains, closed)
             out.append(make_issue(
                 ErrorCode.EXPOSURE_BOUND_WITHHELD, Status.NOT_APPLICABLE,
-                f"The power upper bound on the plane {oid} is withheld at {', '.join(f'{w:g}' for w in closed)} nm because no series bounds the "
-                f"left-out light's closed return through {named}; {where}.",
+                "The upper bound on plane power is unavailable because the total contribution from omitted light on a closed path is unknown.",
                 location=f"observation:{oid}", observation_id=oid, quantity="power_upper_bound", wavelength_nm=closed,
                 closed_return_surfaces=[", ".join(cycle) for cycle in cycles], cause="CLOSED_RETURN_NOT_BOUNDED",
                 return_scope=SCENE_WIDE, **counted, **facts))
@@ -1219,9 +1202,8 @@ def _surface_profiles(scene: Scene, solver: dict[str, SolverRecord]) -> tuple[tu
         if non_converged_rays:
             issues.append(make_issue(
                 ErrorCode.SAG_INTERSECTION_NOT_CONVERGED, Status.UNKNOWN,
-                f"the intersection of {non_converged_rays} ray(s) with {surface.surface_id} did not converge within "
-                f"{max_iterations} steps: those rays continued as if they missed the surface",
-                location=f"surface:{surface.surface_id}", non_converged_rays=non_converged_rays,
+                f"The solver treated {non_converged_rays} unresolved ray intersections as misses after up to {max_iterations} steps.",
+                location=f"surface:{surface.surface_id}", non_converged_rays=non_converged_rays, max_iterations=max_iterations,
                 suggested_action="raise sag_max_iterations in the numerical configuration, or reduce the shape's steepest terms"))
     return tuple(profiles), issues
 
@@ -1300,7 +1282,7 @@ def _evaluate_request(request: ValidationRequest, plan: EvaluationPlan, state: E
     if not _schema_ok(project.project_schema_version):
         return _failure_result(None, cfg, make_issue(
             ErrorCode.UNSUPPORTED_SCHEMA_VERSION, Status.FAIL,
-            f"project_schema_version {project.project_schema_version!r} is not supported (engine schema {SCHEMA_VERSION})",
+            "The project schema version is incompatible with this engine.",
             supported=SCHEMA_VERSION, received=project.project_schema_version), input_hash, declared=bool(project.targets),
             build_id=build_id)
     project_dump = project.model_dump(mode="json")
@@ -1333,7 +1315,7 @@ def _evaluate_request(request: ValidationRequest, plan: EvaluationPlan, state: E
         stage = exc.title or "result"
         quantity = ".".join(str(p) for p in exc.errors()[0]["loc"]) if exc.errors() else "a value"
         issue = make_issue(ErrorCode.NUMERICAL_FAILURE, Status.FAIL,
-                           f"the {stage} record received a non-finite or invalid number at {quantity[:MAX_FIRST_ERROR_CHARS]}, so no result is stated",
+                           "A result field received a non-finite or invalid number, so the result is withheld.",
                            errors=errors, stage=stage, quantity=quantity)
         return _failure_result(None, cfg, issue, input_hash, failure=TerminationReason.NUMERICAL_FAILURE,
                                declared=bool(project.targets), build_id=build_id)
@@ -1551,12 +1533,16 @@ def _bounds_not_computed(observations: list[ObservationResult], issues: list[Val
     for issue in issues:
         oid = issue.location.removeprefix("observation:") if issue.location else None
         if oid in unlit and issue.code in (ErrorCode.OBSERVATION_NOT_REACHED, ErrorCode.ZERO_POWER):
-            update = {"status": Status.NOT_APPLICABLE, "message": f"{issue.message}; {ISSUE_BOUNDS_NOT_COMPUTED}"}
+            text = ("The trace stopped at the source power floor and plane bounds were not evaluated."
+                    if issue.code is ErrorCode.ZERO_POWER else
+                    "No beam was counted on this plane and the evaluation omitted the bounds on untraced light.")
+            update = {"status": Status.NOT_APPLICABLE, "message": text,
+                      "numerical_context": {**issue.numerical_context, "plane_bounds_evaluated": False}}
             if oid in partial:
                 names = sorted({s for s in partial[oid] if s})
-                update["message"] = f"{partial_reach(partial[oid])}; {PARTIAL_BOUNDS_NOT_COMPUTED}"
-                update["numerical_context"] = {**issue.numerical_context, "partial_before_surface_id": names[0] if names else None,
-                                               "partial_before_surface_ids": names}
+                update["message"] = "Part of a beam crosses this plane away from its chief ray and plane bounds were not evaluated."
+                update["numerical_context"].update(partial_before_surface_id=names[0] if names else None,
+                                                   partial_before_surface_ids=names)
                 if issue.code is ErrorCode.OBSERVATION_NOT_REACHED:
                     update["suggested_action"] = PARTIAL_BOUNDS_ACTION
             issue = issue.model_copy(update=update)
@@ -1670,8 +1656,9 @@ def validate_json(text: str | bytes) -> str:
         errors = [f"{'.'.join(str(p) for p in e['loc'])}: {e['msg']}" for e in exc.errors()[:MAX_REPORTED_CONTRACT_ERRORS]]
         issue = make_issue(
             ErrorCode.INVALID_INPUT, Status.FAIL,
-            f"the request does not satisfy the public contract at {errors[0][:MAX_FIRST_ERROR_CHARS]}" if errors else
-            "the request does not satisfy the public contract", errors=errors, error_count=len(exc.errors()),
+            f"The request failed validation with {exc.error_count()} field errors." if exc.error_count() > 1 else
+            "The request failed validation.", errors=errors, error_count=exc.error_count(),
+            first_field=".".join(str(p) for p in exc.errors()[0]["loc"]) if errors else None,
         )
         result = _failure_result(hash_exact(raw), cfg, issue)
         return result.model_dump_json()

@@ -381,11 +381,12 @@ def test_a_withheld_bound_notice_names_a_bounded_number_of_pairs_and_counts_them
     # (the cube is a convex plane-faced solid: its internal folds are analysed, and its lossless total internal reflections
     # leave them without a certified sum -- a closed return through its faces, named as one solid's)
     (folded,) = [i for i in notices if i.numerical_context["cause"] == "CLOSED_RETURN_NOT_BOUNDED"]
-    assert "the faces C/c.t0, C/c.t2, C/c.t4, C/c.t6, C/c.t8, C/c.t10 of one solid" in folded.message
+    assert folded.numerical_context["closed_return_kinds"] == "solid_folds"
+    assert folded.numerical_context["closed_return_surfaces"] == ["C/c.t0, C/c.t2, C/c.t4, C/c.t6, C/c.t8, C/c.t10"]
     ctx = notice.numerical_context
     # six faces facing each other inside the glass (total internal reflection: gain bound 1): 15 pairs, 12 named
     assert ctx["return_pair_count"] == 15 and len(ctx["return_pair_surfaces"]) == NAMED_RETURNS
-    assert notice.message.count(" and C/c.t") == NAMED_RETURNS and "15 pairs of surfaces (among them" in notice.message
+    assert all(pair.count("C/c.t") == 2 for pair in ctx["return_pair_surfaces"])
 
 
 def test_a_plane_of_two_thousand_corners_is_traced_as_one_patch():

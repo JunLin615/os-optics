@@ -202,7 +202,7 @@ DOMINANT_COMPONENT_REL_TOL = 1e-9
 def beam_state(rec: ArrivalRecord, cfg: NumericalConfig, issues: list[ValidationIssue]) -> tuple[BeamState, ValueBasis | None]:
     d, e1, e2, dev = orthonormal_basis(rec.direction, rec.e1, rec.e2)
     if dev > cfg.basis_orthonormality_tol:
-        issues.append(make_issue(ErrorCode.POLARIZATION_BASIS_DRIFT, Status.WARNING, "transported polarization basis drifted from orthonormality; re-orthonormalized",
+        issues.append(make_issue(ErrorCode.POLARIZATION_BASIS_DRIFT, Status.WARNING, "The transported polarization basis required re-orthonormalization.",
                                  location=f"observation:{rec.observation_id}", deviation=dev, path_id=rec.path_id))
     jones = rec.jones
     k0 = 2.0 * math.pi / (rec.wavelength_nm * NM_TO_MM)
@@ -340,10 +340,9 @@ def check_gaussian_aberration(arrivals: list[ArrivalRecord], cfg: NumericalConfi
         if spread is None or spread.ratio <= cfg.gaussian_max_ray_spread_ratio:
             checked.append(rec)
             continue
-        where = (f"on the plane of the beam's {spread.axis} waist, {abs(spread.distance_mm):.4g} mm "
-                 f"{'before' if spread.distance_mm < 0.0 else 'after'} the observation plane" if spread.at_waist else "on the observation plane")
-        text = (f"the Engine's pupil rays spread {spread.ratio:.3g} times as wide as an aberration-free beam with this Gaussian envelope can "
-                f"({where}; limit {cfg.gaussian_max_ray_spread_ratio:g}): the beam is aberration dominated and its Gaussian metrics are not valid")
+        where = f"at the {spread.axis} waist" if spread.at_waist else "on the observation plane"
+        text = (f"The pupil ray spread {where} is {spread.ratio:.4g} times the aberration-free bound, "
+                f"above the limit of {cfg.gaussian_max_ray_spread_ratio:g} for Gaussian metrics.")
         checked.append(replace(rec, gstate=rec.gstate.invalidated(ErrorCode.GAUSSIAN_ABERRATION_DOMINATED, text)))
         issues.append(make_issue(
             ErrorCode.GAUSSIAN_ABERRATION_DOMINATED, Status.OUT_OF_MODEL_SCOPE, text, location=f"observation:{rec.observation_id}",
@@ -406,7 +405,8 @@ def build_observation_results(
                     # notice: the arrival's own fields carry it (within_acceptance, acceptance_margin_deg)
                     issues.append(notice(
                         ErrorCode.MONITOR_MISSED,
-                        "the beam arrives outside the detector acceptance angle: it is not detected (the plane receives 0 W from it)",
+                        f"The beam arrives at {rec.aoi_deg:.4g} deg, outside the detector's acceptance half-angle "
+                        f"of {inter.acceptance_half_angle_deg:.4g} deg.",
                         location=f"observation:{oid}", aoi_deg=rec.aoi_deg, acceptance_half_angle_deg=inter.acceptance_half_angle_deg,
                         path_id=rec.path_id, **({"incident_power_W": rec.power_W} if rec.power_bound_W is None else {"power_upper_bound_W": rec.power_bound_W})))
             frac, margin = None, None
@@ -418,9 +418,9 @@ def build_observation_results(
                     # partial capture is a measured fraction, not a failure: a pinhole or a bucket may take part of a beam on
                     # purpose. Full capture is required by a target (active_area_power_fraction / capture_margin_mm minimum).
                     # A notice: the arrival's own fields carry it (active_area_power_fraction, capture_margin_mm)
-                    captured = "" if frac is None else f": {frac:.4g} of its power falls on it"
+                    captured = "" if frac is None else f", which covers {frac:.4g} of its power"
                     issues.append(notice(
-                        ErrorCode.INCOMPLETE_ENVELOPE, f"the beam is not fully inside the detector active area{captured}",
+                        ErrorCode.INCOMPLETE_ENVELOPE, f"The beam extends beyond the detector active area{captured}.",
                         location=f"observation:{oid}", capture_margin_mm=margin, active_area_power_fraction=frac,
                         chief_ray_inside=inside_active(rec, inter.active_aperture, cfg), path_id=rec.path_id,
                         suggested_action="state the requirement as an active_area_power_fraction target"))
@@ -477,9 +477,9 @@ def build_observation_results(
             statuses.append(Status.NOT_APPLICABLE)
             missed = [r for r in (rejected or []) if r.observation_id == oid]
             ap = inter.active_aperture
-            ctx: dict = {}
+            ctx: dict = {"observation_id": oid, "beams_crossing_outside_active_area": len(missed)}
             if missed and ap is not None:
-                ctx = {"beams_crossing_outside_active_area": len(missed), "nearest_miss_mm": min(_miss_distance(r, ap) for r in missed)}
+                ctx["nearest_miss_mm"] = min(_miss_distance(r, ap) for r in missed)
             issues.append(make_issue(ErrorCode.OBSERVATION_NOT_REACHED, Status.NOT_APPLICABLE,
                                      "no beam reaches this observation plane's active area" if missed else "no beam reaches this observation plane",
                                      location=f"observation:{oid}",
@@ -622,13 +622,12 @@ def _met_first_issue(oid: str, rec: ArrivalRecord) -> ValidationIssue:
     of that part -- e.g. a beam whose chief ray passes a hole or beside an element that the rest of the beam meets. The beam's
     power follows its chief ray, so the power recorded here is the whole beam's and the power that reaches the plane is not
     computed (``ArrivalResult.power_out_of_scope_at``; the plane's power is ``OUT_OF_MODEL_SCOPE``)."""
-    how = ([f"meets {', '.join(rec.met_first)} before this plane"] if rec.met_first else []) + (
-        [f"is reflected by {', '.join(rec.left_beyond)} beyond this plane"] if rec.left_beyond else [])
     return make_issue(
         ErrorCode.OUT_OF_MODEL_SCOPE, Status.OUT_OF_MODEL_SCOPE,
-        f"part of beam {rec.path_id} {' or '.join(how)}, while its chief ray does not: the beam's power follows its chief ray, "
-        "so the power recorded here is the whole beam's, and the power that reaches the plane is not computed",
+        "Part of this beam interacts with a surface on a different side of the plane than its chief ray, "
+        "so the recorded whole-beam power cannot determine the power here.",
         location=f"observation:{oid}", path_id=rec.path_id, surface_ids=sorted({*rec.met_first, *rec.left_beyond}),
+        met_first_surface_ids=list(rec.met_first), left_beyond_surface_ids=list(rec.left_beyond),
         suggested_action="read the power at a plane before that surface")
 
 
@@ -640,9 +639,8 @@ def _coincidence_issues(oid: str, recs: list[ArrivalRecord]) -> list[ValidationI
         if rec.coincidence is not None:
             roles.setdefault(rec.coincidence.surface_id, set()).add(rec.coincidence.role)
     return [make_issue(ErrorCode.SURFACE_COINCIDENT_ARRIVAL, Status.NOT_APPLICABLE,
-                       f"this observation plane passes through the hit point of {surface} (within ray_min_advance_mm): an ARRIVING "
-                       "arrival is the power arriving at that surface before the interaction, a RETURNING arrival the beam that "
-                       "leaves it back across the plane", location=f"observation:{oid}", surface_id=surface, roles=sorted(roles[surface]))
+                       "This plane crosses a surface hit, where ARRIVING measures incoming power and RETURNING measures power "
+                       "leaving the surface back across the plane.", location=f"observation:{oid}", surface_id=surface, roles=sorted(roles[surface]))
             for surface in sorted(roles)]
 
 
@@ -982,12 +980,9 @@ def grade_unlit_planes(observations: list[ObservationResult], issues: list[Valid
         context = dict(issue.numerical_context)
         action = issue.suggested_action
         fate = fates[oid]
-        partial = None
-        if fate.partial_only:  # (the surfaces part of a traced beam reaches the plane before, for the reader to name)
-            before = (partial_before or {}).get(oid, ())
-            names = sorted({s for s in before if s})
+        if fate.partial_only:
+            names = sorted({s for s in (partial_before or {}).get(oid, ()) if s})
             context.update(partial_before_surface_id=names[0] if names else None, partial_before_surface_ids=names)
-            partial = _partial_text(next(o for o in out_obs if o.observation_id == oid), fate, before)
         # (light the probes left at their cap: a larger max_paths follows no more of it, so it is offered only for the
         # run's own trace budget's light)
         capped = probe_capped and PROBE_BUDGET in fate.unknown_W
@@ -1003,17 +998,21 @@ def grade_unlit_planes(observations: list[ObservationResult], issues: list[Valid
         if own:
             follow = "; ".join(own) if len(fate.unknown_W) == len(own) else f"{'; '.join(own)}; for the other light: {follow}"
         plane = next(o for o in out_obs if o.observation_id == oid)
+        context.update(plane_bounds_evaluated=True, power_upper_bound_W=plane.power_upper_bound_W)
         if fate.complete and plane.power_sampling_resolution_W is not None:
             status = Status.NOT_APPLICABLE  # (a notice: the plane's sampled 0 W and its resolution carry the fact)
-            text = plane.message
+            text = (f"No sampled ray was counted on this plane at a power resolution "
+                    f"of {plane.power_sampling_resolution_W:.4g} W.")
             context.update(power_sampling_resolution_W=plane.power_sampling_resolution_W,
                            sampled_lines_not_counted=sum(1 for line in plane.sampled_light if not line.counted_crossing_count))
             action = None
         elif fate.complete and fate.faint_accounted:
             status = Status.NOT_APPLICABLE  # (a notice: the plane's KNOWN_ZERO and its 0 W carry the fact)
-            text = (f"{issue.message}{_beyond_the_reach(plane, budget, cfg)}: all launched light was traced to known ends, and no untraced "
-                    "reflection, coating transmission or clipped light reaches it (followed through the optics to every order above "
-                    "negligible_power_fraction of its line's power), so the plane receives 0 W")
+            text = "This plane receives zero power within the trace's negligible-power allowance."
+            if _beyond_the_reach(plane, budget, cfg):
+                context["laboratory_reach_mm"] = cfg.laboratory_reach_mm
+                text = (f"This plane receives zero power within the trace's negligible-power allowance and the "
+                        f"observation range set by the scene extent and {cfg.laboratory_reach_mm:g} mm laboratory reach.")
             if fate.faint_W > 0:
                 # (the light left out below that level: the most it brings here, null where nothing bounds its returns)
                 context.update(faint_power_upper_bound_W=fate.faint_W if math.isfinite(fate.faint_W) else None)
@@ -1021,16 +1020,19 @@ def grade_unlit_planes(observations: list[ObservationResult], issues: list[Valid
             # (only followed light under a supported bound: a notice; the plane's BOUNDED power, its bounds and its
             # followed_light carry the fact)
             status = Status.NOT_APPLICABLE
-            text = next(o.message for o in out_obs if o.observation_id == oid)
+            source = "Only part of a traced beam crosses" if fate.partial_only else "Untraced light may reach"
+            text = f"{source} this plane, where the power lies between zero and {plane.power_upper_bound_W:.4g} W."
             context.update(untraced_power_W=fate.untraced_W, untraced_causes=list(fate.cause_codes()), untraced_light=fate.causes(),
                            **({"faint_power_upper_bound_W": fate.faint_W} if fate.faint_W > 0 else {}))
             if issue.code is ErrorCode.OBSERVATION_NOT_REACHED:
                 action = PARTIAL_CROSSING_ACTION if fate.partial_only else follow
         elif fate.faint_W > 0:
             status = Status.UNKNOWN
-            text = next(o.message for o in out_obs if o.observation_id == oid)
-            if not fate.complete and not fate.partial_only:
-                text += f"; {fate.describe()}"
+            reach_text = ("Omitted faint light may reach this plane" if not fate.partial_only else
+                          "Part of a traced beam crosses this plane and omitted faint light may also reach it")
+            text = (f"{reach_text}, leaving the received power without a supported upper bound."
+                    if plane.power_upper_bound_W is None else
+                    f"{reach_text}, with at most {plane.power_upper_bound_W:.4g} W received.")
             context.update(faint_power_upper_bound_W=fate.faint_W if math.isfinite(fate.faint_W) else None,
                            untraced_power_W=fate.untraced_W,
                            untraced_causes=list(fate.cause_codes()),
@@ -1040,12 +1042,11 @@ def grade_unlit_planes(observations: list[ObservationResult], issues: list[Valid
         else:
             status = Status.UNKNOWN
             if issue.code is ErrorCode.ZERO_POWER:  # (attribute_power_floor: every source is at the floor) already says why
-                text = f"{issue.message}: whether that light reaches the plane is not known"
-            elif partial is not None:
-                text = partial
+                text = "The source power is at or below the trace's power floor, so the power at this plane is unknown."
+            elif fate.partial_only:
+                text = "Only part of a traced beam crosses this plane, so its received power is unknown."
             else:
-                text = (f"{issue.message}; part of the launched power was not followed ({fate.describe()}): whether light reaches "
-                        "it is not known")
+                text = "No beam was counted on this plane and untraced light may still reach it."
             context.update(untraced_power_W=fate.untraced_W,
                            untraced_causes=list(fate.cause_codes()), untraced_light=fate.causes())
             if issue.code is ErrorCode.OBSERVATION_NOT_REACHED and fate.partial_only:

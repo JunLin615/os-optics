@@ -199,7 +199,8 @@ def test_a_source_at_the_power_floor_is_not_a_known_zero():
     (t,) = result.targets
     assert (t.status, t.value, t.issue_codes) == (Status.UNKNOWN, None, ("ZERO_POWER",))
     issue = _issue(result, "ZERO_POWER", "observation:d")
-    assert issue.status is Status.UNKNOWN and "power floor" in issue.message
+    assert issue.status is Status.UNKNOWN and issue.numerical_context["power_floor_W"] == 1e-15
+    assert issue.numerical_context["source_power_W"] == 1e-16
     assert not result.observations[0].power_complete
 
 

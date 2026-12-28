@@ -13,7 +13,7 @@ import pytest
 
 import json
 
-from os_optics import SCHEMA_VERSION, builders as B
+from os_optics import builders as B
 from os_optics.validation.pipeline import validate_json
 from os_optics.contracts import ConstantCoating, ProjectSnapshot
 
@@ -100,11 +100,11 @@ def test_the_two_beam_findings_that_remain_follow_the_rule():
 
 
 def test_an_invalid_request_names_its_first_field_error():
-    reply = json.loads(validate_json(json.dumps({"schema_version": SCHEMA_VERSION, "project": {"components": "none"}})))
+    reply = json.loads(validate_json(json.dumps({"project": {"components": "none"}})))
     (issue,) = [i for i in reply["issues"] if i["code"] == "INVALID_INPUT"]
-    first = issue["numerical_context"]["errors"][0]
-    assert issue["message"] == f"the request does not satisfy the public contract at {first}"[: len(issue["message"])]
-    assert first in issue["message"] or len(first) > 140
+    context = issue["numerical_context"]
+    assert context["first_field"] == "project.components"
+    assert context["error_count"] == len(context["errors"]) == 1
     assert len(issue["message"]) <= LONGEST
 
 
