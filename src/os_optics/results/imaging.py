@@ -59,7 +59,7 @@ Selection. With ``convergence`` false the analysis runs once, on ``launch_grid``
 value's convergence is ``NONE`` (not checked). With ``diffraction`` false the point spread function is not computed: the
 diffraction quantities are ``NOT_COMPUTED`` (reason ``NOT_REQUESTED``) and the geometric and wavefront quantities are those of
 the full analysis, with their states and reasons where a field lacks its wavefront or its geometric quantities (a thin
-ideal lens, a source's two polarization components that part). With ``mtf_only`` true no map is made: the MTF and the
+ideal lens, a source's two polarization components that part). With ``mtf_only`` true and smooth pupils on every grid, no map is made. The MTF and the
 diffraction-limited MTF are the full analysis' own numbers from the pupil pairs, the Strehl ratio and the encircled radii are
 ``NOT_COMPUTED`` (``NOT_REQUESTED``), and no map window or pitch qualifies the curves: only the phase step between neighbouring
 rays checks the pupil (a pupil without a smooth map still takes its MTF from the map, with every check). A request that keeps these at their defaults is the full analysis, and its settings do not name them. The arrays name default lines left out by the plane aperture
@@ -198,7 +198,7 @@ DIFFRACTION_QUANTITIES = ("strehl_ratio", "mtf_tangential", "mtf_sagittal", "dif
 #: The reason of a quantity the request leaves out.
 NOT_REQUESTED = "NOT_REQUESTED"
 #: Why the Strehl ratio and the encircled radii are left out with ``mtf_only``.
-MTF_ONLY_MESSAGE = "the request asks for the MTF alone (mtf_only true): no point spread function map is made"
+MTF_ONLY_MESSAGE = "the request asks for the MTF alone (mtf_only true), so the Strehl ratio and encircled radii are omitted"
 #: What the diffraction model of a field states when its MTF comes from its pupil with no map at all (``mtf_only``).
 ASSUMPTION_MAP_FREE = ("mtf_only: the MTF comes from the pupil alone and no point spread function map is made, so no map's window, "
                        "its replicas at the rays' period or its sampling limit it")
