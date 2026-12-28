@@ -3,7 +3,7 @@
 The exposure bound counts a face of a lens once between two reflections and lets every reflection inside the lens take the
 face's partial reflectance (``validation/resonance.py``). Light that meets a face from the glass at or beyond the critical
 angle keeps all of its power there and may run from face to face many times before a partial reflection lets it go: each
-face then takes the full field of the light at every bounce, and no number of bounces bounds them (rays started in random
+face then takes the full field of the light at every bounce, and a partial-reflection series alone misses them (rays started in random
 directions inside a biconvex singlet meet its faces beyond the critical angle thousands of times in a row). The same count
 fails where refraction turns light back onto a refracting face it already passed. This module finds the lens bodies where the
 left-out light does either. The exposure upper bound of their faces is withheld and the run names the body
@@ -27,9 +27,9 @@ halfway to it. ``K`` beam radii from its axis the beam carries at most an eighth
 * any other hit (an aberration-dominated ghost inside a lens): its own pupil rays, their offsets and directions from the chief
   ray scaled from the largest launch offset among them to ``K``.
 
-What this does not cover. The rays sample the envelope: they find the light's widest angles at a face, they do not prove
-them. What a lens face reflects after those reflections is not followed: it carries at most the product of all their reflectances
-times the branch's power. A splitter tree can grow exponentially. Where its live rays exceed
+The rays can witness total reflection or a repeated crossing. Absence of a witness does not bound the field.
+Use ``lens_enclosure`` for a separate all-orders bound on each lens face over the continuous launch envelopes,
+or withhold that face's bound with the reason a certificate is unavailable. A splitter tree can grow exponentially. Where its live rays exceed
 ``max_lens_live_rays`` or paths remain after the walk's step limit, the screen is incomplete. Withhold the lens bounds
 at this wavelength, without claiming any particular lens holds the light. The other
 surfaces of the scene keep their bounds: light a body holds leaves it only where it meets a face below the critical angle, and
@@ -59,6 +59,7 @@ from ..optics.surfaces.interaction import reflect_dir, refract, thin_lens_dir
 from ..optics.surfaces.tabulated_lens import response_at
 from ..scene.model import Scene
 from .coating_use import STRAIGHT, LineKey, left_out
+from .lens_enclosure import enclosure
 from .observations import gaussian_ray_spread
 from .resonance import _DEGREES, _HALF_PI, _coefficients, EITHER, INDEX_TOL, NEGATIVE, POSITIVE, RETURN_ANGLE_SIGMAS, _asin, _dot, _index
 
@@ -86,14 +87,18 @@ TURNING = frozenset({"mirror", "beam_splitter", "neutral_density"})
 class LensHold:
     """A lens body that may hold left-out light at one vacuum wavelength: its refracting surfaces, the face the light is held
     at (``at``), and how: the widest angle of incidence found there with the critical angle (deg, in the glass), or, where
-    refraction turns the light back onto the face without a reflection between, ``None`` for both."""
+    refraction turns the light back onto the face without a reflection between, ``None`` for both.
+    With no such face, the all-orders field bound, the reason no certificate was found, or neither
+    if the sampled walk exhausted its budget."""
 
     element_id: str
     surfaces: tuple[str, ...]
     wavelength_nm: float
-    at: str | None  # None when the walk exhausted its resources without resolving this body.
+    at: str | None
     angle_deg: float | None = None
     critical_deg: float | None = None
+    field_bound: float | None = None
+    uncertified: str | None = None
 
 
 #: Per vacuum wavelength: surface id -> the body that holds light at it.
@@ -244,16 +249,39 @@ class _Walk:
         """Whether every body already holds light or the screen ran out of resources."""
         return self.incomplete or all(any(i in self.held for i in found) for found in self.bodies.values())
 
-    def launched(self, hit: SurfaceHit, i: int, level: float) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-        """(points on surface ``i``, normals there, directions) of a followed hit's rays (module docstring)."""
-        s, g = self.surfaces[i], hit.gstate
-        chief, at = np.array(hit.direction, dtype=np.float64), np.array(hit.position, dtype=np.float64)
+    def _packet(self, hit: SurfaceHit, level: float) -> tuple[float, bool]:
+        """Radius of the launch envelope and whether to use the Gaussian ellipsoid."""
+        g = hit.gstate
         k = envelope_sigmas(level, hit.power_W, False, 1.0)
         k = RETURN_ANGLE_SIGMAS if k is None else k
         valid = g.valid and not hit.chief_obstructed and hit.miss_distance_mm != math.inf
         if valid and hit.miss_distance_mm is None:
             spread = gaussian_ray_spread(hit, self.cfg)  # type: ignore[arg-type]  # SurfaceHit carries the ArrivalRecord fields it reads
             valid = spread is None or spread.ratio <= self.cfg.gaussian_max_ray_spread_ratio
+        return k, valid
+
+    def extent(self, hit: SurfaceHit, level: float) -> tuple[float, float]:
+        """Bounds on position and slope offsets over the full launch envelope."""
+        k, valid = self._packet(hit, level)
+        if valid:
+            g = hit.gstate
+            # The two slope terms on each axis have norm equal to the far-field half angle.
+            return k * max(g.radius("x"), g.radius("y")), k * max(g.far_field_half_angle("x"), g.far_field_half_angle("y"))
+        launch = hit.pupil_launch
+        widest = math.sqrt(float(np.max(launch[:, 0] * launch[:, 0] + launch[:, 1] * launch[:, 1]))) if len(launch) else 0.0
+        if widest <= 0.0 or len(launch) != len(hit.pupil_points):
+            return math.inf, math.inf
+
+        def bound(offsets):
+            return k / widest * math.sqrt(float(np.max(dot(offsets, offsets))))
+
+        return bound(hit.pupil_points - hit.position), bound(hit.pupil_directions - hit.direction)
+
+    def launched(self, hit: SurfaceHit, i: int, level: float) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+        """(points on surface ``i``, normals there, directions) of a followed hit's rays (module docstring)."""
+        s, g = self.surfaces[i], hit.gstate
+        chief, at = np.array(hit.direction, dtype=np.float64), np.array(hit.position, dtype=np.float64)
+        k, valid = self._packet(hit, level)
         if valid:
             offsets, slopes = np.zeros((len(self.ellipsoid), 3)), np.zeros((len(self.ellipsoid), 3))
             for axis, column, frame in (("x", 0, g.bx), ("y", 2, g.by)):
@@ -461,7 +489,7 @@ def _joined(parts: list[_Rays]) -> _Rays | None:
 
 
 def held_light(scene: Scene, library: MaterialLibrary, cfg: NumericalConfig, hits: Iterable[SurfaceHit], inputs: dict[LineKey, float],
-               open_lines: frozenset[LineKey] = frozenset()) -> LensHolds:
+               open_lines: frozenset[LineKey] = frozenset(), faint: dict[LineKey, tuple[float, float]] | None = None) -> LensHolds:
     """Per vacuum wavelength the lens bodies that may hold left-out light (module docstring; the arguments of
     ``coating_use.coating_uses``)."""
     if not lens_bodies(scene):
@@ -471,6 +499,10 @@ def held_light(scene: Scene, library: MaterialLibrary, cfg: NumericalConfig, hit
     by_wavelength: dict[float, list[SurfaceHit]] = {}
     for hit in hits:
         by_wavelength.setdefault(hit.wavelength_nm, []).append(hit)
+    levels: dict[float, dict[LineKey, float]] = {}
+    for key, (wavelength, level) in (faint or {}).items():
+        levels.setdefault(wavelength, {})[key] = level
+        by_wavelength.setdefault(wavelength, [])
     out: LensHolds = {}
     for wavelength in sorted(by_wavelength):
         walk = _Walk(scene, library, cfg, wavelength)
@@ -487,15 +519,15 @@ def held_light(scene: Scene, library: MaterialLibrary, cfg: NumericalConfig, hit
                 break
         if waiting:
             walk.run(_joined(waiting))  # type: ignore[arg-type]
+        field, reason = (None, "") if walk.settled() else enclosure(
+            walk, by_wavelength[wavelength], inputs, open_lines, index_of, levels.get(wavelength, {}))
         found: dict[str, LensHold] = {}
         for owner, body in walk.bodies.items():
             total = [i for i in body if i in walk.held]
             at = total[0] if total else next((i for i in body if i in walk.again), None)
-            if at is None and not walk.incomplete:
-                continue
             surfaces = tuple(ids[i] for i in body)
             if at is None:
-                hold = LensHold(owner, surfaces, wavelength, None)
+                hold = LensHold(owner, surfaces, wavelength, None, field_bound=field, uncertified=reason or None)
             elif total:
                 n1, n2 = max(walk.index[at]), min(walk.index[at])  # type: ignore[type-var]
                 hold = LensHold(owner, surfaces, wavelength, ids[at], _asin(walk.held[at]) * _DEGREES, _asin(n2 / n1) * _DEGREES)  # type: ignore[operator]

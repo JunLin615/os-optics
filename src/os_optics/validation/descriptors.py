@@ -112,8 +112,10 @@ PLANE_POWER_VALIDITY = (
 EXPOSURE_NOT_COUNTED = (
     "certified internal folds add to open paths. Treat possible folds without a certified sum, including "
     "wedge and tilted-stack returns, as closed returns. The curved lens screen follows sampled light through "
-    "at most two lens reflections and includes weak turns at mirrors, splitters and planes. Critical-angle "
-    "crossings, repeat face crossings before reflection or unfinished walks withhold lens bounds "
+    "at most two lens reflections and includes weak turns at mirrors, splitters and planes. Lens faces also "
+    "require an all-orders count over the launch envelopes, including total and partial reflections and "
+    "return sweeps through a train. Use at least this field count on those faces. Critical-angle crossings, "
+    "repeated refraction at a face, unfinished walks or a missing certificate withhold lens bounds "
     "(EXPOSURE_BOUND_WITHHELD)"
 )
 
