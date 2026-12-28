@@ -778,7 +778,7 @@ def test_the_800_nm_sampler_reports_the_exposure_of_a_2_mm_beam_and_never_passes
     beam. At 10 W the fluence is about 2.6 times the rated value, and the threshold for this beam would be at most the rated
     value; but the rating states neither how many pulses each tested site received, nor whether its value is a peak, nor
     its test polarization, so it establishes no threshold here: not verified, no exceedance, the target UNKNOWN with the
-    exposure upper-bounded. The catalog glass has no bulk-loss evidence, so its unknown power must not become a measured
+    exposure bounded only in the lossless fixture. The catalog glass has no bulk-loss evidence, so its unknown power must not become a measured
     value. At 1 W: UNKNOWN as well, never a PASS."""
     from local_helpers import with_lossless_bulk
 
@@ -819,7 +819,12 @@ def test_the_800_nm_sampler_reports_the_exposure_of_a_2_mm_beam_and_never_passes
         assert entry.kind.value == "ESTIMATE"
         assert "BULK_LOSS_NOT_ESTABLISHED" in {part.code for part in entry.omitted}
         assert exit_face.exposure_value is None and exit_face.utilization is None
-        assert all(c.exposure_lower_bound is None and c.exposure_upper_bound is not None for c in fs)
+        # The unmeasured bulk loss can feed a closed return for which the solver has no finite upper bound.
+        (notice,) = [i for i in result.issues if i.code.value == "EXPOSURE_BOUND_WITHHELD"]
+        assert notice.numerical_context["cause"] == "CLOSED_RETURN_NOT_BOUNDED"
+        assert set(notice.numerical_context["surface_ids"]) == {"P/S1", "P/S2"}
+        assert all(c.exposure_lower_bound is c.exposure_upper_bound is None for c in fs)
+        assert all(c.utilization_lower_bound is c.utilization_upper_bound is None for c in fs)
         assert any(i.code.value == "BULK_LOSS_NOT_ESTABLISHED" for i in result.issues)
     (target,) = result.targets
     assert target.status.value == "UNKNOWN" and target.assessment.value == "INDETERMINATE"
