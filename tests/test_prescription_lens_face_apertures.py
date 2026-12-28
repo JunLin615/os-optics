@@ -190,3 +190,20 @@ def test_the_halves_of_a_cemented_interface_state_one_aperture(tmp_path):
     with pytest.raises(PrescriptionImportError) as error:
         opened(tmp_path, text.replace(back, split.format("SQAP 5 3 0")), ".zmx")
     assert error.value.problems[0].code == E.UNSUPPORTED_FEATURE and "cemented" in error.value.problems[0].message
+
+
+@pytest.mark.parametrize("suffix", [".len", ".csv"])
+def test_ellipse_on_the_entrance_face_clips_corners(tmp_path, suffix):
+    if suffix == ".len":
+        text = LEN.format(6).replace(_LEN_BOX.format(-1, 5, -3, 3, 1), _LEN_BOX.format(-2, 2, -4, 4, 1))
+    else:
+        text = CSV.format(mechanical="").replace("aperture_decenter_y", "aperture_decenter_y,elliptical")
+        text = text.replace("1,50,4,G,3,,,,,,2", "1,50,4,G,,,,4,2,,,yes")
+    project, report = opened(tmp_path, text, suffix)
+    face = next(m for m in project.optical_models if m.model_id == "prescription-L1").model.surfaces[0]
+    assert face.clear_shape.kind == "ELLIPSE"
+    assert face.clear_half_widths_mm == ("4", "2")
+    if suffix == ".len":
+        rays = trace_system_pupil(project, source_id="SRC1", pupil_coordinates=[(0.6, 0), (0.6, 0.32)])["rays"]
+        assert rays[0]["observations"]
+        assert rays[1]["paths"][0]["termination_surface_id"] == "L1/S1"

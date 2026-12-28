@@ -807,6 +807,8 @@ def _assessed(
                        actuators, detections, conversions, plane_bounds) for t in targets]
     results = [_graded(t, mv) for t, mv in zip(targets, values)]
     converters = frozenset(c.surface_id for c in conversions)
+    results = [_held_scope(t, r, observations.get(t.observation_id or ""), cfg)
+               for t, r in zip(targets, results)]
     results = [_power_scope(t, r, observations.get(t.observation_id or ""), cfg, attenuators, met_first, converters)
                for t, r in zip(targets, results)]
     results = [_power_labels(t, r, observations.get(t.observation_id or ""), cfg) for t, r in zip(targets, results)]
@@ -905,6 +907,44 @@ def _selected_pair(t: Target, obs: ObservationResult, cfg: NumericalConfig,
         return None
     keys = {(pairs[0].path_id_a, pairs[0].crossing_index_a), (pairs[0].path_id_b, pairs[0].crossing_index_b)}
     return [a for a in obs.arrivals if (a.beam.path_id, a.crossing_index) in keys]
+
+
+def _held_scope(t: Target, result: TargetResult, obs: ObservationResult | None, cfg: NumericalConfig) -> TargetResult:
+    """A held index affects geometry too. Do not let a derived estimate decide a requirement."""
+    from .quantity_kinds import metric_quantity_kinds, QuantityKind
+
+    if obs is None or result.value is None:
+        return result
+    if not any(a.value_basis for a in obs.arrivals) and not any(line.value_basis for line in obs.sampled_light):
+        return result
+    kinds = metric_quantity_kinds(t.metric)
+    if not kinds:
+        return result
+    codes = {ErrorCode.MATERIAL_OUT_OF_RANGE}
+    if QuantityKind.POLARIZATION in kinds or t.metric in POWER_DERIVED_METRICS:
+        codes.add(ErrorCode.MODEL_WAVELENGTH_OUTSIDE_BAND)
+    beams, lines = selected_light(t, obs, cfg)
+    entries = []
+    for beam in beams:
+        bases = beam.value_basis or {}
+        entry = bases.get("beam.power_W") if QuantityKind.POWER in kinds else None
+        entry = entry or bases.get("uv_mm")
+        if entry and any(a.code in codes for a in entry.assumed):
+            entries.append(entry)
+    if QuantityKind.POWER in kinds:
+        codes.add(ErrorCode.COATING_OUT_OF_RANGE)
+    for line in lines:
+        entry = (line.value_basis or {}).get("power_W")
+        if entry and any(a.code in codes for a in entry.assumed):
+            entries.append(entry)
+    if not entries:
+        return result
+    entry = merge_bases((result.value_basis or {}).get("value"), *entries, monotone=None)
+    reasons = (*result.issue_codes, *(a.code for e in entries for a in e.assumed if a.code))
+    return result.model_copy(update={
+        "status": Status.OUT_OF_MODEL_SCOPE, BASIS_FIELD: {"value": entry},
+        "issue_codes": tuple(dict.fromkeys(code for code in reasons if code != ErrorCode.TARGET_NOT_MET.value)),
+        "message": f"{t.metric} uses optical data held at the nearest stated point. The estimate cannot decide the target."})
 
 
 def _power_scope(t: Target, result: TargetResult, obs: ObservationResult | None, cfg: NumericalConfig,
@@ -1054,9 +1094,6 @@ def _not_graded(result: TargetResult, code: ErrorCode, message: str, assumed: As
     number an estimate, the value stays, with that entry merged into ``value_basis["value"]`` (rule T1: reported, with its
     error against the target, and not decided); otherwise no value."""
     update: dict[str, Any] = {"status": Status.OUT_OF_MODEL_SCOPE, "message": message, "issue_codes": _scope_codes(result, code)}
-    if result.numerical_context:
-        facts = {k: v for k, v in result.numerical_context.items() if k not in ("comparison_end", "compared_value")}
-        update["numerical_context"] = facts or None
     if result.value is None or assumed is None:
         update.update(value=None, error=None, value_basis=None)
     else:
@@ -1089,7 +1126,8 @@ def _metric_scope(t: Target, result: TargetResult, obs: ObservationResult | None
     facts = dict(ungraded.numerical_context or {})
     facts.update(unvalidated_surface_ids=crossed, validated_metric_surface_ids=[s for s, _ in validated],
                  validated_metrics=[m for _, m in validated], exposure=element)
-    return ungraded.model_copy(update={"numerical_context": facts})
+    return ungraded.model_copy(update={"numerical_context": facts,
+                                       "unvalidated_surfaces": tuple(crossed) if element else ungraded.unvalidated_surfaces})
 
 
 def _target_lines(t: Target, power_budget: PowerBudget | None, cfg: NumericalConfig) -> list:
@@ -1240,6 +1278,8 @@ def _untraced_bounds(mv: MetricValue, fate: LineFate, obs: ObservationResult | N
     """``_untraced_interval``, whose upper end for ``power_W`` on an absorbing plane is at most the power the target's lines
     launch (``observations.capped_by_launch``: each watt is absorbed once): an interval end above it says nothing."""
     out = _untraced_interval(mv, fate, obs, coherent=coherent)
+    if mv.numerical_context and out.numerical_context is None:
+        out = replace(out, numerical_context=mv.numerical_context)
     if mv.basis is not None and out.basis is None and out.value is not None:  # (the value keeps the entry it was stated with)
         out = replace(out, basis=mv.basis)
     if coherent or out.untraced is None or not _absorbing(obs) or out.untraced[1] <= fate.input_W:
@@ -1622,6 +1662,11 @@ def _measure(
         selected_path = bool(arrivals) and t.parameters.get("path_id") is not None
         selected_crossing = selected_path and t.parameters.get("crossing_index") is not None
         sampled = _select_sampled(obs, t, cfg)
+        if m in POWER_SUM_METRICS and not selected_path:
+            sources = sorted({line.source_id for line in _target_lines(t, power_budget, cfg) if line.emission_unbounded_reason})
+            if sources:
+                return MetricValue(None, unit, Status.UNKNOWN, (ErrorCode.INCOMPLETE_TRACE.value,),
+                                   f"the emission of sample(s) {', '.join(sources)} has no upper bound (SOURCE_NOT_DERIVED)")
         open_harmonics = [c for c in conversions if c.status is Status.UNKNOWN
                           and (t.source_id is None or t.source_id == c.source_id)
                           and abs(t.wavelength_nm - c.harmonic_wavelength_nm) <= cfg.interference_wavelength_tol_nm
@@ -2235,6 +2280,10 @@ def _detection_metric(t: Target, observations: dict[str, ObservationResult], det
         return MetricValue(None, unit, Status.UNKNOWN, (ErrorCode.DETECTION_QUANTITY_UNAVAILABLE.value,),
                            f"{t.metric} is not available: {reason}{missing}")
     entry = (quantity.value_basis or {}).get("value")
+    if entry is not None and any(part.part is OmittedPart.SOURCE_NOT_DERIVED and part.code == ErrorCode.INCOMPLETE_TRACE.value
+                                 for part in entry.omitted):
+        return MetricValue(None, unit, Status.UNKNOWN, (ErrorCode.INCOMPLETE_TRACE.value,),
+                           "the detector may receive additional sample emission without an upper bound (SOURCE_NOT_DERIVED)")
     left_out = t.metric in detected.reach
     if entry is None and not left_out:
         return MetricValue(quantity.value, unit)

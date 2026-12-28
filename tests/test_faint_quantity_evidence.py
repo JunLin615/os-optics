@@ -58,7 +58,8 @@ def test_a_leak_below_the_negligible_level_is_the_stated_truncation_of_a_known_z
         assert entry.kind.value == 'MODEL' and omitted.part.value == 'BELOW_NEGLIGIBLE_LEVEL'
         assert omitted.upper == pytest.approx(1e-12, rel=1e-12, abs=0) and omitted.setting == 'negligible_power_fraction'
         if assessment == 'INDETERMINATE':
-            assert 'between 0 W and 1e-12 W' in target.message and 'not decided' in target.message
+            assert target.numerical_context["interval_lower"] == 0.0
+            assert target.numerical_context["interval_upper"] == pytest.approx(1e-12, rel=1e-12, abs=0)
 
 
 def test_a_leak_above_the_negligible_level_is_followed_light_not_a_truncation():

@@ -136,8 +136,10 @@ class _Group:
     derived_edges: set[int] = field(default_factory=set)
     #: the frame ``z`` is measured in (the unit frame unless coordinate breaks precede the member)
     frame: Frame = field(default_factory=Frame)
-    #: the box around a mirror section (the declared outer body of its ``SURFACE_SET`` model)
+    #: enclosing box for a mirror section or wedged body
     box: BoxGeometryV1 | None = None
+    wedge_rear: Place | None = None
+    return_label: str | None = None
 
     @property
     def is_section(self) -> bool:
@@ -348,6 +350,8 @@ def _clear_aperture(surface: IrSurface) -> dict:
 
     found: dict = ({"clear_half_widths_mm": tuple(_s(w) for w in surface.clear_half_widths_mm)} if surface.clear_half_widths_mm
                    else {"clear_radius_mm": _s(surface.clear_semi_diameter_mm)})
+    if surface.elliptical:
+        found["clear_shape"] = {"kind": "ELLIPSE"}
     if surface.aperture_center_mm is not None and any(surface.aperture_center_mm):
         found["aperture_center_mm"] = tuple(_s(c) for c in surface.aperture_center_mm)
     return found
@@ -401,10 +405,10 @@ class _Lowering:
                                       "profile ends or mechanical outlines", following.profile_location or following.location)
                     return
                 if (surface.is_section or following.is_section) and (
-                        (surface.clear_semi_diameter_mm, surface.clear_half_widths_mm, surface.aperture_center_mm)
-                        != (following.clear_semi_diameter_mm, following.clear_half_widths_mm, following.aperture_center_mm)):
-                    self.problems.add(E.UNSUPPORTED_FEATURE, "the two halves of a cemented interface state different rectangular or "
-                                      "decentred clear apertures; give both the same one", following.location)
+                        (surface.clear_semi_diameter_mm, surface.clear_half_widths_mm, surface.aperture_center_mm, surface.elliptical)
+                        != (following.clear_semi_diameter_mm, following.clear_half_widths_mm, following.aperture_center_mm, following.elliptical)):
+                    self.problems.add(E.UNSUPPORTED_FEATURE, "the two halves of a cemented interface state different "
+                                      "clear apertures; give both the same one", following.location)
                     return
                 notes.append(f"surface {following.label} repeats {surface.label}'s profile at the same vertex with the spacing that "
                              "follows it: the file splits one cemented interface in two, and it is read as one")
@@ -434,13 +438,47 @@ class _Lowering:
         direction = 1
         previous_optical_z = None
         frame = at[0].frame
-        for surface, place in zip(surfaces, at):
+        # The return row of a silvered plate is a second encounter with the same face.
+        skip = None
+        for index, (surface, place) in enumerate(zip(surfaces, at)):
             position = place.z_mm
+            if index == skip:
+                frame, previous_optical_z = place.frame, position
+                continue
+            if current is not None and (place.frame is not frame or surface.is_mirror):
+                from .wedge import same_plane
+
+                if (len(current.surfaces) == 1 and before not in (AIR, VACUUM) and surface.material is None
+                        and direction > 0 and all(s.is_plane and not s.is_section and not s.hole_radius_mm
+                        and not s.diffractive and not s.profile_semi_diameter_mm for s in (*current.surfaces, surface))):
+                    if surface.is_mirror:
+                        if index + 1 == len(at):
+                            gap = surface.thickness_mm
+                            if (self.rx.image is None or self.rx.has_breaks or gap is None
+                                    or not current.z[0] < position + gap < position):
+                                self.problems.add(E.UNSUPPORTED_FEATURE, "an immersed mirror needs a finite image inside its "
+                                                  "axial medium or an explicit return through the entrance", surface.location)
+                                return []
+                        elif same_plane(current.surfaces[0], surfaces[index + 1], at[index - 1], at[index + 1]):
+                            skip = index + 1
+                            current.return_label = surfaces[skip].label
+                        else:
+                            self.problems.add(E.UNSUPPORTED_FEATURE, "a back-silvered plate must return through its entrance "
+                                              "window. Repeat that plane after the mirror with the same opening and coating", surface.location)
+                            return []
+                        current.kind = "MIRROR"
+                        direction = -direction
+                    current.surfaces.append(surface)
+                    current.wedge_rear = place
+                    current.media.append(before)
+                    before, current = AIR, None
+                    frame, previous_optical_z = place.frame, position
+                    continue
             if place.frame is not frame:
                 if current is not None:
                     self.problems.add(E.UNSUPPORTED_FEATURE, f"coordinate break {place.frame.source.label} decentres or tilts surface "  # type: ignore[union-attr]
                                       f"{surface.label} against the face before it inside one element; an imported element has its "
-                                      "faces on one axis. Give the element as a native prism or wedge", place.frame.source.location)  # type: ignore[union-attr]
+                                      "faces on one axis except for two-plane wedges. Give this shape as a native model", place.frame.source.location)  # type: ignore[union-attr]
                     return []
                 frame, previous_optical_z = place.frame, None
             if surface.is_mirror or before not in (AIR, VACUUM) or surface.material is not None:
@@ -451,6 +489,9 @@ class _Lowering:
                                       "interfaces. Check the signed spacings and reflection records.", surface.location)
                     return []
                 previous_optical_z = position
+            if surface.elliptical and (surface.is_mirror or before in (AIR, VACUUM) and self.medium(surface) in (AIR, VACUUM)):
+                self.problems.add(E.UNSUPPORTED_FEATURE, "elliptical openings are supported on lens faces", surface.location)
+                continue
             if surface.is_section and not surface.is_mirror and before == VACUUM and self.medium(surface) == VACUUM:
                 self.problems.add(E.UNSUPPORTED_FEATURE, "a rectangular or decentred clear aperture is not read on a plane inside an "
                                   "evacuated space; give it on a window face or on an aperture in air", surface.location)
@@ -497,16 +538,18 @@ class _Lowering:
                     self.problems.add(E.UNSUPPORTED_FEATURE, "a stop or reference plane cannot carry a separate profile end",
                                       surface.profile_location or surface.location)
                 elif surface.coating is not None:
-                    if before == AIR and surface.is_plane:
+                    if before == AIR:
                         groups.append(self.sheet(surface, position, frame))
                     else:
-                        self.problems.add(E.UNSUPPORTED_FEATURE, "a freestanding coating needs a plane in Project air",
+                        self.problems.add(E.UNSUPPORTED_FEATURE, "a freestanding coating needs Project air on both sides",
                                           surface.location.at("coating"))
                 elif surface.is_stop or surface.has_clear_aperture:
                     if before == VACUUM and current is not None:
                         self.problems.add(E.UNSUPPORTED_FEATURE, f"aperture stop {surface.label} inside an evacuated gap cannot be a "
                                           "separate member: the inter-member medium is Project air; place the stop outside the "
                                           "vacuum cell", surface.location.at("stop"))
+                    elif before == AIR and not surface.is_plane:
+                        groups.append(self.sheet(surface, position, frame))
                     else:
                         groups.append(_Group("STOP", [surface], [position], axis_sign=direction, frame=frame))
                 elif surface.is_section:
@@ -620,6 +663,22 @@ class _Lowering:
             approximations=tuple(sorted(SECTION_APPROXIMATIONS)), status=FactStatus.SPECIFIED)
 
     def element(self, group: _Group) -> None:
+        if group.wedge_rear is not None:
+            from .wedge import make_body
+
+            approximations = set(BASE_APPROXIMATIONS)
+            if group.media[0] in self.resolved.from_catalog:
+                approximations.add(SimulationApproximation.CATALOG_MATERIAL_DISPERSION)
+            coatings = [s.coating.coating_id for s in group.surfaces if s.coating]
+            if any(c.phase is None for c in self.resolved.coatings if c.coating_id in coatings):
+                approximations.add(SimulationApproximation.COATING_PHASE_NOT_MODELLED)
+            if any(c.is_typical for c in self.resolved.coatings if c.coating_id in coatings):
+                approximations.add(SimulationApproximation.TYPICAL_SPECTRAL_CURVE)
+            try:
+                make_body(group, group.wedge_rear, self.resolved.band, approximations)
+            except ValueError as exc:
+                self.problems.add(E.MODEL_INVALID, f"wedge {group.member_id}: {exc}", group.surfaces[-1].location)
+            return
         if group.is_section:
             self.section(group)
             return
@@ -684,6 +743,8 @@ class _Lowering:
                     self.problems.add(E.SURFACE_INVALID, _contract_message(exc), surface.location)
             if self.problems:
                 return
+            if group.kind == "SHEET":
+                profiles[0] = profiles[0].model_copy(update={"substrate_free": True})
             group.profiles = profiles
             approximations = set(BASE_APPROXIMATIONS)
             if any(m in self.resolved.from_catalog for m in group.media):
@@ -904,9 +965,10 @@ class _Lowering:
         try:
             SurfaceSequenceModelV1(
                 fidelity=ModelFidelity.SURFACE_PRESCRIPTION,
-                surfaces=(pa.model_copy(update={"surface_id": "S1", "vertex_z_mm": "0", "coating_id": None, "edge_radius_mm": None}),
+                surfaces=(pa.model_copy(update={"surface_id": "S1", "vertex_z_mm": "0", "coating_id": None,
+                                                "substrate_free": None, "edge_radius_mm": None}),
                           pb.model_copy(update={"surface_id": "S2", "vertex_z_mm": _s(EXACT.subtract(zb, za)), "coating_id": None,
-                                                "edge_radius_mm": None})),
+                                                "substrate_free": None, "edge_radius_mm": None})),
                 media=(AIR,), edge_radius_mm=_s(max(a.clear_reach_mm, b.clear_reach_mm)),
                 valid_band_nm=self.resolved.band, approximations=BASE_APPROXIMATIONS,
                 status=FactStatus.SPECIFIED,
@@ -979,7 +1041,7 @@ class _Lowering:
             return
         reach = mechanical if mechanical is not None else max(unit_edge, opening)
         edge = reach
-        beside = lambda k: 0 <= k < len(groups) and groups[k].kind != "STOP" and not groups[k].is_section \
+        beside = lambda k: 0 <= k < len(groups) and groups[k].kind != "STOP" and groups[k].box is None \
             and groups[k].frame is group.frame  # noqa: E731
         neighbours = [(groups[index - 1], group.axis_sign < 0)] if beside(index - 1) else []
         neighbours += [(groups[index + 1], group.axis_sign > 0)] if beside(index + 1) else []
@@ -1070,7 +1132,7 @@ class _Lowering:
             self.problems.add(E.UNSUPPORTED_FEATURE, "the outgoing leg reaches the solid primary mirror. A coaxial beam "
                               "returning through the primary requires a declared central opening.", primary.surfaces[0].location)
             return
-        vertices = [start, *(g.z[0] for g in mirrors), end]
+        vertices = [start, *(g.z[0] if g.wedge_rear is None else g.wedge_rear.z_mm for g in mirrors), end]
         leg = 0
         for group in groups:
             if group.kind == "MIRROR":
@@ -1148,7 +1210,7 @@ class _Lowering:
                                   "Check the signed spacings of the intervening reference planes.", groups[0].surfaces[0].location)
         if not self.rx.leaves_axis:  # (off the axis the light passes beside earlier elements; ``project.py`` follows it instead)
             self.check_folded_path(groups, at[-1].z_mm)
-        lone = next((g for g in groups if g.kind == "MIRROR"), None)
+        lone = next((g for g in groups if g.kind in {"MIRROR", "SHEET"}), None)
         if lone is not None and self.resolved.band is None:
             self.problems.add(E.FIELD_MISSING, "no glass and no coating gives this design a wavelength band: state one (in a CSV table "
                               "wavelength_min_nm and wavelength_max_nm, or the wavelength_band_nm option)", lone.surfaces[0].location)
@@ -1163,7 +1225,7 @@ class _Lowering:
         for frame in {id(g.frame): g.frame for g in lenses}.values():
             run = sorted((g for g in lenses if g.frame is frame), key=lambda g: g.z[0])
             for front, back in zip(run, run[1:]):
-                if not (front.is_section or back.is_section):  # (a section has no body about the axis to face)
+                if front.box is None and back.box is None:  # axial profile checks apply to surface sequences
                     self.facing(front, back)
         if self.problems:
             return None
@@ -1201,6 +1263,10 @@ class _Lowering:
             entry = {"member_id": group.member_id, "model_id": model_id, "model_kind": "APERTURE_STOP" if group.kind == "STOP" else "SURFACE_SET" if group.box is not None else "SURFACE_SEQUENCE",
                      "surfaces": [s.label for s in group.surfaces], "rows": rows, "z_mm": _s(group.z[0]),
                      "edge_radius_mm": _s(group.edge), "edge_basis": group.edge_basis}
+            if group.wedge_rear is not None:
+                entry["media"] = list(group.media)
+                if group.return_label:
+                    entry["return_surface"] = group.return_label
             if not group.frame.is_unit:  # (``z_mm`` is then measured in the frame of the coordinate break named here)
                 entry["frame"] = {"coordinate_break": group.frame.source.label, "vertex_mm": list(group.pose.position_mm),  # type: ignore[union-attr]
                                   "axis": list(group.frame.axis)}

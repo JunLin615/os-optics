@@ -10,24 +10,18 @@ the focal medium, so the pupil radius is ``F NA``. The light on the pupil plane 
 
 from __future__ import annotations
 
-from typing import Annotated, Literal
+from typing import ClassVar, Annotated, Literal
 
 from pydantic import Field, model_validator
 
 from .._vendor.shared_contracts.optical_design.pupil_field import PupilBeamV1
-from .base import Complex, StrictModel
+from .._vendor.shared_contracts.common.work_limits import WorkLimits, limit
+from .base import OmitAbsentFields, Complex, StrictModel
 
 FOCAL_FIELD_REQUEST_KIND = "focal-field-request"
 #: The largest sine of the marginal ray in the focal medium (``NA / n``) of the model.
 MAX_MARGINAL_SINE = 0.999
-MAX_BEAMS = 64
 MAX_ZERNIKE_ORDER = 12
-MAX_ZERNIKE_TERMS = 45
-MAX_OUTPUT_SAMPLES = 201
-MAX_Z_PLANES = 16
-MAX_ENCIRCLED_RADII = 32
-MAX_QUADRATURE_NODES = 512
-MAX_GRID_CELLS = 1024
 
 
 class WindowV1(StrictModel):
@@ -117,7 +111,7 @@ class BeamsPupilV1(StrictModel):
     """Several TEM00 beams on the pupil (a set of field points, several foci): each focuses at x = F l_x, y = F l_y."""
 
     kind: Literal["BEAMS"]
-    beams: tuple[PupilBeamV1, ...] = Field(min_length=1, max_length=MAX_BEAMS, description="The beams.")
+    beams: tuple[PupilBeamV1, ...] = Field(min_length=1, description="The beams.")
     composition: Literal["INCOHERENT", "COHERENT"] = Field(
         description="INCOHERENT: irradiances add (beams of different frequencies over a long exposure). COHERENT: fields add with their stated phases.")
 
@@ -153,15 +147,15 @@ class ZernikePhaseV1(StrictModel):
     """A pupil phase stated as Zernike terms over the pupil (an objective's measured or specified aberration)."""
 
     kind: Literal["ZERNIKE"]
-    terms: tuple[ZernikeTermV1, ...] = Field(min_length=1, max_length=MAX_ZERNIKE_TERMS, description="The terms.")
+    terms: tuple[ZernikeTermV1, ...] = Field(min_length=1, description="The terms.")
 
 
 class FocalSamplingV1(StrictModel):
     """Discretization of the integrals; every quantity is also computed with each count doubled (its convergence)."""
 
-    theta_nodes: int = Field(64, ge=8, le=MAX_QUADRATURE_NODES, description="Gauss-Legendre nodes in the polar angle.")
-    phi_nodes: int = Field(64, ge=8, le=MAX_QUADRATURE_NODES, description="Azimuthal nodes of the direct sphere sum (pupils without rotational symmetry).")
-    grid_cells: int = Field(128, ge=16, le=MAX_GRID_CELLS, description="Cells per axis of the Cartesian pupil grid of the focal maps and the energy check.")
+    theta_nodes: int = Field(64, ge=8, description="Gauss-Legendre nodes in the polar angle.")
+    phi_nodes: int = Field(64, ge=8, description="Azimuthal nodes of the direct sphere sum (pupils without rotational symmetry).")
+    grid_cells: int = Field(128, ge=16, description="Cells per axis of the Cartesian pupil grid of the focal maps and the energy check.")
 
 
 class FocalOutputV1(StrictModel):
@@ -169,16 +163,33 @@ class FocalOutputV1(StrictModel):
 
     half_extent_um: tuple[float, float, float] | None = Field(
         None, description="Half widths [x, y, z] of the maps around the focus in micrometres. Omitted: three times lambda / NA laterally and three depths of focus axially.")
-    samples: int = Field(41, ge=3, le=MAX_OUTPUT_SAMPLES, description="Points per axis of every map.")
+    samples: int = Field(41, ge=3, description="Points per axis of every map.")
     z_planes_um: tuple[float, ...] | None = Field(
-        None, max_length=MAX_Z_PLANES, description="Axial positions of the transverse maps in micrometres from the focal point. Omitted: the plane of the peak.")
+        None, description="Axial positions of the transverse maps in micrometres from the focal point. Omitted: the plane of the peak.")
     include_components: bool = Field(False, description="Also return E_x, E_y, E_z of each transverse map as real and imaginary parts.")
     encircled_energy_radii_um: tuple[float, ...] | None = Field(
-        None, max_length=MAX_ENCIRCLED_RADII, description="Radii of the encircled-energy values in micrometres. Omitted: a curve out to three times lambda / NA.")
+        None, description="Radii of the encircled-energy values in micrometres. Omitted: a curve out to three times lambda / NA.")
 
 
-class FocalFieldRequestV1(StrictModel):
+class FocalFieldLimits(WorkLimits):
+    beams: int = limit(64, "Explicit pupil beams.", "One incident pupil evaluation per beam.")
+    zernike_terms: int = limit(45, "Pupil phase terms.", "One polynomial evaluation per term and pupil point.")
+    samples: int = limit(201, "Points per map axis.", "N² values per map and component.")
+    z_planes: int = limit(16, "Requested transverse planes.", "One transverse map per plane.")
+    encircled_radii: int = limit(32, "Explicit energy radii.", "One integral per radius.")
+    quadrature_nodes: int = limit(512, "Requested nodes per angle.", "Direct sum uses theta × phi nodes, four times as many on refinement.")
+    grid_cells: int = limit(1024, "Requested cells per pupil axis.", "N² pupil sites before automatic increases and refinement.")
+
+
+class FocalFieldRequestV1(OmitAbsentFields, StrictModel):
     """The vector focal field of an ideal aplanatic objective (module docstring)."""
+
+    absent_omitted: ClassVar[tuple[str, ...]] = ("work_limits",)
+    work_limits: FocalFieldLimits | None = Field(None, description="Override the default input size limits for this analysis.")
+
+    @property
+    def limits(self) -> FocalFieldLimits:
+        return self.work_limits or FocalFieldLimits()
 
     wavelength_nm: float = Field(gt=0, description="Vacuum wavelength in nm.")
     objective: IdealAplanaticObjectiveV1 = Field(description="The objective.")
@@ -191,6 +202,12 @@ class FocalFieldRequestV1(StrictModel):
 
     @model_validator(mode="after")
     def _polarization_source(self) -> FocalFieldRequestV1:
+        self.limits.check(beams=len(self.illumination.beams) if isinstance(self.illumination, BeamsPupilV1) else 0,
+                          zernike_terms=len(self.pupil_phase.terms) if self.pupil_phase else 0,
+                          samples=self.output.samples, z_planes=len(self.output.z_planes_um or ()),
+                          encircled_radii=len(self.output.encircled_energy_radii_um or ()),
+                          quadrature_nodes=max(self.sampling.theta_nodes, self.sampling.phi_nodes),
+                          grid_cells=self.sampling.grid_cells)
         handoff = isinstance(self.illumination, HandoffBeamsPupilV1)
         if handoff and self.polarization is not None:
             raise ValueError("HANDOFF_BEAMS take each beam's Jones vector from the run: omit polarization")

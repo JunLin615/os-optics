@@ -12,17 +12,12 @@ from typing import Annotated, Any, Literal
 from pydantic import Field, SerializerFunctionWrapHandler, model_serializer, model_validator
 
 from .._vendor.shared_contracts.optical_design.detector import DetectorModelV1
+from .._vendor.shared_contracts.common.work_limits import WorkLimits, limit
 from .base import StrictModel
 
 SENSOR_IMAGING_REQUEST_KIND = "sensor-imaging-request"
 SENSOR_IMAGING_VERSION: Literal["1.0"] = "1.0"
 MIN_PUPIL_SAMPLES = 16
-MAX_PUPIL_SAMPLES = 1025
-MAX_LEVELS = 6
-MAX_SENSOR_FIELDS = 512
-MAX_SENSOR_FREQUENCIES = 32
-MAX_SENSOR_LINES = 64
-MAX_SENSOR_SHIFTS = 101
 
 Vector = tuple[float, float, float]
 
@@ -61,29 +56,44 @@ class SensorCrossingLevelsV1(StrictModel):
     relative_illumination: tuple[Annotated[float, Field(ge=0)], ...] = Field((), max_length=16)
 
 
+class SensorImagingLimits(WorkLimits):
+    pupil_samples: int = limit(1025, "Samples across the pupil.", "N² candidate sites per level, field and wavelength.")
+    levels: int = limit(6, "Refinement levels.", "Sum the grid costs of requested levels.")
+    fields: int = limit(512, "Sensor field directions.", "One refinement sequence per field.")
+    frequencies: int = limit(32, "Sensor spatial frequencies.", "Two MTF directions per frequency.")
+    spectrum: int = limit(64, "Spectral lines.", "One pupil trace per line per density and field.")
+    sensor_shifts_mm: int = limit(101, "Sensor positions.", "One measurement per position with possible ray reuse.")
+
+
 class SensorImagingRequestV1(StrictModel):
     """What to compute on one observation plane of a Project (module docstring)."""
 
+    work_limits: SensorImagingLimits | None = Field(None, description="Override the default input size limits for this analysis.")
+
+    @property
+    def limits(self) -> SensorImagingLimits:
+        return self.work_limits or SensorImagingLimits()
+
     schema_version: Literal["1.0"] = SENSOR_IMAGING_VERSION
     observation_id: str = Field(min_length=1, description="The observation plane that stands for the physical sensor. Its pose is used as built.")
-    spectrum: tuple[SensorSpectralLineV1, ...] = Field(min_length=1, max_length=MAX_SENSOR_LINES)
+    spectrum: tuple[SensorSpectralLineV1, ...] = Field(min_length=1)
     reference_wavelength_nm: float = Field(gt=0, description="Wavelength of the chief rays, the distortion and the focal length.")
-    fields: tuple[SensorFieldV1, ...] = Field(min_length=1, max_length=MAX_SENSOR_FIELDS)
+    fields: tuple[SensorFieldV1, ...] = Field(min_length=1)
     optical_axis: Vector | None = Field(None, description="Nominal axis from object to image in the Project frame. Omitted: the sensor normal. "
                                         "State it when the sensor is tilted. Field angles, focus shifts and the order of the surfaces follow it.")
     azimuth_axis: Vector | None = Field(None, description="Direction of azimuth 0. Its part across the optical axis is used. Omitted: the sensor's x axis.")
     stop_surface_id: str | None = Field(None, description="Qualified surface id (component/surface) of the aperture stop whose centre defines the chief "
                                         "rays. Omitted: the only aperture_stop surface.")
     frequencies_cyc_per_mm: tuple[Annotated[float, Field(gt=0)], ...] = Field(
-        (), max_length=MAX_SENSOR_FREQUENCIES, description="Spatial frequencies on the sensor in cycles/mm. Required for the transfer function.")
-    pupil_samples: tuple[Annotated[int, Field(ge=MIN_PUPIL_SAMPLES, le=MAX_PUPIL_SAMPLES, strict=True)], ...] = Field(
-        min_length=1, max_length=MAX_LEVELS, description="Samples across the lit pupil, one entry per refinement level, increasing. A field stops at the "
+        (), description="Spatial frequencies on the sensor in cycles/mm. Required for the transfer function.")
+    pupil_samples: tuple[Annotated[int, Field(ge=MIN_PUPIL_SAMPLES, strict=True)], ...] = Field(
+        min_length=1, description="Samples across the lit pupil, one entry per refinement level, increasing. A field stops at the "
         "first level that agrees with the one before it. A requested quantity without a tolerance never stops it.")
     convergence: SensorConvergenceV1 = Field(default_factory=SensorConvergenceV1, description="Accepted changes between densities. Omitted: a fixed "
                                              "measurement at each density, with no statement about convergence.")
     crossing_levels: SensorCrossingLevelsV1 = Field(default_factory=SensorCrossingLevelsV1)
     sensor_shifts_mm: tuple[float, ...] = Field(
-        (0.0,), min_length=1, max_length=MAX_SENSOR_SHIFTS, description="Sensor displacements along the optical axis in mm, positive away from the lens. "
+        (0.0,), min_length=1, description="Sensor displacements along the optical axis in mm, positive away from the lens. "
         "The lens stays as built.")
     reuse_rays: bool = Field(True, description="Let sensor positions share one trace where nothing lies between them. False traces every position "
                              "on its own, for example to check the shared result.")
@@ -102,6 +112,8 @@ class SensorImagingRequestV1(StrictModel):
 
     @model_validator(mode="after")
     def _consistent(self) -> SensorImagingRequestV1:
+        self.limits.check(pupil_samples=max(self.pupil_samples), levels=len(self.pupil_samples), fields=len(self.fields),
+                          spectrum=len(self.spectrum), frequencies=len(self.frequencies_cyc_per_mm), sensor_shifts_mm=len(self.sensor_shifts_mm))
         def rising(values: tuple[float, ...]) -> bool:
             return all(b > a for a, b in zip(values, values[1:], strict=False))
 
@@ -125,6 +137,8 @@ class SensorImagingRequestV1(StrictModel):
     @model_serializer(mode="wrap")
     def _without_absent_detector(self, handler: SerializerFunctionWrapHandler) -> dict[str, Any]:
         doc = handler(self)
+        if self.work_limits is None:
+            doc.pop("work_limits", None)
         if self.detector is None:
             doc.pop("detector", None)
         return doc

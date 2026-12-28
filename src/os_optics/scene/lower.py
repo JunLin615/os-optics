@@ -18,13 +18,11 @@ from ..contracts.components import EngineeringComponentSnapshot, ExtendedEmitter
 from ..contracts.project import Observation, ProjectSnapshot
 from .._vendor.shared_contracts.common.sag_shapes import (
     ADDITIVE_KINDS,
-    SAG_COMBINATION_NOT_SUPPORTED,
-    SAG_OUTSIDE_DOMAIN,
     ZERNIKE,
     sag_form,
     sag_value,
-    xy_terms_problem,
-    zernike_terms_problem,
+    check_xy_terms,
+    check_zernike_terms,
 )
 from .._vendor.shared_contracts.common.polygons import polygon_problem
 from ..errors import EngineInputError, ErrorCode, ModelScopeRefusal
@@ -461,8 +459,7 @@ def _check_profile_domain(s: SurfaceG, edge: ApertureG) -> None:
         for a, b in _aperture_samples(edge):
             height, ok = sag_value(s.freeform.form, a, b)
             if not ok or not math.isfinite(float(height)):
-                _refuse_shape(f"{SAG_OUTSIDE_DOMAIN}: the {s.freeform.kind} profile is not defined at "
-                              f"({a:.6g}, {b:.6g}) mm on the profile edge", s.surface_id)
+                _outside_domain(s.freeform.kind, a, b, "PROFILE_EDGE", s.surface_id)
         return
     reach = _aperture_reach(edge, s.cylindrical)
     if not conic.sqrt_term(s, np.array([reach * reach]))[1][0]:
@@ -677,28 +674,33 @@ def _aperture_samples(ap: ApertureG) -> list[tuple[float, float]]:
     return points
 
 
-def _refuse_shape(problem: str, loc: str) -> None:
-    """Raise a refused shape's reason (``CODE: message``) as its error code."""
-    code, _, message = problem.partition(": ")
-    raise EngineInputError(ErrorCode(code), message, location=loc)
+def _outside_domain(kind: str, u: float, v: float, region: str, loc: str) -> None:
+    where = "on the profile edge" if region == "PROFILE_EDGE" else "in the clear aperture"
+    raise EngineInputError(ErrorCode.SAG_OUTSIDE_DOMAIN,
+                           f"the {kind} profile is undefined at ({u:.6g}, {v:.6g}) mm {where}",
+                           location=loc, sag_kind=kind, u_mm=u, v_mm=v, region=region)
 
 
 def _lower_freeform(surf: co.SagSurface, ap: ApertureG, cfg: NumericalConfig, loc: str) -> FreeformG:
     """A surface's two-variable sag shape: every combination, term and aperture it cannot honour is refused with its reason."""
     shape = surf.sag_shape
     assert shape is not None
-    if surf.cylindrical or surf.linear_sag_coefficient is not None:
-        _refuse_shape(f"{SAG_COMBINATION_NOT_SUPPORTED}: a {shape.kind} sag shape does not combine with a cylinder or an axicon term", loc)
-    if shape.kind not in ADDITIVE_KINDS and (surf.curvature_per_mm != 0.0 or surf.conic != 0.0 or surf.aspheric_coefficients or surf.odd_aspheric_coefficients):
-        _refuse_shape(f"{SAG_COMBINATION_NOT_SUPPORTED}: a {shape.kind} sag shape replaces the vertex curvature, conic and aspheric terms", loc)
+    incompatible = [key for key in ("cylindrical", "linear_sag_coefficient") if getattr(surf, key)]
+    if shape.kind not in ADDITIVE_KINDS:
+        incompatible.extend(key for key in ("curvature_per_mm", "conic", "aspheric_coefficients", "odd_aspheric_coefficients")
+                            if getattr(surf, key))
+    if incompatible:
+        raise EngineInputError(ErrorCode.SAG_SHAPE_COMBINATION_NOT_SUPPORTED,
+                               f"{shape.kind} is incompatible with {', '.join(incompatible)}",
+                               location=loc, sag_kind=shape.kind, incompatible_fields=incompatible)
     if shape.kind == ZERNIKE:
-        problem = zernike_terms_problem(shape.indexing, shape.normalization, [term.index for term in shape.terms])
+        problem = check_zernike_terms(shape.indexing, shape.normalization, [term.index for term in shape.terms])
     elif shape.kind in ADDITIVE_KINDS:
-        problem = xy_terms_problem([(term.x_power, term.y_power) for term in shape.terms])
+        problem = check_xy_terms([(term.x_power, term.y_power) for term in shape.terms])
     else:
         problem = None
     if problem is not None:
-        _refuse_shape(problem, loc)
+        raise EngineInputError(ErrorCode(problem.code), problem.message, location=loc, **problem.facts)
     # (a Zernike sum is a polynomial defined at every radius: a clear aperture beyond its normalization radius evaluates the
     # stated terms there; the reach is stated on the surface's evidence, ``SurfaceProfileEvidence.aperture_reach_mm``)
     reach = None
@@ -708,7 +710,7 @@ def _lower_freeform(surf: co.SagSurface, ap: ApertureG, cfg: NumericalConfig, lo
     form = sag_form(shape)
     for a, b in _aperture_samples(ap):
         if not sag_value(form, a, b)[1]:
-            _refuse_shape(f"{SAG_OUTSIDE_DOMAIN}: the {shape.kind} profile is not defined at ({a:.6g}, {b:.6g}) mm in the clear aperture", loc)
+            _outside_domain(shape.kind, a, b, "CLEAR_APERTURE", loc)
     return FreeformG(form, shape.kind, getattr(shape, "indexing", None), getattr(shape, "normalization", None),
                      getattr(shape, "normalization_radius_mm", None), float(sag_value(form, 0.0, 0.0)[0]) + 0.0, aperture_reach=reach)
 
@@ -853,8 +855,7 @@ def _lower_pattern(spec: ExtendedEmitter, cfg: NumericalConfig, library: Materia
             f"source {spec.source_id}: the field's phase changes by {worst_step:.4g} rad between neighbouring lit grid points"
             + (f" (realization {where})" if pattern.realizations > 1 else "")
             + f"; its rays need at most {MAX_PHASE_STEP_RAD:.4g} rad (four grid points per 2 pi of phase), so this source is not traced",
-            location=loc, suggested_action="sample the field on a finer grid" + (
-                " (a speckle screen: a smaller pitch, a longer correlation length or a smaller phase_rms_rad)" if spec.speckle else ""),
+            location=loc, suggested_action="Resample the stated field on a finer grid and check largest_phase_step_rad.",
             largest_phase_step_rad=worst_step, **context))
     if worst_sine >= 1.0:
         return replace(pattern, out_of_scope=make_issue(
@@ -862,8 +863,6 @@ def _lower_pattern(spec: ExtendedEmitter, cfg: NumericalConfig, library: Materia
             f"source {spec.source_id}: the field's phase gradient reaches {worst_sine:.4g} times the medium's wavenumber at a grid "
             "point the rays take their directions from (a point of an emitting cell or its neighbour): that light is evanescent "
             "and does not propagate, so this source is not traced", location=loc,
-            suggested_action="state a field whose transverse wavevector stays below the medium's wavenumber wherever its amplitude "
-                             "is not zero (set the amplitude of unused grid points to 0 and keep their neighbours' phase smooth)",
             largest_transverse_sine=worst_sine, **context))
     return pattern
 
@@ -1049,12 +1048,11 @@ def _gradients(scene: Scene, project: ProjectSnapshot, poses: dict[str, Pose], c
     for src in (*scene.sources, *scene.emitters):
         if library.gradient(src.medium) is not None:
             refuse(f"source {src.source_id} starts inside the gradient-index medium {src.medium}", f"source:{src.source_id}",
-                   material=src.medium, suggested_action="place the source outside the rod")
+                   material=src.medium)
     for obs in project.observations:
         if library.gradient(obs.medium) is not None:
             refuse(f"observation {obs.observation_id} lies inside the gradient-index medium {obs.medium}: light is observed outside "
-                   "it", f"observation:{obs.observation_id}", material=obs.medium,
-                   suggested_action="place the observation plane outside the rod")
+                   "it", f"observation:{obs.observation_id}", material=obs.medium)
     out: dict[str, GradientG] = {}
     for material_id in sorted(faces):
         laws = library.gradient(material_id)
@@ -1102,8 +1100,7 @@ def _gradients(scene: Scene, project: ProjectSnapshot, poses: dict[str, Pose], c
         if local[lo].z_max >= local[hi].z_min:
             refuse(f"the end faces {scene.surfaces[indices[lo]].surface_id} and {scene.surfaces[indices[hi]].surface_id} of the "
                    f"gradient-index medium {material_id} overlap along its axis within the rod's radius ({material.radius_mm:.6g} mm): "
-                   "a rod is traced between faces that do not reach past each other", f"material:{material_id}", material=material_id,
-                   suggested_action="lengthen the rod or reduce the slant or curvature of its end faces")
+                   "a rod is traced between faces that do not reach past each other", f"material:{material_id}", material=material_id)
         across = all(f.kind == "plane" and f.normal[2] >= 1.0 - GRADIENT_FACE_TOL for f in local)
         out[material_id] = GradientG(material_id, origin, axis, ex, ey, material.radius_mm, indices[lo], indices[hi], z[lo], z[hi],
                                      None if across else (local[lo], local[hi]))
@@ -1140,8 +1137,7 @@ def _gradient_face(surf: SurfaceG, origin: Array, axis: Array, ex: Array, ey: Ar
     if not plain or abs(along) < 1.0 - GRADIENT_FACE_TOL or off_axis > GRADIENT_VERTEX_TOL_MM:
         refuse(f"surface {surf.surface_id} bounds the gradient-index medium {material_id} and is not a sphere or conic surface of "
                "revolution about its axis: a curved end face is traced centred on the rod's axis, without aspheric, cylindrical, "
-               "axicon or two-variable terms", where, material=material_id,
-               suggested_action="centre the curved end face on the rod's axis, or use a plane end face")
+               "axicon or two-variable terms", where, material=material_id)
     if surf.geometry == "sphere":
         centre = local(surf.center - origin)
         curvature, conic = 1.0 / (centre[2] - vertex[2]), 0.0
@@ -1177,27 +1173,24 @@ def _crystals(scene: Scene, project: ProjectSnapshot, poses: dict[str, Pose], cf
         where = f"surface:{surf.surface_id}"
         if surf.geometry != "plane":
             refuse(f"surface {surf.surface_id} bounds the uniaxial crystal {crystals[0]} and is curved: crystal faces are traced as "
-                   "planes only", where, material=crystals[0], geometry=surf.geometry,
-                   suggested_action="give the crystal plane faces (a curved crystal surface is outside the model)")
+                   "planes only", where, material=crystals[0], geometry=surf.geometry)
         if surf.interaction.kind != "refract":
             refuse(f"surface {surf.surface_id} bounds the uniaxial crystal {crystals[0]} with a {surf.interaction.kind} interaction: a "
                    "crystal face is traced as a refracting interface only", where, material=crystals[0],
-                   interaction=surf.interaction.kind,
-                   suggested_action="model the element on the crystal's face as a separate element in the surrounding medium")
+                   interaction=surf.interaction.kind)
         used.update(crystals)
     for src in scene.sources:
         if library.uniaxial(src.medium) is not None:
             refuse(f"source {src.source_id} starts inside the uniaxial crystal {src.medium}", f"source:{src.source_id}",
-                   material=src.medium, suggested_action="place the source outside the crystal")
+                   material=src.medium)
     for emitter in scene.emitters:
         if library.uniaxial(emitter.medium) is not None:
             refuse(f"source {emitter.source_id} starts inside the uniaxial crystal {emitter.medium}", f"source:{emitter.source_id}",
-                   material=emitter.medium, suggested_action="place the source outside the crystal")
+                   material=emitter.medium)
     for obs in project.observations:
         if library.uniaxial(obs.medium) is not None:
             refuse(f"observation {obs.observation_id} lies inside the uniaxial crystal {obs.medium}: light is observed outside "
-                   "crystals", f"observation:{obs.observation_id}", material=obs.medium,
-                   suggested_action="place the observation plane outside the crystal")
+                   "crystals", f"observation:{obs.observation_id}", material=obs.medium)
     axes: dict[str, Array] = {}
     for material_id in sorted(used):
         laws = library.uniaxial(material_id)

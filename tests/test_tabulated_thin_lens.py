@@ -186,7 +186,7 @@ def test_wavelength_outside_the_rows_span_is_out_of_model_scope() -> None:
     facts = issue.numerical_context
     assert facts["wavelength_nm"] == 450.0 and facts["table_wavelengths_nm"] == [490.0, 532.0, 580.0]
     assert facts["points_only"] is False and facts["point_tolerance_rel"] == 0.0
-    assert facts["nearest_row_quantities"] == ["focal length", "transmittance"] and facts["power_upper_bound_W"] is None
+    assert facts["nearest_row_quantities"] == ["focal length", "transmittance"] and facts["held_wavelength_nm"] == 490.0
 
 
 def test_points_only_rows_and_a_single_row_match_within_half_a_percent() -> None:

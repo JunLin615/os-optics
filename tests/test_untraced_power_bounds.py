@@ -70,7 +70,8 @@ def test_a_transparent_plane_has_no_upper_bound():
                      _power("max_exceeded", maximum=0.9e-3), absorbing=False)
     assert {k: v.status for k, v in t.items()} == {"min_met": Status.PASS, "min_high": Status.UNKNOWN,
                                                      "max_huge": Status.UNKNOWN, "max_exceeded": Status.FAIL}
-    assert "at least 0.001 W" in t["max_huge"].message
+    assert t["max_huge"].numerical_context["interval_lower"] == pytest.approx(0.001)
+    assert t["max_huge"].numerical_context["interval_upper"] is None
 
 
 def test_coherent_power_with_untraced_power_of_unknown_fate_is_not_decided():
