@@ -310,6 +310,7 @@ def _analyse_pair(a: ArrivalRecord, b: ArrivalRecord, cfg: NumericalConfig,
     if not same_group:
         issue(ErrorCode.INCOHERENT_SOURCES, Status.NOT_APPLICABLE,
               "the beams come from mutually incoherent sources: no fringes, intensities add",
+              observation_id=a.observation_id, pair_count=1, coherence_group_count=2,
               coherence_group_a=a.coherence_group, coherence_group_b=b.coherence_group)
         fields["polarization_overlap"] = polarization_overlap(field_3d(a.jones[None, :], a.e1[None, :], a.e2[None, :])[0],
                                                               field_3d(b.jones[None, :], b.e1[None, :], b.e2[None, :])[0])

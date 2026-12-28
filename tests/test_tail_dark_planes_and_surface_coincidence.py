@@ -234,7 +234,7 @@ def test_a_plane_without_an_active_area_far_from_the_beam_stays_a_known_zero_and
     assert result.targets[0].assessment.value == "MET" and result.targets[0].value == 0.0
     assert "within 1000 mm" in obs.message and "state an active area or end the leg on a dump" in obs.message
     (issue,) = [i for i in result.issues if i.code.value == "OBSERVATION_NOT_REACHED"]
-    assert "within 1000 mm" in issue.message
+    assert issue.numerical_context["laboratory_reach_mm"] == 1000.0
 
 
 def test_a_dark_plane_with_an_active_area_or_beside_no_escaping_beam_has_no_such_clause():

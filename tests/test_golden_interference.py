@@ -269,7 +269,7 @@ def test_missing_coherence_definition_is_unknown_not_pass():
     assert "COHERENCE_UNDEFINED" not in issue_codes(res)
     assert res.interference[0].fringe_visibility is not None and "fringe_visibility" in res.interference[0].value_basis
     assert res.status.value == "UNKNOWN"  # the coherence target cannot be evaluated
-    assert "declare the source's coherence_length_mm or linewidth_nm" in by_id["c"].message
+    assert res.interference[0].coherence_length_mm is None
     assert "COHERENCE_UNDEFINED" in by_id["c"].issue_codes
 
 

@@ -116,6 +116,7 @@ def test_a_plane_part_of_the_beam_crosses_before_a_tilted_detector_is_not_a_know
     assert issue.status.value == "NOT_APPLICABLE"  # (a notice: the plane's interval and its followed_light carry the fact)
     assert issue.numerical_context["untraced_light"] == ["PARTIAL_CROSSING"]
     assert issue.numerical_context["partial_before_surface_id"] == "observation/D"
+    assert issue.numerical_context["power_upper_bound_W"] == pytest.approx(_part(dx), rel=1e-6)
     assert issue.numerical_context["untraced_power_W"] == pytest.approx(_part(dx), rel=1e-9)
     assert "power_upper_bound_W" in issue.suggested_action
 

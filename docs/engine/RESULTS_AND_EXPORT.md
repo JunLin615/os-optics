@@ -1266,6 +1266,12 @@ Some fields depend on the cause. A coating refusal includes paired lists of wave
 the table limit reports `conical_angle_deg` and `max_conical_angle_deg`.
 See the [grating and power examples](../../tests/test_grating_power_facts.py).
 
+For `OBSERVATION_NOT_REACHED`, `beams_crossing_outside_active_area` counts rejected beam crossings.
+When plane bounds were evaluated, `plane_bounds_evaluated` is true and `power_upper_bound_W`
+holds the supported upper bound or null. An omitted calculation sets `plane_bounds_evaluated` to false.
+A JSON request that fails contract validation carries `first_field`, `error_count` and `errors`.
+The [validation tests](../../tests/test_validation_issue_facts.py) check the values independently.
+
 A surface notice has `element_id`, `surface_id`, `quantity` `exposure_upper_bound`, `wavelength_nm` and `suggested_action`, and names an undecided `power_rating_utilization` target of its element in `affected_targets`. The run's closed-return notice names the undecided `power_rating_utilization` targets of its `element_ids`. A plane notice has `observation_id`, `wavelength_nm` and `suggested_action`, and names no target.
 
 ### Coating data and returning light

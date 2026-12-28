@@ -128,12 +128,10 @@ from ..optics.polarization.partial import GROUP_MARK, component_pair
 MANIFEST_NOTICE_CODES = frozenset({ErrorCode.POWER_RATING_EXCEEDED, ErrorCode.EXPOSURE_BOUND_WITHHELD})
 MAX_REPORTED_CONTRACT_ERRORS = 20  # first N pydantic errors are echoed in the INVALID_INPUT issue
 MAX_PARSE_ERROR_CHARS = 200  # the JSON parser's own message is echoed up to this length
-MAX_FIRST_ERROR_CHARS = 140  # the INVALID_INPUT sentence names the first contract error up to this length
 #: Where the refusal of an aperture rule the machine cannot hold is located (``quadrature_refusal``).
 QUADRATURE_SETTING = "configuration.numerical.aperture_quad_sector_nodes"
 NUMERICAL_FAILURE_MESSAGE = (
-    "a number of the design (a position, a size or a beam parameter) is too large or too small to compute with; "
-    "the result is withheld -- use values of a realistic magnitude"
+    "A design value exceeds the numerical range of this calculation, so the result is withheld."
 )
 
 
@@ -894,7 +892,7 @@ def _interference(project, cfg, kept, obs_ids, sources, issues, interference, in
             # (a notice: the pair listing is an auxiliary analysis; the planes it truncates are named in the run's budget
             # record and a pair target beyond the cap is UNKNOWN by itself)
             issues.append(notice(ErrorCode.MAX_BEAM_PAIRS,
-                                 f"{pair_count} beam pairs reach this plane; only the first {cfg.max_interference_pairs} are analysed",
+                                 f"The pair limit restricts analysis to the first {cfg.max_interference_pairs} of {pair_count} beam pairs on this plane.",
                                  location=f"observation:{oid}", pair_count=pair_count, limit=cfg.max_interference_pairs,
                                  suggested_action="raise compute_budget.max_interference_pairs to analyse the other pairs"))
             pairs = pairs[: cfg.max_interference_pairs]
@@ -907,11 +905,11 @@ def _interference(project, cfg, kept, obs_ids, sources, issues, interference, in
         components = component_pair_count(recs, cfg)
         unlisted = same_wavelength_pair_count([r.wavelength_nm for r in recs], cfg) - listed - components
         if components > 0:
+            noun = "pair" if components == 1 else "pairs"
             issues.append(make_issue(
                 ErrorCode.PARTIAL_POLARIZATION_COMPONENTS, Status.NOT_APPLICABLE,
-                f"same-wavelength beam pairs of the two polarization components of a partially polarized source's line on "
-                f"this plane: {components}; the two components of one line are mutually incoherent (an unpolarized share and "
-                "a polarized one), form no fringes and their powers add, so they are counted here, not analysed pair by pair",
+                f"This plane counts {components} beam {noun} from mutually incoherent polarization components "
+                "whose powers add without fringes.",
                 location=f"observation:{oid}", observation_id=oid, pair_count=components))
         if unlisted > 0:
             # (the sources' coherence groups; where the sources share one, the group of a partially polarized source's
@@ -920,11 +918,11 @@ def _interference(project, cfg, kept, obs_ids, sources, issues, interference, in
             if groups < 2:
                 groups = len({r.coherence_group for r in recs})
             incoherent.append(IncoherentPairs(observation_id=oid, pair_count=unlisted, coherence_group_count=groups))
+            noun = "pair" if unlisted == 1 else "pairs"
             issues.append(make_issue(
                 ErrorCode.INCOHERENT_SOURCES, Status.NOT_APPLICABLE,
-                f"same-wavelength beam pairs of mutually incoherent sources on this plane: {unlisted} ({groups} coherence "
-                "groups); they form no fringes and their irradiances add, so they are counted in incoherent_pairs, not "
-                "analysed pair by pair (a pair-metric target naming two of these sources analyses its pair)",
+                f"This plane has {groups} coherence groups and counts {unlisted} same-wavelength beam {noun} "
+                "whose irradiances add without fringes.",
                 location=f"observation:{oid}", observation_id=oid, pair_count=unlisted, coherence_group_count=groups))
 
 
@@ -971,17 +969,10 @@ def return_work_issues(gains: Mapping[float, ReturnGains] | None, scene: Scene) 
     surfaces = sorted(s for s in read if s and s not in planes)
     first = spent[0].work
     limit = None if first.limit is None else first.before + first.limit  # (the run's limit)
-    wavelengths = ", ".join(f"{g.wavelength_nm:g}" for g in spent)
-    held = "; ".join(part for part in (
-        f"the power upper bounds of {', '.join(power_planes)}" if power_planes else "",
-        f"the coherent-power and irradiance upper bounds of {', '.join(observations)}" if observations else "",
-        f"the exposure upper bounds of {', '.join(surfaces)}" if surfaces else "") if part) or "the upper bounds that read it"
     action = "raise compute_budget.max_return_analysis_work to continue the analysis"
     return [make_issue(
         ErrorCode.RETURN_ANALYSIS_BUDGET, Status.NOT_APPLICABLE,
-        f"the return-light analysis at {wavelengths} nm cannot fit within the run's work limit of {limit} units to bound "
-        f"how often surfaces facing each other or a closed path of three or more surfaces may return the light left out of "
-        f"the trace: {held} are withheld",
+        f"The {limit}-unit work budget cannot cover the return-light analysis needed for some upper bounds.",
         phase="return_analysis", budget=["max_return_analysis_work"], limit=limit,
         wavelength_nm=[g.wavelength_nm for g in spent], work_done=[g.work.steps for g in spent],
         stage=[g.work.stage for g in spent], skipped_pair_work_min=[g.work.skipped_pair_work_min for g in spent],
@@ -1294,7 +1285,7 @@ def _evaluate_request(request: ValidationRequest, plan: EvaluationPlan, state: E
     if not _schema_ok(project.project_schema_version):
         return _failure_result(None, cfg, make_issue(
             ErrorCode.UNSUPPORTED_SCHEMA_VERSION, Status.FAIL,
-            f"project_schema_version {project.project_schema_version!r} is not supported (engine schema {SCHEMA_VERSION})",
+            "The project schema version is incompatible with this engine.",
             supported=SCHEMA_VERSION, received=project.project_schema_version), input_hash, declared=bool(project.targets),
             build_id=build_id)
     project_dump = project.model_dump(mode="json")
@@ -1328,7 +1319,7 @@ def _evaluate_request(request: ValidationRequest, plan: EvaluationPlan, state: E
         stage = exc.title or "result"
         quantity = ".".join(str(p) for p in exc.errors()[0]["loc"]) if exc.errors() else "a value"
         issue = make_issue(ErrorCode.NUMERICAL_FAILURE, Status.FAIL,
-                           f"the {stage} record received a non-finite or invalid number at {quantity[:MAX_FIRST_ERROR_CHARS]}, so no result is stated",
+                           "A result field received a non-finite or invalid number, so the result is withheld.",
                            errors=errors, stage=stage, quantity=quantity)
         return _failure_result(None, cfg, issue, input_hash, failure=TerminationReason.NUMERICAL_FAILURE,
                                declared=bool(project.targets), build_id=build_id)
@@ -1546,12 +1537,15 @@ def _bounds_not_computed(observations: list[ObservationResult], issues: list[Val
     for issue in issues:
         oid = issue.location.removeprefix("observation:") if issue.location else None
         if oid in unlit and issue.code in (ErrorCode.OBSERVATION_NOT_REACHED, ErrorCode.ZERO_POWER):
-            update = {"status": Status.NOT_APPLICABLE, "message": f"{issue.message}; {ISSUE_BOUNDS_NOT_COMPUTED}"}
+            text = ("The trace stopped at the source power floor and plane bounds were not evaluated."
+                    if issue.code is ErrorCode.ZERO_POWER else
+                    "No beam was counted on this plane and the evaluation omitted the bounds on untraced light.")
+            context = {**issue.numerical_context, "plane_bounds_evaluated": False}
+            update = {"status": Status.NOT_APPLICABLE, "message": text, "numerical_context": context}
             if oid in partial:
                 names = sorted({s for s in partial[oid] if s})
-                update["message"] = f"{partial_reach(partial[oid])}; {PARTIAL_BOUNDS_NOT_COMPUTED}"
-                update["numerical_context"] = {**issue.numerical_context, "partial_before_surface_id": names[0] if names else None,
-                                               "partial_before_surface_ids": names}
+                update["message"] = "Part of a beam crosses this plane away from its chief ray and plane bounds were not evaluated."
+                context.update(partial_before_surface_id=names[0] if names else None, partial_before_surface_ids=names)
                 if issue.code is ErrorCode.OBSERVATION_NOT_REACHED:
                     update["suggested_action"] = PARTIAL_BOUNDS_ACTION
             issue = issue.model_copy(update=update)
@@ -1662,11 +1656,14 @@ def validate_json(text: str | bytes) -> str:
     except ValidationError as exc:
         raw = text if isinstance(text, str) else text.decode("utf-8", errors="replace")
         cfg = NumericalConfig()
-        errors = [f"{'.'.join(str(p) for p in e['loc'])}: {e['msg']}" for e in exc.errors()[:MAX_REPORTED_CONTRACT_ERRORS]]
+        fields = exc.errors()[:MAX_REPORTED_CONTRACT_ERRORS]
+        errors = [f"{'.'.join(str(p) for p in e['loc'])}: {e['msg']}" for e in fields]
+        first = ".".join(str(p) for p in fields[0]["loc"]) if fields else None
+        message = (f"The request failed validation at {first}." if first and len(first) <= 140
+                   and all(part.isidentifier() for part in first.split(".")) else "The request failed validation.")
         issue = make_issue(
             ErrorCode.INVALID_INPUT, Status.FAIL,
-            f"the request does not satisfy the public contract at {errors[0][:MAX_FIRST_ERROR_CHARS]}" if errors else
-            "the request does not satisfy the public contract", reason="REQUEST_CONTRACT", errors=errors, error_count=len(exc.errors()),
+            message, reason="REQUEST_CONTRACT", errors=errors, error_count=exc.error_count(), first_field=first,
         )
         result = _failure_result(hash_exact(raw), cfg, issue)
         return result.model_dump_json()

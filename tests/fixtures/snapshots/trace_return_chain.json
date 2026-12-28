@@ -7728,7 +7728,7 @@
    "affected_targets": [],
    "code": "INCOMPLETE_ENVELOPE",
    "location": "observation:M",
-   "message": "the beam is not fully inside the detector active area: 0.7188 of its power falls on it",
+   "message": "The beam extends beyond the detector active area, which covers 0.7188 of its power.",
    "numerical_context": {
     "active_area_power_fraction": 0.7187726007275295,
     "capture_margin_mm": -0.10224319210084709,
@@ -7742,7 +7742,7 @@
    "affected_targets": [],
    "code": "INCOMPLETE_ENVELOPE",
    "location": "observation:M",
-   "message": "the beam is not fully inside the detector active area: 0.7141 of its power falls on it",
+   "message": "The beam extends beyond the detector active area, which covers 0.7141 of its power.",
    "numerical_context": {
     "active_area_power_fraction": 0.7141227123171213,
     "capture_margin_mm": -0.10552125261465617,
@@ -7756,7 +7756,7 @@
    "affected_targets": [],
    "code": "INCOMPLETE_ENVELOPE",
    "location": "observation:M",
-   "message": "the beam is not fully inside the detector active area: 0.7075 of its power falls on it",
+   "message": "The beam extends beyond the detector active area, which covers 0.7075 of its power.",
    "numerical_context": {
     "active_area_power_fraction": 0.7074851600051213,
     "capture_margin_mm": -0.11021904864921306,
@@ -7770,7 +7770,7 @@
    "affected_targets": [],
    "code": "INCOMPLETE_ENVELOPE",
    "location": "observation:M",
-   "message": "the beam is not fully inside the detector active area: 0.6989 of its power falls on it",
+   "message": "The beam extends beyond the detector active area, which covers 0.6989 of its power.",
    "numerical_context": {
     "active_area_power_fraction": 0.6989457119599248,
     "capture_margin_mm": -0.11629782712103254,
@@ -7784,7 +7784,7 @@
    "affected_targets": [],
    "code": "INCOMPLETE_ENVELOPE",
    "location": "observation:M",
-   "message": "the beam is not fully inside the detector active area: 0.6886 of its power falls on it",
+   "message": "The beam extends beyond the detector active area, which covers 0.6886 of its power.",
    "numerical_context": {
     "active_area_power_fraction": 0.6886154146652032,
     "capture_margin_mm": -0.12370950239733625,
@@ -7798,7 +7798,7 @@
    "affected_targets": [],
    "code": "INCOMPLETE_ENVELOPE",
    "location": "observation:M",
-   "message": "the beam is not fully inside the detector active area: 0.6766 of its power falls on it",
+   "message": "The beam extends beyond the detector active area, which covers 0.6766 of its power.",
    "numerical_context": {
     "active_area_power_fraction": 0.6766288684956966,
     "capture_margin_mm": -0.13239841043959366,
@@ -7812,7 +7812,7 @@
    "affected_targets": [],
    "code": "INCOMPLETE_ENVELOPE",
    "location": "observation:M",
-   "message": "the beam is not fully inside the detector active area: 0.6631 of its power falls on it",
+   "message": "The beam extends beyond the detector active area, which covers 0.6631 of its power.",
    "numerical_context": {
     "active_area_power_fraction": 0.6631414663964372,
     "capture_margin_mm": -0.14230316235655593,
@@ -7826,7 +7826,7 @@
    "affected_targets": [],
    "code": "INCOMPLETE_ENVELOPE",
    "location": "observation:M",
-   "message": "the beam is not fully inside the detector active area: 0.6483 of its power falls on it",
+   "message": "The beam extends beyond the detector active area, which covers 0.6483 of its power.",
    "numerical_context": {
     "active_area_power_fraction": 0.6483255780466809,
     "capture_margin_mm": -0.15335847358761068,
@@ -8547,7 +8547,7 @@
   "prng_id": null,
   "project_hash_identity_masked": "dfe3adcde8e85ace893e70af1c1baff1c052f33d0ee1d44bbdb0fed33ea5b470",
   "random_seed": null,
-  "result_hash": "420f10412fb3c4081a9f901547222ce66e0bc70c181141a86ec6cbafa60755b3",
+  "result_hash": "e7bbcbcbca5aeb6aba0c097c0a1620a8c892c098000c177bdb63c6a833c05f48",
   "trace_hash": "de085be00517c7b22557b721c28e7938c909edcf9810754391b745d05c9185e5",
   "warnings": []
  },

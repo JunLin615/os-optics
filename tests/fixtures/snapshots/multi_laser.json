@@ -119,7 +119,7 @@
    "affected_targets": [],
    "code": "INCOHERENT_SOURCES",
    "location": "observation:det",
-   "message": "same-wavelength beam pairs of mutually incoherent sources on this plane: 1 (3 coherence groups); they form no fringes and their irradiances add, so they are counted in incoherent_pairs, not analysed pair by pair (a pair-metric target naming two of these sources analyses its pair)",
+   "message": "This plane has 3 coherence groups and counts 1 same-wavelength beam pair whose irradiances add without fringes.",
    "numerical_context": {
     "coherence_group_count": 3,
     "observation_id": "det",
@@ -323,7 +323,7 @@
   "prng_id": null,
   "project_hash_identity_masked": "7ac2f0567ca545d2bee6a0e6e5a32ce545bb172d42cb0d91167d64ebc11cd555",
   "random_seed": null,
-  "result_hash": "a8d7c4ff5b3120533d2dcb8f9ff919d73fa364d5f9e1a49b0dacce7f8c4651e1",
+  "result_hash": "71dc57f6051f5c39119d565fe2601fd5eaf08a027f15af2dacefac31516c6da6",
   "trace_hash": "eb25169fc91499e4db7e0658d9b6e8f35f71a3f23818b7b748ee2618f3ef72d7",
   "warnings": []
  },

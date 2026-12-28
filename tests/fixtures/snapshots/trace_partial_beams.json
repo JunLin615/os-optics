@@ -22,7 +22,7 @@
    "affected_targets": [],
    "code": "INCOMPLETE_ENVELOPE",
    "location": "observation:S",
-   "message": "the beam is not fully inside the detector active area: 0.722 of its power falls on it",
+   "message": "The beam extends beyond the detector active area, which covers 0.722 of its power.",
    "numerical_context": {
     "active_area_power_fraction": 0.721953924314365,
     "capture_margin_mm": -0.10000616434281362,
@@ -36,12 +36,16 @@
    "affected_targets": [],
    "code": "OBSERVATION_NOT_REACHED",
    "location": "observation:T",
-   "message": "part of a traced beam reaches this observation plane before observation plane D, while the beam's chief ray does not cross it: it receives between 0 W and 0.0003446 W",
+   "message": "Only part of a traced beam crosses this plane, where the power lies between zero and 0.0003446 W.",
    "numerical_context": {
+    "beams_crossing_outside_active_area": 0,
+    "observation_id": "T",
     "partial_before_surface_id": "observation/D",
     "partial_before_surface_ids": [
      "observation/D"
     ],
+    "plane_bounds_evaluated": true,
+    "power_upper_bound_W": 0.0003445855223846396,
     "untraced_causes": [
      "UNTRACED_LIGHT_BOUNDED"
     ],
@@ -248,7 +252,7 @@
   "prng_id": null,
   "project_hash_identity_masked": "095ce299f91d3c84a335de5c2f37bc23dbd46dc6d76645245db7d32622ff480c",
   "random_seed": null,
-  "result_hash": "95bfed84e4e3d70df54ac68bdf34d8aa14d6b9fdfd6737be40ffdb19e55493cb",
+  "result_hash": "61bc988f9b46c446c4e40eac1f178bb661b2b7560eac87f08c28776e33781a2f",
   "trace_hash": "3923766e772f712c2876dba21c787b4277e943bc0077a225151d2efc3887a34d",
   "warnings": []
  },
