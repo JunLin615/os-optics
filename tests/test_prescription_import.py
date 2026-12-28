@@ -288,6 +288,14 @@ def singlet(r1="50", r2="-50", t="5", sd="10", radius="radius", extra_header="",
     return directives + SINGLET.format(r1=r1, r2=r2, t=t, sd=sd, radius=radius, extra_header=extra_header, extra1=extra1, extra2=extra2)
 
 
+def test_a_rectangular_clear_aperture_is_read_independently_on_each_lens_face():
+    source = singlet(sd="", extra_header=",half_width_x,half_width_y", extra1=",2,3", extra2=",3,2")
+    lens = models_by_id(imported(source))["prescription-L1"].model
+    front, rear = lens.surfaces
+    assert front.clear_half_widths_mm == ("2", "3") and rear.clear_half_widths_mm == ("3", "2")
+    assert front.clear_radius_mm is None and rear.clear_radius_mm is None
+
+
 @pytest.mark.parametrize("unit, values, expected", [
     ("m", ("0.05", "0.005", "0.01"), ("50", "5", "10")), ("cm", ("5", "0.5", "1"), ("50", "5", "10")),
     ("in", ("2", "0.2", "0.4"), ("50.8", "5.08", "10.16")), ("mm", ("50", "5", "10"), ("50", "5", "10")),
@@ -805,8 +813,8 @@ ERROR_CASES = [
     ("mirror-in-glass", HEADER + "1,50,5,N-BK7,10\n2,-50,-5,MIRROR,10\n3,50,-5,,10\n", {}, E.UNSUPPORTED_FEATURE, {"row": 3}),
     ("hole-in-a-lens", singlet(extra_header=",hole_semi_diameter", extra1=",2", extra2=","), {}, E.UNSUPPORTED_FEATURE,
      {"row": 2, "column": "hole_semi_diameter"}),
-    ("rectangle-on-a-lens", singlet(sd="", extra_header=",half_width_x,half_width_y", extra1=",2,3", extra2=",,"), {}, E.UNSUPPORTED_FEATURE,
-     {"row": 2, "column": "half_width_x"}),
+    ("missing-rear-aperture-after-rectangular-front", singlet(sd="", extra_header=",half_width_x,half_width_y", extra1=",2,3", extra2=",,"),
+     {}, E.FIELD_MISSING, {"row": 3, "surface": "2", "column": "semi_diameter"}),
     ("rectangle-and-circle", singlet(extra_header=",half_width_x,half_width_y", extra1=",2,3", extra2=",,"), {}, E.VALUE_INVALID,
      {"row": 2, "column": "semi_diameter"}),
     ("half-a-rectangle", HEADER.replace("\n", ",half_width_x,half_width_y\n") + "1,-100,-10,MIRROR,,4,\n", {}, E.FIELD_MISSING,
