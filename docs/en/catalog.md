@@ -146,10 +146,17 @@ correction is necessary. Both wavelength and temperature must be in range.
 
 Check the [endpoint examples](../../tests/test_thermo_validity.py) with
 `os-optics catalog material SI_FREY2006 --at-nm 4000 --temperature-c=26.85`.
-The records specify 295 K for an omitted temperature. Above 300 K (26.85 °C)
+The records specify a 295 K reference. The CLI defaults to 20 °C, so set
+`--temperature-c=21.85` for 295 K. Above 300 K (26.85 °C)
 or in the 8–12 µm band, obtain another validated law. Even within range, a
 moving pole invalidates some Si points near 21.38386 K at 4 µm.
 Neither fit provides loss or thermal expansion.
+
+For the Fairfield PVD single crystal, [Howe et al., Table 3](https://doi.org/10.1364/OE.589723)
+gives an absolute index of about 2.43384 at 4 µm and 295 K. Use
+`ZNSE_HOWE2026_FAIRFIELD` in the [local catalog example](../engine/THERMAL.md#checking-the-fairfield-znse-sample)
+only within 1000–4500 nm and 30–325 K. This sample has no stated bulk loss.
+Catalog `2026-12-03.1` has `ZNSE` and lacks this separate sample ID.
 
 Inspect `thermo_optic`, `bulk_loss` and `bulk_loss_note` for the installed ID.
 In the [reported records](https://github.com/JunLin615/os-optics/issues/91),

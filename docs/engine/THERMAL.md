@@ -15,6 +15,40 @@ to the ordinary analyses. See the [user guide](../en/thermal.md) for a first req
 
 The request is [`ThermalSweepRequestV1`](../../src/os_optics/contracts/thermal.py) (`os-optics schema thermal-sweep-request`).
 
+## Checking the Fairfield ZnSe sample
+
+The [reference records](../../tests/fixtures/materials/redistributable_materials.json) include
+`ZNSE_HOWE2026_FAIRFIELD`, an absolute index fit for one PVD single crystal. The Fairfield table in
+[Supplement 1 v2](https://doi.org/10.6084/m9.figshare.31975719.v2) omits 12 exponent minus signs.
+[Howe et al., Table 3](https://doi.org/10.1364/OE.589723) gives negative exponents for the linear and
+cubic terms of S₃ and all five terms of each of λ₁ and λ₂. The record keeps the corrected columns
+in ascending powers of kelvin. Evaluate the pole polynomials in µm before squaring them.
+
+From the source root, run this Python example to make a local copy of the synthetic test catalog.
+The example preserves its test version and adds the three CHARMS records. It leaves the installed catalog unchanged.
+
+```python
+import json
+from pathlib import Path
+
+fixtures = Path("tests/fixtures")
+catalog = json.loads((fixtures / "catalog/test_optical_catalog.v2.json").read_bytes())
+library = json.loads((fixtures / "materials/redistributable_materials.json").read_bytes())
+ids = {"SI_FREY2006", "GE_FREY2006", "ZNSE_HOWE2026_FAIRFIELD"}
+catalog["schema_version"] = "3.6"
+catalog["materials"].extend(r["public"] for r in library["records"] if r["material_id"] in ids)
+with open("charms-catalog.json", "x", encoding="utf-8") as output:
+    json.dump(catalog, output)
+```
+
+```sh
+os-optics catalog --catalog charms-catalog.json material ZNSE_HOWE2026_FAIRFIELD --at-nm 4000 --temperature-c=21.85 --thickness-mm 10
+```
+
+At 295 K the fit gives `ir.at.n` ≈ 2.43384 and `ir.at.transmission.internal_transmittance` is null.
+The [CLI tests](../../tests/test_thermo_validity.py) check 1000–4500 nm and 30–325 K, including
+the boundaries. The MolTech CVD absorption point at 3800 nm belongs to a different sample.
+
 ## Expansion model
 
 The reference is the Project's own temperature `T0`, `environment.temperature_c`, 20 °C unless stated. A body with the linear

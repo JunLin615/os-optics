@@ -139,10 +139,17 @@ os-optics project budget-option selected.json --component W --material SILICON -
 | `GE_FREY2006` | 1900–5500 nm | 20–300 K | 3.948004 → 4.027821 |
 
 可用 `os-optics catalog material SI_FREY2006 --at-nm 4000 --temperature-c=26.85`
-核对[端点算例](../../tests/test_thermo_validity.py)。未给温度时记录指定 295 K。
+核对[端点算例](../../tests/test_thermo_validity.py)。记录的参考温度为 295 K。
+命令行默认使用 20 °C，计算 295 K 时请指定 `--temperature-c=21.85`。
 高于 300 K（26.85 °C）或在 8–12 µm 波段需另找经过验证的模型。
 即使在范围内，移动极点也会使 Si 在 4 µm、21.38386 K 附近的部分点失效。
 这两个拟合都不提供损耗或热膨胀。
+
+对 Fairfield 的 PVD 单晶 ZnSe，[Howe 等论文表 3](https://doi.org/10.1364/OE.589723)
+给出的拟合在 4 µm、295 K 下的绝对折射率约为 2.43384。
+[本地目录示例](../engine/THERMAL.md#checking-the-fairfield-znse-sample)中的
+`ZNSE_HOWE2026_FAIRFIELD` 仅适用于 1000–4500 nm、30–325 K，未给出体损耗。
+目录 `2026-12-03.1` 收录了 `ZNSE`，未收录这一独立样品 ID。
 
 请检查本机记录的 `thermo_optic`、`bulk_loss` 和 `bulk_loss_note`。
 在[报告所列记录](https://github.com/JunLin615/os-optics/issues/91)中，

@@ -169,7 +169,8 @@ def test_ohara_reference_index_is_unchanged_at_reported_wavelength(records):
 def charms_catalog(tmp_path, records):
     document = json.loads(FIXTURE_CATALOG.read_bytes())
     document["schema_version"] = "3.6"
-    document["materials"] += [records[material_id]["public"] for material_id in ("SI_FREY2006", "GE_FREY2006")]
+    ids = ("SI_FREY2006", "GE_FREY2006", "ZNSE_HOWE2026_FAIRFIELD")
+    document["materials"] += [records[material_id]["public"] for material_id in ids]
     path = tmp_path / "charms-catalog.json"
     path.write_text(json.dumps(document), encoding="utf-8")
     return path
@@ -180,6 +181,8 @@ def charms_catalog(tmp_path, records):
     ("SI_FREY2006", "26.85", 3.42671960911619, 3.44456641581698),
     ("GE_FREY2006", "-253.15", 3.94800425703609, 3.99173417932607),
     ("GE_FREY2006", "26.85", 4.02782051075831, 4.07844077286548),
+    ("ZNSE_HOWE2026_FAIRFIELD", "-243.15", 2.42018579648051, 2.43514727889781),
+    ("ZNSE_HOWE2026_FAIRFIELD", "51.85", 2.43569255685894, 2.45113608139139),
 ])
 def test_charms_catalog_cli_accepts_exact_endpoints_and_refuses_adjacent_outside_values(
     charms_catalog, capsys, material_id, temperature_c, expected_n, expected_group,
@@ -194,12 +197,35 @@ def test_charms_catalog_cli_accepts_exact_endpoints_and_refuses_adjacent_outside
     assert math.isfinite(point["gdd_mm2_per_mm"])
     assert "reason" not in point
 
-    direction = -math.inf if temperature_c == "-253.15" else math.inf
+    direction = -math.inf if float(temperature_c) < 0 else math.inf
     outside_c = math.nextafter(float(temperature_c), direction)
     assert main([*args, f"--temperature-c={outside_c}"]) == 0
     refused = json.loads(capsys.readouterr().out)["ir"]["at"]
     assert refused["n"] is None and "n_group" not in refused
     assert refused["reason"].startswith("MATERIAL_OUT_OF_RANGE:")
+
+
+def test_fairfield_reference_at_295_k_and_unknown_loss(charms_catalog, capsys):
+    # Independent decimal evaluation of Howe et al., Table 3, at both spectral limits and in the MWIR.
+    def lookup(nm):
+        assert main(["catalog", "--catalog", str(charms_catalog), "material", "ZNSE_HOWE2026_FAIRFIELD",
+                     "--at-nm", str(nm), "--temperature-c=21.85", "--thickness-mm", "10"]) == 0
+        return json.loads(capsys.readouterr().out)
+
+    for nm, expected in [(1000, 2.49003815468227), (4000, 2.43383989167088), (4500, 2.43197524458842)]:
+        result = lookup(nm)
+        assert result["ir"]["at"]["n"] == pytest.approx(expected, abs=5e-10)
+        assert result["material"]["convention"]["index"] == "ABSOLUTE"
+        assert "other_grade_absorption_references" not in result
+    for nm in (999.99, 4500.01):
+        refused = lookup(nm)["ir"]["at"]
+        assert refused["n"] is None and refused["reason"]
+
+    result = lookup(3800)
+    assert result["material"]["bulk_loss"] is None
+    assert result["ir"]["at"]["transmission"]["internal_transmittance"] is None
+    comparison, = result["other_grade_absorption_references"]
+    assert comparison["grade"] == "MolTech CVD ZnSe" and comparison["source_temperature_c"] is None
 
 
 def test_silicon_moving_pole_rejects_only_local_two_dimensional_neighbourhood(records):
