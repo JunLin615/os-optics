@@ -186,6 +186,8 @@
   {
    "beam_crossing_angle_deg": 0.0,
    "coherence_factor": 1.0,
+   "coherence_factor_max": 1.0,
+   "coherence_factor_min": 0.0,
    "coherence_length_mm": null,
    "coherence_margin": null,
    "combined_power_collinear_W": 0.00025524404609587355,
@@ -573,7 +575,7 @@
   "prng_id": null,
   "project_hash_identity_masked": "edc5ad67cc010b94968aa040defa8844779e07c1bbc2b9108c2c05211d86b9e5",
   "random_seed": null,
-  "result_hash": "7249f6da34169a52a8c5a95393b9b0a6b22a0d8ca316017d68c5c63fccdcd60f",
+  "result_hash": "9fad630a0baa39832a7a3916eda7ab0ee8153121d21af2d123fa6d3da9824b37",
   "trace_hash": "0a707a6164b07b6a107cfc1471b386878bfbf7944f2d17abd23128812f6ff934",
   "warnings": []
  },

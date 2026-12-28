@@ -297,6 +297,8 @@
   {
    "beam_crossing_angle_deg": 180.0,
    "coherence_factor": 1.0,
+   "coherence_factor_max": 1.0,
+   "coherence_factor_min": 0.0,
    "coherence_length_mm": null,
    "coherence_margin": null,
    "combined_power_collinear_W": 0.000909,
@@ -445,6 +447,8 @@
   {
    "beam_crossing_angle_deg": 0.0,
    "coherence_factor": 1.0,
+   "coherence_factor_max": 1.0,
+   "coherence_factor_min": 0.0,
    "coherence_length_mm": null,
    "coherence_margin": null,
    "combined_power_collinear_W": 0.0008902089824783419,
@@ -628,6 +632,8 @@
   {
    "beam_crossing_angle_deg": 180.0,
    "coherence_factor": 1.0,
+   "coherence_factor_max": 1.0,
+   "coherence_factor_min": 0.0,
    "coherence_length_mm": null,
    "coherence_margin": null,
    "combined_power_collinear_W": 0.000900009,
@@ -782,6 +788,8 @@
   {
    "beam_crossing_angle_deg": 0.0,
    "coherence_factor": 1.0,
+   "coherence_factor_max": 1.0,
+   "coherence_factor_min": 0.0,
    "coherence_length_mm": null,
    "coherence_margin": null,
    "combined_power_collinear_W": 0.0008983293933057207,
@@ -965,6 +973,8 @@
   {
    "beam_crossing_angle_deg": 180.0,
    "coherence_factor": 1.0,
+   "coherence_factor_max": 1.0,
+   "coherence_factor_min": 0.0,
    "coherence_length_mm": null,
    "coherence_margin": null,
    "combined_power_collinear_W": 0.0009000000089999999,
@@ -1119,6 +1129,8 @@
   {
    "beam_crossing_angle_deg": 0.0,
    "coherence_factor": 1.0,
+   "coherence_factor_max": 1.0,
+   "coherence_factor_min": 0.0,
    "coherence_length_mm": null,
    "coherence_margin": null,
    "combined_power_collinear_W": 0.0009000304789897736,
@@ -1302,6 +1314,8 @@
   {
    "beam_crossing_angle_deg": 180.0,
    "coherence_factor": 1.0,
+   "coherence_factor_max": 1.0,
+   "coherence_factor_min": 0.0,
    "coherence_length_mm": null,
    "coherence_margin": null,
    "combined_power_collinear_W": 0.0009000000000089999,
@@ -1456,6 +1470,8 @@
   {
    "beam_crossing_angle_deg": 180.0,
    "coherence_factor": 1.0,
+   "coherence_factor_max": 1.0,
+   "coherence_factor_min": 0.0,
    "coherence_length_mm": null,
    "coherence_margin": null,
    "combined_power_collinear_W": 9.899999999999995e-06,
@@ -1604,6 +1620,8 @@
   {
    "beam_crossing_angle_deg": 0.0,
    "coherence_factor": 1.0,
+   "coherence_factor_max": 1.0,
+   "coherence_factor_min": 0.0,
    "coherence_length_mm": null,
    "coherence_margin": null,
    "combined_power_collinear_W": 8.90210033780015e-06,
@@ -1787,6 +1805,8 @@
   {
    "beam_crossing_angle_deg": 180.0,
    "coherence_factor": 1.0,
+   "coherence_factor_max": 1.0,
+   "coherence_factor_min": 0.0,
    "coherence_length_mm": null,
    "coherence_margin": null,
    "combined_power_collinear_W": 9.000899999999995e-06,
@@ -1941,6 +1961,8 @@
   {
    "beam_crossing_angle_deg": 0.0,
    "coherence_factor": 1.0,
+   "coherence_factor_max": 1.0,
+   "coherence_factor_min": 0.0,
    "coherence_length_mm": null,
    "coherence_margin": null,
    "combined_power_collinear_W": 8.983301713053511e-06,
@@ -2124,6 +2146,8 @@
   {
    "beam_crossing_angle_deg": 180.0,
    "coherence_factor": 1.0,
+   "coherence_factor_max": 1.0,
+   "coherence_factor_min": 0.0,
    "coherence_length_mm": null,
    "coherence_margin": null,
    "combined_power_collinear_W": 9.000000899999995e-06,
@@ -2278,6 +2302,8 @@
   {
    "beam_crossing_angle_deg": 0.0,
    "coherence_factor": 1.0,
+   "coherence_factor_max": 1.0,
+   "coherence_factor_min": 0.0,
    "coherence_length_mm": null,
    "coherence_margin": null,
    "combined_power_collinear_W": 9.000304442560312e-06,
@@ -2461,6 +2487,8 @@
   {
    "beam_crossing_angle_deg": 180.0,
    "coherence_factor": 1.0,
+   "coherence_factor_max": 1.0,
+   "coherence_factor_min": 0.0,
    "coherence_length_mm": null,
    "coherence_margin": null,
    "combined_power_collinear_W": 9.08999999999999e-07,
@@ -2609,6 +2637,8 @@
   {
    "beam_crossing_angle_deg": 0.0,
    "coherence_factor": 1.0,
+   "coherence_factor_max": 1.0,
+   "coherence_factor_min": 0.0,
    "coherence_length_mm": null,
    "coherence_margin": null,
    "combined_power_collinear_W": 8.902112954693911e-07,
@@ -2792,6 +2822,8 @@
   {
    "beam_crossing_angle_deg": 180.0,
    "coherence_factor": 1.0,
+   "coherence_factor_max": 1.0,
+   "coherence_factor_min": 0.0,
    "coherence_length_mm": null,
    "coherence_margin": null,
    "combined_power_collinear_W": 9.000089999999991e-07,
@@ -2946,6 +2978,8 @@
   {
    "beam_crossing_angle_deg": 0.0,
    "coherence_factor": 1.0,
+   "coherence_factor_max": 1.0,
+   "coherence_factor_min": 0.0,
    "coherence_length_mm": null,
    "coherence_margin": null,
    "combined_power_collinear_W": 8.983310353686071e-07,
@@ -3129,6 +3163,8 @@
   {
    "beam_crossing_angle_deg": 180.0,
    "coherence_factor": 1.0,
+   "coherence_factor_max": 1.0,
+   "coherence_factor_min": 0.0,
    "coherence_length_mm": null,
    "coherence_margin": null,
    "combined_power_collinear_W": 9.000000089999991e-07,
@@ -3283,6 +3319,8 @@
   {
    "beam_crossing_angle_deg": 180.0,
    "coherence_factor": 1.0,
+   "coherence_factor_max": 1.0,
+   "coherence_factor_min": 0.0,
    "coherence_length_mm": null,
    "coherence_margin": null,
    "combined_power_collinear_W": 9.899999999999983e-09,
@@ -3431,6 +3469,8 @@
   {
    "beam_crossing_angle_deg": 0.0,
    "coherence_factor": 1.0,
+   "coherence_factor_max": 1.0,
+   "coherence_factor_min": 0.0,
    "coherence_length_mm": null,
    "coherence_margin": null,
    "combined_power_collinear_W": 8.902126949364673e-09,
@@ -3614,6 +3654,8 @@
   {
    "beam_crossing_angle_deg": 180.0,
    "coherence_factor": 1.0,
+   "coherence_factor_max": 1.0,
+   "coherence_factor_min": 0.0,
    "coherence_length_mm": null,
    "coherence_margin": null,
    "combined_power_collinear_W": 9.000899999999985e-09,
@@ -3768,6 +3810,8 @@
   {
    "beam_crossing_angle_deg": 0.0,
    "coherence_factor": 1.0,
+   "coherence_factor_max": 1.0,
+   "coherence_factor_min": 0.0,
    "coherence_length_mm": null,
    "coherence_margin": null,
    "combined_power_collinear_W": 8.983319409049463e-09,
@@ -3951,6 +3995,8 @@
   {
    "beam_crossing_angle_deg": 180.0,
    "coherence_factor": 1.0,
+   "coherence_factor_max": 1.0,
+   "coherence_factor_min": 0.0,
    "coherence_length_mm": null,
    "coherence_margin": null,
    "combined_power_collinear_W": 9.089999999999981e-10,
@@ -4099,6 +4145,8 @@
   {
    "beam_crossing_angle_deg": 0.0,
    "coherence_factor": 1.0,
+   "coherence_factor_max": 1.0,
+   "coherence_factor_min": 0.0,
    "coherence_length_mm": null,
    "coherence_margin": null,
    "combined_power_collinear_W": 8.902141594022589e-10,
@@ -4282,6 +4330,8 @@
   {
    "beam_crossing_angle_deg": 180.0,
    "coherence_factor": 1.0,
+   "coherence_factor_max": 1.0,
+   "coherence_factor_min": 0.0,
    "coherence_length_mm": null,
    "coherence_margin": null,
    "combined_power_collinear_W": 9.000089999999981e-10,
@@ -4436,6 +4486,8 @@
   {
    "beam_crossing_angle_deg": 180.0,
    "coherence_factor": 1.0,
+   "coherence_factor_max": 1.0,
+   "coherence_factor_min": 0.0,
    "coherence_length_mm": null,
    "coherence_margin": null,
    "combined_power_collinear_W": 9.899999999999972e-12,
@@ -4584,6 +4636,8 @@
   {
    "beam_crossing_angle_deg": 0.0,
    "coherence_factor": 1.0,
+   "coherence_factor_max": 1.0,
+   "coherence_factor_min": 0.0,
    "coherence_length_mm": null,
    "coherence_margin": null,
    "combined_power_collinear_W": 8.902156218537704e-12,
@@ -4767,6 +4821,8 @@
   {
    "beam_crossing_angle_deg": 180.0,
    "coherence_factor": 1.0,
+   "coherence_factor_max": 1.0,
+   "coherence_factor_min": 0.0,
    "coherence_length_mm": null,
    "coherence_margin": null,
    "combined_power_collinear_W": 9.089999999999971e-13,
@@ -4915,6 +4971,8 @@
   {
    "beam_crossing_angle_deg": 180.0,
    "coherence_factor": 1.0,
+   "coherence_factor_max": 1.0,
+   "coherence_factor_min": 0.0,
    "coherence_length_mm": null,
    "coherence_margin": null,
    "combined_power_collinear_W": 0.0010081,
@@ -5075,6 +5133,8 @@
   {
    "beam_crossing_angle_deg": 180.0,
    "coherence_factor": 1.0,
+   "coherence_factor_max": 1.0,
+   "coherence_factor_min": 0.0,
    "coherence_length_mm": null,
    "coherence_margin": null,
    "combined_power_collinear_W": 0.0011,
@@ -5223,6 +5283,8 @@
   {
    "beam_crossing_angle_deg": 180.0,
    "coherence_factor": 1.0,
+   "coherence_factor_max": 1.0,
+   "coherence_factor_min": 0.0,
    "coherence_length_mm": null,
    "coherence_margin": null,
    "combined_power_collinear_W": 0.0010000081,
@@ -5389,6 +5451,8 @@
   {
    "beam_crossing_angle_deg": 180.0,
    "coherence_factor": 1.0,
+   "coherence_factor_max": 1.0,
+   "coherence_factor_min": 0.0,
    "coherence_length_mm": null,
    "coherence_margin": null,
    "combined_power_collinear_W": 0.0010000000081,
@@ -5555,6 +5619,8 @@
   {
    "beam_crossing_angle_deg": 180.0,
    "coherence_factor": 1.0,
+   "coherence_factor_max": 1.0,
+   "coherence_factor_min": 0.0,
    "coherence_length_mm": null,
    "coherence_margin": null,
    "combined_power_collinear_W": 0.0010000000000081,
@@ -5721,6 +5787,8 @@
   {
    "beam_crossing_angle_deg": 0.0,
    "coherence_factor": 1.0,
+   "coherence_factor_max": 1.0,
+   "coherence_factor_min": 0.0,
    "coherence_length_mm": null,
    "coherence_margin": null,
    "combined_power_collinear_W": 0.00011879101752251765,
@@ -5920,6 +5988,8 @@
   {
    "beam_crossing_angle_deg": 0.0,
    "coherence_factor": 1.0,
+   "coherence_factor_max": 1.0,
+   "coherence_factor_min": 0.0,
    "coherence_length_mm": null,
    "coherence_margin": null,
    "combined_power_collinear_W": 8.011901659224524e-06,
@@ -6103,6 +6173,8 @@
   {
    "beam_crossing_angle_deg": 0.0,
    "coherence_factor": 1.0,
+   "coherence_factor_max": 1.0,
+   "coherence_factor_min": 0.0,
    "coherence_length_mm": null,
    "coherence_margin": null,
    "combined_power_collinear_W": 8.084979318317467e-06,
@@ -6286,6 +6358,8 @@
   {
    "beam_crossing_angle_deg": 0.0,
    "coherence_factor": 1.0,
+   "coherence_factor_max": 1.0,
+   "coherence_factor_min": 0.0,
    "coherence_length_mm": null,
    "coherence_margin": null,
    "combined_power_collinear_W": 8.100273669905728e-06,
@@ -6469,6 +6543,8 @@
   {
    "beam_crossing_angle_deg": 0.0,
    "coherence_factor": 1.0,
+   "coherence_factor_max": 1.0,
+   "coherence_factor_min": 0.0,
    "coherence_length_mm": null,
    "coherence_margin": null,
    "combined_power_collinear_W": 0.00010167960669428265,
@@ -6676,6 +6752,8 @@
   {
    "beam_crossing_angle_deg": 0.0,
    "coherence_factor": 1.0,
+   "coherence_factor_max": 1.0,
+   "coherence_factor_min": 0.0,
    "coherence_length_mm": null,
    "coherence_margin": null,
    "combined_power_collinear_W": 9.996953001023217e-05,
@@ -6883,6 +6961,8 @@
   {
    "beam_crossing_angle_deg": 0.0,
    "coherence_factor": 1.0,
+   "coherence_factor_max": 1.0,
+   "coherence_factor_min": 0.0,
    "coherence_length_mm": null,
    "coherence_margin": null,
    "combined_power_collinear_W": 9.999869935667011e-05,
@@ -7090,6 +7170,8 @@
   {
    "beam_crossing_angle_deg": 0.0,
    "coherence_factor": 1.0,
+   "coherence_factor_max": 1.0,
+   "coherence_factor_min": 0.0,
    "coherence_length_mm": null,
    "coherence_margin": null,
    "combined_power_collinear_W": 8.011927434620334e-09,
@@ -7273,6 +7355,8 @@
   {
    "beam_crossing_angle_deg": 0.0,
    "coherence_factor": 1.0,
+   "coherence_factor_max": 1.0,
+   "coherence_factor_min": 0.0,
    "coherence_length_mm": null,
    "coherence_margin": null,
    "combined_power_collinear_W": 8.084995620314723e-09,
@@ -7456,6 +7540,8 @@
   {
    "beam_crossing_angle_deg": 0.0,
    "coherence_factor": 1.0,
+   "coherence_factor_max": 1.0,
+   "coherence_factor_min": 0.0,
    "coherence_length_mm": null,
    "coherence_margin": null,
    "combined_power_collinear_W": 8.011953227420094e-12,
@@ -8436,7 +8522,7 @@
   "prng_id": null,
   "project_hash_identity_masked": "dfe3adcde8e85ace893e70af1c1baff1c052f33d0ee1d44bbdb0fed33ea5b470",
   "random_seed": null,
-  "result_hash": "c3e35bc54c9c6de556d77cdfd40d09f7492aba522575f2d1e86c4d78c900ebff",
+  "result_hash": "419f146ba10eb7e93a3c960ac4105f99ab82b55bce920adc20d35014b12fda23",
   "trace_hash": "de085be00517c7b22557b721c28e7938c909edcf9810754391b745d05c9185e5",
   "warnings": []
  },

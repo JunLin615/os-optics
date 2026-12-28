@@ -10,7 +10,7 @@ source of its group through its polarized part only (``optics/interference/sourc
 
 Where a pass the two beams do not share states no phase at the line (``phase_open``) their phase difference and combined power
 are stated at the trace's default interface phases, ``value_basis`` naming the passes (where such a pass also states no
-optical path they have no value, and ``phase_statement`` says which passes leave the phase open); where a differing pass
+optical path, the estimate uses the thin-element path if available); where a differing pass
 neither states nor bounds its group delay, the coherence quantities are stated at no added delay there, ``value_basis``
 naming it. Two nearly collinear beams then also have the range of their combined power over every phase,
 
@@ -78,12 +78,25 @@ def open_pass_ids(a: tuple[str, ...], b: tuple[str, ...]) -> list[str]:
 def thin_element_pass_ids(a: tuple[str, ...], b: tuple[str, ...]) -> list[str]:
     """The short ids of the passes two beams do not share through an element that states no optical path, where every such
     pass is an ideal or tabulated thin lens, a Faraday rotator or a grating (``THIN_PATH_EVENTS``): their phase difference is
-    then estimated with the thin-element path (``AssumedInput.THIN_ELEMENT_PATH``), their optical path difference not. Empty
+    then estimated with the thin-element path (``AssumedInput.THIN_ELEMENT_PATH``), as is their optical path difference. Empty
     where none differs or a differing one is a modulator pass of open phase, which has no such estimate."""
     keys = [key for key in differing_passes(a, b) if any(event in key for event in NO_OPTICAL_PATH_EVENTS)]
     if not keys or not all(any(event in key for event in THIN_PATH_EVENTS) for key in keys):
         return []
     return sorted({pass_id(key) for key in keys})
+
+
+def chief_path(rec: ArrivalRecord) -> tuple[float | None, ValueBasis | None]:
+    """Chief path on the thin-element convention. An isolated order adds no registration phase.
+    Only a pair sharing the orders can use their relative groove phase.
+    """
+    if rec.ray_opl_defined:
+        return rec.opl_mm, None
+    ids = thin_element_pass_ids(rec.delays, ())
+    if not ids:
+        return None, None
+    return rec.opl_mm + rec.thin_path_mm, ValueBasis(kind=ValueKind.ESTIMATE, assumed=(
+        Assumed(input=AssumedInput.THIN_ELEMENT_PATH, at=tuple(ids)),))
 
 
 def groove_path_difference(a: ArrivalRecord, b: ArrivalRecord) -> float:
@@ -266,13 +279,15 @@ def _analyse_pair(a: ArrivalRecord, b: ArrivalRecord, cfg: NumericalConfig,
               crossing_angle_deg=alpha_deg)
 
     # --------------------------------------------------------------------------------------- OPL / OPD
-    # (the trace's lengths, used below for the fringes only: behind an element that states no optical path they are no path length)
-    fields["optical_path_length_mm_a"] = a.opl_mm if a.ray_opl_defined else None
-    fields["optical_path_length_mm_b"] = b.opl_mm if b.ray_opl_defined else None
+    bases: dict[str, ValueBasis] = {}
+    for key, rec in (("optical_path_length_mm_a", a), ("optical_path_length_mm_b", b)):
+        fields[key], entry = chief_path(rec)
+        if entry is not None:
+            bases[key] = entry
     opd = a.opl_mm - b.opl_mm
     opd_open = path_open(a.delays, b.delays)
     # (a pass one beam makes and the other does not through an ideal or tabulated thin lens, a Faraday rotator or a grating:
-    # no optical path difference -- the error of any estimate of it is not bounded -- but the phase is estimated with the
+    # the estimated path difference has no error bound. The phase uses the
     # thin-element path, the lens's paraxial -n h^2 / 2f at the chief ray's height, a shared grating order's groove phase
     # (groove_path_difference) and nothing for the others, no substrate
     # path, named by an ESTIMATE entry (THIN_ELEMENT_PATH), with the combined power's range over every phase beside it. A
@@ -283,6 +298,10 @@ def _analyse_pair(a: ArrivalRecord, b: ArrivalRecord, cfg: NumericalConfig,
     thin_opd = ((a.opl_mm + a.thin_path_mm) - (b.opl_mm + b.thin_path_mm) + groove_path_difference(a, b)) if thin_ids else opd
     if not opd_open:
         fields["optical_path_difference_mm"] = opd
+    elif thin_ids:
+        fields["optical_path_difference_mm"] = thin_opd
+        bases["optical_path_difference_mm"] = ValueBasis(kind=ValueKind.ESTIMATE, assumed=(
+            Assumed(input=AssumedInput.THIN_ELEMENT_PATH, at=tuple(thin_ids)),))
     fields["incoherent_power_sum_W"] = a.power_W + b.power_W
 
     # ---------------------------------------------------------------------------------- coherence
@@ -295,7 +314,7 @@ def _analyse_pair(a: ArrivalRecord, b: ArrivalRecord, cfg: NumericalConfig,
         fields["polarization_overlap"] = polarization_overlap(field_3d(a.jones[None, :], a.e1[None, :], a.e2[None, :])[0],
                                                               field_3d(b.jones[None, :], b.e1[None, :], b.e2[None, :])[0])
         return InterferenceResult(status=Status.NOT_APPLICABLE, issue_codes=tuple(sorted({i.code.value for i in issues})),
-                                  **base, **fields), issues
+                                  **base, **fields, value_basis=bases or None), issues
     # the envelopes' relative delay: the difference of the chief rays' group optical paths, known when the two beams crossed
     # the same passes of undetermined group delay, and known within the sum of the coatings' group-delay bounds when every
     # pass they do not share carries one (optics/interference/coherence.py)
@@ -311,7 +330,6 @@ def _analyse_pair(a: ArrivalRecord, b: ArrivalRecord, cfg: NumericalConfig,
     assumed: list[Assumed] = []
     if unstated:
         assumed.append(Assumed(input=AssumedInput.UNSTATED_GROUP_DELAY_ZERO, at=unstated, value=0.0, unit="fs"))
-    bases: dict[str, ValueBasis] = {}
     if delay is not None:
         fields["group_path_difference_mm"] = delay
         if bound:
@@ -333,6 +351,11 @@ def _analyse_pair(a: ArrivalRecord, b: ArrivalRecord, cfg: NumericalConfig,
         # (a revival anywhere the bounded delays allow; at the traced delay where no bound applies)
         revival = model.revival_within(delay, bound or 0.0, a.gdd_mm2 - b.gdd_mm2, trains) if trains else 0.0
         spread = model.spread(bound) if bound else 0.0
+        if bound is None:
+            fields.update(coherence_factor_min=0.0, coherence_factor_max=1.0)
+        if bound != 0.0 and not getattr(model, "assumed", False):
+            fields["coherence_sensitivity_per_mm"] = model.spread(1.0)
+            fields["coherence_sensitivity_at"] = tuple(sorted({pass_id(x) for x in differing_passes(a.delays, b.delays)}))
         if mixed:
             assumed.append(Assumed(input=AssumedInput.UNSTATED_PHASE_AS_INTERFACE, at=mixed))
         if revival is None or revival >= REVIVAL_NEGLIGIBLE:
@@ -459,7 +482,7 @@ def _analyse_pair(a: ArrivalRecord, b: ArrivalRecord, cfg: NumericalConfig,
         phase_basis = ValueBasis(kind=ValueKind.ESTIMATE, assumed=(
             *((Assumed(input=AssumedInput.UNSTATED_PHASE_AS_INTERFACE, at=coating_ids),) if coating_ids else ()),
             *((Assumed(input=AssumedInput.THIN_ELEMENT_PATH, at=tuple(thin_ids)),) if thin_ids else ())))
-        if thin_ids:  # (the optical path difference stays without a value: the statement says what gives it)
+        if thin_ids:
             fields["phase_statement"] = _phase_statement(open_ids, ranged=False, path_known=False)
         fields["phase_difference_rad"] = reported_phase(phase_difference)
         bases["phase_difference_rad"] = merge_bases(phase_basis, orthogonal_basis, monotone=None)  # type: ignore[assignment]
@@ -564,11 +587,11 @@ def _analyse_pair(a: ArrivalRecord, b: ArrivalRecord, cfg: NumericalConfig,
                 if power_basis is not None:
                     bases["combined_power_collinear_W"] = power_basis
             largest = None
-            if open_ids and not counter_propagating:
+            if (open_ids or unstated) and not counter_propagating:
                 # the phase is open: the power's range over every phase, cos(phi) in [-1, 1], at the largest degree of
                 # coherence the coatings' group-delay bounds allow (1 where a differing pass bounds no delay) and the largest
                 # polarization overlap the unstated phases allow (1 where a pass mixes s and p)
-                g_max = fields.get("coherence_factor_max", share if unstated else gamma)
+                g_max = share if unstated else fields.get("coherence_factor_max", gamma)
                 largest = 2.0 * math.sqrt(pa * pb) * (1.0 if mixed else eta_pol) * g_max * eta_sp
                 if opd_open:
                     fields["phase_statement"] = _phase_statement(open_ids, ranged=True, path_known=False)
@@ -577,9 +600,8 @@ def _analyse_pair(a: ArrivalRecord, b: ArrivalRecord, cfg: NumericalConfig,
                 # (one line states its coherence length, the other none, and the paths' group-delay dispersions differ or
                 # coatings of bounded group delay differ: a shorter length of the unstated line, or a delay those bounds
                 # allow, moves the phase of the degree of coherence as well as its magnitude, so the power takes every
-                # phase of the cross term up to the largest degree of coherence, ``coherence_factor_max``; the polarized
-                # share where a differing pass bounds no delay)
-                g_max = fields.get("coherence_factor_max", share if unstated else gamma)
+                # phase of the cross term up to the largest degree of coherence, ``coherence_factor_max``)
+                g_max = fields.get("coherence_factor_max", gamma)
                 largest = 2.0 * math.sqrt(pa * pb) * eta_pol * g_max * eta_sp
             if largest is not None:
                 # A projection cannot exceed the magnitude. Enclose a last-bit overshoot at the reached end only,

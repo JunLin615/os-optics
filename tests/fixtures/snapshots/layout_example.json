@@ -340,7 +340,7 @@
   "prng_id": null,
   "project_hash_identity_masked": "f40a2bf024d982414c6d6fc65e332e6c9d5fafd01e201238e98a0a43b5f011dc",
   "random_seed": null,
-  "result_hash": "53fed4df7d4146ae438a49c931ea171df3b080f29ca8d5ec8c66247113f737d7",
+  "result_hash": "4d4b1462a565d88383d632c857c0ada77d198a90fdebecbc115eae5eab9c6dc8",
   "trace_hash": "1f6083a3c100e0870d2735597717f237803ae35537d524857560d7e890e244d9",
   "warnings": []
  },
@@ -416,9 +416,9 @@
        "wavelength_nm": 532.0
       },
       "geometric_length_mm": 280.0,
-      "optical_path_length_mm": null,
+      "optical_path_length_mm": 280.0,
       "path_id": "L#0",
-      "phase_rad": null,
+      "phase_rad": 1.818817,
       "polarization": {
        "ex": [
         3.140184917367549e-16,
@@ -522,6 +522,30 @@
       2.842170943040401e-14,
       3.197442310920451e-14
      ],
+     "value_basis": {
+      "beam.optical_path_length_mm": {
+       "assumed": [
+        {
+         "at": [
+          "Lens/lens:thin_lens:-"
+         ],
+         "input": "THIN_ELEMENT_PATH"
+        }
+       ],
+       "kind": "ESTIMATE"
+      },
+      "beam.phase_rad": {
+       "assumed": [
+        {
+         "at": [
+          "Lens/lens:thin_lens:-"
+         ],
+         "input": "THIN_ELEMENT_PATH"
+        }
+       ],
+       "kind": "ESTIMATE"
+      }
+     },
      "within_acceptance": null
     }
    ],

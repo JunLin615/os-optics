@@ -405,7 +405,7 @@ def _file_mask(mask: FileMaskV1, mask_files: Any, shape: tuple[int, int]) -> tup
     return phase.astype(np.float64), None if amplitude is None else amplitude.astype(np.float64)
 
 
-def _field_file(illumination: FieldIlluminationV1, files: Any, shape: tuple[int, int]) -> tuple[np.ndarray, list[dict[str, Any]]]:
+def _field_file(illumination: FieldIlluminationV1, files: Any, shape: tuple[int, int]) -> tuple[np.ndarray, list[dict[str, Any]], str | None]:
     """The complex field of a ``FIELD`` illumination's file (``field_re`` + i ``field_im``, sqrt(W/mm^2)), checked like a mask file,
     and the model-scope findings of its light the file states (``model_scope_json``: ``results.field.field_npz``)."""
 
@@ -425,7 +425,11 @@ def _field_file(illumination: FieldIlluminationV1, files: Any, shape: tuple[int,
     for part, array in zip(("field_re", "field_im"), parts):
         if array is None or array.shape != shape or array.dtype.kind not in "fiu" or not np.isfinite(array).all():
             raise _Unavailable(MASK_FILE_INVALID, f"field file {name!r}: {part} must be finite numbers of shape {list(shape)} (rows, columns)")
-    return parts[0].astype(np.float64) + 1j * parts[1].astype(np.float64), _file_scope(arrays.get("model_scope_json"), name)
+    reference = arrays.get("phase_reference")
+    if reference is not None and (reference.shape != (1,) or reference[0] != UNDETERMINED_CONSTANT):
+        raise _Unavailable(MASK_FILE_INVALID, f"field file {name!r}: invalid phase_reference")
+    return (parts[0].astype(np.float64) + 1j * parts[1].astype(np.float64), _file_scope(arrays.get("model_scope_json"), name),
+            None if reference is None else UNDETERMINED_CONSTANT)
 
 
 def _file_scope(text: Any, name: str) -> list[dict[str, Any]]:
@@ -639,7 +643,7 @@ def _pupil_field(request: PupilFieldRequestV1, mask_files: Any, handoff: Any) ->
         fields = [np.where(inside, amplitude, 0.0).astype(np.complex128)]
         gaussian_radius = min(illumination.radius_mm)
     elif isinstance(illumination, FieldIlluminationV1):
-        given, scope = _field_file(illumination, mask_files, (ny, nx))
+        given, scope, phase_reference = _field_file(illumination, mask_files, (ny, nx))
         incident = float(np.sum(np.abs(given) ** 2)) * cell
         fields = [np.where(inside, given, 0.0).astype(np.complex128)]
     else:

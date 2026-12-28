@@ -233,6 +233,8 @@
   {
    "beam_crossing_angle_deg": 180.0,
    "coherence_factor": 1.0,
+   "coherence_factor_max": 1.0,
+   "coherence_factor_min": 0.0,
    "coherence_length_mm": null,
    "coherence_margin": null,
    "combined_power_collinear_W": 0.0007500000000000001,
@@ -381,6 +383,8 @@
   {
    "beam_crossing_angle_deg": 180.0,
    "coherence_factor": 1.0,
+   "coherence_factor_max": 1.0,
+   "coherence_factor_min": 0.0,
    "coherence_length_mm": null,
    "coherence_margin": null,
    "combined_power_collinear_W": 0.0005625000000000002,
@@ -541,6 +545,8 @@
   {
    "beam_crossing_angle_deg": 0.0,
    "coherence_factor": 1.0,
+   "coherence_factor_max": 1.0,
+   "coherence_factor_min": 0.0,
    "coherence_length_mm": null,
    "coherence_margin": null,
    "combined_power_collinear_W": 0.000549630139581598,
@@ -740,6 +746,8 @@
   {
    "beam_crossing_angle_deg": 180.0,
    "coherence_factor": 1.0,
+   "coherence_factor_max": 1.0,
+   "coherence_factor_min": 0.0,
    "coherence_length_mm": null,
    "coherence_margin": null,
    "combined_power_collinear_W": 0.0003750000000000001,
@@ -1136,7 +1144,7 @@
   "prng_id": null,
   "project_hash_identity_masked": "582ef478f90c10c5022d93a3fee30f0740999ea0fd449fe81e541a024c5ee3d5",
   "random_seed": null,
-  "result_hash": "34c1fa1e69624d84fae6b7602351630e9a97535da2beb0b8dfe091bd4a0a4bc3",
+  "result_hash": "02476eaee11adceef23846daceb5b245e1057e74bbfd8d3465d1cbeb21787f92",
   "trace_hash": "67f875f166d718f8bcf4ec9100c1c8e5abf08036dbdbb3cbb1759c6c80bd4ad4",
   "warnings": [
    "MAX_PATHS: the run's trace budget was reached (13 trace steps): 2 beam branches not traced, 1 beam path cut short; they carry 0.00025 W (25 % of the launched power), which the results do not include"

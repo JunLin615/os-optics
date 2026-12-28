@@ -319,7 +319,7 @@ def test_a_source_without_a_stated_coherence_is_not_given_a_degree_of_coherence_
 
 def test_a_differing_coating_without_a_bound_states_the_coherence_on_the_traces_convention(catalog):
     """The mirrors' coatings bound no delay: the coherence is stated at the traced delay -- no added delay at their passes,
-    named in value_basis -- with no interval, and a target on it is reported and not decided. Independent reference: the
+    named in value_basis -- with the full interval, and a target on it is reported and not decided. Independent reference: the
     same interferometer whose mirrors bound their delays has the same traced group path difference and coherence (the
     bound only adds the interval)."""
     document = bounded_catalog(unbounded_kinds=("DIELECTRIC_HIGH_REFLECTOR",))
@@ -336,7 +336,7 @@ def test_a_differing_coating_without_a_bound_states_the_coherence_on_the_traces_
     assert pair.group_path_difference_mm == bounded.group_path_difference_mm
     assert pair.coherence_factor == bounded.coherence_factor == pytest.approx(math.exp(-((group_excess / lc) ** 2)), abs=1e-9)
     assert pair.fringe_visibility == bounded.fringe_visibility
-    assert pair.group_delay_bound_mm is None and pair.coherence_factor_min is None and pair.coherence_factor_max is None
+    assert pair.group_delay_bound_mm is None and (pair.coherence_factor_min, pair.coherence_factor_max) == (0.0, 1.0)
     assert not [i for i in run.result.issues if i.code.value == "COHERENCE_UNDEFINED"]
     entry = pair.value_basis["coherence_factor"]
     assert entry.kind.value == "ESTIMATE"
@@ -354,8 +354,8 @@ def test_a_catalog_without_bounds_records_its_passes_as_before():
     document = catalog_document()
     run = _ideal_run(example_project_of_kind("two_beam_interference", document).payload(), document)
     (pair,) = run.result.interference
-    # (no bound: the coherence on the trace's convention, no interval)
-    assert pair.group_delay_bound_mm is None and pair.coherence_factor_min is None
+    # (no bound: the coherence on the trace's convention, full interval)
+    assert pair.group_delay_bound_mm is None and (pair.coherence_factor_min, pair.coherence_factor_max) == (0.0, 1.0)
     assert pair.value_basis["coherence_factor"].assumed[0].input.value == "UNSTATED_GROUP_DELAY_ZERO"
     entries = [e for o in run.result.observations for a in o.arrivals for e in a.group_delay_unknown_at]
     assert entries and not any("<=" in e for e in entries)

@@ -1612,23 +1612,28 @@ coatings state exactly the default phases gives the same power (`tests/test_boun
 stated phase at the line (an element without a thickness, a coating without a stated phase, bounded or not), it is the
 value at the default phases with that entry, and a target on it is reported and not decided; where such a pass also
 states no optical path (`path_open`: an ideal or tabulated thin lens, a Faraday rotator, a grating) the optical path
-difference is None -- the element's own path is not modelled, and the error of any estimate of it has no bound -- and the
-phase difference and the combined power are stated on the thin-element path (a lens's paraxial `-n h^2 / 2f` at the chief
+difference, phase difference and combined power use the thin-element path (a lens's paraxial `-n h^2 / 2f` at the chief
 ray's height, nothing for a rotator, at a grating both beams take in the same orders the groove phase `m K . (r_a - r_b)`
 of their hit points -- the grating equation's tangential shift `m K` is that phase across the grating, and the grooves'
 unstated registration cancels -- and nothing at a grating whose orders they do not share, no substrate path) with an
 `ESTIMATE` entry naming the passes
 (`THIN_ELEMENT_PATH`), beside the combined power's range over every phase, the statement of the estimate's bound; behind a
 modulator beam of open phase they are None (`PHASE_UNDEFINED`, informational, `phase_statement` naming the passes); the
-plane's coherent sum reads the arrivals, which state no optical path behind any of these elements, and keeps no value there
-(reference: `tests/test_thin_element_phase_estimate.py`). Passes both make alike cancel, and a coating pass
+plane's coherent sum with differing thin passes still gives only its range where the cross term is open.
+[The pair and chief path estimates](../../src/os_optics/optics/interference/two_beam.py) carry no finite path error bound.
+An arrival takes zero grating registration phase. Only a pair can use the relative groove phase. The handoff withholds
+these estimates, as do the per-ray wavefront and coherent map. A sampled field keeps relative phase with
+`phase_reference = UNDETERMINED_CONSTANT` through the field archive and pupil field. See
+[the phase tests](../../tests/test_thin_element_phase_estimate.py) and [field tests](../../tests/test_sampled_sources.py). Passes both make alike cancel, and a coating pass
 that states its phase (record `…#phase`) keeps the value without an entry (reference: `tests/test_phase_difference_open.py`).
 The fringe period and spatial overlap are geometry and do not depend on it. An oblique coating of unstated phase also
 changes the polarization of a beam that meets it in a state mixing s and p (its s and p phases differ by an unstated
 amount; the pass record carries the state): there the polarization overlap and the visibility are stated on the default
-phases with an entry naming those passes, and a coherent power's range takes every overlap up to 1. A differing pass that
-bounds no delay: the metrics at no added delay there (`UNSTATED_GROUP_DELAY_ZERO`), the ranges and bounds taking any
-delay. A pulse train keeps the metrics without a value (`COHERENCE_UNDEFINED`) only where a revival is not negligible
+phases with an entry naming those passes, and a coherent power's range takes every overlap up to 1. A differing pass can leave the delay unbounded. In that case the metrics assume no added delay there (`UNSTATED_GROUP_DELAY_ZERO`), with
+`coherence_factor_min/max` of 0 and 1. Both the collinear power and the whole-plane sum cover all phases up to
+full coherence of the interfering share, even for a stated carrier phase. When the spectrum or coherence length is
+stated, `coherence_sensitivity_per_mm` gives the coefficient of B above, and `coherence_sensitivity_at` names the
+differing passes. See [the stated-phase test](../../tests/test_source_coherence.py). A pulse train keeps the metrics without a value (`COHERENCE_UNDEFINED`) only where a revival is not negligible
 anywhere within `B` of the traced delay (the Gaussian line's coherence at the closest approach; a continuous spectrum's
 coherence need not fall with the delay, so with a bound it is not stated). The irradiance map and the exposure bounds keep treating differing
 passes as undetermined (fully coherent in the bounds). The coatings are read at the line's wavelength, as for their
@@ -2719,7 +2724,7 @@ is ledger `ELEMENT_TRANSMISSION_LOSS`; a lost share that depends on polarization
 element has no thickness in the trace: the Gaussian beam passes unchanged, the body's length and index act on nothing, and
 it states no optical path. So `ray_opl_defined` is false behind it (no phase or optical path length in the handoff, wavefront
 `RAY_OPL_UNDEFINED`), the pass is recorded as of undetermined group delay with the beam's polarization state (two beams that
-do not share it have no stated phase difference or coherence, section P6), and a linear optical network through it is refused
+do not share it have estimated phase difference and coherence, section P6), and a linear optical network through it is refused
 (`PHASE_UNDEFINED_FARADAY_ROTATOR`).
 
 An isolator is a path, not a property of the element: polarizer, rotator, analyzer, read with one source launched from each
@@ -2777,8 +2782,7 @@ is what each quantity of an order means. **Direction** is always available. **Po
 states TE = TM for every order at that wavelength and angle: the response then does not depend on the polarization, and an order keeps the state
 that arrives, as a deflector's table holds whichever polarization arrives. Otherwise efficiencies state no phase, so a mixed state's relative phase is open and `beam.polarization` is `null`. A surface whose share depends on it
 (a polarizer, a coated reflector or splitter, an interface off normal incidence, another grating) then opens its power too: from there
-on it is bounded by what it was. Such a beam forms no pair: a pair target whose selection may hold it reads `UNKNOWN`, `PHASE_UNDEFINED`, not a missing pair. **Phase** is not stated: `phase_rad` and the optical path length have no value behind the
-element, two beams' phase difference and coherence follow the rule of a pass of unstated delay (`delay_key`, with its order and hit
+on it is bounded by what it was. Such a beam forms no pair: a pair target whose selection may hold it reads `UNKNOWN`, `PHASE_UNDEFINED`, not a missing pair. **Phase** is estimated for a known field, as is the chief optical path. Two beams' phase difference and coherence follow the rule of a pass of unstated delay (`delay_key`, with its order and hit
 point), and network exports are refused (`PHASE_UNDEFINED_GRATING`). A response table's `data_kind` (`MEASURED`,
 `INDEPENDENTLY_COMPUTED` with `evidence`; `ASSUMED`) is reported with every order; product names and line densities establish
 nothing about efficiency. Not modelled: resolving power, diffraction by the finite aperture, pulse dispersion, the thickness and
@@ -2875,7 +2879,7 @@ bound `h²/12 |f''/f|`, with the error falling at least as `h²`; the noise sums
 A generator that is a Project element: one thin transmission grating of period `v / df`, `df` the greatest common divisor of the RF tones, each tone its integer order `m f_RF / df`, so that (grating relation of P10d)
 `sin θ = sin θ_in + m λ f_RF / v`. The direction is the Bragg relation of the momentum a phonon gives a photon and does not depend on the crystal's index: Snell's law at its parallel faces cancels it. `m` is `+1` or `-1`; the order's optical frequency shifts by `m f_RF`,
 which `design.tones` reports (a run traces no frequency). Each order's power is `EXTERNALLY_CHARACTERIZED`, from a stated table for this set of tones, or `UNAVAILABLE`, its direction still traced; the zero order stays. Tone phases, timing, RF crosstalk, intermodulation, the crystal's length
-and Bragg selectivity are not modeled (`design.quantities`). Tones differ in optical frequency, so a detector integrating much longer than `1 / Δf` sees their irradiances add: `pupil_field` takes them `INCOHERENT`, and a run states no phase to add them with.
+and Bragg selectivity are not modeled (`design.quantities`). Tones differ in optical frequency, so a detector integrating much longer than `1 / Δf` sees their irradiances add: `pupil_field` takes them `INCOHERENT`, and the handoff states no phase to add them with.
 
 **Validated** (`tests/test_acousto_optic.py`, 1e-9): positions on a screen against `L tan(asin(λ f / v))`, tone spacing `λ Δf / v`, the zero order at the axis, the period and orders, the tones' powers against a stated table.
 

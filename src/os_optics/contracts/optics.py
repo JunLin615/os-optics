@@ -1612,9 +1612,8 @@ class BeamState(StrictModel):
         description="The beam's power (W). null: not known, where it is an order of a diffraction grating whose response does "
         "not give its power (ArrivalResult.power_upper_bound_W bounds it); null is not 0 W.")
     geometric_length_mm: float
-    optical_path_length_mm: float | None = Field(description="Sum of n x length from the source. None where ArrivalResult.ray_opl_defined is false: "
-                                                 "an element on the way states no optical path.")
-    phase_rad: float | None = Field(None, description="Only when a phase reference (single coherent source) exists; None where ArrivalResult.ray_opl_defined is false.")
+    optical_path_length_mm: float | None = Field(description="Chief path from the source. With a thin-element estimate, see ArrivalResult.value_basis.")
+    phase_rad: float | None = Field(None, description="Chief phase in the transported basis. With a thin-element estimate, see ArrivalResult.value_basis.")
     polarization: JonesVector | None = Field(
         description="The Jones vector in the basis. null: the polarization is not known (an order of a diffraction grating "
         "whose response leaves it open).")

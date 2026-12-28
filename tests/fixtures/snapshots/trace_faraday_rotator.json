@@ -146,6 +146,8 @@
   {
    "beam_crossing_angle_deg": 180.0,
    "coherence_factor": 1.0,
+   "coherence_factor_max": 1.0,
+   "coherence_factor_min": 0.0,
    "coherence_length_mm": null,
    "coherence_margin": null,
    "combined_power_collinear_W": 0.0017909999999999988,
@@ -167,8 +169,8 @@
    "mean_irradiance_W_per_mm2": 0.004530229365940457,
    "observation_id": "PASS",
    "optical_path_difference_mm": -40.0,
-   "optical_path_length_mm_a": null,
-   "optical_path_length_mm_b": null,
+   "optical_path_length_mm_a": 80.0,
+   "optical_path_length_mm_b": 120.0,
    "overlap_effective_area_mm2": 0.7906986966977425,
    "path_id_a": "S#0",
    "path_id_b": "S#0",
@@ -257,6 +259,28 @@
      ],
      "kind": "ESTIMATE"
     },
+    "optical_path_length_mm_a": {
+     "assumed": [
+      {
+       "at": [
+        "F/rotator:faraday_rotator:-"
+       ],
+       "input": "THIN_ELEMENT_PATH"
+      }
+     ],
+     "kind": "ESTIMATE"
+    },
+    "optical_path_length_mm_b": {
+     "assumed": [
+      {
+       "at": [
+        "F/rotator:faraday_rotator:-"
+       ],
+       "input": "THIN_ELEMENT_PATH"
+      }
+     ],
+     "kind": "ESTIMATE"
+    },
     "peak_irradiance_W_per_mm2": {
      "assumed": [
       {
@@ -294,6 +318,8 @@
   {
    "beam_crossing_angle_deg": 180.0,
    "coherence_factor": 1.0,
+   "coherence_factor_max": 1.0,
+   "coherence_factor_min": 0.0,
    "coherence_length_mm": null,
    "coherence_margin": null,
    "combined_power_collinear_W": 0.001801899999999999,
@@ -314,9 +340,9 @@
    ],
    "mean_irradiance_W_per_mm2": 0.004549385054355235,
    "observation_id": "RETURN",
-   "optical_path_difference_mm": null,
+   "optical_path_difference_mm": -140.0,
    "optical_path_length_mm_a": 30.0,
-   "optical_path_length_mm_b": null,
+   "optical_path_length_mm_b": 170.0,
    "overlap_effective_area_mm2": 0.7929354116144213,
    "path_id_a": "S#0",
    "path_id_b": "S#0",
@@ -428,6 +454,30 @@
        "input": "UNSTATED_GROUP_DELAY_ZERO",
        "unit": "fs",
        "value": 0.0
+      }
+     ],
+     "kind": "ESTIMATE"
+    },
+    "optical_path_difference_mm": {
+     "assumed": [
+      {
+       "at": [
+        "F/rotator:faraday_rotator:+",
+        "F/rotator:faraday_rotator:-"
+       ],
+       "input": "THIN_ELEMENT_PATH"
+      }
+     ],
+     "kind": "ESTIMATE"
+    },
+    "optical_path_length_mm_b": {
+     "assumed": [
+      {
+       "at": [
+        "F/rotator:faraday_rotator:+",
+        "F/rotator:faraday_rotator:-"
+       ],
+       "input": "THIN_ELEMENT_PATH"
       }
      ],
      "kind": "ESTIMATE"
@@ -688,7 +738,7 @@
   "prng_id": null,
   "project_hash_identity_masked": "07e6d6682690aafd499c5f38ea77386deaa40781dd42ce11f7593ffd84696a26",
   "random_seed": null,
-  "result_hash": "0bcdd4984f45d3e814af9ffa42d5b99cece98453440a582c6ee159e3208613b1",
+  "result_hash": "6639d1b6023eaffb1ddb8387205a44cf3ff8f5902083cef9c22ac7c9155c39c5",
   "trace_hash": "fcf8e1604e74c590b2489130211768dba5c70c754f67781e5d2367407c2f9958",
   "warnings": []
  },
@@ -764,9 +814,9 @@
        "wavelength_nm": 633.0
       },
       "geometric_length_mm": 80.0,
-      "optical_path_length_mm": null,
+      "optical_path_length_mm": 80.0,
       "path_id": "S#0",
-      "phase_rad": null,
+      "phase_rad": 1.925652,
       "polarization": {
        "ex": [
         0.8215838362577491,
@@ -869,6 +919,30 @@
       0.0,
       0.0
      ],
+     "value_basis": {
+      "beam.optical_path_length_mm": {
+       "assumed": [
+        {
+         "at": [
+          "F/rotator:faraday_rotator:-"
+         ],
+         "input": "THIN_ELEMENT_PATH"
+        }
+       ],
+       "kind": "ESTIMATE"
+      },
+      "beam.phase_rad": {
+       "assumed": [
+        {
+         "at": [
+          "F/rotator:faraday_rotator:-"
+         ],
+         "input": "THIN_ELEMENT_PATH"
+        }
+       ],
+       "kind": "ESTIMATE"
+      }
+     },
      "within_acceptance": null
     },
     {
@@ -940,9 +1014,9 @@
        "wavelength_nm": 633.0
       },
       "geometric_length_mm": 120.0,
-      "optical_path_length_mm": null,
+      "optical_path_length_mm": 120.0,
       "path_id": "S#0",
-      "phase_rad": null,
+      "phase_rad": -0.253114,
       "polarization": {
        "ex": [
         -0.8174655956063224,
@@ -1047,6 +1121,30 @@
       0.0,
       0.0
      ],
+     "value_basis": {
+      "beam.optical_path_length_mm": {
+       "assumed": [
+        {
+         "at": [
+          "F/rotator:faraday_rotator:-"
+         ],
+         "input": "THIN_ELEMENT_PATH"
+        }
+       ],
+       "kind": "ESTIMATE"
+      },
+      "beam.phase_rad": {
+       "assumed": [
+        {
+         "at": [
+          "F/rotator:faraday_rotator:-"
+         ],
+         "input": "THIN_ELEMENT_PATH"
+        }
+       ],
+       "kind": "ESTIMATE"
+      }
+     },
      "within_acceptance": null
     }
    ],
@@ -1365,9 +1463,9 @@
        "wavelength_nm": 633.0
       },
       "geometric_length_mm": 170.0,
-      "optical_path_length_mm": null,
+      "optical_path_length_mm": 170.0,
       "path_id": "S#0",
-      "phase_rad": null,
+      "phase_rad": 2.521215,
       "polarization": {
        "ex": [
         -0.44774434669797886,
@@ -1474,6 +1572,32 @@
       0.0,
       0.0
      ],
+     "value_basis": {
+      "beam.optical_path_length_mm": {
+       "assumed": [
+        {
+         "at": [
+          "F/rotator:faraday_rotator:+",
+          "F/rotator:faraday_rotator:-"
+         ],
+         "input": "THIN_ELEMENT_PATH"
+        }
+       ],
+       "kind": "ESTIMATE"
+      },
+      "beam.phase_rad": {
+       "assumed": [
+        {
+         "at": [
+          "F/rotator:faraday_rotator:+",
+          "F/rotator:faraday_rotator:-"
+         ],
+         "input": "THIN_ELEMENT_PATH"
+        }
+       ],
+       "kind": "ESTIMATE"
+      }
+     },
      "within_acceptance": null
     }
    ],
