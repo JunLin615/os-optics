@@ -101,6 +101,13 @@ To move a centered +Z design along Z, select every component and every unattache
 With all nominal field sources pointing towards +Z, this also moves configured component poses and the Project
 and configuration entrance pupils. A partial selection, lateral shift or tilt leaves those coordinates unchanged.
 
+For `mirror.flat` and `mirror.curved`, local +Z is the front normal at the vertex. For light travelling along +X at
+normal incidence, turn +Z towards −X with `"quaternion_wxyz":[0.7071067811865476,0,-0.7071067811865476,0]`.
+The incident direction **d** and front normal **n** at the hit must satisfy `d · n < 0`. A back hit can give
+`BLOCKED_BY_BACK_SIDE`. Supply `reflectance` or both `reflectance_s` and `reflectance_p` when building a mirror.
+For `mirror.hollow_roof` and `retroreflector.hollow_corner`, light enters along local −Z. Shift the beam away
+from the seams. A centred axial ray passes through the default 0.01 mm gap.
+
 A source or an observation plane inside an element, such as an emitter in a cover glass or a detector in immersion oil,
 states that element's material as `"medium": "N-BK7"`. Without it, the light starts and ends in air. Model a liquid as an
 element with the liquid's material.

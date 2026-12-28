@@ -98,6 +98,13 @@ os-optics schema project
 当所有标称视场光源都朝 +Z 传播时，各配置中的部件位姿以及 Project 和各配置的入瞳也随之移动。
 只选一部分、横移或倾斜时，这些坐标保持不变。
 
+`mirror.flat` 和 `mirror.curved` 的顶点正面法线沿局部 +Z。光沿 +X 正入射时，用
+`"quaternion_wxyz":[0.7071067811865476,0,-0.7071067811865476,0]` 把 +Z 转向 −X。
+入射方向 **d** 与交点处的正面法线 **n** 须满足 `d · n < 0`。从背面入射可能得到
+`BLOCKED_BY_BACK_SIDE`。构建反射镜时，给出 `reflectance`，或同时给出 `reflectance_s` 和 `reflectance_p`。
+`mirror.hollow_roof` 和 `retroreflector.hollow_corner` 的轴向入射方向为局部 −Z。
+共轴主光线会穿过默认的 0.01 mm 缝隙，可横向平移光束以避开各条接缝。
+
 位于元件内部的光源或观察面（例如盖玻片中的发光体、浸油中的探测器）用 `"medium": "N-BK7"` 写明该元件的材料。
 不写时，光在空气中发出和接收。液体按元件建模，材料填该液体。
 

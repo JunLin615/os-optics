@@ -211,7 +211,8 @@ ROUND_OR_RECT = (
     FRACTION,
 )
 REFLECTANCE = (
-    _d("reflectance", "power reflectance R (unpolarized)", unit=None, minimum=POSITIVE, maximum=UNIT),
+    _d("reflectance", "power reflectance R (unpolarized), required unless both reflectance_s and reflectance_p are given",
+       unit=None, minimum=POSITIVE, maximum=UNIT),
     _d("transmittance", "power transmittance T (R + T <= 1)", unit=None, minimum=POSITIVE, maximum=UNIT,
        default_rule="0 for a metallic mirror, 1 - R for a dielectric mirror or a splitter"),
     _d("reflectance_s", "s-polarized power reflectance (with reflectance_p, instead of reflectance)", unit=None, minimum=POSITIVE, maximum=UNIT),
@@ -229,8 +230,12 @@ def _lens(name: str, description: str) -> P:
     return P(name, T.LENS, f"{description}: {LENS_SPEC}", required=True, lens_classes=LENS_CLASSES)
 
 
-SEAM = _d("seam_mm", "gap between neighbouring mirror faces along their common edge (light reaching it passes between them)",
+SEAM = _d("seam_mm", "gap between neighbouring mirror faces. An axial chief ray through the centre passes through the seam. "
+          "Offset the beam away from the seams to see the return.",
           default="0.01", exclusive_minimum=POSITIVE)
+MIRROR_POSE = (" Point local +Z (front normal at the vertex) towards the source. The incident direction d and front "
+               "normal n at the hit must satisfy d dot n < 0. A back hit gives BLOCKED_BY_BACK_SIDE.")
+RETRO_POSE = " Local +Z points from the apex towards the source. Axial light enters along local -Z."
 SUBSTRATE = _d("substrate_thickness_mm", "drawn substrate thickness of each mirror behind its face",
                default_rule="max(1 mm, a tenth of the face's longer side), rounded up to 0.1 mm", exclusive_minimum=POSITIVE)
 CENTER_THICKNESS = _d("center_thickness_mm", "thickness on the axis (the axicon's apex / the wedge's centre)",
@@ -352,14 +357,14 @@ def _registry() -> dict[str, NativeClass]:
                   required=True), *ROUND_OR_RECT, AR_COATING, BAND_OPTIONAL),
                "Plane interfaces between consecutive layers, each refracting between its two media.", REFRACTIVE, (REF_HECHT,),
                ("cuvette", "sample cell", "flow cell", "layer stack"), build_layered),
-        _class("mirror.flat", "MIRROR", "Flat mirror", "A plane mirror with a declared reflectance.", "mirror", "SURFACE_SEQUENCE",
+        _class("mirror.flat", "MIRROR", "Flat mirror", "A plane mirror with a declared reflectance." + MIRROR_POSE, "mirror", "SURFACE_SEQUENCE",
                (DIAMETER, CLEAR, *REFLECTANCE, P("coating_kind", T.ENUM, "reflector type", choices=MIRROR_KINDS, default="METALLIC_REFLECTOR"),
                 BAND_REQUIRED, AOI, _d("substrate_thickness_mm", "drawn substrate thickness", default_rule="max(1 mm, diameter / 4), rounded "
                                        "up to 0.1 mm", exclusive_minimum=POSITIVE)),
                "Specular reflection with the declared power reflectance (per s / p when given).",
                ("declared reflectance, constant over its band", "coating phase not modelled", "transmitted light not followed"), (REF_HECHT,),
                ("mirror", "fold mirror", "reflector"), build_flat_mirror),
-        _class("mirror.curved", "MIRROR", "Curved mirror", "A concave or convex spherical (or conic) mirror of given focal length.", "mirror",
+        _class("mirror.curved", "MIRROR", "Curved mirror", "A concave or convex spherical (or conic) mirror of given focal length." + MIRROR_POSE, "mirror",
                "SURFACE_SEQUENCE",
                (_d("focal_length_mm", "focal length f = R / 2 (positive: concave)", required=True, nonzero=True),
                 _d("conic", "conic constant of the surface (0 sphere, -1 paraboloid)", unit=None, default="0"),
@@ -558,7 +563,7 @@ def _registry() -> dict[str, NativeClass]:
                "thin prism); dispersion traced per wavelength.", REFRACTIVE, (REF_HECHT, REF_SMITH),
                ("wedge prism", "wedge", "beam deviator", "Risley prism", "beam steering"), build_wedge),
         _class("mirror.hollow_roof", "MIRROR", "Hollow roof mirror", "Two flat mirrors at 90 deg (a hollow roof prism): returns a beam "
-               "antiparallel in the plane across its ridge and reverses the image across the ridge.", "mirror", "COMPOUND",
+               "antiparallel in the plane across its ridge and reverses the image across the ridge." + RETRO_POSE, "mirror", "COMPOUND",
                (_d("aperture_width_mm", "aperture along the ridge (local X)", required=True, exclusive_minimum=POSITIVE),
                 _d("aperture_height_mm", "aperture across the ridge (local Y); each face is height / sqrt 2 wide", required=True,
                    exclusive_minimum=POSITIVE),
@@ -570,7 +575,7 @@ def _registry() -> dict[str, NativeClass]:
                 "ideal faces at exactly 90 deg, a seam of seam_mm along the ridge"), (REF_HECHT, REF_BORN_WOLF),
                ("roof mirror", "hollow roof prism", "lateral transfer retroreflector", "image reversal"), build_hollow_roof),
         _class("retroreflector.hollow_corner", "MIRROR", "Hollow corner-cube retroreflector", "Three mutually perpendicular flat mirrors "
-               "(a cube corner): returns every beam that meets all three antiparallel to itself, whatever its direction.", "mirror",
+               "(a cube corner): returns every beam that meets all three antiparallel to itself, whatever its direction." + RETRO_POSE, "mirror",
                "COMPOUND",
                (_d("mirror_edge_mm", "edge of each square mirror", required=True, exclusive_minimum=POSITIVE),
                 *REFLECTANCE, P("coating_kind", T.ENUM, "reflector type", choices=MIRROR_KINDS, default="METALLIC_REFLECTOR"),
