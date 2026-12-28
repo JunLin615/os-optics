@@ -393,7 +393,7 @@ def test_coherent_beams_add_their_fields():
     # several beams add with their phases: one without a phase leaves the pattern undetermined, and is refused
     undetermined = pupil_field(request(illumination={"kind": "BEAMS", "beams": [one, {**one, "label": "b", "phase_rad": None}], "composition": "COHERENT"}, **kwargs))
     assert undetermined["status"] == "UNAVAILABLE" and undetermined["reason"] == "PHASE_NOT_DEFINED" and undetermined["path_ids"] == ["b"]
-    assert "INCOHERENT" in undetermined["message"]
+    assert undetermined["alternative_composition"] == "INCOHERENT"
 
 
 def test_a_beam_or_a_target_beyond_the_window_is_refused():
@@ -401,7 +401,8 @@ def test_a_beam_or_a_target_beyond_the_window_is_refused():
 
     beyond = {"label": "far", "power_w": 1e-3, "radius_mm": [1.0, 1.0], "direction_cosines": [0.9 / F_MM, 0.0]}
     doc = pupil_field(request(pixels=64, pitch=0.1, illumination={"kind": "BEAMS", "beams": [beyond], "composition": "INCOHERENT"}))
-    assert doc["reason"] == "GRID_INVALID" and "0.852" in doc["message"]
+    assert doc["reason"] == "GRID_INVALID" and doc["window_half_width_mm"] == pytest.approx([0.852, 0.852])
+    assert doc["spot_uv_mm"] == pytest.approx([0.9, 0.0])
     assert pupil_field(request(pixels=64, pitch=0.1, mask={"kind": "SPOT_ARRAY", "spots": [{"u_mm": 0.0, "v_mm": 0.9}]}))["reason"] == "GRID_INVALID"
     assert pupil_field(request(pixels=64, pitch=0.1, mask={"kind": "BLAZED_RAMP", "sin_theta": [0.9 / F_MM, 0.0]}))["reason"] == "GRID_INVALID"
     # pixels: the ramp folds back as a pixelated device does, one window over, and the window holds the replica
@@ -509,7 +510,8 @@ def test_an_invalid_request_is_refused_with_its_problems(change):
 
 def test_a_transform_that_does_not_sample_the_irradiance_is_refused():
     doc = pupil_field(request(pixels=64, pitch=0.1, fft=64))
-    assert doc["status"] == "UNAVAILABLE" and doc["reason"] == "GRID_INVALID" and "twice" in doc["message"]
+    assert doc["status"] == "UNAVAILABLE" and doc["reason"] == "GRID_INVALID"
+    assert doc["fft_size"] == [64, 64] and doc["min_fft_size"] == [128, 128]
     # the same size is enough when the light fills only part of the grid
     small = pupil_field(request(pixels=64, pitch=0.1, fft=64, aperture={"shape": "CIRCLE", "diameter_mm": 3.0}))
     assert small["status"] == "OK"
@@ -739,10 +741,10 @@ def test_an_incoherent_sum_leaves_out_the_beams_no_field_follows_from_and_names_
     # coherent: refused, naming the beams and the composition that leaves them out
     refused = results.pupil_field("PUPIL", {**wanted, "illumination": {"kind": "HANDOFF_BEAMS", "composition": "COHERENT"}})
     assert refused["status"] == "UNAVAILABLE" and refused["reason"] == "BEAM_NOT_TEM00" and refused["path_id"] == beams["B"]["path_id"]
-    assert "INCOHERENT" in refused["message"] and beams["B"]["path_id"] in refused["message"]
+    assert refused["alternative_composition"] == "INCOHERENT" and refused["excluded_path_ids"] == [beams["B"]["path_id"]]
     # B alone: no usable beam, the refusal it was
     only = results.pupil_field("PUPIL", {**wanted, "illumination": {**wanted["illumination"], "path_ids": [beams["B"]["path_id"]]}})
-    assert only["status"] == "UNAVAILABLE" and only["reason"] == "BEAM_NOT_TEM00" and "INCOHERENT" not in only["message"]
+    assert only["status"] == "UNAVAILABLE" and only["reason"] == "BEAM_NOT_TEM00" and "alternative_composition" not in only
 
 
 # ------------------------------------------------------------------------------------------------- discovery and the command line

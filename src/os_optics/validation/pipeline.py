@@ -1314,8 +1314,9 @@ def _evaluate_request(request: ValidationRequest, plan: EvaluationPlan, state: E
         return _failure_result(None, cfg, issue, input_hash, declared=bool(project.targets), build_id=build_id,
                                failure=TerminationReason.OUT_OF_MODEL_SCOPE if scope else TerminationReason.INVALID_INPUT)
     except QuadratureRuleTooLarge as exc:  # (a node count whose rule the machine cannot hold: the caller's setting, named)
-        issue = make_issue(ErrorCode.INVALID_INPUT, Status.FAIL, QuadratureRuleTooLarge.refusal(QUADRATURE_SETTING, exc.nodes),
-                           location=QUADRATURE_SETTING, nodes=exc.nodes)
+        issue = make_issue(ErrorCode.INVALID_INPUT, Status.FAIL, "the Gauss-Legendre rule exceeds the available memory",
+                           location=QUADRATURE_SETTING, reason="QUADRATURE_MEMORY", nodes=exc.nodes,
+                           suggested_action=f"Lower {QUADRATURE_SETTING} in the request.")
         return _failure_result(None, cfg, issue, input_hash, declared=bool(project.targets), build_id=build_id)
     except ValidationError as exc:  # a non-finite / invalid number reached a result contract
         errors = [f"{'.'.join(str(p) for p in e['loc'])}: {e['msg']}" for e in exc.errors()[:5]]
@@ -1666,13 +1667,13 @@ def validate_json(text: str | bytes) -> str:
                    and all(part.isidentifier() for part in first.split(".")) else "The request failed validation.")
         issue = make_issue(
             ErrorCode.INVALID_INPUT, Status.FAIL,
-            message, errors=errors, error_count=exc.error_count(), first_field=first,
+            message, reason="REQUEST_CONTRACT", errors=errors, error_count=exc.error_count(), first_field=first,
         )
         result = _failure_result(hash_exact(raw), cfg, issue)
         return result.model_dump_json()
     except (ValueError, RecursionError) as exc:  # input the JSON parser itself cannot take (nesting, encoding)
         raw = text if isinstance(text, str) else text.decode("utf-8", errors="replace")
-        issue = make_issue(ErrorCode.INVALID_INPUT, Status.FAIL, "the request is not valid JSON",
+        issue = make_issue(ErrorCode.INVALID_INPUT, Status.FAIL, "the request is not valid JSON", reason="JSON_PARSE",
                            errors=[f"{type(exc).__name__}: {str(exc)[:MAX_PARSE_ERROR_CHARS]}"], error_count=1)
         return _failure_result(hash_exact(raw), NumericalConfig(), issue).model_dump_json()
     return validate(request).model_dump_json()

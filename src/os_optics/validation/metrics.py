@@ -802,6 +802,8 @@ def _assessed(
                        actuators, detections, conversions, plane_bounds) for t in targets]
     results = [_graded(t, mv) for t, mv in zip(targets, values)]
     converters = frozenset(c.surface_id for c in conversions)
+    results = [_held_scope(t, r, observations.get(t.observation_id or ""), cfg)
+               for t, r in zip(targets, results)]
     results = [_power_scope(t, r, observations.get(t.observation_id or ""), cfg, attenuators, met_first, converters)
                for t, r in zip(targets, results)]
     results = [_power_labels(t, r, observations.get(t.observation_id or ""), cfg) for t, r in zip(targets, results)]
@@ -900,6 +902,44 @@ def _selected_pair(t: Target, obs: ObservationResult, cfg: NumericalConfig,
         return None
     keys = {(pairs[0].path_id_a, pairs[0].crossing_index_a), (pairs[0].path_id_b, pairs[0].crossing_index_b)}
     return [a for a in obs.arrivals if (a.beam.path_id, a.crossing_index) in keys]
+
+
+def _held_scope(t: Target, result: TargetResult, obs: ObservationResult | None, cfg: NumericalConfig) -> TargetResult:
+    """A held index affects geometry too. Do not let a derived estimate decide a requirement."""
+    from .quantity_kinds import metric_quantity_kinds, QuantityKind
+
+    if obs is None or result.value is None:
+        return result
+    if not any(a.value_basis for a in obs.arrivals) and not any(line.value_basis for line in obs.sampled_light):
+        return result
+    kinds = metric_quantity_kinds(t.metric)
+    if not kinds:
+        return result
+    codes = {ErrorCode.MATERIAL_OUT_OF_RANGE}
+    if QuantityKind.POLARIZATION in kinds or t.metric in POWER_DERIVED_METRICS:
+        codes.add(ErrorCode.MODEL_WAVELENGTH_OUTSIDE_BAND)
+    beams, lines = selected_light(t, obs, cfg)
+    entries = []
+    for beam in beams:
+        bases = beam.value_basis or {}
+        entry = bases.get("beam.power_W") if QuantityKind.POWER in kinds else None
+        entry = entry or bases.get("uv_mm")
+        if entry and any(a.code in codes for a in entry.assumed):
+            entries.append(entry)
+    if QuantityKind.POWER in kinds:
+        codes.add(ErrorCode.COATING_OUT_OF_RANGE)
+    for line in lines:
+        entry = (line.value_basis or {}).get("power_W")
+        if entry and any(a.code in codes for a in entry.assumed):
+            entries.append(entry)
+    if not entries:
+        return result
+    entry = merge_bases((result.value_basis or {}).get("value"), *entries, monotone=None)
+    reasons = (*result.issue_codes, *(a.code for e in entries for a in e.assumed if a.code))
+    return result.model_copy(update={
+        "status": Status.OUT_OF_MODEL_SCOPE, BASIS_FIELD: {"value": entry},
+        "issue_codes": tuple(dict.fromkeys(code for code in reasons if code != ErrorCode.TARGET_NOT_MET.value)),
+        "message": f"{t.metric} uses optical data held at the nearest stated point. The estimate cannot decide the target."})
 
 
 def _power_scope(t: Target, result: TargetResult, obs: ObservationResult | None, cfg: NumericalConfig,

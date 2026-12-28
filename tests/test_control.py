@@ -20,6 +20,8 @@ from os_optics.contracts import (
 )
 from os_optics.control import Dof, analyse, run_lm
 from os_optics.control.readings import Reading
+from os_optics.errors import ErrorCode
+from os_optics.errors.issue_facts import issue_fact_keys
 from os_optics.math.rng import DeterministicRng
 
 from helpers import CFG, issue_codes, run
@@ -46,6 +48,13 @@ def _mirror_project(*, yaw_travel=(-3.0, 3.0), pitch_travel=(-3.0, 3.0), det_rad
         components=(B.laser("L", wavelength_nm=633.0, waist_radius_mm=0.5, position=(0, 0, 20), direction=(1, 0, 0)), mirror),
         observations=(det,), control_spec=spec,
     )
+
+
+def _facts(result, code, **expected):
+    issues = [i for i in result.issues if i.code is code]
+    assert issues
+    for issue in issues:
+        assert {k: issue.numerical_context[k] for k in issue_fact_keys(code)} == expected
 
 
 def _control(proj, seed=None, **kw):
@@ -203,12 +212,29 @@ def test_nominal_run_needs_no_correction():
     assert all(abs(v) < 1e-12 for v in ctl.nominal_run.final_state.values())
 
 
+def test_nominal_loss_and_jacobian_warning_facts():
+    # The beam leaves in +y so the detector on -y receives no light.
+    back = B.observation_plane("det", position=(100, -L_ARM, 20), normal=(0, 1, 0), radius_mm=5.0)
+    _, lost = _control(_mirror_project().model_copy(update={"observations": (back,)}))
+    _facts(lost, ErrorCode.BEAM_LOST, detected_fraction=0.0)
+    # Orthogonal yaw and pitch responses have magnitudes 2L and sqrt(2)L per radian.
+    _, warning = _control(_mirror_project(), numerical=NumericalConfig(jacobian_condition_warn=1.1))
+    _facts(warning, ErrorCode.JACOBIAN_ILL_CONDITIONED, condition_number=pytest.approx(math.sqrt(2), rel=1e-6))
+
+
+def test_one_limited_step_cannot_remove_a_larger_disturbance():
+    rec = RecoverabilitySpec(disturbances=({"M/yaw": 0.5},), convergence_tolerance=1e-6)
+    _, res = _control(_mirror_project(recover=rec, max_step=0.1), numerical=NumericalConfig(lm_max_iterations=1))
+    _facts(res, ErrorCode.NOT_RECOVERABLE, outcome="NOT_CONVERGED", disturbance=["M/yaw=0.5"])
+
+
 def test_lost_beam_without_capture_strategy_is_not_recoverable():
     rec = RecoverabilitySpec(disturbances=({"M/yaw": 2.9},), convergence_tolerance=1e-4)  # 2.9 deg -> u ~ 20 mm > 5 mm detector
     ctl, res = _control(_mirror_project(det_radius=5.0, recover=rec))
     case = ctl.recoverability_cases[0]
     assert case.outcome == "LOST_UNRECOVERABLE" and case.run.lost_beam and ctl.recoverability_fraction == 0.0
-    assert "CAPTURE_RANGE_INSUFFICIENT" in issue_codes(res) and ctl.status.value == "FAIL"
+    _facts(res, ErrorCode.CAPTURE_RANGE_INSUFFICIENT, outcome="LOST_UNRECOVERABLE", disturbance=["M/yaw=2.9"])
+    assert ctl.status.value == "FAIL"
 
 
 def test_lost_beam_recovered_by_coarse_capture_scan():
@@ -235,7 +261,7 @@ def test_dof_saturation_is_reported_with_the_saturated_actuator():
     case = ctl.recoverability_cases[0]
     assert case.outcome == "SATURATED" and "M/yaw" in case.run.saturated_actuators and not case.run.lost_beam
     assert case.run.final_state["M/yaw"] == pytest.approx(-1.0)
-    assert "DOF_SATURATED" in issue_codes(res)
+    _facts(res, ErrorCode.DOF_SATURATED, outcome="SATURATED", disturbance=["M/yaw=2"], saturated_actuators=["M/yaw"])
 
 
 def test_unobservable_dof_is_reported_when_two_actuators_move_the_same_reading():
@@ -253,13 +279,21 @@ def test_unobservable_dof_is_reported_when_two_actuators_move_the_same_reading()
     s = ctl.sensitivity
     assert s.numerical_rank == 1 and not s.observable and s.status.value == "FAIL"
     assert set(s.unobservable_actuator_refs) == {"M1/yaw", "M2/yaw"} or len(s.unobservable_actuator_refs) >= 1
-    assert "UNOBSERVABLE_DOF" in issue_codes(res)
+    _facts(res, ErrorCode.UNOBSERVABLE_DOF, rank=1, dof_count=2, unobservable=["M1/yaw", "M2/yaw"])
     rec = RecoverabilitySpec(disturbances=({"M1/yaw": 0.5},), convergence_tolerance=1e-6)
     proj2 = proj.model_copy(update={"control_spec": spec.model_copy(update={"recoverability": rec})})
     ctl2, _ = _control(proj2)
     # with one sensor and two DOFs the single reading can still be nulled (under-determined), so the case recovers; the
     # observability report is what flags the ambiguity
     assert ctl2.recoverability_cases[0].outcome in ("RECOVERED", "UNOBSERVABLE")
+
+    # Limit both commands to 0.01 degrees for one step. Neither can cancel the half-degree offset.
+    slow = y1.model_copy(update={"max_step": 0.01})
+    blocked = proj2.model_copy(update={"components": (proj2.components[0], m1.model_copy(update={"actuators": (slow,)}),
+                                                    m2.model_copy(update={"actuators": (slow,)}))})
+    _, result = _control(blocked, numerical=NumericalConfig(lm_max_iterations=1))
+    assert any(i.numerical_context.get("outcome") == "UNOBSERVABLE" for i in result.issues)
+    _facts(result, ErrorCode.UNOBSERVABLE_DOF, rank=1, dof_count=2, unobservable=["M1/yaw", "M2/yaw"])
 
 
 # ---- deterministic Monte Carlo -------------------------------------------------------------------------------------------------------
@@ -310,6 +344,18 @@ def test_unknown_actuator_reference_is_a_structured_failure():
     bad = proj.model_copy(update={"control_spec": proj.control_spec.model_copy(update={"actuator_refs": ("M/nonexistent",)})})
     res = run(bad, control=True)
     assert res.status.value == "FAIL" and res.issues[0].code.value == "UNKNOWN_REFERENCE"
+    ctx = res.issues[0].numerical_context
+    assert (ctx["reference_kind"], ctx["reference"]) == ("ACTUATOR", "M/nonexistent")
+    assert ctx["known"] == ["M/pitch", "M/yaw"]
+
+
+def test_duplicate_actuator_references_are_identified_once_in_sorted_order():
+    proj = _mirror_project()
+    refs = ("M/yaw", "M/yaw", "M/pitch", "M/pitch", "M/yaw")
+    bad = proj.model_copy(update={"control_spec": proj.control_spec.model_copy(update={"actuator_refs": refs})})
+    issue = run(bad, control=True).issues[0]
+    assert issue.code.value == "DUPLICATE_ID"
+    assert issue.numerical_context["duplicate_ids"] == ["M/pitch", "M/yaw"]
 
 
 def test_actuator_offsets_move_components_by_the_documented_conventions():

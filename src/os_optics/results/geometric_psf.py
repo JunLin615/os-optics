@@ -15,6 +15,7 @@ from pydantic import ValidationError
 
 from ..config import NumericalConfig
 from ..contracts.request import ValidationRequest
+from ..contracts.result_limits import GeometricPSFLimits
 from ..math.vectors import dot
 from ..optics import apertures
 from ..optics.materials.library import MaterialLibrary
@@ -34,7 +35,6 @@ Array = NDArray[np.float64]
 Weighting = Literal["transmitted", "uniform"]
 DEFAULT_GEOMETRIC_LAUNCH_GRID = 64
 MIN_GEOMETRIC_LAUNCH_GRID = 4
-MAX_GEOMETRIC_LAUNCH_GRID = 512
 MAX_FIELD_ANGLE_DEG = 90.0
 _TRANSMISSIVE = frozenset({"refract", "thin_lens", "aperture_stop"})
 _BUDGET_TOL = 1e-10
@@ -222,6 +222,7 @@ def trace_geometric_psf_grid(
     field_x_deg: Sequence[float],
     field_y_deg: Sequence[float],
     launch_grid: int = DEFAULT_GEOMETRIC_LAUNCH_GRID,
+    work_limits: dict[str, int] | None = None,
     launch_radius_beam_radii: float | None = None,
     wavelengths_nm: Sequence[float] | None = None,
     weighting: Weighting = "transmitted",
@@ -241,8 +242,12 @@ def trace_geometric_psf_grid(
     """
     x_axis = _axis(field_x_deg, "field_x_deg", angle=True)
     y_axis = _axis(field_y_deg, "field_y_deg", angle=True)
-    if type(launch_grid) is not int or not MIN_GEOMETRIC_LAUNCH_GRID <= launch_grid <= MAX_GEOMETRIC_LAUNCH_GRID:
-        raise _invalid(f"launch_grid must be an integer from {MIN_GEOMETRIC_LAUNCH_GRID} through {MAX_GEOMETRIC_LAUNCH_GRID}")
+    try:
+        limits = GeometricPSFLimits.model_validate({} if work_limits is None else work_limits)
+    except ValueError as exc:
+        raise _invalid(str(exc)) from None
+    if type(launch_grid) is not int or not MIN_GEOMETRIC_LAUNCH_GRID <= launch_grid <= limits.launch_grid:
+        raise _invalid(f"launch_grid must be an integer from {MIN_GEOMETRIC_LAUNCH_GRID} through {limits.launch_grid}")
     if weighting not in ("transmitted", "uniform"):
         raise _invalid("weighting must be transmitted or uniform")
     if launch_radius_beam_radii is not None and (not math.isfinite(launch_radius_beam_radii) or launch_radius_beam_radii <= 0):
@@ -344,6 +349,7 @@ def export_geometric_psf(
     pixel_pitch_mm: float,
     center_uv_mm: tuple[float, float] = (0.0, 0.0),
     launch_grid: int = DEFAULT_GEOMETRIC_LAUNCH_GRID,
+    work_limits: dict[str, int] | None = None,
     launch_radius_beam_radii: float | None = None,
     weighting: Weighting = "transmitted",
 ) -> dict:
@@ -352,7 +358,7 @@ def export_geometric_psf(
 
     grid = trace_geometric_psf_grid(
         run, monitor, source_id=source_id, field_x_deg=(field_x_deg,), field_y_deg=(field_y_deg,),
-        wavelengths_nm=(wavelength_nm,), launch_grid=launch_grid,
+        wavelengths_nm=(wavelength_nm,), launch_grid=launch_grid, work_limits=work_limits,
         launch_radius_beam_radii=launch_radius_beam_radii, weighting=weighting,
     )
     (cell,) = grid.cells
@@ -377,6 +383,7 @@ def export_geometric_psf(
         "field_y_deg": cell.field_y_deg,
         "wavelength_nm": cell.wavelength_nm,
         "launch_grid": launch_grid,
+        **({"work_limits": dict(work_limits)} if work_limits is not None else {}),
         "launch_radius_beam_radii": grid.launch_radius_beam_radii,
         "pupil_basis": grid.pupil_basis,
         "weighting": grid.weighting,

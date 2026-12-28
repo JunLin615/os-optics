@@ -227,6 +227,14 @@ def test_density_budget_is_checked_before_expanding_quadrature_lines():
     document["compute_budget"]["max_density_rows"] = 3
     request = lower_project(document, catalog=None).request
     assert len(request.project.components[0].source.spectrum) == 257
+    from os_optics import validate
+
+    reduced = request.configuration.numerical.model_copy(update={"max_density_lines": 255})
+    config = request.configuration.model_copy(update={"numerical": reduced})
+    (issue,) = validate(request.model_copy(update={"configuration": config})).issues
+    assert issue.code.value == "INVALID_INPUT"
+    ctx = issue.numerical_context
+    assert (ctx["reason"], ctx["setting"], ctx["required"], ctx["limit"]) == ("SOURCE_BUDGET", "max_density_lines", 257, 255)
 
 
 def test_dark_bins_in_a_tabulated_density_are_refused_without_building_the_bin_array():

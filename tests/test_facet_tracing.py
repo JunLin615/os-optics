@@ -13,6 +13,8 @@ import math
 import numpy as np
 import pytest
 
+from surface_fact_helpers import assert_facts
+
 from os_optics import validate, validate_json
 from os_optics import builders as B
 from os_optics.contracts import FacetApproximation, MeshSurface
@@ -250,7 +252,7 @@ def test_a_beam_divided_by_a_facet_edge_follows_one_facet_and_states_the_share_b
     (first,) = [e for e in flows if e.path_id == "S#0"][:1]
     assert first.power_W == pytest.approx(1e-3 * share, rel=1e-6)
     (issue,) = [i for i in edge if i.numerical_context.get("path_id") == "S#0" and "P/prism.t" in (i.location or "")][:1]
-    assert issue.numerical_context["loss_fraction"] == pytest.approx(share, rel=1e-6)
+    assert_facts(issue, facet_surface="P/prism", loss_fraction=pytest.approx(share, rel=1e-6))
     assert issue.status.value == ("OUT_OF_MODEL_SCOPE" if share > 0.1 else "WARNING")
     (path,) = [p for p in result.paths if p.path_id == "S#0"]
     assert path.segments[0].end_surface_id.startswith("P/prism.t")  # the chief ray meets one face (no gap at the ridge)
@@ -306,7 +308,7 @@ def test_a_tessellated_rod_traces_its_facets_and_states_no_gaussian_beam_behind_
     assert arrival.beam.gaussian is not None and not arrival.beam.gaussian.valid
     assert arrival.beam.gaussian.reason == "GAUSSIAN_UNDEFINED_AFTER_FACETS"
     (issue,) = [i for i in result.issues if i.code.value == "GAUSSIAN_UNDEFINED_AFTER_FACETS"]
-    assert f"chord deviation {chord:g} mm" in issue.message
+    assert_facts(issue, facet_surface="R/rod", max_chord_deviation_mm=chord)
     assert arrival.first_order is None and "TESSELLATED_FROM_CAD" in (arrival.first_order_issue or "")
     _closed(result)
 
@@ -322,7 +324,8 @@ def test_an_open_sheet_between_two_media_is_refused_and_an_open_mirror_sheet_is_
     result = validate(request(_laser((0.0, 0.0, 0.0), (0, 0, -1)), part("F", open_glass)))
     assert result.status.value == "OUT_OF_MODEL_SCOPE" and result.outcome.execution.termination == "OUT_OF_MODEL_SCOPE"
     (issue,) = [i for i in result.issues if i.code.value == "FACET_SURFACE_NOT_TRACED"]
-    assert "open sheet" in issue.message and issue.location == "component:F/surface:face"
+    assert issue.location == "component:F/surface:face"
+    assert_facts(issue, refusal="OPEN_REFRACTING_SHEET", triangle_count=2, approximation="FACETED_EXACT")
     # a hollow roof mirror: two open facets at 90 degrees reflect a beam in their principal plane back, reversed
     roof_v = ((-5.0, -5.0, 5.0), (0.0, -5.0, 0.0), (5.0, -5.0, 5.0), (-5.0, 5.0, 5.0), (0.0, 5.0, 0.0), (5.0, 5.0, 5.0))
     roof_t = ((0, 1, 4), (0, 4, 3), (1, 2, 5), (1, 5, 4))  # counter-clockwise seen from above (+z: the reflecting side)
@@ -355,6 +358,7 @@ def test_more_patches_than_the_trace_takes_are_refused():
     assert result.status.value == "OUT_OF_MODEL_SCOPE"
     (issue,) = [i for i in result.issues if i.code.value == "FACET_SURFACE_NOT_TRACED"]
     assert issue.numerical_context["patch_count"] > issue.numerical_context["limit"] == 1024
+    assert issue.numerical_context["max_chord_deviation_mm"] == 0.01
     assert issue.numerical_context["setting"] == "max_mesh_patches"
     assert f"compute_budget.max_mesh_patches to at least {issue.numerical_context['patch_count']}" in issue.suggested_action
 
@@ -386,8 +390,9 @@ def test_the_patch_budget_of_the_run_decides_which_facet_surface_is_traced():
     refused = validate(_with_patch_budget(base, patches - 1))
     assert refused.status.value == "OUT_OF_MODEL_SCOPE"
     (issue,) = [i for i in refused.issues if i.code.value == "FACET_SURFACE_NOT_TRACED"]
-    assert issue.numerical_context == {"patch_count": 22, "limit": 21, "setting": "max_mesh_patches"}
-    assert "more than the 21 the trace takes on one surface (compute_budget.max_mesh_patches)" in issue.message
+    assert_facts(issue, refusal="PATCH_BUDGET", triangle_count=len(triangles), approximation="FACETED_EXACT")
+    assert issue.numerical_context["patch_count"] == 22 and issue.numerical_context["limit"] == 21
+    assert issue.numerical_context["setting"] == "max_mesh_patches"
     assert "raise compute_budget.max_mesh_patches to at least 22" in issue.suggested_action
     for budget in (patches, None):  # (at the budget, and at the default 1024)
         traced = validate(base if budget is None else _with_patch_budget(base, budget))
