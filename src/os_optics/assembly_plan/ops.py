@@ -44,6 +44,7 @@ from .chain import SLOT_TOLERANCE_MM, ChainPlacement, axis_of, board_holes, hole
 from .derive import ChainBuilder, chain_demotion, pose_payload
 from .detail import DEMOTION_CODES
 from .findings import carry_derive_findings, make_finding
+from .insertion import add_insertions, op_set_insertion
 from .interfaces import (board_view, chain_items, frame_pose, lab_pose_of_component, pose_of, recentre_footprint,
                          resolved_chains)
 from .kernel import ChainPins, KBoard, KHolder, KMount, KPost, table_board
@@ -87,7 +88,7 @@ def op_error(index: int, code: PlanOpErrorCode, message: str, **details: Any) ->
 
 #: Ops that change no placement, hardware or supply of the items they touch: the derivation's findings about those
 #: items stay valid (module docstring).
-KEEPS_DERIVE_FINDINGS = frozenset({"set_purchase", "pin"})
+KEEPS_DERIVE_FINDINGS = frozenset({"set_purchase", "pin", "set_insertion"})
 
 
 def _purchase(supply: SupplyV1) -> dict[str, Any]:
@@ -860,7 +861,7 @@ def op_revert_to(edit: _Edit, op: Any) -> None:
 
 
 OPS = {"move_optic": op_move_optic, "adjust": op_adjust, "set_hardware": op_set_hardware, "set_fixation": op_set_fixation,
-       "set_frame": op_set_frame,
+       "set_frame": op_set_frame, "set_insertion": op_set_insertion,
        "set_board": op_set_board, "set_supply": op_set_supply, "set_purchase": op_set_purchase, "set_mounting": op_set_mounting,
        "rederive_chain": op_rederive_chain, "pin": op_pin, "rebind_catalogs": op_rebind_catalogs,
        "declare_envelope": op_declare_envelope, "remove_envelope": op_remove_envelope, "revert_to": op_revert_to}
@@ -878,7 +879,8 @@ def apply_ops(base: AssemblyPlanContentV1 | AssemblyPlanRevisionV1, project: Pro
     origin = PlanOriginV1.EDIT
     for index, op in enumerate(ops):
         edit.index = index
-        before_ids = {i["item_id"] for i in edit.data["items"]}
+        before = {i["item_id"]: dict(i) for i in edit.data["items"]}
+        before_ids = set(before)
         touched_before, retired_before = set(edit.touched), set(edit.retired)
         changed_project = edit.project_changed
         edit.project_changed = False
@@ -891,6 +893,11 @@ def apply_ops(base: AssemblyPlanContentV1 | AssemblyPlanRevisionV1, project: Pro
                 edit_stage(edit, op)
             else:
                 OPS[op.op](edit, op)
+            if op.op not in KEEPS_DERIVE_FINDINGS and op.op != "revert_to" and edit.touched and edit.context is not None:
+                changed = [i for i in edit.data["items"] if i["item_id"] in edit.touched]
+                board = board_view(edit.model, edit.context)
+                if board is not None:
+                    add_insertions(changed, edit.project, board, before)
             validated = edit.model  # every op leaves valid decisions
         except ValueError as exc:
             raise op_error(index, PlanOpErrorCode.OP_MALFORMED, f"the op leaves an invalid plan: {str(exc)[:MAX_MESSAGE]}") from None

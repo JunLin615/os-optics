@@ -428,6 +428,12 @@ def derive_plan_content(project: Any, catalog: Any, sources: Any, options: Deriv
         if refusal is not None:
             raise ValueError("STAGE_NEEDS_RESOLVED_CHAIN")
         derive_stage(content, PlanContext(project, catalog, sources, kcatalog), stage_request, from_revision)
+    from .insertion import add_insertions
+
+    assert builder.board is not None
+    previous_items = {} if from_revision is None else {i.item_id: i.model_dump(mode="json", exclude_none=True)
+                                                       for i in from_revision.items}
+    add_insertions(content["items"], project, builder.board, previous_items)
     return DeriveOutcome(content=content, derive_findings=tuple(builder.findings), project=project, realization=realization,
                          refusal=refusal, placements=tuple(builder.placements))
 
