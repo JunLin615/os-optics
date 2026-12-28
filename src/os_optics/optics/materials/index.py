@@ -181,13 +181,13 @@ class MaterialEvaluator:
         if self._refusal is not None:
             code, message, context = self._refusal
             return None, make_issue(code, Status.FAIL, message, location=location or f"material:{self.material_id}",
-                                    wavelength_nm=wavelength_nm, **context)
+                                    wavelength_nm=wavelength_nm, valid_min_nm=lo, valid_max_nm=hi, **context)
         try:
             n = self._eval(wavelength_nm)
         except _MaterialEvalError as exc:
             return None, make_issue(
                 ErrorCode.MATERIAL_INVALID, Status.FAIL, str(exc), location=location or f"material:{self.material_id}",
-                wavelength_nm=wavelength_nm,
+                wavelength_nm=wavelength_nm, material_id=self.material_id, index_failure=exc.reason, **exc.facts,
             )
         if not math.isfinite(n) or n <= 0.0:
             return None, make_issue(
@@ -195,13 +195,16 @@ class MaterialEvaluator:
                 Status.FAIL,
                 f"material {self.material_id!r} produced a non-physical index at {wavelength_nm} nm",
                 location=location or f"material:{self.material_id}",
-                wavelength_nm=wavelength_nm,
+                wavelength_nm=wavelength_nm, material_id=self.material_id, index_failure="NONPHYSICAL_INDEX", index=n,
             )
         return n, None
 
 
 class _MaterialEvalError(ArithmeticError):
-    pass
+    def __init__(self, reason: str, message: str, **facts: Any) -> None:
+        super().__init__(message)
+        self.reason = reason
+        self.facts = facts
 
 
 def _constant(n0: float) -> Callable[[float], float]:
@@ -216,11 +219,13 @@ def _sellmeier(b: tuple[float, ...], c: tuple[float, ...], pole_rel_tol: float) 
         for bi, ci in zip(b, c):
             denom = lam2 - ci
             if abs(denom) <= pole_rel_tol * lam2:
-                raise _MaterialEvalError(f"Sellmeier pole reached at {wavelength_nm} nm (lambda^2 = C_i)")
+                raise _MaterialEvalError("SELLMEIER_POLE", f"Sellmeier pole reached at {wavelength_nm} nm.",
+                                         law_wavelength_nm=wavelength_nm, pole_um2=ci)
             total += bi * lam2 / denom
         n2 = 1.0 + total
         if n2 <= 0.0:
-            raise _MaterialEvalError(f"Sellmeier n^2 = {n2} is not positive at {wavelength_nm} nm")
+            raise _MaterialEvalError("NONPOSITIVE_INDEX_SQUARED", f"Sellmeier squared index {n2} is not positive at {wavelength_nm} nm.",
+                                     law_wavelength_nm=wavelength_nm, index_squared=n2)
         return math.sqrt(n2)
 
     return evaluate
@@ -244,7 +249,8 @@ def _power_series(model: PowerSeriesMaterial) -> Callable[[float], float]:
         for a, e in zip(model.coefficients, model.exponents):
             n2 += a * integer_power(lam, e)
         if not n2 > 0.0:
-            raise _MaterialEvalError(f"power series n^2 = {n2} is not positive at {wavelength_nm} nm")
+            raise _MaterialEvalError("NONPOSITIVE_INDEX_SQUARED", f"power series squared index {n2} is not positive at {wavelength_nm} nm.",
+                                     law_wavelength_nm=wavelength_nm, index_squared=n2)
         return math.sqrt(n2)
 
     return evaluate
@@ -258,7 +264,8 @@ def _herzberger(model: HerzbergerMaterial) -> Callable[[float], float]:
         s = lam * lam
         denom = s - HERZBERGER_CONSTANT_UM2
         if denom == 0.0:
-            raise _MaterialEvalError(f"Herzberger pole reached at {wavelength_nm} nm (lambda^2 = 0.028 um^2)")
+            raise _MaterialEvalError("HERZBERGER_POLE", f"Herzberger pole reached at {wavelength_nm} nm.",
+                                     law_wavelength_nm=wavelength_nm, pole_um2=HERZBERGER_CONSTANT_UM2)
         big_l = 1.0 / denom
         return a + b * big_l + c * big_l * big_l + d * s + e * s * s + f * s * s * s
 
@@ -307,7 +314,7 @@ def schott_delta(thermo: SchottThermoOptic, n: float, law_nm: float, temperature
     try:
         e_term = schott_e_term(law_nm, thermo.lambda_tk_um, numerator, wavelength_is_nm=True)
     except ValueError as exc:
-        raise _MaterialEvalError(str(exc)) from exc
+        raise _MaterialEvalError("THERMO_OPTIC_POLE", str(exc), law_wavelength_nm=law_nm, pole_um=thermo.lambda_tk_um) from exc
     return (n * n - 1.0) / (2.0 * n) * (thermo.d0 * dt + thermo.d1 * dt * dt + thermo.d2 * dt * dt * dt + e_term)
 
 
@@ -353,9 +360,12 @@ def law_function(model: MaterialOpticalModel, cfg: NumericalConfig, temperature_
             n = law(wavelength_nm)
             baseline = first(wavelength_nm) + (last(wavelength_nm) - first(wavelength_nm)) * (temperature_k - start) / (end - start)
             if abs(n - baseline) > 2.0 * _SI_FREY_FIT_RESIDUAL_N:
-                raise _MaterialEvalError(f"silicon Frey 2006 temperature-Sellmeier pole neighbourhood near "
-                                         f"{temperature_k:.8g} K at {wavelength_nm:.9g} nm: "
-                                         "the fit differs from its 20/22 K continuation beyond the source's fit residual")
+                raise _MaterialEvalError("FIT_RESIDUAL_EXCEEDED",
+                                         f"The silicon index fit at {temperature_k:.8g} K and {wavelength_nm:.9g} nm exceeds "
+                                         "the allowed deviation from its continuation across the pole.",
+                                         temperature_k=temperature_k, law_wavelength_nm=wavelength_nm, index=n,
+                                         continuation_index=baseline, anchor_temperatures_k=[start, end],
+                                         max_index_deviation=2.0 * _SI_FREY_FIT_RESIDUAL_N)
             return n
 
         return verified
@@ -455,14 +465,15 @@ def _refusal(model: Any, temperature_c: float) -> tuple[ErrorCode, str, dict[str
         kelvin = temperature_kelvin(temperature_c)
         if not kelvin.is_finite() or not Decimal(str(low)) <= kelvin <= Decimal(str(high)):
             return (ErrorCode.MATERIAL_OUT_OF_RANGE,
-                    f"material {name}: its temperature law holds for {low}-{high} K; the material is at {kelvin} K "
-                    f"({temperature_c} C)", {"material": name, "temperature_k": float(kelvin), "valid_min_k": low, "valid_max_k": high})
+                    f"Material {name} at {kelvin} K ({temperature_c} C) is outside its temperature range of {low} to {high} K.",
+                    {"material": name, "temperature_k": float(kelvin), "temperature_c": temperature_c,
+                     "valid_min_k": low, "valid_max_k": high})
     thermo = getattr(model, "thermo_optic", None)
     if thermo is not None and thermo.valid_temperature_c is not None:
         low, high = thermo.valid_temperature_c
         if not low <= temperature_c <= high:
             return (ErrorCode.MATERIAL_OUT_OF_RANGE,
-                    f"material {name}: its thermo-optic coefficients hold for {low}-{high} C; the material is at {temperature_c:.6g} C",
+                    f"Material {name} at {temperature_c:.6g} C is outside the thermo-optic range of {low} to {high} C.",
                     {"material": name, "temperature_c": temperature_c, "valid_min_c": low, "valid_max_c": high})
     return None
 
@@ -513,8 +524,8 @@ def offset_evaluator(base: MaterialEvaluator, offset: Callable[[float], float | 
     def evaluate(wavelength_nm: float) -> float:
         delta = offset(wavelength_nm)
         if delta is None:
-            raise _MaterialEvalError(f"the thermo-optic coefficients of {base.material_id.rsplit(':', 1)[-1]} are not stated at "
-                                     f"{wavelength_nm} nm (outside the rows of its thermo_optic table)")
+            raise _MaterialEvalError("THERMO_OPTIC_UNAVAILABLE",
+                                     f"The thermo-optic table does not cover {wavelength_nm} nm.")
         return law(wavelength_nm) + delta
 
     return MaterialEvaluator(base.material_id, base.band_nm, base.absorption_per_mm, evaluate, base.cfg, base.scattering_per_mm,

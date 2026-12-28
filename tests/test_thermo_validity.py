@@ -70,7 +70,7 @@ def test_schott_pole_is_absent_only_from_thermal_correction(records, material_id
         assert build_evaluator(renamed_base, CFG).index(vacuum_nm + displacement) == (n_base, None)
         (n_warm, warm_issue), warm = _index(record, vacuum_nm + displacement, warm_c)
         assert n_warm is None and warm_issue.code.value == "MATERIAL_INVALID"
-        assert "pole neighbourhood" in warm_issue.message
+        assert warm_issue.numerical_context["index_failure"] == "THERMO_OPTIC_POLE"
         assert group_dispersion(warm, vacuum_nm + displacement, CFG) is None
         assert group_dispersion(base, vacuum_nm + displacement, CFG) is not None
         # A copied physical law must keep its domain even under a completely
@@ -132,7 +132,7 @@ def test_schott_engine_uses_inclusive_margin_in_the_laws_nanometres(pole_um, low
         for invalid in (edge, math.nextafter(edge, -outward)):
             n, issue = evaluator.index(invalid)
             assert n is None and issue.code.value == "MATERIAL_INVALID"
-            assert "pole neighbourhood" in issue.message
+            assert issue.numerical_context["index_failure"] == "THERMO_OPTIC_POLE"
             assert group_dispersion(model, invalid, CFG) is None
         outside = math.nextafter(edge, outward)
         n, issue = evaluator.index(outside)
