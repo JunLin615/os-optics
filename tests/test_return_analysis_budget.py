@@ -154,6 +154,9 @@ def test_exhausted_budget_withholds_the_bounds_it_reads_and_leaves_the_execution
     context = issue.numerical_context
     assert context["limit"] == limit and context["wavelength_nm"] == [LAM] and context["stage"] == [stage]
     assert context["work_done"] == [0 if stage == "pairs" else limit]
+    assert context["phase"] == "return_analysis" and context["budget"] == [BUDGET]
+    assert context["power_bound_observation_ids"] == ["side"]
+    assert context["skipped_pair_work_min"] == [3 * PAIR_SCREEN_WORK if stage == "pairs" else 0]
     assert "B/face" in context["affected_surface_ids"]
     execution = result.outcome.execution
     # (the primary trace exhausted nothing: COMPLETED, with the auxiliary analysis's budget in the record)

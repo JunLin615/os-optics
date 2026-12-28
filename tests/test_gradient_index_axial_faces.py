@@ -526,7 +526,7 @@ def test_a_chief_ray_too_oblique_to_a_steep_face_ends_out_of_model_scope() -> No
     run = run_optical_project(rod_project(sequence_rod("GRIN", "5", None, "-1.01"), radial_material(), start=(0.6, 0.0), waist=0.02),
                               catalog=None)
     issues = [i for i in run.result.issues if i.code.value == "GRADIENT_INDEX_UNSUPPORTED"]
-    assert issues and "too obliquely" in issues[0].message
+    assert issues[0].numerical_context["grin_limit"] == "END_FACE_CROSSING"
     assert run.result.power_budget.conserved and run.status == "OUT_OF_MODEL_SCOPE"
 
 

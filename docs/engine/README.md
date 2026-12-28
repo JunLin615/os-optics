@@ -315,6 +315,19 @@ These describe work counts and scaling. The actual cost depends on the design an
   points per axis for generated screens and `max_speckle_realizations` 256 screens. Exceeding one refuses that
   source. The [spectrum](../../tests/test_continuous_spectrum.py) and [sampling](../../tests/test_sampled_sources.py)
   tests raise each limit independently.
+* Surface scatter checks `max_scatter_samples` before generating rays for each event. The five Sobol coordinates
+  alone occupy 40,960 bytes for 1,024 samples and 2,621,480 bytes for 65,537. A count beyond the 32-bit sequence
+  is unrepresentable even with a larger budget.
+* [Solid folds](../../src/os_optics/validation/solid_folds.py) share the run's return-analysis work budget.
+  Per solid, `max_fold_cones` and `max_fold_widenings` bound direction closure. `max_fold_rounds` bounds each
+  closure and certificate iteration. `max_fold_levels` and `max_fold_child_pairs` stop aperture subdivision
+  at a conservative enclosure. Refinement also stops when binary64 cells cannot reliably separate both
+  outward-rounded endpoints. In the [cube test](../../tests/test_solid_folds.py), the default screen certified
+  four directions in 157,401 fold work units. A one-cone limit used 88 units and left the return uncertified.
+  A one-level limit spent 86,037 units without a certified sum. These limits leave affected upper bounds open.
+* The [lens return screen](../../src/os_optics/validation/lens_bodies.py) withholds bounds if one step produces
+  more than `max_lens_live_rays` rays in a batch. Each ray holds its position, direction, index, reflection
+  count and a flag per surface before the next step.
 * A box pairs a beam profile cell with an interval along the ray. [Crossing bounds](../../src/os_optics/optics/rays/lower_share.py)
   refine possible crossings while the next level over the whole leg fits `max_lower_boxes` (1500000).
   A [sag region](../../src/os_optics/optics/rays/footprint/bounds.py) examines up to `max_region_boxes` (600000).

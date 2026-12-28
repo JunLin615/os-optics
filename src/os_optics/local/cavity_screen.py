@@ -18,7 +18,7 @@ which removes the square root at its ends), both by Gauss-Legendre panels sized 
 mode's oscillation, the difference of the wavefront curvatures, the Gaussians' widths), split where a chord's end enters or
 leaves the window. The window is where the beam or the mode has light: ``WINDOW_RADII`` beam radii, or the mode's outermost turning
 point and as many mode radii. The integral over the whole window is compared with the closed form of the uncut beam
-(``cavity_build_up.mode_fractions``); a beam that needs more than ``MAX_NODES`` nodes, or misses that comparison, is not decomposed.
+(``cavity_build_up.mode_fractions``); a beam that needs more than ``limits.screen_nodes`` nodes, or misses that comparison, is not decomposed.
 Plain arithmetic and ``math.exact_trig``: the same bits in every runtime.
 """
 
@@ -31,6 +31,7 @@ from typing import Any
 
 import numpy as np
 
+from ..contracts.result_limits import CavityWorkLimits
 from ..math.exact_trig import asin, cos_sin
 from ..math.exact_trig import exp as exact_exp
 from ..math.vectors import correctly_rounded_sum
@@ -46,8 +47,6 @@ CLEAR_RADII = 5.0
 #: Nodes of one Gauss-Legendre panel and the most phase (or Gaussian exponent) the integrand turns by within it (rad).
 PANEL_NODES = 16
 PANEL_PHASE = 6.0
-#: The most nodes along one direction of an integral; a beam that needs more is not decomposed.
-MAX_NODES = 4096
 #: The quadrature of the uncut beam equals its closed-form mode fractions within this, or the cut beam is not decomposed.
 CONTENT_ABS = 1e-10
 #: A mode fraction below this is the quadrature's rounding: the mode is not listed (its light counts as not resolved).
@@ -134,9 +133,9 @@ Factor = Callable[[Any], tuple[Any, Any]]
 
 
 def _integral(shape: Shape, window: tuple[float, float], rates: tuple[float, float], fx: Factor, fy: Factor, order: int,
-              rule: tuple[Any, Any]) -> list[tuple[float, float]] | None:
+              rule: tuple[Any, Any], limits: CavityWorkLimits) -> list[tuple[float, float]] | None:
     """The integrals over ``shape`` inside ``window`` of ``fx[m](x) fy[n](y)``, ``m + n <= order``, by order then ``m``; ``None``
-    where they need more than ``MAX_NODES`` nodes a side. ``fx`` and ``fy`` give the real and imaginary parts, one row per index;
+    where they need more than ``limits.screen_nodes`` nodes a side. ``fx`` and ``fy`` give the real and imaginary parts, one row per index;
     ``rates``: the fastest phase of each (rad/mm)."""
 
     nodes, weights = 0.5 * (rule[0] + 1.0), 0.5 * rule[1]
@@ -150,14 +149,14 @@ def _integral(shape: Shape, window: tuple[float, float], rates: tuple[float, flo
         # (an end's slope against t is steepest at an end of the piece: twice its mean over a piece that starts level, and no more)
         turn = rates[0] * float(np.max(np.abs(slope))) * span + 2.0 * rates[1] * float(np.abs(lo[2] - lo[0]) + np.abs(hi[2] - hi[0]))
         across = math.ceil(turn / PANEL_PHASE) or 1
-        if across * PANEL_NODES > MAX_NODES:
+        if across * PANEL_NODES > limits.screen_nodes:
             return None
         t = (t0 + span / across * (np.arange(across, dtype=np.float64)[:, None] + nodes[None, :])).ravel()
         dt = np.tile(weights * (span / across), across)
         x, slope, lo, hi = at(t)
         chord = np.maximum(hi - lo, 0.0)
         along = math.ceil(rates[1] * float(np.max(chord)) / PANEL_PHASE) or 1
-        if along * PANEL_NODES > MAX_NODES:
+        if along * PANEL_NODES > limits.screen_nodes:
             return None
         inner_re, inner_im = np.zeros((order + 1, x.size)), np.zeros((order + 1, x.size))
         for panel in range(along):
@@ -190,7 +189,7 @@ def is_clear(shapes: Sequence[tuple[float, Shape]], radii: tuple[float, float]) 
     return inside_open == 1.0
 
 
-def open_share(shapes: Sequence[tuple[float, Shape]], radii: tuple[float, float]) -> float | None:
+def open_share(shapes: Sequence[tuple[float, Shape]], radii: tuple[float, float], limits: CavityWorkLimits = CavityWorkLimits()) -> float | None:
     """The share of a Gaussian beam's power (1/e^2 radii ``radii`` along the sections) in the open part of a screen."""
 
     def factor(w: float) -> Factor:
@@ -204,7 +203,7 @@ def open_share(shapes: Sequence[tuple[float, Shape]], radii: tuple[float, float]
     window = (WINDOW_RADII * radii[0], WINDOW_RADII * radii[1])
     parts = [1.0]
     for sign, shape in shapes:
-        found = _integral(shape, window, (2.0 * WINDOW_RADII / radii[0], 2.0 * WINDOW_RADII / radii[1]), factor(radii[0]), factor(radii[1]), 0, rule)
+        found = _integral(shape, window, (2.0 * WINDOW_RADII / radii[0], 2.0 * WINDOW_RADII / radii[1]), factor(radii[0]), factor(radii[1]), 0, rule, limits)
         if found is None:
             return None
         parts.append(sign * found[0][0])
@@ -234,7 +233,7 @@ def _section_factor(section: Section, order: int) -> Factor:
 
 
 def mode_content(shapes: Sequence[tuple[float, Shape]], sections: tuple[Section, Section], etas: tuple[float, float], order: int,
-                 share: float) -> list[tuple[int, int, float]] | None:
+                 share: float, limits: CavityWorkLimits = CavityWorkLimits()) -> list[tuple[int, int, float]] | None:
     """``(m, n, fraction)`` of the light behind the screen in every ``HG_mn`` with ``m + n <= order``, by order then ``m``; ``None``
     where it is not decomposed (module docstring). ``etas``: the uncut beam's ``HG_0`` fraction in each section; ``share``: the
     beam's open share."""
@@ -248,7 +247,7 @@ def mode_content(shapes: Sequence[tuple[float, Shape]], sections: tuple[Section,
     rule = gauss_legendre_rule(PANEL_NODES)
     found = []
     for sign, shape in ((1.0, HalfPlanes(())), *shapes):
-        part = _integral(shape, (window[0], window[1]), (rates[0], rates[1]), fx, fy, order, rule)
+        part = _integral(shape, (window[0], window[1]), (rates[0], rates[1]), fx, fy, order, rule, limits)
         if part is None:
             return None
         found.append((sign, part))

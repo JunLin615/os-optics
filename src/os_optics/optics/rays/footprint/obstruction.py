@@ -254,7 +254,7 @@ def annulus_on_area(cfg: NumericalConfig, quad_rule: tuple[Array, Array], pk: _P
     annulus = np.flatnonzero(pk.alive & pk.pupil_mask())
     on_area = aperture_inside(ap, h.u[annulus], h.v[annulus], cfg.aperture_edge_tol_mm)
     if not pk.gstate.valid:
-        return None, None, f"the envelope of the unobstructed beam is not known there ({pk.gstate.reason_text})", 0.0
+        return None, None, "the unobstructed beam envelope is unknown at the active area", 0.0
     envelope = transmission_fraction(pk.gstate, ap, (float(h.u[0]), float(h.v[0])), surf.u_axis, surf.v_axis, cos_a, cfg,
                                      quad_rule)
     over = 0.0  # (the share beside the area where only the capture level keeps the annulus from counting whole)
@@ -267,10 +267,9 @@ def annulus_on_area(cfg: NumericalConfig, quad_rule: tuple[Array, Array], pk: _P
         over = beside if math.isfinite(beside) else 0.0
     if envelope <= cfg.negligible_power_fraction and not bool(on_area.any()):
         return False, envelope, "", 0.0
-    level = (f"; up to {over:.3g} of the annulus's power may fall beside it, more than capture_min_power_fraction "
-             f"({cfg.capture_min_power_fraction:g})" if over > 0.0 else "")
-    return None, envelope, (f"{envelope:.4g} of the envelope of the unobstructed beam and {int(on_area.sum())} of the "
-                            f"{annulus.size} pupil rays of the annulus fall on it{level}"), over
+    why = ("the power that may miss the active area exceeds the capture tolerance" if over > 0.0 else
+           "the active area may intercept only part of the annulus")
+    return None, envelope, why, over
 
 
 def met_beside_obstruction(scene: Scene, accounting: TraceAccounting, pk: _Packet, surf: SurfaceG, met: NDArray[np.bool_],
@@ -297,10 +296,8 @@ def met_beside_obstruction(scene: Scene, accounting: TraceAccounting, pk: _Packe
         pk.power_scope = (*pk.power_scope, surface_id)
         accounting.issue(make_issue(
             ErrorCode.OUT_OF_MODEL_SCOPE, Status.OUT_OF_MODEL_SCOPE,
-            f"{count} of the {n_live} pupil rays of beam {pk.path_id} (about {count / n_live:.3g} of its power by its "
-            f"equal-power samples) meet {surface_id} beside the support of {surf.surface_id}, which its chief ray meets: the "
-            f"annulus passing beside {surf.surface_id} carries the Gaussian share beside that support, which still counts that "
-            f"light, so the power it carries behind {surf.surface_id} is not computed",
+            f"{count} of {n_live} pupil rays meet another surface beside the obstruction, "
+            "so the annulus includes light whose downstream power is unknown.",
             location=f"surface:{surface_id}", path_id=pk.path_id, surface_ids=[surface_id], next_surface_id=surf.surface_id,
             pupil_rays_met=count, pupil_rays_live=n_live, met_fraction=count / n_live,
             suggested_action="Inspect the incident power at a monitor before the surface."))
@@ -345,7 +342,8 @@ class Obstruction:
         cfg, ap = self.cfg, surf.aperture
         if not pk.gstate.valid:
             term = self.clipping.annulus_not_followed(
-                pk, surf, f"the chief ray falls on the central obstruction of {surf.surface_id} and the beam has no valid Gaussian state")
+                pk, surf, "the chief ray hits a central obstruction without a valid Gaussian envelope",
+                reason_code=(pk.gstate.reason or ErrorCode.OUT_OF_MODEL_SCOPE).value)
             if term is not None:
                 return term
             # the annulus goes on as geometry: its pupil rays inside the opening, the chief ray as a reference axis; no
@@ -386,16 +384,13 @@ class Obstruction:
         offsets[rays] = np.column_stack([dot(rel[rays], bx), dot(rel[rays], by)])
         pk.opening = _Opening(ap.p1, (float(dot(centre_3d, bx)), float(dot(centre_3d, by))),
                               (pk.gstate.radius("x"), pk.gstate.radius("y")), offsets)
-        text = (f"the chief ray falls on the central obstruction (radius {ap.obstruction:.4g} mm) of the clear aperture: the "
-                "light passing it is an annulus, not a Gaussian beam")
         self.accounting.gaussian_reported.add((pk.path_id, ErrorCode.GAUSSIAN_CENTRAL_OBSTRUCTION.value))
         continuing = int((pk.alive & annulus).sum())
         self.accounting.issue(make_issue(
             ErrorCode.GAUSSIAN_CENTRAL_OBSTRUCTION, Status.OUT_OF_MODEL_SCOPE,
-            f"{text}; the annulus transmits {passed:.4g} of the beam power ({p_in * passed:.4g} W), the obstruction blocks "
-            f"{max(opening - passed, 0.0):.4g}; behind this surface the power and the geometric rays of the annulus are traced "
-            "while it provably passes the apertures whole, the Gaussian beam metrics are not available "
-            "and diffraction by the obstruction is not modelled",
+            f"The central obstruction (radius {ap.obstruction:.4g} mm) blocks the chief ray, leaving an annulus "
+            f"({p_in * passed:.4g} W) traced without Gaussian metrics or edge diffraction.",
+            diffraction_modelled=False,
             location=f"surface:{surf.surface_id}", path_id=pk.path_id, obstruction_radius_mm=ap.obstruction, aperture_radius_mm=ap.p1,
             chief_offset_mm=math.hypot(centre[0] - ap.offset_u, centre[1] - ap.offset_v), transmitted_fraction=passed,
             obstructed_fraction=max(opening - passed, 0.0), outside_aperture_fraction=max(1.0 - opening, 0.0),
@@ -523,23 +518,18 @@ class Obstruction:
             pk.power_scope = (*pk.power_scope, surf.surface_id)
             self.accounting.issue(make_issue(
                 ErrorCode.OUT_OF_MODEL_SCOPE, Status.OUT_OF_MODEL_SCOPE,
-                f"the chief ray of beam {pk.path_id} meets the curved support of {surf.surface_id} at an angle to its axis: the "
-                f"share of the beam it stops ({on_support:.4g} on the support mapped onto the plane at the chief ray's hit) is not "
-                f"the share its shadow along the beam stops, which lies up to {pk.shadow.margin:.4g} mm (its depth over the support "
-                "times the tangent of that angle) from that outline, so the power passing beside it is not computed",
+                f"The oblique shadow of the curved support can differ from its planar outline by up to {pk.shadow.margin:.4g} mm, "
+                "so the power passing beside it is unknown.",
                 location=f"surface:{surf.surface_id}", path_id=pk.path_id, surface_ids=[surf.surface_id],
                 obstructed_fraction=on_support, shadow_margin_mm=pk.shadow.margin,
                 suggested_action="Inspect the incident power at a monitor before the element."))
         self.accounting.gaussian_reported.add((pk.path_id, ErrorCode.GAUSSIAN_CENTRAL_OBSTRUCTION.value))
         continuing = int(pk.alive[pk.pupil_slice()].sum())
-        met = {"absorber": f"the absorber {surf.surface_id}", "stop": f"the opaque plate of the stop {surf.surface_id} beside its opening"
-               }.get(blocker or "back", f"the back of {surf.surface_id}")
+        met = {"absorber": "the absorber", "stop": "the opaque stop plate"}.get(blocker or "back", "the back of the mirror")
         self.accounting.issue(make_issue(
             ErrorCode.GAUSSIAN_CENTRAL_OBSTRUCTION, Status.OUT_OF_MODEL_SCOPE,
-            f"the chief ray meets {met}, whose support lies inside the beam: the element blocks "
-            f"{on_support:.4g} of the beam power and the light passing beside it is an annulus ({p_in * (1.0 - on_support):.4g} W), "
-            "not a Gaussian beam; behind it the power and the geometric rays of the annulus are traced while it provably passes the "
-            "apertures and holes whole, the Gaussian beam metrics are not available and diffraction by the element is not modelled",
+            f"The chief ray hits {met}, leaving an annulus traced geometrically without Gaussian beam metrics or edge diffraction.",
+            obstruction_kind=blocker or "back", diffraction_modelled=False,
             location=f"surface:{surf.surface_id}", path_id=pk.path_id, transmitted_fraction=1.0 - on_support, obstructed_fraction=on_support,
             transmitted_power_W=p_in * (1.0 - on_support), pupil_rays_continuing=continuing, pupil_ray_count=pk.pupil_total,
             suggested_action="Read power_W and the ray data behind the obstruction."))

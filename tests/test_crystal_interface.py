@@ -370,7 +370,12 @@ def test_each_beam_that_crosses_a_gap_has_its_own_range(alpha_deg: float, polari
     modes = {p.path_id: p.lineage[0].rsplit("_", 1)[-1] for p in result.paths if any("split_2" in step for step in p.lineage)}
     assert sorted(modes[k] for k in stated) == ["e", "o"]
     for path_id, facts in stated.items():
-        low, high = _airy(*((n_o, alpha_deg, "p") if modes[path_id] == "o" else (n_e, alpha_deg, "s")))
+        index = n_o if modes[path_id] == "o" else n_e
+        cosine = math.sqrt(1 - (index * math.sin(math.radians(alpha_deg)))**2)
+        assert facts["round_trip_path_mm"] == pytest.approx(2 * 0.02 * cosine)
+        assert facts["surface_ids"] == ["A/split_1", "B/split_2"]
+        assert facts["material"] == "air" and facts["wavelength_count"] == 1
+        low, high = _airy(index, alpha_deg, "p" if modes[path_id] == "o" else "s")
         assert facts["power_factor_min"] == pytest.approx(low, rel=1e-3)
         assert facts["power_factor_max"] == pytest.approx(high, rel=1e-3)
 
@@ -382,6 +387,9 @@ def test_a_spectrum_through_a_gap_states_one_range_for_all_its_lines() -> None:
     laser = B.laser("L", spectrum=tuple((620.0 + 5.0 * k, 0.25) for k in range(4)), waist_radius_mm=0.3, position=(-30.0, 0.0, 0.0),
                     direction=X, power_W=POWER)
     (issue,) = _layer_issues(run(project(materials, [laser, *bodies])))
+    assert issue.numerical_context["wavelength_count"] == 4
+    assert issue.numerical_context["material"] == "air"
+    assert len(issue.message) <= 220
     assert issue.numerical_context["wavelength_min_nm"] == 620.0 and issue.numerical_context["wavelength_max_nm"] == 635.0
 
 
