@@ -27,7 +27,7 @@ def radial_sag_range(profile: PrescriptionSurfaceV1, edge: Decimal) -> tuple[Dec
     """Enclose a radial (or cylindrical) sag from its vertex to its own edge, including interior extrema.
 
     The conic slope is monotone up to a possible vertical tangent. Bound the polynomial slope by
-    interval Horner evaluation in r². Wherever the sum can change sign, bound the sag from both
+    interval Horner evaluation in r. Wherever the sum can change sign, bound the sag from both
     endpoints and subdivide until the bracket cannot matter on the envelope scale. Even on reaching
     the work limit, keep the outer bounds, never just a sampled extremum.
     """
@@ -42,13 +42,19 @@ def radial_sag_range(profile: PrescriptionSurfaceV1, edge: Decimal) -> tuple[Dec
         return profile.profile_sag(r * r) + a2 * r * r
 
     end = value(edge)
-    if not a2 and not profile.aspheric_coefficients and not profile.linear_sag_coefficient:
+    if not a2 and not profile.aspheric_coefficients and not profile.odd_aspheric_coefficients and not profile.linear_sag_coefficient:
         return min(zero, end), max(zero, end)
 
     radius = Decimal(profile.radius_mm) if profile.radius_mm else None
     conic = 1 + Decimal(profile.conic or 0)
     linear = Decimal(profile.linear_sag_coefficient or 0)
-    terms = (2 * a2,) + tuple((4 + 2 * j) * Decimal(a) for j, a in enumerate(profile.aspheric_coefficients or ()))
+    terms = [2 * a2]
+    for first, coefficients in ((3, profile.odd_aspheric_coefficients), (4, profile.aspheric_coefficients)):
+        for j, coefficient in enumerate(coefficients or ()):
+            n = first + 2 * j
+            while len(terms) < n - 1:
+                terms.append(zero)
+            terms[n - 2] = n * Decimal(coefficient)
 
     def conic_slope(r: Decimal) -> Decimal:
         if radius is None:
@@ -63,8 +69,8 @@ def radial_sag_range(profile: PrescriptionSurfaceV1, edge: Decimal) -> tuple[Dec
         a, b, za, zb, ca, cb = stack.pop()
         lo = hi = zero
         for coefficient in reversed(terms):
-            lo = coefficient + lo * (a * a if lo >= 0 else b * b)
-            hi = coefficient + hi * (b * b if hi >= 0 else a * a)
+            lo = coefficient + lo * (a if lo >= 0 else b)
+            hi = coefficient + hi * (b if hi >= 0 else a)
         lo = min(ca, cb) + linear + lo * (a if lo >= 0 else b)
         hi = max(ca, cb) + linear + hi * (b if hi >= 0 else a)
         if lo >= 0 or hi <= 0:

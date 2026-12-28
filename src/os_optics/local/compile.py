@@ -1533,6 +1533,8 @@ def _profile(surface: PrescriptionSurfaceV1 | PosedSurfaceV1) -> dict:
     profile = {"curvature_per_mm": curvature, "conic": _number(surface.conic) if surface.conic is not None else 0.0,
                "aspheric_coefficients": tuple(_number(a) for a in surface.aspheric_coefficients or ()),
                "cylindrical": surface.cylinder_axis is not None}
+    if surface.odd_aspheric_coefficients:
+        profile["odd_aspheric_coefficients"] = tuple(_number(a) for a in surface.odd_aspheric_coefficients)
     if surface.linear_sag_coefficient is not None:
         profile["linear_sag_coefficient"] = _number(surface.linear_sag_coefficient)
     if surface.sag is not None:

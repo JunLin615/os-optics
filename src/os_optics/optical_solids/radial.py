@@ -48,7 +48,7 @@ def crossings(f: Callable[[float], float | None], lo: float, hi: float, turns: I
     return roots
 
 
-def _zeros(poly: list[float], terms: Radicals, order: int, lo: float, hi: float) -> list[float]:
+def _zeros(poly: list[float], terms: Radicals, order: int, lo: float, hi: float, odd: list[float] | None = None) -> list[float]:
     """Zeros of F = P(u) + sum c_i q_i(u)^(-p), with p = order + 1/2.
 
     For any remaining q = a + b u, q^p F has the same interior zeros.
@@ -58,6 +58,18 @@ def _zeros(poly: list[float], terms: Radicals, order: int, lo: float, hi: float)
     No squaring or division by the difference between nearly equal conics.
     """
 
+    # With odd sag terms the slope also contains sqrt(u) times a polynomial.
+    # At depth d store it as u^(1/2-d) O(u). Applying q F' + p b F
+    # lowers the exponent by one and keeps O polynomial. Once the conic
+    # radicals are gone, clear negative powers and solve directly in r.
+    if odd and not terms:
+        shift = max(0, 2 * order - 1)
+        result = [0.0] * (shift + 2 * max(len(poly), len(odd)) + 1)
+        for i, c in enumerate(poly):
+            result[shift + 2 * i] = c
+        for i, c in enumerate(odd):
+            result[shift + 1 - 2 * order + 2 * i] = c
+        return [r * r for r in _zeros(result, {}, 0, math.sqrt(lo), math.sqrt(hi))]
     while poly and poly[-1] == 0:
         poly.pop()
     if terms:
@@ -65,7 +77,13 @@ def _zeros(poly: list[float], terms: Radicals, order: int, lo: float, hi: float)
         p = order + 0.5
         reduced = [(i + p) * b * c + (i + 1) * a * d for i, (c, d) in enumerate(zip(poly, poly[1:] + [0.0]))]
         remaining = {(x, y): p * c * (b * x - y * a) for (x, y), c in terms.items() if (x, y) != (a, b)}
-        turns = _zeros(reduced, remaining, order + 1, lo, hi)
+        next_odd = None
+        if odd:
+            next_odd = [0.0] * (len(odd) + 1)
+            for i, c in enumerate(odd):
+                next_odd[i] += (i + 0.5 - order) * a * c
+                next_odd[i + 1] += (i + 1) * b * c
+        turns = _zeros(reduced, remaining, order + 1, lo, hi, next_odd)
     elif len(poly) > 1:
         turns = _zeros([i * c for i, c in enumerate(poly) if i], {}, order, lo, hi)
     else:
@@ -75,6 +93,15 @@ def _zeros(poly: list[float], terms: Radicals, order: int, lo: float, hi: float)
         result = 0.0
         for c in reversed(poly):
             result = result * u + c
+        if odd:
+            # Scale by r^(2d-1) when d > 0, keeping finite values at zero.
+            factor = math.sqrt(u)
+            for _ in range(1, order):
+                factor *= u
+            extra = 0.0
+            for c in reversed(odd):
+                extra = extra * u + c
+            result = result * factor + extra if order else result + factor * extra
         for (a, b), c in terms.items():
             q = a + b * u
             if q <= 0.0:
@@ -82,7 +109,7 @@ def _zeros(poly: list[float], terms: Radicals, order: int, lo: float, hi: float)
             term = c / math.sqrt(q)
             for _ in range(order):
                 term /= q
-            result += term
+            result += term * factor if odd and order else term
         return result
 
     return crossings(value, lo, hi, turns)
@@ -93,6 +120,7 @@ def stationary(profiles: Iterable[tuple[float, Profile]], lo: float, hi: float) 
 
     # Twice d(z)/d(u). Combine identical terms first, including parabola and normalized A2.
     poly = [0.0]
+    odd: list[float] = []
     terms: Radicals = {}
     end = hi
     for weight, profile in profiles:
@@ -106,11 +134,15 @@ def stationary(profiles: Iterable[tuple[float, Profile]], lo: float, hi: float) 
         if profile.linear:
             terms[0.0, 1.0] = terms.get((0.0, 1.0), 0.0) + weight * profile.linear
         poly[0] += 2 * weight * (radial_a2(profile.form) or 0.0)
+        for i, coeff in enumerate(profile.odd_coefficients):
+            if i == len(odd):
+                odd.append(0.0)
+            odd[i] += weight * (2 * i + 3) * coeff
         for i, coeff in enumerate(profile.coefficients, 1):
             if i == len(poly):
                 poly.append(0.0)
             poly[i] += weight * (2 * i + 2) * coeff
     if end <= lo:
         return []
-    roots = _zeros(poly, {key: c for key, c in terms.items() if c}, 0, lo * lo, end * end)
+    roots = _zeros(poly, {key: c for key, c in terms.items() if c}, 0, lo * lo, end * end, odd)
     return [math.sqrt(u) for u in roots] + ([end] if end < hi else [])

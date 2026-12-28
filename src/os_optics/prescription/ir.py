@@ -343,6 +343,7 @@ class IrSurface:
     radius_mm: Decimal | None = None
     conic: Decimal | None = None
     aspheric_mm: tuple[Decimal, ...] = ()
+    odd_aspheric_mm: tuple[Decimal, ...] = ()
     linear_sag: Decimal | None = None
     cylinder_axis: str | None = None
     sag: IrSagShape | None = None
@@ -390,7 +391,7 @@ class IrSurface:
 
     @property
     def is_plane(self) -> bool:
-        return self.radius_mm is None and not self.aspheric_mm and self.linear_sag is None and self.sag is None
+        return self.radius_mm is None and not self.aspheric_mm and not self.odd_aspheric_mm and self.linear_sag is None and self.sag is None
 
 
 @dataclass(frozen=True)

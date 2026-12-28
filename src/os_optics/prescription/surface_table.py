@@ -73,7 +73,7 @@ ANGLE_NEIGHBOURS = 4
 _EXACT = Context(prec=200, rounding=ROUND_HALF_EVEN)
 
 # Fields of the native models the table states; any other field that is set is refused by name.
-_SURFACE_FIELDS = {"surface_id", "vertex_z_mm", "radius_mm", "conic", "aspheric_coefficients", "clear_radius_mm", "edge_radius_mm",
+_SURFACE_FIELDS = {"surface_id", "vertex_z_mm", "radius_mm", "conic", "aspheric_coefficients", "odd_aspheric_coefficients", "clear_radius_mm", "edge_radius_mm",
                    "coating_id", "traced", "status", "sag", "diffractive"}
 _SEQUENCE_FIELDS = {"model_kind", "model_version", "fidelity", "surfaces", "media", "edge_radius_mm", "valid_band_nm",
                     "approximations", "status"}
@@ -211,6 +211,7 @@ class TableSurface:
     conic: Decimal | None = None
     r2: Decimal | None = None
     aspheric_mm: tuple[Decimal, ...] = ()
+    odd_aspheric_mm: tuple[Decimal, ...] = ()
     thickness_mm: Decimal | None = None
     material: str | None = None
     stop: bool = False
@@ -231,6 +232,7 @@ class TableSurface:
     def as_dict(self) -> dict[str, Any]:
         return {"element": self.element, "element_surface": self.element_surface, "kind": self.kind, "z_mm": _s(self.z_mm),
                 "radius_mm": _s(self.radius_mm), "conic": _s(self.conic), "r2_coefficient": _s(self.r2),
+                **({"odd_aspheric_mm": [_s(a) for a in self.odd_aspheric_mm]} if self.odd_aspheric_mm else {}),
                 "aspheric_mm": [_s(a) for a in self.aspheric_mm], "thickness_mm": _s(self.thickness_mm),
                 "material": self.material, "clear_semi_diameter_mm": _s(self.clear_semi_diameter_mm),
                 "profile_semi_diameter_mm": _s(self.profile_radius_mm),
@@ -486,6 +488,7 @@ class _Extraction:
                 profile_semi_diameter_mm=edge if edge != outline else None, open_side_wall=open_wall,
                 radius_mm=None if surface.radius_mm is None else Decimal(surface.radius_mm),
                 conic=None if surface.conic is None else Decimal(surface.conic), r2=r2,
+                odd_aspheric_mm=tuple(Decimal(a) for a in surface.odd_aspheric_coefficients or ()),
                 aspheric_mm=tuple(Decimal(a) for a in surface.aspheric_coefficients or ()),
                 material=None if medium in (None, AIR) else medium, coating_id=surface.coating_id,
                 diffractive=_phase(surface.diffractive)))

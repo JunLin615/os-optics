@@ -227,6 +227,7 @@ def _same_profile(a: IrSurface, b: IrSurface) -> bool:
     carries a diffractive phase (each face's own)."""
 
     return (a.radius_mm == b.radius_mm and a.conic == b.conic and a.aspheric_mm == b.aspheric_mm
+            and a.odd_aspheric_mm == b.odd_aspheric_mm
             and a.linear_sag == b.linear_sag and a.sag == b.sag and a.diffractive is None and b.diffractive is None)
 
 
@@ -332,6 +333,7 @@ def _profile(surface: IrSurface, surface_id: str, vertex_z: Decimal, coating_id:
     return PrescriptionSurfaceV1(
         surface_id=surface_id, vertex_z_mm=_s(vertex_z), radius_mm=_s(surface.radius_mm) if surface.radius_mm is not None else None,
         conic=_s(surface.conic) if surface.conic is not None else None,
+        odd_aspheric_coefficients=tuple(_s(a) for a in surface.odd_aspheric_mm) or None,
         aspheric_coefficients=tuple(_s(a) for a in surface.aspheric_mm) or None, cylinder_axis=surface.cylinder_axis,
         linear_sag_coefficient=_s(surface.linear_sag) if surface.linear_sag is not None else None, sag=_sag_document(surface.sag),
         diffractive=_diffractive_document(surface.diffractive), **_clear_aperture(surface), edge_radius_mm=_s(edge) if edge is not None else None,
@@ -476,6 +478,7 @@ class _Lowering:
                         self.problems.add(E.UNSUPPORTED_FEATURE, "a flipped mirror with a two-variable sag is not supported", surface.location)
                         continue
                     mirror = replace(surface, radius_mm=-surface.radius_mm if surface.radius_mm else None,
+                                     odd_aspheric_mm=tuple(-a for a in surface.odd_aspheric_mm),
                                      aspheric_mm=tuple(-a for a in surface.aspheric_mm),
                                      linear_sag=-surface.linear_sag if surface.linear_sag else None)
                 direction = -direction
