@@ -466,26 +466,20 @@ def _single(rotator: dict, wavelength_nm: float, **source_fields) -> dict:
     (rotator_model(interpolation="POINTS_ONLY"), 1047.0),  # between rows, at the rows only
     (rotator_model(rows=[("1064", "45", "0.95")]), 1064.1),  # one row: exactly it
 ])
-def test_a_wavelength_without_a_stated_response_has_no_power_behind_the_element(rotator, wavelength_nm):
-    """Its rotation and transmittance are not known: the light passes straight on (the element does not deflect it) with a
-    power and polarization that are not computed, at most the power that arrived."""
+def test_faraday_outside_its_data_reads_the_nearest_row_as_an_estimate(rotator, wavelength_nm):
     run = _run(_single(rotator, wavelength_nm))
     result = run.result
-    (arrival,) = arrivals(result, "OUT")
-    assert arrival.beam.power_W is None and arrival.power_upper_bound_W == pytest.approx(POWER_W, rel=REL)
+    arrival, = arrivals(result, "OUT")
+    row = min(rotator["model"]["rows"], key=lambda r: abs(float(r["wavelength_nm"]) - wavelength_nm))
+    assert arrival.beam.power_W == pytest.approx(POWER_W * float(row["transmittance"]), rel=REL)
     assert arrival.beam.direction == pytest.approx((1.0, 0.0, 0.0), abs=1e-15)
-    (path,) = result.paths
-    assert path.termination == "ESCAPED" and path.final_power_W is None
-    (issue,) = [i for i in result.issues if i.code.value == "MODEL_WAVELENGTH_OUTSIDE_BAND"]
-    assert issue.status.value == "OUT_OF_MODEL_SCOPE" and issue.location == "surface:FR/rotator"
-    assert issue.numerical_context["power_upper_bound_W"] == arrival.power_upper_bound_W
-    assert run.status.value == "OUT_OF_MODEL_SCOPE" or run.status.value == "FAIL"
-    (scope,) = [i for i in run.model_scope_issues if i.code == "MODEL_WAVELENGTH_OUTSIDE_BAND"]
+    assert "beam.direction" not in arrival.value_basis
+    for key in ("beam.power_W", "polarization_state.s1"):
+        assert arrival.value_basis[key].assumed[0].value == float(row["wavelength_nm"])
+    scope, = [i for i in run.model_scope_issues if i.code == "MODEL_WAVELENGTH_OUTSIDE_BAND"]
     assert scope.instance_id == "FR" and scope.surface_id == "rotator"
-    (target,) = result.targets
-    # (no value; the plane's proven interval [0, bound] meets the target's minimum of 0 W, and nothing above it)
-    assert target.value is None and target.assessment.value == "MET"
-    assert result.power_budget.lines[0].sinks["TERMINATED_OUT_OF_MODEL"] == pytest.approx(POWER_W, rel=REL)
+    target, = result.targets
+    assert target.value == arrival.beam.power_W and target.assessment.value == "INDETERMINATE"
 
 
 def test_the_check_warns_about_a_line_outside_the_table_before_any_run():
@@ -496,7 +490,7 @@ def test_the_check_warns_about_a_line_outside_the_table_before_any_run():
 
 
 def test_a_line_inside_the_table_keeps_its_result_beside_one_outside_it():
-    """Partial results: the in-domain line is delivered with its stated transmittance; the other has no value and is named."""
+    """Partial results: the in-domain line is delivered with its stated transmittance; the other is an estimate."""
 
     lines = [{"wavelength_nm": 1064.0, "power_w": POWER_W / 2.0}, {"wavelength_nm": 1200.0, "power_w": POWER_W / 2.0}]
     document = _single(rotator_model(), LAMBDA_NM)
@@ -507,10 +501,9 @@ def test_a_line_inside_the_table_keeps_its_result_beside_one_outside_it():
     (arrival, outside) = sorted(arrivals(run.result, "OUT"), key=lambda a: a.beam.wavelength_nm)
     assert arrival.beam.wavelength_nm == 1064.0
     assert arrival.beam.power_W == pytest.approx(POWER_W / 2.0 * TF, rel=REL)
-    assert (outside.beam.wavelength_nm, outside.beam.power_W) == (1200.0, None)
-    assert outside.power_upper_bound_W == pytest.approx(POWER_W / 2.0, rel=REL)
-    unknown = [p for p in run.result.paths if p.final_power_W is None]
-    assert [p.wavelength_nm for p in unknown] == [1200.0]
+    assert outside.beam.wavelength_nm == 1200 and outside.beam.power_W == pytest.approx(POWER_W / 2 * 0.94)
+    assert arrival.value_basis is None
+    assert outside.value_basis["beam.power_W"].assumed[0].value == 1090
     assert "1200" in next(i for i in run.result.issues if i.code.value == "MODEL_WAVELENGTH_OUTSIDE_BAND").message
 
 

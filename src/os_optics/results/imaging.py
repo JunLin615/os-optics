@@ -122,7 +122,7 @@ from .imaging_otf import (
 )
 from .imaging_trace import RIM_SAMPLES, FieldRays, launch_grid, trace_fields
 from .model import ResultsError
-from .own_rays import NOT_CHECKED_KEY, OwnRays, beyond
+from .own_rays import NOT_CHECKED_KEY, OwnRays, beyond, held_marks
 from .pupil_field import SCALAR_SINE_LIMIT
 from .pupil_transfer import _aim
 
@@ -1164,6 +1164,7 @@ class ImagingAnalysis:
         # (the pupil rays of this analysis's own traces, beside the run's beams the findings judge)
         own = self.own_rays.of_scopes(_scopes([rays for rays in read if rays is not None]), source, index, wavelength)
         marks += scope_marks(beyond([{"code": code, "validity": [c.model_dump(mode="json") for c in checks]} for code, _, checks in marks], own))
+        marks += held_marks(h for rays in read if rays is not None for h in rays.held)
         if marks:
             quantities[start:] = [outside_model(q, marks) for q in quantities[start:]]
             # A withheld curve has no number to which a value_basis could attach. Preserve

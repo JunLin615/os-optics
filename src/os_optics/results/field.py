@@ -142,7 +142,7 @@ from .handoff import merged_scope, scope_marks
 from .imaging import _sig
 from .imaging_trace import READS_ELEMENT
 from .model import ResultsError
-from .own_rays import NOT_CHECKED_KEY, OwnRays, beyond
+from .own_rays import NOT_CHECKED_KEY, OwnRays, beyond, held_marks
 from .quantity import POWER_OUT_OF_MODEL_SCOPE, power_scope_message
 from .pupil_field import SCALAR_SINE_LIMIT
 
@@ -562,7 +562,8 @@ def _setup(results: Any, monitor: str, parsed: FieldRequestV1) -> _Setup:
     if refused is not None:  # (a field the run did not trace: undersampled phase or evanescent light)
         raise FieldError(refused.code.value, refused.message)
     wavelength = emitter.spectrum[0][0]
-    n_source, _issue = library.evaluator(emitter.medium).index(wavelength)
+    evaluator = library.evaluator(emitter.medium)
+    n_source, _issue = evaluator.index(evaluator.trace_wavelength(wavelength))
     if n_source is None:
         raise FieldError(NOT_A_FIELD_SOURCE, f"source {emitter.source_id}'s medium {emitter.medium} has no index at {wavelength} nm")
     probe_scene = replace(scene, sources=[_probe(emitter, wavelength, cfg)], emitters=[])
@@ -572,7 +573,8 @@ def _setup(results: Any, monitor: str, parsed: FieldRequestV1) -> _Setup:
     if not crossings:
         raise _OutOfModel(PLANE_NOT_REACHED, f"the axis of source {emitter.source_id} does not reach plane {monitor!r}"
                                              + (f" a {parsed.crossing_index + 1}. time" if parsed.crossing_index else ""))
-    if crossings[0].power_scope:
+    estimated = {item.surface_id for item in crossings[0].held}
+    if set(crossings[0].power_scope) - estimated:
         # (the axis's power behind these surfaces is its chief ray's, not the light's: ArrivalResult.power_out_of_scope_at)
         raise _OutOfModel(POWER_OUT_OF_MODEL_SCOPE, power_scope_message(list(crossings[0].power_scope), "the field's power"),
                           QuantityState.OUT_OF_MODEL_SCOPE)
@@ -1245,11 +1247,14 @@ def field(results: Any, monitor: str, request: Any = None, *, catalog: Any = Non
         phase = None if light is None else light._phase_rays
         own = [] if light is None or phase is None else own_rays.of_scopes([phase.scope], light.emitter.source_id, 0, light.wavelength_nm)
         scope = merged_scope([line_scope, beyond(line_scope, own)])
-        if scope:
+        marks = scope_marks(scope)
+        if light is not None:
+            marks.extend(held_marks(light.arrival.held))
+        if marks:
             from .imaging import outside_model
 
-            marks = scope_marks(scope)
             quantities = [outside_model(q, marks, geometry=frozenset()) for q in quantities]
+        if scope:
             arrays = {**arrays, "model_scope": scope}
         if own_rays.problem is not None:
             arrays = {**arrays, NOT_CHECKED_KEY: own_rays.problem}

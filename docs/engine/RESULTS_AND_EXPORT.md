@@ -538,9 +538,8 @@ No exported value is NaN or infinite: a quantity the model does not define is em
   where the geometry does with `final_power_W` null (PHYSICS_SCOPE). Behind an edge where the rays do not follow the
   diffraction, the arrivals' `pupil_rms_radius_mm` is the rays' and carries `value_basis.pupil_rms_radius_mm`: kind
   `ESTIMATE`, the check `diffraction_spread_mm` (the spread beyond the rays, the most they follow there, the surface).
-  The same holds behind a coating met outside its data by the chief ray (`COATING_OUT_OF_RANGE`), and behind a retarder,
-  Faraday rotator or attenuator whose response at the line is not stated (`MODEL_WAVELENGTH_OUTSIDE_BAND`,
-  `ND_UNCOATED_REGION`): each issue carries `power_upper_bound_W`, and a splitter's two branches both go on. On an absorbing
+  Unavailable attenuator data (`ND_UNCOATED_REGION`) leave an upper bound `power_upper_bound_W`.
+  Held optical data instead qualify downstream estimates as described below. On an absorbing
   plane's active area such a beam's `detected_power_W` is the share of its samples on the area, within
   `power_sampling_resolution_W` (the resolution of the received power). The plane states the sum of its arrivals'
   resolutions as `power_sampling_resolution_W`: its `total_power_W` is a `KNOWN` sampled value, and `power_upper_bound_W`
@@ -714,6 +713,15 @@ not cover goes on with the coating's values at the nearest stated point. Its pow
 `ESTIMATE`: `assumed` holds `HELD_AT_NEAREST_STATED_POINT` at the surface with the wavelength or angle the data was read
 at, `validity` the data's range, the value asked for and `within` false, both with `code` `COATING_OUT_OF_RANGE`; the
 surface is also in `power_out_of_scope_at`. Positions, directions and beam sizes there are the model's values.
+
+**Material and polarization data.** A held index (`MATERIAL_OUT_OF_RANGE`) applies from the source or interface
+where the trace read it. The arrival's `value_basis` qualifies position, direction, path lengths, polarization and
+powers. The Gaussian state's `*` entry covers all its values. A held tabulated retardance or Faraday response
+(`MODEL_WAVELENGTH_OUTSIDE_BAND`) qualifies the polarization and powers. Affected targets report estimates and
+remain indeterminate. Other paths and upstream crossings keep their own values. A sampled line records holds
+from its contributing rays. A probe that encountered held data keeps its entire branch power as a bound.
+See [the per-arrival basis](../../src/os_optics/validation/held.py) and
+[the out-of-range tests](../../tests/test_out_of_range_data.py).
 
 **A coating met beyond its single design point.** A coating published for one design angle (a metallic, dielectric
 high-reflector, anti-reflection or beamsplitter coating) or for single design wavelengths, met beyond the tolerance in force,

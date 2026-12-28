@@ -459,6 +459,8 @@ class ProbeOutcome:
     partial_crossings: tuple[PartialCrossing, ...] = ()
     # what surfaces beside its chief rays turn out of its beams, or passes beside a detector's active area (``TurnedShare``)
     turned_shares: tuple[TurnedShare, ...] = ()
+    # A held value in this probe tree leaves the root's full power available as a bound.
+    held: tuple[HeldData, ...] = ()
 
 
 @dataclass

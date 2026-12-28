@@ -23,6 +23,7 @@ from ...polarization import crystal_interface, field_3d, fresnel, s_axis, uniaxi
 from ...polarization.phases import PhaseValues, coated_interface
 from ...polarization.uniaxial import Crystal, Waves
 from ...surfaces import Hits
+from ..held import index_point
 from ..operations import PacketOperations, TraceAccounting
 from ..packet import _CrystalLeg, _Packet, _Twin
 from ..records import (
@@ -518,10 +519,11 @@ class CrystalInteractions:
             return crystal_meets(self.paths, self.accounting, pk, surf, inter)  # (light in a crystal without its wave: not one of the model's beams)
         after: Crystal | None = None
         n_after: float | None = None
+        wave = index_point(pk, self.library.evaluator(med_to), surf.surface_id, self.accounting.issue)
         if med_to in self.scene.optic_axes:
-            after, issue = crystal_at(self.scene, self.library, self.crystals, med_to, pk.wavelength_nm, location)
+            after, issue = crystal_at(self.scene, self.library, self.crystals, med_to, wave, location)
         else:
-            n_after, issue = self.library.evaluator(med_to).index(pk.wavelength_nm, location=location)
+            n_after, issue = self.library.evaluator(med_to).index(wave, location=location)
         if issue is not None or (after is None and n_after is None):
             if issue is not None:
                 self.accounting.issue(issue)

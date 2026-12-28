@@ -28,6 +28,7 @@ from ..math.vectors import dot
 from ..optics.materials.coatings import CoatingCoefficients, CoatingEvaluator
 from ..optics.materials.library import MaterialLibrary
 from ..optics.polarization.partial import source_components
+from ..optics.rays.hits import HeldData
 from ..optics.rays.path_ids import root_path_id
 from ..optics.rays.propagation.grin import gradient_rays
 from ..optics.rays.records import ZERO_POWER
@@ -167,6 +168,7 @@ class FieldRays:
     scope: SampledScope | None = None
     # Traces other launch points of this field on the same route (``rim``); None where the trace does not offer it.
     retrace: Callable[[LaunchGrid], FieldRays | None] | None = field(default=None, repr=False, compare=False)
+    held: tuple[HeldData, ...] = ()
     found_rim: list[PupilRim | None] = field(init=False, default_factory=list, repr=False, compare=False)  # ``rim`` once it has been read
 
     @property
@@ -463,7 +465,8 @@ def trace_scene_fields(scene: Scene, library: MaterialLibrary, cfg: NumericalCon
     recorder = _RayPathRecorder(keep_fields=True) if direct_only else _ImagingRecorder(OBSERVATION_PREFIX + observation_id)
     tracer = (_DirectImagingTracer(scene, library, cfg, recorder=recorder, geometry_only=geometry_only) if direct_only else
               _ImagingTracer(scene, library, cfg, include_pupil=True, recorder=recorder))
-    tracer.run()
+    traced = tracer.run()
+    held = {(a.path_id, a.crossing_index): a.held for a in traced.arrivals if a.observation_id == observation_id and a.held}
     if evidence is not None:
         evidence.traces += 1
         for path, rec in recorder.finished:
@@ -571,7 +574,8 @@ def trace_scene_fields(scene: Scene, library: MaterialLibrary, cfg: NumericalCon
         root_path, root = path, rec
         while root_path.parent_path_id is not None and root_path.parent_path_id in by_path:
             root_path, root = by_path[root_path.parent_path_id]
-        n_source = library.evaluator(src.medium).index(path.wavelength_nm)[0]
+        source_index = library.evaluator(src.medium)
+        n_source = source_index.index(source_index.trace_wavelength(path.wavelength_nm))[0]
         directions = rec.directions[step][1:1 + count].copy()
         opl = None
         if rec.opl_ok[step] and n_source is not None:
@@ -598,7 +602,7 @@ def trace_scene_fields(scene: Scene, library: MaterialLibrary, cfg: NumericalCon
             route_surfaces=route_surfaces, unresolved_pupil=unresolved, undefined_power=undefined_power,
             scope=_arrived_scope(recorder, used, arrived, grid, source_id, spectral_index) if isinstance(recorder, _ImagingRecorder) else None,
             out_of_range_coatings=tuple(sorted(outside)), launch_cell_mm2=cell, unknown_transmission=unknown_transmission,
-            medium_id=medium_id)
+            medium_id=medium_id, held=held.get((path.path_id, index), ()))
     if isinstance(recorder, _ImagingRecorder):
         for src in sources:
             _add_extinguished(out, src, recorder, grid)

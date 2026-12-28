@@ -112,7 +112,7 @@ from .ghost_trace import (
 from .handoff import merged_scope
 from .imaging import MM_TO_UM, NOT_CHECKED, RAY_TOLERANCE, _sig, settings_request
 from .model import ResultsError
-from .own_rays import NOT_CHECKED_KEY, OwnRays, beyond
+from .own_rays import NOT_CHECKED_KEY, OwnRays, beyond, held_marks
 from .quantity import BEAM_POWER_UNKNOWN, POWER_OUT_OF_MODEL_SCOPE, power_scope_message
 from .rays import _ray_focus
 
@@ -649,6 +649,8 @@ class _Line:
         return {"paths": paths, "orders": orders}, arrivals
 
     def analyse(self, quantities: list[Quantity], arrays: dict[str, Any], not_followed: list[NotFollowed]) -> None:
+        from .imaging import outside_model
+
         fine_paths, fine_arrivals = self._of(self.fine)
         coarse_paths, coarse_arrivals = self._of(self.coarse)
         orders, paths = fine_paths["orders"], fine_paths["paths"]
@@ -722,6 +724,9 @@ class _Line:
                                            unit="um", scope=self.scope, state=QuantityState.KNOWN, value=_sig(primary_crossing.spot_rms * MM_TO_UM),
                                            basis=FOCUS_MODEL_ID))
 
+                if primary.held:
+                    quantities[-1] = outside_model(quantities[-1], held_marks(primary.held), geometry=GEOMETRY_ONLY)
+
         # the enumerated ghost paths, the strongest on the plane first
         ghost_ids = [pid for pid, order in orders.items() if order >= 1]
         self.enumerated = len(ghost_ids)
@@ -790,6 +795,7 @@ class _Line:
             crossings = sorted(fine_arrivals.get(pid, ()), key=lambda a: a.crossing_index)
             row["crossing_indices"] = [a.crossing_index for a in crossings]
             for arrival in crossings:
+                crossing_start = len(quantities)
                 c = arrival.crossing_index
                 cq = q if len(crossings) == 1 else f"{q}c{c}."
                 ghost = _crossing(arrival, primary)
@@ -853,6 +859,9 @@ class _Line:
                     add("irradiance_ratio", "peak irradiance on the plane over the primary light's", None, value, basis=basis, reason=reason,
                         message="fewer than the needed pupil rays of the ghost or of the primary reach the plane",
                         convergence=self.evidence(rough_value, value, refine) if value is not None else None, prefix=cq)
+                if arrival.held:
+                    marks = held_marks(arrival.held)
+                    quantities[crossing_start:] = [outside_model(item, marks, geometry=GEOMETRY_ONLY) for item in quantities[crossing_start:]]
             table.append(row)
         arrays[p + "ghosts"] = table
 

@@ -750,13 +750,13 @@ the gamma difference falling by about four per doubling of the lines.
   the power's `value_basis` entry states `HELD_AT_NEAREST_STATED_POINT`, the
   value the data was read at and the data's range), a power-derived target on
   it reports the value and is undecided, and a `COATING_OUT_OF_RANGE` notice
-  names the path. A sampled ray of an extended emitter, a probe of untraced
-  light and the rays of an analysis end there instead. A retarder, a Faraday
-  rotator or an attenuator whose response at the line is not stated passes the
-  light straight on with a power and polarization that are not computed (its
-  issue states `power_upper_bound_W`): what arrived is booked once to
-  `TERMINATED_OUT_OF_MODEL`, and each plane behind records the light with no
-  power and the bound (a probe of untraced light ends there).
+  names the path. Sampled rays and analysis traces also carry the estimate.
+  A probe continues with the held data. Its full branch power remains available
+  at every plane and surface as light of unknown fate. Estimated crossings
+  cannot reduce the bound. A tabulated retarder or Faraday rotator reads the
+  nearest row outside its domain. Its downstream polarization and power carry
+  the estimate. For an attenuator with no stated response, the light continues
+  with unknown power and polarization and the upper bound at the element.
 * Discrete spectrum: `{(λⱼ, wⱼ)}` with `Σ wⱼ = 1`; each component is traced
   independently with `n(λⱼ)`; powers `wⱼ P`. Different λ never interfere.
 * Continuous spectrum (`SourceSpec.spectral_density`, `optics/interference/spectrum.py`): a density `S(λ)` over the vacuum
@@ -792,8 +792,13 @@ the gamma difference falling by about four per doubling of the lines.
 
 ### Applicability / failure modes
 
-Outside `[λ_min, λ_max]` a material returns `MATERIAL_OUT_OF_RANGE` (`OUT_OF_MODEL_SCOPE`: a data-coverage limit
-for the light behind it) — never extrapolated. Sellmeier poles (`λ² ≈ Cᵢ`), non-positive `n²`,
+Outside `[λ_min, λ_max]`, a direct index query reports `MATERIAL_OUT_OF_RANGE`.
+A trace reads the nearest band endpoint for the index, retaining the actual wavelength
+of the light. This applies at launch and at interfaces, including gratings, crystals
+and gradient-index media. The trace records where it read the index. Positions,
+directions, optical paths, Gaussian states and powers downstream are estimates and
+cannot decide targets. Loss data and other response functions keep their own domains.
+Sellmeier poles (`λ² ≈ Cᵢ`), non-positive `n²`,
 non-monotone wavelength tables, coating grid outside range, negative
 absorption → structured errors. Coherence length undefined ⇒ coherence-based
 metrics are `UNKNOWN`.
@@ -2709,10 +2714,10 @@ A thin plane whose field axis is the plane's normal `z` (local +Z of a `FARADAY_
 A reciprocal rotation or retarder has no such sign: its matrix does not depend on `d . z`, so going through it and coming back
 undoes the turn, while a Faraday rotator doubles it. `theta` and `T` are the stated rows of the model: linear in the vacuum
 wavelength between rows (`LINEAR`, over the rows' span) or at the rows' exact wavelengths (`POINTS_ONLY`, and a one-row
-table). A wavelength outside that domain has no response: the light passes the plane straight on with a power and
-polarization that are not computed (`MODEL_WAVELENGTH_OUTSIDE_BAND`, `OUT_OF_MODEL_SCOPE`, with `power_upper_bound_W`; power
-ledger `TERMINATED_OUT_OF_MODEL`, an unknown fate, once), so no power of that line exists behind it, only its bound and
-geometry; other lines keep theirs. Nothing is extrapolated or held from a nearby row, and no
+table). Outside that domain a trace uses the nearest row as an estimate
+(`MODEL_WAVELENGTH_OUTSIDE_BAND`). In a gap between exact rows the shorter wavelength
+wins a tie. This rule also applies to tabulated retardance. The transmitted power
+and polarization behind the element are estimates for that path alone. No
 Verdet constant, magnet field or temperature law is applied: the rotation at a condition other than the stated
 `operating_conditions` is not computed. `valid_aoi_deg`, `operating_conditions` and `evidence` are optional statements of
 the model: without `valid_aoi_deg` no angle of incidence is checked, and a table without `evidence` is an assumed response
@@ -4342,11 +4347,11 @@ numerical Fourier integral of the relief (2e-9), the matrix and the Abbe number,
   merging paths.
 * Termination reasons: `ESCAPED, CLIPPED, ABSORBED, DETECTED, OUTSIDE_ACCEPTANCE, BLOCKED_BY_BACK_SIDE, MAX_INTERACTIONS,
   ZERO_POWER, GRAZING_INCIDENCE, MEDIUM_MISMATCH, MATERIAL_OUT_OF_RANGE, COATING_OUT_OF_RANGE, DEGENERATE_SURFACE,
-  TRACE_BUDGET, LEFT_THROUGH_SIDE, ANNULAR_BEAM_NOT_FOLLOWED, TRUNCATED_BEAM_NOT_FOLLOWED, ND_UNCOATED_REGION, FARADAY_RESPONSE_UNAVAILABLE`
+  TRACE_BUDGET, LEFT_THROUGH_SIDE, ANNULAR_BEAM_NOT_FOLLOWED, TRUNCATED_BEAM_NOT_FOLLOWED, ND_UNCOATED_REGION`
   (`TRUNCATED_BEAM_NOT_FOLLOWED` is no longer produced, and `ANNULAR_BEAM_NOT_FOLLOWED` only where no pupil ray passes beside
-  an obstruction: a beam whose power is not computed goes on as geometry and ends where the geometry does, with
-  `final_power_W` null; `COATING_OUT_OF_RANGE`, `ND_UNCOATED_REGION`, `FARADAY_RESPONSE_UNAVAILABLE` and
-  `RETARDANCE_UNAVAILABLE` end only a probe of untraced light). `OUTSIDE_ACCEPTANCE`: an absorbing plane stops a
+  an obstruction. A beam whose power is not computed goes on as geometry with `final_power_W` null.
+  `ND_UNCOATED_REGION` ends only a probe of untraced light. Older traces can also end with
+  `FARADAY_RESPONSE_UNAVAILABLE` or `RETARDANCE_UNAVAILABLE`). `OUTSIDE_ACCEPTANCE`: an absorbing plane stops a
   beam on its active area outside its acceptance cone without detecting it.
 * Observation planes have no front: a plane observes (and an absorbing one absorbs) a beam from either side, and its
   acceptance cone is two-sided -- the AOI is measured from the normal line, `arccos |d . n|`, so a beam travelling

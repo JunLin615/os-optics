@@ -70,9 +70,13 @@ def scattered_at_plane(scattered: ScatterTrace | None, observation_id: str) -> t
 
     if scattered is None:
         return ()
-    return tuple(_plane_line(line.line, line.rows.get(observation_id)).model_copy(update={
-        "scatter_surface_id": line.origin.surface_id, "parent_path_id": line.origin.path_id, "power_out_of_scope_at": line.origin.power_scope})
-        for line in scattered.lines)
+    results = []
+    for line in scattered.lines:
+        sample = _plane_line(line.line, line.rows.get(observation_id))
+        scope = tuple(dict.fromkeys((*line.origin.power_scope, *sample.power_out_of_scope_at)))
+        results.append(sample.model_copy(update={"scatter_surface_id": line.origin.surface_id,
+                                                  "parent_path_id": line.origin.path_id, "power_out_of_scope_at": scope}))
+    return tuple(results)
 
 
 def scattered_sources(scattered: ScatterTrace | None) -> tuple[SampledSourceLine, ...]:
