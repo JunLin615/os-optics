@@ -158,6 +158,8 @@ class Unfollowed:
     detail: str
     #: why ``power_upper_W`` is not a proven bound (``None``: it is)
     unproven: str | None = None
+    # The part needed in the combined bound after other pieces have covered some of these cells.
+    additional_upper_W: float | None = None
 
 
 @dataclass(frozen=True)
@@ -216,7 +218,7 @@ class GhostTracer(Tracer):
         self._cells: dict[str, LightCells] = {}
         self._base_W: dict[str, float] = {}
         # the light of the packet at hand that may leave its path on the present leg (``OFF_PATH``), not entered yet
-        self._leaving_W = 0.0
+        self._leaving_W = self._additional_W = 0.0
         self._ending = False
         self._before_W = 0.0
         self._face: _Interface | None = None
@@ -234,14 +236,15 @@ class GhostTracer(Tracer):
         return len(ghost_bounces(pk.lineage, self.surfaces))
 
     def _note(self, pk: _Packet, reason: str, surface_id: str | None, power_W: float, upper_W: float, detail: str,
-              reflected: bool = False) -> None:
+              reflected: bool = False, additional: float | None = None) -> None:
         """Enter a piece of ``pk``'s light that is not followed; ``reflected``: a ghost reflection of it (one bounce more)."""
         if power_W <= 0.0 and upper_W <= 0.0:
             return
         if pk.power_scope:
             self.power_scope.setdefault(pk.path_id, set()).update(pk.power_scope)
         self.unfollowed.append(Unfollowed(pk.src.source_id, pk.spectral_index, pk.path_id, self.order(pk) + int(reflected), reason,
-                                          surface_id, float(power_W), float(max(power_W, upper_W)), detail, self.unproven.get(pk.path_id)))
+                                          surface_id, float(power_W), float(max(power_W, upper_W)), detail, self.unproven.get(pk.path_id),
+                                          None if additional is None else max(power_W, additional)))
 
     def rest(self, source_id: str, spectral_index: int, unlisted: set[str]) -> tuple[float, float]:
         """The power of a line's light that is on no listed path, and the bound on it: every path's own pieces and what its
@@ -251,7 +254,7 @@ class GhostTracer(Tracer):
             if (piece.source_id, piece.spectral_index) == (source_id, spectral_index):
                 values, uppers = own.setdefault(piece.path_id, ([], []))
                 values.append(piece.power_W)
-                uppers.append(piece.power_upper_W)
+                uppers.append(piece.power_upper_W if piece.additional_upper_W is None else piece.additional_upper_W)
         roots = {root_path_id(source_id, spectral_index, component) for component in (None, 1)}
         lines = set(roots)
         for path_id, parent in self.parent.items():
@@ -308,16 +311,25 @@ class GhostTracer(Tracer):
     def _off_path(self, pk: _Packet, surface_id: str | None, detail: str) -> None:
         """Enter the light that may have left ``pk``'s path on the present leg, or at its end."""
         leaving, self._leaving_W = self._leaving_W, 0.0
+        additional, self._additional_W = self._additional_W, 0.0
         if leaving <= self.floor_W.get((pk.src.source_id, pk.spectral_index), 0.0):
             self._add_tail(pk, leaving)
         else:
-            self._note(pk, OFF_PATH, surface_id, 0.0, leaving, detail)
+            self._note(pk, OFF_PATH, surface_id, 0.0, leaving, detail, additional=additional)
 
     def _add_tail(self, pk: _Packet, power_W: float) -> None:
         self.tail_W[pk.path_id] = self.tail_W.get(pk.path_id, 0.0) + power_W
 
-    def _leave(self, power_W: np.ndarray) -> None:
-        self._leaving_W = correctly_rounded_sum([self._leaving_W, *power_W.tolist()])
+    def _leave(self, cells: LightCells, rows: np.ndarray | None = None, *, share: np.ndarray | None = None) -> None:
+        """Each individual piece keeps its full bound. In the joint bound, a passive cell already entered
+        whole at an earlier surface covers all of its descendants together."""
+        power = cells.power_W if share is None else cells.power_W * share
+        selected = power if rows is None else power[rows]
+        new = selected
+        if cells.counted is not None:
+            new = power[~cells.counted if rows is None else rows & ~cells.counted]
+        self._leaving_W = correctly_rounded_sum([self._leaving_W, *selected.tolist()])
+        self._additional_W = correctly_rounded_sum([self._additional_W, *new.tolist()])
 
     def _locate(self, pk: _Packet) -> None:
         """Cut ``pk``'s light into cells where it is not (at a source, behind an element whose effect on the cells is not
@@ -327,7 +339,7 @@ class GhostTracer(Tracer):
             return
         start = self._surface_by_id.get(pk.branch_surface_id if not pk.segments else pk.segments[-1].end_surface_id or "")
         if not pk.gstate.valid:
-            self._leave(cells.power_W)
+            self._leave(cells)
             cells.keep(np.zeros(cells.power_W.shape, dtype=bool))
             cells.located = True
             self._off_path(pk, None if start is None else start.surface_id, "its angles are not bounded")
@@ -373,11 +385,6 @@ class GhostTracer(Tracer):
         cells = self._cells[pk.path_id]
         met = meet(cells, surf, self.cfg)
         length = np.where(met.placed, met.t + met.advance, np.inf)
-        extinction = self.library.evaluator(pk.medium).extinction_at(pk.wavelength_nm) or 0.0
-        if extinction > 0.0:
-            t, e, delta = (np.where(met.placed, v, 0.0) for v in (met.t, met.e, met.delta))
-            shortest = np.maximum(t - e - delta, 0.0)
-            cells.power_W = cells.power_W * exp(-extinction * shortest)
         # light beyond the support passes beside the element (inside the element's own body it meets its edge: a known loss,
         # as in the trace)
         beside = pk.medium not in self.clipping.interior.get(surf.owner_id, ())
@@ -395,7 +402,14 @@ class GhostTracer(Tracer):
         stopped = ~(passing | leaving)
         if bool(stopped.any()):
             leaving[stopped] = self._elsewhere(pk, cells.rows(stopped), length[stopped], surf, inside=not beside, ending=ending[stopped])
-        self._leave(cells.power_W[leaving])
+        self._leave(cells, leaving)
+        cells.counted = leaving if cells.counted is None else cells.counted | leaving
+        # A ray leaving before this surface need not travel even the shortest way to it.
+        extinction = self.library.evaluator(pk.medium).extinction_at(pk.wavelength_nm) or 0.0
+        if extinction > 0.0:
+            t, e, delta = (np.where(met.placed, v, 0.0) for v in (met.t, met.e, met.delta))
+            shortest = np.maximum(t - e - delta, 0.0)
+            cells.power_W = cells.power_W * exp(-extinction * shortest)
         cells.met = met
         cells.keep(passing)
 
@@ -413,7 +427,7 @@ class GhostTracer(Tracer):
             return
         if face is not None and event in ("refract", "tir"):
             if event == "tir":  # (what its light below the critical angle sends through is not on the path)
-                self._leave(cells.power_W * face.transmittance)
+                self._leave(cells, share=face.transmittance)
                 cells.power_W = cells.power_W * face.reflectance
                 out = reflected(cells, met, surf, self.cfg)
             else:
@@ -431,7 +445,7 @@ class GhostTracer(Tracer):
                 cells.located = False
                 return
         if holds is not None and not bool(holds.all()):
-            self._leave(out.power_W[~holds])
+            self._leave(out, ~holds)
             out.keep(holds)
         self._cells[pk.path_id] = out
 
@@ -474,7 +488,7 @@ class GhostTracer(Tracer):
             self._depart(pk, surf, bool((pk.d[0] != direction).any()), face)
             self._base_W[pk.path_id] = pk.chief_power()
         if term in (CLIPPED, ZERO_POWER) and pk.power_bound_W is None:  # (its chief ray's path ends: the light of the cells goes on)
-            self._leave(self._cells[pk.path_id].power_W)
+            self._leave(self._cells[pk.path_id])
         self._off_path(pk, surf.surface_id, "beside the surface, onto another one, or beyond the angles its path follows")
         if term is None and pk.power_bound_W is None:
             self._locate(pk)
@@ -518,7 +532,7 @@ class GhostTracer(Tracer):
             return None
         other = (dot(cells.d, cells.met.normal) < 0.0) != from_pos
         if bool(other.any()):  # (met from its other side: not this path's light)
-            self._leave(cells.power_W[other])
+            self._leave(cells, other)
             cells.keep(~other)
         r, t = coefficients(cells.met, cells.b, surf, POSITIVE if from_pos else NEGATIVE, pk.n, float(n2), inter.coating, self.library, pk.wavelength_nm)
         if ghost:
@@ -563,7 +577,7 @@ class GhostTracer(Tracer):
             self.end_sampling[pk.path_id] = pk.sampling
         cells = self._cells.get(pk.path_id)
         if termination == ESCAPED and cells is not None and cells.located and pk.power_bound_W is None:
-            self._leave(cells.power_W[self._elsewhere(pk, cells, np.full(cells.a.shape, np.inf), None)])
+            self._leave(cells, self._elsewhere(pk, cells, np.full(cells.a.shape, np.inf), None))
             self._off_path(pk, None, "onto a surface beside the path")
         self._ending = True
         try:
@@ -592,9 +606,11 @@ class GhostTracer(Tracer):
             self.unknown_power.append((pk.src.source_id, pk.spectral_index, pk.path_id))
         else:
             ghost = kind == SINK_UNTRACED_REFLECTION and surf.surface_id in self.surfaces
+            additional = None
             if kind == SINK_APERTURE_TRUNCATION:
                 # (light beside an element: the cells that may leave the path there are its bound)
                 upper, self._leaving_W = self._leaving_W, 0.0
+                additional, self._additional_W = self._additional_W, 0.0
             elif kind == SINK_CLIPPED and pk.path_id in self._cells:
                 # (its chief ray is stopped: every cell that may pass the opening goes on)
                 upper = self._cells[pk.path_id].total_W
@@ -604,7 +620,7 @@ class GhostTracer(Tracer):
             else:
                 upper = self._upper(pk, power_W)
             self._note(pk, BOUNCE_LIMIT if ghost else UNTRACED_PREFIX + kind, surf.surface_id, power_W, upper, kind,
-                       reflected=kind == SINK_UNTRACED_REFLECTION)
+                       reflected=kind == SINK_UNTRACED_REFLECTION, additional=additional)
         super()._branch(pk, kind, surf, direction, gstate, power_W, **kwargs)
 
     def _geometric_divergence(self, pk, surf, diverged):  # type: ignore[no-untyped-def]
