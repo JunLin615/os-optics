@@ -153,19 +153,19 @@ def response_shares(g: GratingG, wavelength_nm: float, *, from_pos: bool, incide
     if not g.reflection and from_pos:
         if known_power:
             report_unavailable("OTHER_SIDE", "its response holds for light travelling along its local +Z, and this light travels "
-                               "against it", "turn the grating, or state the response of this side in another model")
+                               "against it", "state the measured response for this side")
         return GratingShares()
     if not conical <= r.max_conical_angle_deg + AOI_MATCH_DEG:
         if known_power:
             report_unavailable("CONICAL", f"the chief ray arrives {conical:.6g} deg from the plane perpendicular to the grooves, and "
                                f"its response holds up to {r.max_conical_angle_deg:g} deg",
-                               "state the conical angle the response holds for (max_conical_angle_deg), or align the grooves")
+                               "state the conical angle the response holds for (max_conical_angle_deg)")
         return GratingShares()
     reading = r.at(wavelength_nm, incidence)
     if reading is None:
         if known_power:
             report_unavailable("OUT_OF_DOMAIN", f"at {incidence:.6g} deg it lies outside the response, stated for {r.domain_text()}",
-                               "state the response at this wavelength and angle, or use a source and pose inside its domain")
+                               "state the response at this wavelength and angle")
         return GratingShares()
     if r.normalization == "relative":
         if known_power:
@@ -270,7 +270,7 @@ class GratingInteractions:
         from_pos, same_side = interfaces.side(pk, surf, h)
         if g.reflection and not from_pos:
             self.accounting.issue(make_issue(ErrorCode.BLOCKED_BY_BACK_SIDE, Status.WARNING, "the beam hits the back of a reflection grating and is blocked",
-                                   location=f"surface:{surf.surface_id}", suggested_action="turn the grating's ruled face (local +Z) toward the beam"))
+                                   location=f"surface:{surf.surface_id}"))
             self.paths.end_event(pk, "blocked_back_side")
             pk.alive[:] = False
             return BLOCKED_BACK

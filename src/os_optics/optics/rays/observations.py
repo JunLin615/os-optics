@@ -18,6 +18,7 @@ from ...scene.model import InteractionG, Scene, SurfaceG, line_coherence_length_
 from .. import apertures
 from ..gaussian import propagate
 from ..surfaces import Hits, aperture_inside, intersect
+from ..surfaces.geometry import plane_parallel_roundoff
 from .computation import (
     attenuate_field,
     bulk_loss,
@@ -117,11 +118,12 @@ class Observations:
         for si, incident_sign, surface_si in pending:
             surf = surfaces[si]
             along = float(dot(pk.d[0], surf.normal))
-            if abs(along) <= cfg.parallel_dot_tol or (along > 0.0) == (incident_sign > 0.0):
+            parallel = cfg.parallel_dot_tol + plane_parallel_roundoff(surf)
+            if abs(along) <= parallel or (along > 0.0) == (incident_sign > 0.0):
                 continue  # it continues past the plane (or along it): no second crossing here
             # an observation plane is virtual: crossing it is not a physical interaction (max_interactions_per_path)
             denom = dot(pk.d, surf.normal)
-            ok = np.abs(denom) > cfg.parallel_dot_tol
+            ok = np.abs(denom) > parallel
             t = np.where(ok, dot(surf.origin - pk.o, surf.normal) / np.where(ok, denom, 1.0), np.inf)
             reached = pk.alive & ok
             step = np.where(reached, t, 0.0)
@@ -343,8 +345,7 @@ class Observations:
                     ErrorCode.INCOMPLETE_ENVELOPE, Status.WARNING,
                     f"at most {beside:.3g} of the annular beam's power ({beside * pk.chief_power():.4g} W) may fall beside the "
                     f"active area of observation {oid!r} (less than capture_min_power_fraction); its whole power is counted",
-                    location=f"observation:{oid}", path_id=pk.path_id, annulus_power_beside_bound=beside,
-                    suggested_action="use a larger active area if the bound matters"))
+                    location=f"observation:{oid}", path_id=pk.path_id, annulus_power_beside_bound=beside))
         else:
             annulus = None
         area_share, sampling = None, pk.sampling

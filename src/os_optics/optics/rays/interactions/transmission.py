@@ -137,8 +137,7 @@ class Transmission:
             self.accounting.issue(make_issue(ErrorCode.TRANSMISSION_MAP_EVANESCENT, Status.OUT_OF_MODEL_SCOPE,
                                    "the element's phase gradient turns the chief ray beyond grazing: the light it transmits there is "
                                    "evanescent, outside the model of propagating rays", location=f"surface:{surf.surface_id}",
-                                   path_id=pk.path_id, wavelength_nm=pk.wavelength_nm, tangential_direction=math.sqrt(float(sin2[0])),
-                                   suggested_action="reduce the phase gradient (d phi / d u, d phi / d v) below 2 pi n / lambda"))
+                                   path_id=pk.path_id, wavelength_nm=pk.wavelength_nm, tangential_direction=math.sqrt(float(sin2[0]))))
             self.paths.end_event(pk, "complex_transmission", aoi)
             pk.alive[:] = False
             return GRAZING
@@ -192,8 +191,7 @@ class Transmission:
         if varies:
             self.accounting.issue(make_issue(ErrorCode.TRANSMISSION_MAP_VARIES_ACROSS_BEAM, Status.OUT_OF_MODEL_SCOPE,
                                    f"{varies}: the beam's power behind the element is out of model scope", location=f"surface:{surf.surface_id}",
-                                   path_id=pk.path_id, power_factor=factor, **variation,
-                                   suggested_action="use a smaller beam at the element, or a map whose amplitude changes more slowly across it"))
+                                   path_id=pk.path_id, power_factor=factor, **variation))
             if surf.surface_id not in pk.power_scope:
                 pk.power_scope = (*pk.power_scope, surf.surface_id)
         if valid and m.phase_structured and fine is not None:
@@ -240,14 +238,13 @@ class Transmission:
         n_pass = n_live - n_turned
         where = (f"{n_turned} of its {n_live} live pupil rays" if n_turned else "no pupil ray") + (
             f" and {footprint_turned} nodes of its Gaussian footprint within the clear aperture" if footprint_turned else "")
-        action = "reduce the phase gradient (d phi / d u, d phi / d v) below 2 pi n / lambda across the whole beam, or use a smaller beam"
         p_in = pk.chief_power()
         if n_pass <= 0:
             self.accounting.issue(make_issue(ErrorCode.TRANSMISSION_MAP_EVANESCENT, Status.OUT_OF_MODEL_SCOPE,
                                    f"the element's phase gradient turns {where} beyond grazing: the light it transmits there is evanescent, "
                                    f"and no pupil sample is left to share the power that goes on, so its {p_in:.4g} W are not traced on",
                                    location=location, path_id=pk.path_id, wavelength_nm=pk.wavelength_nm, pupil_rays_turned=n_turned,
-                                   pupil_rays_live=n_live, untraced_power_W=p_in, suggested_action=action))
+                                   pupil_rays_live=n_live, untraced_power_W=p_in))
             self.paths.end_event(pk, "complex_transmission", aoi)
             pk.alive[:] = False
             return GRAZING
@@ -262,8 +259,7 @@ class Transmission:
                 self.accounting.issue(make_issue(ErrorCode.TRANSMISSION_MAP_VARIES_ACROSS_BEAM, Status.OUT_OF_MODEL_SCOPE,
                                        f"A^2 varies by {spread:.4g} across the beam's live pupil rays where part of the beam is turned beyond "
                                        "grazing: the beam's power behind the element is out of model scope", location=location,
-                                       path_id=pk.path_id, power_factor=kept_share, variation_basis="PUPIL_RAYS", power_spread=spread,
-                                       suggested_action="use a smaller beam at the element, or a map whose amplitude changes more slowly across it"))
+                                       path_id=pk.path_id, power_factor=kept_share, variation_basis="PUPIL_RAYS", power_spread=spread))
                 if surf.surface_id not in pk.power_scope:
                     pk.power_scope = (*pk.power_scope, surf.surface_id)
         boundary = pupil_cells.sampling_boundary(pk, annulus, turned)
@@ -278,7 +274,7 @@ class Transmission:
         self.accounting.issue(make_issue(ErrorCode.TRANSMISSION_MAP_EVANESCENT, Status.OUT_OF_MODEL_SCOPE, text, location=location,
                                path_id=pk.path_id, wavelength_nm=pk.wavelength_nm, pupil_rays_turned=n_turned, pupil_rays_live=n_live,
                                footprint_nodes_turned=footprint_turned, evanescent_power_W=evanescent_W, transmitted_power_W=kept_W,
-                               sampling_resolution_W=pk.sampling * kept_W, suggested_action=action))
+                               sampling_resolution_W=pk.sampling * kept_W))
         if pk.gstate.valid:
             pk.gstate = pk.gstate.invalidated(ErrorCode.TRANSMISSION_MAP_EVANESCENT, text, wavelength_nm=pk.wavelength_nm)
         self.accounting.report_gaussian_state(pk, surf)
@@ -334,7 +330,7 @@ class Transmission:
                                    f"states no uncoated transmittance: its power behind the element is not computed, at most {bound:.4g} W",
                                    location=f"surface:{surf.surface_id}", path_id=pk.path_id, wavelength_nm=pk.wavelength_nm,
                                    power_upper_bound_W=bound,
-                                   suggested_action="move the beam onto the coated region, or state the element's uncoated_transmittance"))
+                                   suggested_action="State the element's measured uncoated_transmittance."))
             if self.bounding:
                 self.paths.end_event(pk, "neutral_density", aoi)
                 pk.alive[:] = False

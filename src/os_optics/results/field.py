@@ -207,8 +207,6 @@ COUPLING_TOLERANCE = 1e-6
 AXIS_TOLERANCE = 1e-9
 #: Two output lattices share a point within this share of the pitch.
 LATTICE_TOLERANCE = 1e-6
-#: The field arrays of include_field hold at most this many points per axis.
-MAX_FIELD_POINTS = 1024
 #: Percent per unit share (a share written in a message).
 PERCENT = 100.0
 
@@ -1430,9 +1428,9 @@ def field(results: Any, monitor: str, request: Any = None, *, catalog: Any = Non
     elif parsed.include_field:
         rows_v, cols_u = np.nonzero(mask.any(axis=1))[0], np.nonzero(mask.any(axis=0))[0]
         crop = plane.field[rows_v[0]:rows_v[-1] + 1, cols_u[0]:cols_u[-1] + 1]
-        if max(crop.shape) > MAX_FIELD_POINTS:
+        if max(crop.shape) > parsed.limits.field_points:
             raise FieldError(FIELD_TOO_LARGE, f"the field over the region is {crop.shape[1]} x {crop.shape[0]} points; include_field returns at "
-                                              f"most {MAX_FIELD_POINTS} per axis: state a smaller region")
+                                              f"most {parsed.limits.field_points} per axis: state a smaller region")
         arrays["field_u_mm"] = [float(x) for x in plane.u[cols_u[0]:cols_u[-1] + 1]]
         arrays["field_v_mm"] = [float(x) for x in plane.v[rows_v[0]:rows_v[-1] + 1]]
         arrays["field_re"] = crop.real.tolist()

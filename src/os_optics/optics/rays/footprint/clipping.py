@@ -135,7 +135,7 @@ def facet_edge(cfg: NumericalConfig, accounting: TraceAccounting, pk: _Packet, s
         "not followed by this beam, so its further fate is not known; the beam goes on with the rest"
         + ("; its Gaussian beam metrics are not available behind the edge" if severe else ""),
         location=f"surface:{surf.surface_id}", path_id=pk.path_id, loss_fraction=share, untraced_power_W=lost,
-        facet_surface=surf.facet.mesh_id, suggested_action="aim the beam inside one facet, or reduce its radius at the facets"))
+        facet_surface=surf.facet.mesh_id))
 
 
 def facet_edge_geometric(bounding: bool, accounting: TraceAccounting, pk: _Packet, surf: SurfaceG, h: Hits, p_in: float) -> str | None:
@@ -168,8 +168,7 @@ def facet_edge_geometric(bounding: bool, accounting: TraceAccounting, pk: _Packe
         "beam, so its further fate is not known; the beam goes on with the share of the samples on the patch",
         location=f"surface:{surf.surface_id}", path_id=pk.path_id, loss_fraction=share, pupil_rays_cut=beyond,
         pupil_rays_live=here + beyond, facet_surface=surf.facet.mesh_id,
-        **({"untraced_power_W": lost} if known else {}),
-        suggested_action="aim the beam inside one facet, or reduce its radius at the facets"))
+        **({"untraced_power_W": lost} if known else {})))
     return None
 
 
@@ -299,7 +298,7 @@ def report_clip(accounting: TraceAccounting, pk: _Packet, surf: SurfaceG, h: Hit
     else:
         ctx["suggested_min_aperture_radius_mm"] = required + (max(pk.gstate.radius("x"), pk.gstate.radius("y")) if pk.gstate.valid else 0.0)
         reason = "chief ray falls outside the clear aperture"
-        action = "move the element or enlarge the clear aperture"
+        action = "Inspect the blocked path in the ray data."
     message = f"{reason}: beam blocked"
     if promoted is not None:
         ctx.update(promoted)
@@ -410,7 +409,7 @@ class ApertureClipping:
                     self.accounting.issue(make_issue(code, status, f"aperture truncates {1.0 - frac:.4g} of the beam power",
                                            location=f"surface:{surf.surface_id}", loss_fraction=1.0 - frac,
                                            beam_radius_x_mm=pk.gstate.radius("x") if pk.gstate.valid else None,
-                                           suggested_action="enlarge the clear aperture or reduce the beam radius"))
+                                           suggested_action="Read the power lost at the aperture in the power ledger."))
                 if frac < 1.0:
                     pk.jones = pk.jones.copy()
                     pk.jones[0] = pk.jones[0] * math.sqrt(max(frac, 0.0))
@@ -569,7 +568,7 @@ class ApertureClipping:
             self.accounting.issue(make_issue(ErrorCode.GAUSSIAN_SEVERE_TRUNCATION, Status.OUT_OF_MODEL_SCOPE,
                                    f"aperture truncates {1.0 - frac:.4g} of the beam power", location=f"surface:{surf.surface_id}",
                                    loss_fraction=1.0 - frac, path_id=pk.path_id,
-                                   suggested_action="enlarge the clear aperture or reduce the beam radius"))
+                                   suggested_action="Read the power lost at the aperture in the power ledger."))
             pk.jones = pk.jones.copy()
             pk.jones[0] = pk.jones[0] * math.sqrt(frac)
             quantum = cfg.power_ledger_fraction_resolution
@@ -717,8 +716,7 @@ class ApertureClipping:
             context = dict(location=f"surface:{surface_id}", path_id=pk.path_id, surface_ids=[surface_id],
                            next_surface_id=target.surface_id, pupil_rays_met=count, pupil_rays_live=n_live,
                            met_fraction=count / n_live, **on_support,
-                           suggested_action="move the element or the beam so the beam passes the element whole or clears it, or "
-                                            "read the power at a plane before that surface")
+                           suggested_action="Read the incident power at a monitor before the surface.")
             bound = None
             if leg is not None and pk.medium not in self.interior.get(surfaces[si].owner_id, ()):
                 bound = possible_meeting_share(surfaces[si], leg, k_sigma, self.cfg,
@@ -865,8 +863,7 @@ class ApertureClipping:
             ErrorCode.ANNULAR_BEAM_NOT_FOLLOWED, Status.OUT_OF_MODEL_SCOPE,
             f"the power of the annular beam {pk.path_id} behind a central obstruction is not computed from here on, at most "
             f"{power:.4g} W: {why}", location=location, path_id=pk.path_id, power_upper_bound_W=power, untraced_power_W=power, **ctx,
-            suggested_action="enlarge the clear apertures behind the obstruction so the whole annulus passes, or read the "
-                             "power at a plane before this surface"))
+            suggested_action="Read the incident power at a monitor before the surface."))
         if self.bounding:
             self.paths.end_event(pk, "annulus_not_followed")
             pk.alive[:] = False

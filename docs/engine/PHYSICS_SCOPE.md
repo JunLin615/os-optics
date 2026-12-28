@@ -1432,8 +1432,10 @@ in the element frame, each with the optic axis of its crystal (`optic_axes`), jo
 (its extraordinary index law; `dispersion` is the ordinary index). The local runtime compiles the model as a `COMPOUND` unit of
 its bodies at the identity pose: surfaces `<body>-<surface_id>` (`A-S1`), each body's crystal the `UniaxialMaterial`
 `catalog:<MATERIAL_ID>@<instance>-<body>`, the joints applied as above; the 3D view draws the product as an `OPTICAL_UNIT` of its
-bodies (basis `PUBLIC_CATALOG_DESIGN_GEOMETRY`). A joined product is not copied into a Project as one declared model
-(`catalog_model` refuses it; a Project declares the same prism as a `COMPOUND` unit). References
+bodies (basis `PUBLIC_CATALOG_DESIGN_GEOMETRY`). [declared_models](../../src/os_optics/local/declared.py) and `catalog_model`
+copy the prism as a `COMPOUND` unit with one `SURFACE_SET` per body. The members keep the cuts,
+the unit's wavelength band and their contacts or cement layers. Copy all of `optical_models`
+into the Project and place the first model. References
 (`tests/test_catalog_polarizing_prisms.py`, on a synthetic test catalog): a Glan-Thompson's transmitted power against the exact
 s-Fresnel product of its four faces (rel 1e-9); a Glan-Taylor's (optic axes in the plane of incidence at its air gap) against
 the exact transverse-magnetic transmittance of a uniaxial / isotropic face from the boundary conditions, times its coating's
@@ -2086,17 +2088,22 @@ usually just before it) and the excitation's vacuum wavelength `lambda_ex`.
 
 1. The Project without the samples' emission and without targets is traced (the excitation trace, identified by
    `excitation_input_hash`). The power `P_ex` of `lambda_ex` arriving at the plane is read from `power_by_wavelength` (every
-   source that emits `lambda_ex` adds; the other wavelengths do not excite the sample). It is known, or lies between two ends:
+   source that emits `lambda_ex` adds; the other wavelengths do not excite the sample). It may be known or bounded between two ends:
    the light the trace does not follow, such as the reflections between the faces of a lens before the sample, may arrive too, up to
    the plane's `power_upper_bound_W`, and a share taken before the plane or beside its active area may not. The emission is linear in
    `P_ex`, so it is traced from the least excitation (`excitation_power_W`); what the rest may add (`excitation_power_max_W`,
    `power_max_W` of each line) is part of the emission line's input and booked as the ledger's `SOURCE_NOT_DERIVED`, power of unknown fate.
    Every reading of the emission is then a lower bound with that part named in its `value_basis`; an excitation that may be 0 traces no
-   emission and leaves the emission's planes undecided up to that power. Where nothing bounds the excitation from above (light that may
-   cross a transparent plane again and again; an absorbing excitation plane receives it once), or a beam of it is out of model scope, the Project is refused
-   with `SAMPLE_EXCITATION_NOT_KNOWN` (`details`: `observation_id`, `wavelength_nm`, `quantity_state`): the emission is never
-   guessed. A source that emits no `lambda_ex` is refused the same way; light that does not reach the plane is a known zero,
-   and the sample then emits nothing.
+   emission and leaves the emission's planes undecided up to that power. When a transparent plane may receive light
+   repeatedly, the upper end can remain open. The sample still emits from the supported lower end. If the excitation
+   itself is outside model scope, that lower end is zero. `excitation_unbounded_reason` explains both cases. The ledger
+   balances only the launched power and marks each affected line with `emission_unbounded_reason`. The additional emission
+   may reach any plane, even an absorbing one. Readings that include the line name the sample under `SOURCE_NOT_DERIVED`
+   and have no finite upper bound on that extra light. Power and detection targets on it are indeterminate. A target
+   selecting a different source or wavelength still uses its own lines. See the bare lens and grating controls in
+   [test_weak_signal_chain.py](../../tests/test_weak_signal_chain.py).
+   If no source emits `lambda_ex`, the run reports `SAMPLE_EXCITATION_NOT_KNOWN`. Light known to miss the plane
+   yields a known zero, and the sample then emits nothing.
 2. Photon numbers: the excitation photon rate is `N_ex = P_ex lambda_ex / (h c)` (exact SI `h`, `c`).
    * Fluorescence: the absorbed share is `a = 1 - 10^-A` from the decadic `absorbance` `A`, or `absorbed_fraction` as stated.
      When both are supplied, the reader keeps absorbance if the fraction agrees within four ulps of
@@ -3274,7 +3281,7 @@ image-space sine of 0.2 the field is scalar; above it each ray carries the vecto
 orthogonal pupil polarizations added in irradiance). From the map: the Strehl ratio (the peak, found by golden-section searches, over that of the same rays without their phase at the
 reference point), and the radii holding 50 % and 80 % of the light (Gauss-Legendre annuli over the map's cubic
 spline, each at most `1 / cutoff` wide: at least 32 out to the map's half width, with 32 azimuths) with the diffraction-limited 80 % radius. `psf_samples` is doubled until the map's Nyquist frequency
-reaches the cut-off `2 NA / λ`, the last step to the 512-sample limit. The MTF along the tangential and sagittal axes and the diffraction-limited MTF of the same rays without
+reaches the cut-off `2 NA / λ`, the last step to the `work_limits.psf_samples` limit (default 512). The MTF along the tangential and sagittal axes and the diffraction-limited MTF of the same rays without
 their phase come from the pupil (below; values beyond the map's Nyquist frequency are null). The geometric MTF is `|Σ_j p_j exp(-i 2π f (r_j - r_c))|` of the ray spot.
 
 **MTF from pairs of pupil points.** Every MTF, per line and polychromatic, is the autocorrelation of the pupil's field, `H(f) = Σ_j ΔΩ_j E(s_j) E*(s_j − λf/n) / Σ_j ΔΩ_j |E(s_j)|²`
@@ -3318,7 +3325,7 @@ plane, 2.5e-3 for one filled evenly across the light), a mirror telescope on a d
 
 **Validity.** The diffraction quantities need the rays' optical paths (`RAY_OPL_UNDEFINED` after an ideal or tabulated thin lens, a Faraday rotator or a grating), an image (light
 converging at the plane after a surface: `EXIT_PUPIL_UNDEFINED`), neighbouring rays at most π apart in phase and a map half width at most half the period `λ / (n Δs)` the ray
-spacing `Δs` in direction sines gives the summed field (`PUPIL_UNDERSAMPLED`), and a map holding at least 95 % of the light (`PSF_WINDOW_TOO_SMALL`). A map still coarser than the cut-off's Nyquist pitch at the 512-sample limit does not resolve the point spread function: its MTF is null
+spacing `Δs` in direction sines gives the summed field (`PUPIL_UNDERSAMPLED`), and a map holding at least 95 % of the light (`PSF_WINDOW_TOO_SMALL`). A map still coarser than the cut-off's Nyquist pitch at the `work_limits.psf_samples` limit (default 512) does not resolve the point spread function: its MTF is null
 above `2 Nyquist − cutoff`, where the folded transfer begins, and the encircled energy is not computed (its radii are `PSF_UNDERSAMPLED`); below half that rate, or where the map's samples sum to more than all
 the light (`window_light_share` at most `1 + 1e-4`), the MTF is `PSF_UNDERSAMPLED` too. The geometric MTF needs a
 wavefront error of at least one wave RMS (`GEOMETRIC_REGIME_NOT_MET`): below it diffraction sets the MTF; where no wavefront is defined (`RAY_OPL_UNDEFINED`) whether it holds is

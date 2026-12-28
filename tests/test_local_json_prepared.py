@@ -416,7 +416,7 @@ def test_the_handle_calls_are_registered_and_discoverable():
     assert discovery["calls"] == [json_api.API_METHODS[name].signature() for name in json_api.PREPARED_METHODS]
     assert discovery["default_max_handles"] == DEFAULT_MAX_HANDLES and discovery["max_handles_limit"] == MAX_HANDLES_LIMIT
     assert discovery["error_codes"] == [EVALUATION_HANDLE_UNKNOWN, EVALUATION_HANDLE_BUSY, EVALUATION_HANDLE_LIMIT]
-    assert discovery["notice_codes"] == [EVALUATION_HANDLE_EVICTED]
+    assert discovery["notice_codes"] == [EVALUATION_HANDLE_EVICTED, "EVALUATION_CACHE_EVICTED"]
     # (a host that is not a Python program: the same calls through the registry's dispatch, JSON-safe replies)
     document = _project()
     reply, files = json_api.call_method("prepare_evaluation", {"document": document})
