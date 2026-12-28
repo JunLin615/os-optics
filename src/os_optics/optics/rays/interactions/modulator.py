@@ -20,6 +20,7 @@ from ...complex_transmission import PHASE_RESIDUAL_TOL_RAD, TWO_PI
 from ...gaussian import GState, apply_curved_or_flat_interface, apply_grating
 from ...modulator import (
     JonesLevels,
+    PhaseRamp,
     Spot,
     beam_spot,
     box_spot,
@@ -120,6 +121,7 @@ class _DeviceBeam:
     diffracted: bool = False  # the lattice or the pattern spreads its light into orders (MODULATOR_DIFFRACTION_IN_ANALYSIS)
     coupled: bool = False  # its bound holds light a stated reflection matrix moves between the polarizations (MODULATOR_POLARIZATION_COUPLED)
     subpixel: bool = False  # it leaves a device whose pattern states its field finer than one pixel (MODULATOR_SUBPIXEL_FIELD)
+    sampled_ramp: PhaseRamp | None = None
 
 
 @dataclass(eq=False)
@@ -315,7 +317,7 @@ class ModulatorInteractions:
             phases = level_phases(values, response)[0]
             if shown_jones is not None and response.orthogonal_phase_rad is not None:  # (the a-a element's own phase: phi + psi)
                 phases = phases + np.asarray(response.orthogonal_phase_rad, dtype=np.float64)[np.asarray(values, dtype=np.float64).astype(np.intp)]
-        ramp = None if phases is None else phase_ramp(spot, phases, m.pixel_count, m.pitch_mm)
+        ramp = None if phases is None else phase_ramp(spot, phases, m.pixel_count, m.pitch_mm, cfg=cfg)
         if ramp is None:
             self._report_issue(pk, surf, MODULATOR_BEAM_NOT_FOLLOWED, "phase",
                                   f"the modulated light leaving {surf.surface_id} is not traced: its pattern states drive levels and the device "
@@ -359,7 +361,8 @@ class ModulatorInteractions:
         if coupled_a:
             why_a = f"{why_a}; {COUPLING_WHY}"
         beams.insert(0, _DeviceBeam("modulated", d_steer, e1, e2, jones, alive & (sin2 < 1.0), steered, False,
-                                    fill * reflectance * gain_a, opl, why_a, aoi, True, coupled_a, trace is not None))
+                                    fill * reflectance * gain_a, opl, why_a, aoi, True, coupled_a, trace is not None,
+                                    sampled_ramp=ramp if ramp.stride > 1 else None))
         return beams
 
     def _subpixel_orthogonal_beam(self, pk: _Packet, trace: Any, j_a: CArray, j_b: CArray, open_power: CArray | None, reflected: Any,
@@ -509,11 +512,16 @@ class ModulatorInteractions:
                 continue
             follow.append((beam, power))
             if known_in and not beam.known:
+                ramp = beam.sampled_ramp
+                sampling = {} if ramp is None else {"max_spot_pixels": self.cfg.max_spot_pixels, "spot_pixels": ramp.spot_pixels,
+                                                    "phase_ramp_samples": ramp.samples, "phase_ramp_stride": ramp.stride}
+                action = "" if ramp is None else (f". The ramp and residual use {ramp.samples} of {ramp.spot_pixels} pixels. "
+                                                  f"Raise max_spot_pixels to {ramp.spot_pixels} to check for missed phase structure")
                 self._report_issue(pk, surf, MODULATOR_POWER_BOUNDED, beam.why,
                                       f"the {beam.kind} beam leaving the modulator {surf.surface_id} is followed with its power bounded, as "
                                       f"{beam.why}: at most {power:.6g} W go on", "state the device's reflectance and response, and use the "
-                                      "modulator analysis (results modulator) for the light its pixels and pattern diffract",
-                                      power_upper_bound_W=power, beam=beam.kind.upper(),
+                                      "modulator analysis (results modulator) for the light its pixels and pattern diffract" + action,
+                                      power_upper_bound_W=power, beam=beam.kind.upper(), **sampling,
                                       **({"branched": True} if len(follow) > 1 else {}),
                                       **({"reason": MODULATOR_DIFFRACTION_IN_ANALYSIS} if beam.diffracted else {}),
                                       **({"polarization_coupling": MODULATOR_POLARIZATION_COUPLED} if beam.coupled else {}),

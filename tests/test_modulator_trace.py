@@ -18,6 +18,7 @@ from surface_fact_helpers import assert_facts
 
 from os_optics import EngineConfiguration, ValidationRequest
 from os_optics import builders as B
+from os_optics.config import DEFAULT_NUMERICAL_CONFIG, NumericalConfig
 from os_optics.contracts import (EngineeringComponentSnapshot, JonesVector, ModulatorInteraction, ModulatorLinearResponse,
                                  ModulatorPattern, Observation, PlaneSurface, Pose3D, ProjectSnapshot)
 from os_optics.contracts.optics import CircularAperture, MirrorInteraction, RectangularAperture
@@ -70,7 +71,8 @@ def plane(observation_id: str, z: float, *, absorbing: bool = False) -> Observat
                        absorbing=absorbing)
 
 
-def run(surface: PlaneSurface, d_in, *, at=(0.0, 0.0), patterns=None, polarization: JonesVector | None = None, observations=None):
+def run(surface: PlaneSurface, d_in, *, at=(0.0, 0.0), patterns=None, polarization: JonesVector | None = None, observations=None,
+        cfg=DEFAULT_NUMERICAL_CONFIG):
     """A 1 W, 0.5 mm waist laser 30 mm before the device point ``at`` (x, y) along ``d_in``; by default an absorbing plane at
     z = 60 mm (beyond the source) catches what the device sends back."""
     d = np.asarray(d_in, dtype=float) / np.linalg.norm(d_in)
@@ -79,7 +81,7 @@ def run(surface: PlaneSurface, d_in, *, at=(0.0, 0.0), patterns=None, polarizati
                   up=(0.0, 1.0, 0.0) if abs(d[1]) < 0.9 else (1.0, 0.0, 0.0), polarization=polarization)
     device = EngineeringComponentSnapshot(instance_id="SLM", role="other_optical", pose=Pose3D(), surfaces=(surface,))
     snap = ProjectSnapshot(name="modulator", components=(src, device), observations=tuple(observations or (plane("D", 60.0, absorbing=True),)))
-    request = ValidationRequest(project=snap, configuration=EngineConfiguration(run_layout=False, run_control=False))
+    request = ValidationRequest(project=snap, configuration=EngineConfiguration(run_layout=False, run_control=False, numerical=cfg))
     return evaluate(request, patterns=patterns)
 
 
@@ -421,3 +423,23 @@ def test_a_beam_of_open_polarization_on_a_patterned_lcos_bounds_each_beam_by_its
     for arrival in found:
         assert arrival.detected_power_W is None and arrival.power_upper_bound_W == pytest.approx(LCOS_FILL * LCOS_R, rel=1e-12)
     assert_ledger_closes(result)
+
+
+def test_the_run_records_a_sampled_phase_fit_and_keeps_the_residual_threshold():
+    surface = face(lcos(pattern=ModulatorPattern(content="phase_rad", sha256=DIGEST)))
+    blaze = _blaze("x", 1.0)
+    for structured in (False, True):
+        phase = blaze.copy()
+        if structured:
+            phase[:, :LCOS_COUNT[0] // 2] += 1.0
+        result = run(surface, (0.0, 0.0, -1.0), patterns={DIGEST: phase}, cfg=NumericalConfig(max_spot_pixels=1024),
+                     polarization=JonesVector.linear(_modulated_source_angle(0.0)))
+        (arrival,) = arrivals(result)
+        (facts,) = [i.numerical_context for i in result.issues if i.numerical_context.get("cause") == MODULATOR_POWER_BOUNDED]
+        assert facts["phase_ramp_samples"] <= facts["max_spot_pixels"] == 1024 < facts["spot_pixels"]
+        assert facts["phase_ramp_stride"] > 1
+        assert arrival.ray_opl_defined == (not structured)
+        assert arrival.beam.gaussian.valid == (not structured)
+        if not structured:
+            assert arrival.beam.direction[0] == pytest.approx(WAVELENGTH_NM * 1e-6 / (8 * LCOS_PITCH), rel=1e-12)
+        assert_ledger_closes(result)
