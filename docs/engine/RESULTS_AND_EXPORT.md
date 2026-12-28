@@ -1531,7 +1531,9 @@ wavefront curvature across the plane, no Gouy phase, no diffraction.
   line has one. A detector reads `pixel_power_W` from such a map; photons and electrons need one wavelength
   (`WAVELENGTH_REQUIRED`).
 * **Grid.** `grid.center_uv_mm`, `grid.half_extent_mm` and `grid.shape` reproduce the grid. A call that states no `samples`
-  takes 101 points per axis, or, where the beams make fringes that count does not resolve and a count up to 1001 does, the
+  takes up to 101 points per axis by default. The ceiling for automatic and explicit grids is
+  `work_limits.samples` (CLI `--max-samples`, default 1001, minimum 2). Each wavelength contributes up to N² values per map.
+  If a larger count within this ceiling resolves the fringes, the automatic grid uses the
   smallest count that gives four points per fringe period (`sampling.samples_basis`: `DEFAULT`, `FRINGE_PERIOD` or `STATED`).
   Where no allowed count resolves the fringes, or the stated one does not, the coherent map is withheld
   (`FRINGES_UNDERSAMPLED`, with the period and the half width that would resolve it). State `samples` to fix the count.
@@ -2021,6 +2023,15 @@ unlisted-power bound does not apply to these sampled paths.
 `detector_response(irradiance, detector, composition=None)`, `os-optics results detector --detector D.json (RUN --monitor ID | --field FILE)` and `json_api.detector_response` read an irradiance document (of a run or of a focal field) with a stated
 detector (`os-optics schema detector-model`). Every parameter is optional; what is not stated leaves the quantities that need it `UNAVAILABLE`, naming them in `missing`, and the others unchanged (`PHYSICS_SCOPE.md`, P10e, has the table).
 State `0` for a dark current or a read noise you take as negligible.
+
+The optional detector `work_limits` object sets `pixel_count` per axis and `qe_rows` for the
+quantum efficiency table, both defaulting to 4096. This applies to detector models inside other
+requests too. A stated count above its limit fails validation. When counts are fitted to the map
+and exceed the limit, pixel quantities stay unavailable and the message names the override.
+An OK response includes the chosen limits when supplied. Each float64 pixel map takes
+8 × U × V bytes, plus separate integration weights and other buffers. In the
+[4098 × 1 detector example](../../tests/test_detector_response.py), one map took 32,784 bytes.
+The wavelength and efficiency arrays for 4097 rows took 65,552 bytes combined.
 
 The reply holds `status`, `inputs` (each parameter as stated, with its source, or `UNAVAILABLE`), `pixels` (the array: `u_mm`, `v_mm`, `shape`, rows are v, `active_width_mm`, `integration`), `quantities` (each with `status`, `unit`, `basis`, and `value` or `values` per pixel),
 `unavailable_quantities` and `totals`. An irradiance document with two different maps needs `composition` (`COHERENT` or `INCOHERENT`). A document without a map gives `status` `UNAVAILABLE`, `IRRADIANCE_UNAVAILABLE` with the `upstream_reason`. A document of status `OK` that lacks a member the response reads (`grid` with `u_mm` and `v_mm`, a map of `len(v_mm)` rows of `len(u_mm)` values) or holds one of the wrong form is refused with `IRRADIANCE_INVALID`, the member named (the command exits 64).

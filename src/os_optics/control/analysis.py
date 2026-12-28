@@ -100,7 +100,8 @@ def run_control_analysis(project: ProjectSnapshot, cfg: NumericalConfig, request
             weights = np.array([s.weight for s in spec.sensors])
             sensitivity = analyse(weights[:, None] * jr.jacobian, refs, sensor_ids, jr.orders, jr.jacobian, cfg)
             if sensitivity.status is Status.FAIL:
-                issues.append(make_issue(ErrorCode.UNOBSERVABLE_DOF, Status.FAIL, sensitivity.message, location="control",
+                issues.append(make_issue(ErrorCode.UNOBSERVABLE_DOF, Status.FAIL, sensitivity.message,
+                                         location="control", dof_count=len(refs),
                                          unobservable=list(sensitivity.unobservable_actuator_refs), rank=sensitivity.numerical_rank,
                                          suggested_action="Inspect numerical_context.unobservable and the sensitivity matrix."))
             elif sensitivity.status is Status.WARNING:
@@ -133,8 +134,14 @@ def run_control_analysis(project: ProjectSnapshot, cfg: NumericalConfig, request
             elif label != "RECOVERED":
                 code = {"LOST_UNRECOVERABLE": ErrorCode.CAPTURE_RANGE_INSUFFICIENT, "SATURATED": ErrorCode.DOF_SATURATED,
                         "UNOBSERVABLE": ErrorCode.UNOBSERVABLE_DOF}.get(label, ErrorCode.NOT_RECOVERABLE)
+                facts: dict[str, Any] = {}
+                if code is ErrorCode.UNOBSERVABLE_DOF and sensitivity is not None:
+                    facts.update(dof_count=len(refs), unobservable=list(sensitivity.unobservable_actuator_refs),
+                                 rank=sensitivity.numerical_rank)
+                elif code is ErrorCode.DOF_SATURATED:
+                    facts["saturated_actuators"] = list(out.run.saturated_actuators)
                 issues.append(make_issue(code, Status.FAIL, msg or "disturbance not recovered", location="control",
-                                         outcome=label, disturbance=[f"{k}={v:g}" for k, v in sorted(dist.items())]))
+                                         outcome=label, disturbance=[f"{k}={v:g}" for k, v in sorted(dist.items())], **facts))
     frac = None
     if cases:
         frac = sum(1 for c in cases if c.outcome == "RECOVERED") / len(cases)

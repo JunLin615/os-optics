@@ -20,6 +20,7 @@ from scipy.special import roots_legendre
 from .._vendor.shared_contracts.design_catalog import WavelengthBandV1
 from .._version import SCHEMA_VERSION
 from ..contracts.request import ValidationRequest
+from ..contracts.result_limits import ForwardRadiometryLimits, ReverseRadiometryLimits
 from ..local.compile import APERTURE_STOP
 from ..local.validity import MODEL_WAVELENGTH_OUTSIDE_BAND, _band_text, _decimal, _in_band
 from ..manifest import hash_exact
@@ -30,7 +31,7 @@ from .quantity import MODELED, modeled, unavailable
 MODEL = "direct_incoherent_radiometry"
 _METRICS = ("geometric_acceptance", "bulk_acceptance", "interface_acceptance", "acceptance")
 _BASIS = ("geometric", "bulk extinction only", "interfaces and stops only", "all direct losses")
-#: Upper bound on the number of rays traced together, also the maximum size of a pilot sample.
+#: Batch size of the main forward sampler and reverse pupil scans.
 _BATCH = 4096
 #: Object-side illumination spans at most a hemisphere.
 _HEMISPHERE_DEG = 90.0
@@ -40,17 +41,14 @@ _DEFAULT_ROWS = 128
 _DEFAULT_CHORD_SEGMENTS = 96
 _DEFAULT_ORDER = 8
 _DEFAULT_BISECTIONS = 18
-_ROW_LIMITS = (8, 4096)
-_SEGMENT_LIMITS = (8, 2048)
-_ORDER_LIMITS = (4, 64)
-_BISECTION_LIMITS = (4, 48)
 #: Allowed relative differences between coarse and fine estimates for each integration method.
 _REVERSE_REL_TOL = 0.01
 _FORWARD_REL_TOL = 0.1
 #: Sobol proposals per angular stratum. A nonempty pilot shares the same minimum.
 _DEFAULT_SAMPLES = 16384
 _MIN_SAMPLES = 32
-_MAX_SAMPLES = 2**24
+#: Keep the scrambled Sobol sequence of existing callers.
+_SOBOL_BITS = 30
 _MAX_SEED = 2**32 - 1
 #: Keep one quarter of the proposal density on the full cube even when a pilot box is available.
 _FULL_CUBE_SHARE = 0.25
@@ -269,7 +267,7 @@ def _chords(line: PupilLine, radius_mm: float, rows: int, segments: int, order: 
 
         active = chords[row[::2]]
         split.update(active[1:][active[1:] == active[:-1]].tolist())
-        batch = _BATCH // order
+        batch = max(1, _BATCH // order)
         for k in range(0, len(active), batch):
             span = slice(k, k + batch)
             ids = active[span]
@@ -411,6 +409,7 @@ def relative_illumination(
     half_angle_deg: float = _HEMISPHERE_DEG, hood: Mapping[str, float] | None = None, rows: int = _DEFAULT_ROWS,
     chord_segments: int = _DEFAULT_CHORD_SEGMENTS, quadrature_order: int = _DEFAULT_ORDER,
     boundary_iterations: int = _DEFAULT_BISECTIONS, relative_tolerance: float = _REVERSE_REL_TOL,
+    work_limits: dict[str, int] | None = None,
 ) -> dict[str, Any]:
     """Evaluate fixed image points by reverse integration over the actual transmitted pupil.
 
@@ -420,10 +419,14 @@ def relative_illumination(
     The fine grid and a half-density grid must agree per wavelength. A refinement difference
     is a resolution diagnostic, not a bound on unobserved narrow intervals.
     """
-    _integer(rows, "rows", *_ROW_LIMITS)
-    _integer(chord_segments, "chord_segments", *_SEGMENT_LIMITS)
-    _integer(quadrature_order, "quadrature_order", *_ORDER_LIMITS)
-    _integer(boundary_iterations, "boundary_iterations", *_BISECTION_LIMITS)
+    try:
+        limits = ReverseRadiometryLimits.model_validate({} if work_limits is None else work_limits)
+    except ValueError as exc:
+        raise RadiometryError(str(exc)) from None
+    _integer(rows, "rows", 8, limits.rows)
+    _integer(chord_segments, "chord_segments", 8, limits.chord_segments)
+    _integer(quadrature_order, "quadrature_order", 4, limits.quadrature_order)
+    _integer(boundary_iterations, "boundary_iterations", 4, limits.boundary_iterations)
     tolerance = _number(relative_tolerance, "relative_tolerance")
     if not isinstance(radii_mm, (Sequence, np.ndarray)) or isinstance(radii_mm, (str, bytes)):
         raise RadiometryError("radii_mm must be a sequence of radii")
@@ -436,6 +439,8 @@ def relative_illumination(
         radii.insert(0, 0.0)
     sampling = {"rows": rows, "chord_segments": chord_segments, "quadrature_order": quadrature_order,
                 "boundary_iterations": boundary_iterations, "relative_tolerance": tolerance}
+    if work_limits is not None:
+        sampling["work_limits"] = limits.model_dump()
     pupil, doc, lines, blocked = _setup(request, observation_id, spectrum, half_angle_deg, hood, "reverse_chords", sampling)
 
     def rule(line: PupilLine) -> list[tuple[_Estimate, _Estimate]]:
@@ -451,7 +456,7 @@ def _pilot_box(line: PupilLine, annuli: list[tuple[float, float]], start: float,
     """Locate contributors with an independent pilot. It has no weight in the integral."""
     from scipy.stats import qmc
 
-    q = qmc.Sobol(d=3, scramble=True, rng=seed).random(count)
+    q = qmc.Sobol(d=3, bits=_SOBOL_BITS, scramble=True, rng=seed).random(count)
     launch = q.copy()
     launch[:, 2] = start + q[:, 2] * (stop - start)
     rays, _ = line.forward(launch)
@@ -491,7 +496,7 @@ def _annuli(line: PupilLine, annuli: list[tuple[float, float]], edges: list[floa
     area = [math.pi * (b - a) * (b + a) for a, b in annuli]
     for j, (start, stop) in enumerate(zip(edges, edges[1:])):
         box = _pilot_box(line, annuli, start, stop, pilot, seed + 4 * j + 2, estimates) if pilot else None
-        sampler = qmc.Sobol(d=3, scramble=True, rng=seed + 4 * j)
+        sampler = qmc.Sobol(d=3, bits=_SOBOL_BITS, scramble=True, rng=seed + 4 * j)
         scale = (math.pi * pupil.faces[0].aperture.p1)**2 * (stop - start) / count
         for _ in range(0, count, _BATCH):
             q = sampler.random(min(_BATCH, count))
@@ -513,6 +518,7 @@ def forward_annuli(
     spectrum: Spectrum, half_angle_deg: float = _HEMISPHERE_DEG, hood: Mapping[str, float] | None = None,
     angular_breaks_deg: Sequence[float] = (), samples_per_stratum: int = _DEFAULT_SAMPLES, seed: int = 0,
     relative_tolerance: float = _FORWARD_REL_TOL, pilot_samples_per_stratum: int = 0,
+    work_limits: dict[str, int] | None = None,
 ) -> dict[str, Any]:
     """Independently estimate finite-annulus mean acceptance from object-side scrambled Sobol samples.
 
@@ -522,11 +528,15 @@ def forward_annuli(
     An optional independent pilot concentrates three quarters of proposals near observed contributors.
     The rest still cover the entire domain and every proposal uses the mixture density.
     """
-    _integer(samples_per_stratum, "samples_per_stratum", _MIN_SAMPLES, _MAX_SAMPLES)
+    try:
+        limits = ForwardRadiometryLimits.model_validate({} if work_limits is None else work_limits)
+    except ValueError as exc:
+        raise RadiometryError(str(exc)) from None
+    _integer(samples_per_stratum, "samples_per_stratum", _MIN_SAMPLES, min(2**_SOBOL_BITS, limits.samples_per_stratum))
     if samples_per_stratum & (samples_per_stratum - 1):
         raise RadiometryError("samples_per_stratum must be a power of two")
     _integer(seed, "seed", 0, _MAX_SEED)
-    _integer(pilot_samples_per_stratum, "pilot_samples_per_stratum", 0, _BATCH)
+    _integer(pilot_samples_per_stratum, "pilot_samples_per_stratum", 0, min(2**_SOBOL_BITS, limits.pilot_samples_per_stratum))
     if pilot_samples_per_stratum and (pilot_samples_per_stratum < _MIN_SAMPLES
                                       or pilot_samples_per_stratum & (pilot_samples_per_stratum - 1)):
         raise RadiometryError(f"pilot_samples_per_stratum must be 0 or a power of two of at least {_MIN_SAMPLES}")
@@ -536,6 +546,8 @@ def forward_annuli(
     breaks = [_number(x, "angular break") for x in angular_breaks_deg]
     sampling = {"samples_per_stratum": samples_per_stratum, "angular_breaks_deg": breaks,
                 "seed": seed, "relative_tolerance": tolerance, "pilot_samples_per_stratum": pilot_samples_per_stratum}
+    if work_limits is not None:
+        sampling["work_limits"] = limits.model_dump()
     pupil, doc, lines, blocked = _setup(request, observation_id, spectrum, half_angle_deg, hood, "forward_annuli", sampling)
     angles = [0.0, *breaks, doc["conditions"]["half_angle_deg"]]
     if any(b <= a for a, b in zip(angles, angles[1:])):

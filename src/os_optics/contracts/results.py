@@ -1672,13 +1672,20 @@ class ExposureReport(OmitAbsentFields, StrictModel):
 # ------------------------------------------------------------------------------------------- layout
 
 
-class LayoutIssue(StrictModel):
+class LayoutIssue(OmitAbsentFields, StrictModel):
+    absent_omitted: ClassVar[tuple[str, ...]] = ("overlap_area_mm2", "region_id", "path_id", "beam_envelope_k", "height_offset_mm")
+
     kind: str
     status: Status
     device_ids: tuple[str, ...]
     clearance_mm: float | None = None
     required_clearance_mm: float | None = None
     deficit_mm: float | None = None
+    overlap_area_mm2: float | None = None
+    region_id: str | None = None
+    path_id: str | None = None
+    beam_envelope_k: float | None = None
+    height_offset_mm: float | None = None
     contact_or_nearest_points: tuple[Vector2, ...] = ()
     rotated_bounds: dict[str, tuple[float, float, float, float]] = Field(
         default_factory=dict, description="Per device (minx, miny, maxx, maxy) of the rotated footprint."
