@@ -67,7 +67,7 @@ def test_a_ray_that_is_not_kept_is_checked_against_a_coatings_angles():
     (issue,) = [i for i in run.model_scope_issues if i.code == "COATING_AOI_OUTSIDE_RANGE"]
     assert issue.instance_id == "M" and issue.affected_observation_ids == ("D",)
     # 60 deg, within the 2 mm mirror's angular size from 100 mm and the emitter's 0.1 mm radius
-    angles = [float(token) for token in issue.message.replace(",", " ").split() if token.replace(".", "", 1).isdigit() and 50.0 < float(token) < 70.0]
+    angles = issue.numerical_context["angles_deg"]
     assert angles and all(abs(angle - 60.0) <= 1.5 for angle in angles)
 
 
@@ -127,7 +127,10 @@ def test_a_ray_that_is_not_kept_is_checked_for_crossing_a_body_through_its_edge(
     run = run_optical_project(document, catalog=None)
     assert _kept_meeting(run.result, "P/") == 0
     (issue,) = [i for i in run.model_scope_issues if i.code == "RAY_CROSSES_ELEMENT_BODY"]
-    assert issue.instance_id == "P" and "rays of EM" in issue.message
+    assert issue.instance_id == "P"
+    (row,) = issue.numerical_context["paths"]
+    assert (row["source_id"], row["spectral_index"], row["scatter_surface_id"]) == ("EM", 0, None)
+    assert row["ray_count"] > 0
 
 
 def test_a_ray_that_is_not_kept_is_checked_for_leaving_a_body_through_its_edge():
@@ -139,7 +142,10 @@ def test_a_ray_that_is_not_kept_is_checked_for_leaving_a_body_through_its_edge()
     run = run_optical_project(document, catalog=None)
     assert _kept_meeting(run.result, "R/") == 0
     (issue,) = [i for i in run.model_scope_issues if i.code == "RAY_LEFT_ELEMENT_THROUGH_EDGE"]
-    assert issue.instance_id == "R" and "rays of EM" in issue.message
+    assert issue.instance_id == "R"
+    (row,) = issue.numerical_context["paths"]
+    assert (row["source_id"], row["spectral_index"], row["scatter_surface_id"]) == ("EM", 0, None)
+    assert row["ray_count"] > 0
 
 
 def test_a_scope_issue_of_an_emitter_names_the_target_on_the_plane_its_rays_reach():

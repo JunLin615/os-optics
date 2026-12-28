@@ -355,7 +355,7 @@
    "affected_targets": [],
    "code": "MAX_PATHS",
    "location": "untraced_light",
-   "message": "the trace budget for following untraced light (ghost reflections, coating transmissions, clipped light, 512 paths and 2048 steps) was reached: 1207 untraced branches and 8.999e-07 W were not followed, so a plane no traced beam reaches is not known to be dark where that light could arrive",
+   "message": "The probe budget left 8.999e-07 W untraced, so a plane that this light could reach may still receive power.",
    "numerical_context": {
     "affected_path_ids": [
      "L#0"
@@ -555,7 +555,7 @@
   "prng_id": null,
   "project_hash_identity_masked": "1167d6ddd21bfcf05bc7bb39e4b2fbabf3d080d037a96e28673b33baf6399fb9",
   "random_seed": null,
-  "result_hash": "2ddbad84394fcbe79e4795bcf2d9ed8d582e9b1455ca26f42b4d8eb4a85bfd49",
+  "result_hash": "d91604fcd6081019e3c75c08e58f281568eaa0ae6436d560d237df57a4122ce5",
   "trace_hash": "2a0074b8d822870861cc8f309cb58b1c684c8bb29f8077dffbf039f87c8e7600",
   "warnings": []
  },

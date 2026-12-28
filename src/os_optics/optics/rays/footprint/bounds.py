@@ -880,7 +880,7 @@ class FootprintBounds:
             pk.take(surface_id, p_in * share)
             self.accounting.issue(make_issue(
                 ErrorCode.POWER_TAKEN_BEFORE_PLANE, Status.WARNING,
-                f"at most {p_in * share:.4g} W of beam {pk.path_id} may meet {surface_id} before {lead_id}",
+                f"This surface can intercept up to {p_in * share:.4g} W before the next chief-ray hit.",
                 location=f"surface:{surface_id}", path_id=pk.path_id, surface_ids=[surface_id], next_surface_id=lead_id,
                 tail_fraction_upper=share, tail_power_upper_W=p_in * share, suggested_action=action))
 

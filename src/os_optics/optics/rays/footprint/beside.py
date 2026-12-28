@@ -409,9 +409,8 @@ class LightBeside:
             child.take(shadow.edge_at, p_in * shadow.edge)
             self.accounting.issue(make_issue(
                 ErrorCode.POWER_TAKEN_BEFORE_PLANE, Status.WARNING,
-                f"At most {p_in * shadow.edge:.4g} W of the light passing beside the lens may strike its downstream edge.",
-                owner_id=surf.owner_id,
-                location=f"surface:{shadow.edge_at}", path_id=child.path_id, surface_ids=[shadow.edge_at], next_surface_id=surf.surface_id,
+                f"Up to {p_in * shadow.edge:.4g} W of the beam can reach the lens edge beyond this face.",
+                owner_id=surf.owner_id, location=f"surface:{shadow.edge_at}", path_id=child.path_id, surface_ids=[shadow.edge_at], next_surface_id=surf.surface_id,
                 tail_fraction_upper=shadow.edge, tail_power_upper_W=p_in * shadow.edge,
                 suggested_action="read the power at a plane behind the lens as the stated interval"))
         self.accounting.gaussian_reported.add((child.path_id, ErrorCode.GAUSSIAN_CENTRAL_OBSTRUCTION.value))

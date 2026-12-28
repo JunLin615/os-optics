@@ -145,21 +145,17 @@ class ModulatorInteractions:
         assert m is not None
         if m.pattern.sha256 is not None and m.pattern.values is None:
             # (a scene lowered without its pattern store: the trace never guesses the pixels of a pattern it was not given)
-            raise EngineInputError(ErrorCode.INVALID_INPUT, (
-                f"the modulator {surf.owner_id} shows the pattern file {m.pattern.sha256}, whose array this trace was not given: "
-                "trace a scene lowered with the pattern store (lower_scene(patterns=), os_optics.evaluate(patterns=), a run's "
-                "RunResults.patterns)"), location=f"surface:{surf.surface_id}", reason=MODULATOR_PATTERN_NOT_SUPPLIED,
-                sha256=m.pattern.sha256)
+            raise EngineInputError(ErrorCode.INVALID_INPUT, "the trace was not given the modulator pattern array",
+                                   location=f"surface:{surf.surface_id}", reason=MODULATOR_PATTERN_NOT_SUPPLIED,
+                                   sha256=m.pattern.sha256)
         unread = next((f for f in m.pattern.subpixel_fields if f.values is None), None)
         if unread is not None:
-            raise EngineInputError(ErrorCode.INVALID_INPUT, (
-                f"the modulator {surf.owner_id} shows a pattern whose sub-pixel field file {unread.sha256} this trace was not given: "
-                "trace a scene lowered with the pattern store"), location=f"surface:{surf.surface_id}",
-                reason=MODULATOR_PATTERN_NOT_SUPPLIED, sha256=unread.sha256)
+            raise EngineInputError(ErrorCode.INVALID_INPUT, "the trace was not given the modulator sub-pixel field array",
+                                   location=f"surface:{surf.surface_id}", reason=MODULATOR_PATTERN_NOT_SUPPLIED, sha256=unread.sha256)
         from_pos, same_side = interfaces.side(pk, surf, h)
         if not from_pos:
             self.accounting.issue(make_issue(ErrorCode.BLOCKED_BY_BACK_SIDE, Status.WARNING, "the beam hits the back of a modulator and is blocked",
-                                   location=f"surface:{surf.surface_id}"))
+                                   location=f"surface:{surf.surface_id}", path_id=pk.path_id))
             self.paths.end_event(pk, "blocked_back_side")
             pk.alive[:] = False
             return BLOCKED_BACK

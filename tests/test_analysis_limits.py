@@ -29,6 +29,8 @@ SENSOR = {"observation_id": "det", "fields": [{"field_id": "F", "angle_deg": 0}]
     ("through-focus-imaging-request", {"focus_offsets_mm": list(range(102))}, "focus_offsets_mm", 102),
     ("ghost-request", {"max_bounce_order": 6}, "max_bounce_order", 6),
     ("field-request", {"padding": 9}, "padding", 9),
+    ("modulator-field-request", {"output": {"kind": "ORDERS", "period_px": [8193, 1], "max_order": 1}}, "period_px", 8193),
+    ("modulator-field-request", {"output": {"kind": "ORDERS", "period_px": [1, 1], "max_order": [65, 0]}}, "max_order", 65),
 ])
 def test_analysis_work_limits_are_local_and_discoverable(kind, request_data, key, n):
     model = json_api.SCHEMA_MODELS[kind]
@@ -53,13 +55,14 @@ def test_an_explicit_large_transform_keeps_parseval_and_respects_the_output_limi
     assert result["power"]["parseval_relative_residual"] < 1e-12
     small = pupil_field({**PUPIL, "work_limits": {"fft_size": 4098, "output_points": 10},
                          "output": {"half_extent_mm": [0.2, 0.2]}})
-    assert small["reason"] == "GRID_INVALID" and "10" in small["message"]
+    assert small["reason"] == "GRID_INVALID" and small["max_output_points"] == 10
 
 
 def test_omitting_limits_preserves_settings_and_the_original_fft_guard():
     basic = {**PUPIL, "sampling": {"pixel_count": [8, 8], "pitch_mm": [0.1, 0.1]}}
     for kind, data in (("detector-model", {}), ("cold-stop-request", COLD_STOP), ("pupil-field-request", basic), ("focal-field-request", FOCAL), ("sensor-imaging-request", {**SENSOR, "pupil_samples": [17]}),
-                       ("through-focus-imaging-request", {"focus_offsets_mm": [0]}), ("imaging-request", {}), ("ghost-request", {}), ("field-request", {})):
+                       ("through-focus-imaging-request", {"focus_offsets_mm": [0]}), ("imaging-request", {}), ("ghost-request", {}), ("field-request", {}),
+                       ("modulator-field-request", {"output": {"kind": "DEVICE_PLANE"}})):
         assert "work_limits" not in json_api.SCHEMA_MODELS[kind].model_validate(data).model_dump_json()
     assert pupil_field({**basic, "work_limits": {"fft_size": 15}})["reason"] == "GRID_INVALID"
 
@@ -69,8 +72,15 @@ def test_capabilities_show_the_same_defaults_and_costs_as_the_request_schemas():
     assert limits["imaging-request"]["launch_grid"]["default"] == 256
     assert limits["pupil-field-request"]["fft_size"]["default"] == 4096
     for kind, entries in limits.items():
-        assert "work_limits" in json_api.SCHEMA_MODELS[kind].model_fields
+        assert kind.endswith("-work-limits") or "work_limits" in json_api.SCHEMA_MODELS[kind].model_fields
         assert all(row["meaning"] and row["preflight_cost"] for row in entries.values())
+
+
+def test_capabilities_remains_registered_and_exposes_direct_call_limits():
+    caps, _ = json_api.call_method("capabilities")
+    assert "_analysis_work_limits" not in caps["json_api_methods"]
+    assert caps["analysis_work_limits"]["irradiance-work-limits"]["samples"]["default"] == 1001
+    assert caps["analysis_work_limits"]["forward-radiometry-work-limits"]["pilot_samples_per_stratum"]["default"] == 4096
 
 
 def test_cold_stop_point_and_layer_limits_are_independent():

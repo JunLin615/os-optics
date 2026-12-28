@@ -102,7 +102,9 @@ def test_a_power_target_is_judged_on_the_interval(minimum: float, assessment: st
     (got,) = result.targets
     assert got.assessment.value == assessment
     assert "POWER_TAKEN_BEFORE_PLANE" in got.issue_codes
-    assert "M/face takes at most" in got.message
+    assert got.numerical_context["taken_before_surface_ids"] == ["M/face"]
+    assert got.numerical_context["taken_before_lower_W"] == 0.0
+    assert got.numerical_context["taken_before_upper_W"] == _incoming(result).power_taken_before_upper_W
     entry = got.value_basis["value"]
     taken = [o for o in entry.omitted if o.part.value == "BEAM_PART_ELSEWHERE"]
     assert [(o.at, o.upper) for o in taken] == [(("M/face",), _incoming(result).power_taken_before_upper_W)]

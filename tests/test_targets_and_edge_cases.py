@@ -52,7 +52,8 @@ def test_target_result_carries_value_error_tolerance_unit_and_message():
     t = res.targets[0]
     assert (t.device_id, t.observation_id, t.metric, t.unit, t.source_revision) == ("L", "d", "power_W", "W", "rev-7")
     assert t.value == pytest.approx(2e-3) and t.error == pytest.approx(5e-4) and t.tolerance == 1e-4 and t.target_value == 1.5e-3
-    assert t.status.value == "FAIL" and t.message == "|error| 0.0005 W exceeds the tolerance 0.0001 W" and "TARGET_NOT_MET" in t.issue_codes
+    assert t.status.value == "FAIL" and "TARGET_NOT_MET" in t.issue_codes
+    assert t.numerical_context == {"comparison_end": "point", "compared_value": pytest.approx(2e-3)}
 
 
 def test_min_max_bounds_and_combined_with_target_value():

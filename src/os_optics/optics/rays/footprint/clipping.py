@@ -259,8 +259,8 @@ def geometric_divergence(bounding: bool, accounting: TraceAccounting, pk: _Packe
     reason = pk.gstate.reason or ErrorCode.OUT_OF_MODEL_SCOPE
     accounting.issue(make_issue(
         ErrorCode.GEOMETRIC_POWER_BASIS, Status.WARNING,
-        f"{n_gone} of {n_live} pupil rays diverge before the surface, leaving {gone_W:.4g} W untraced "
-        f"and {p_in - gone_W:.4g} W in the beam at a sampling resolution of {pk.sampling * (p_in - gone_W):.4g} W.",
+        f"Without a valid Gaussian profile, the beam loses {gone_W:.4g} W to the {n_gone} of "
+        f"{n_live} pupil rays that leave it before this surface.",
         location=f"surface:{surf.surface_id}", path_id=pk.path_id, reason_code=reason.value, pupil_rays_cut=n_gone,
         pupil_rays_live=n_live, pupil_rays_on_boundary=boundary, transmitted_fraction=n_stay / n_live,
         transmitted_power_W=p_in - gone_W, cut_power_W=gone_W, sampling_resolution_W=pk.sampling * (p_in - gone_W),
@@ -277,7 +277,7 @@ def report_clip(accounting: TraceAccounting, pk: _Packet, surf: SurfaceG, h: Hit
     u0, v0 = float(h.u[0]), float(h.v[0])
     ctx: dict[str, Any] = {
         "position_mm": [float(x) for x in h.point[0]], "aoi_deg": aoi, "aperture_shape": ap.shape,
-        "surface_uv_mm": [u0, v0], "path_id": pk.path_id,
+        "surface_uv_mm": [u0, v0], "path_id": pk.path_id, "reference_promoted": promoted is not None,
     }
     stated, required = apertures.clip_context(ap, u0, v0, chief_cos)
     # A side-wall AOI cannot be used to foreshorten the end aperture.
@@ -289,22 +289,20 @@ def report_clip(accounting: TraceAccounting, pk: _Packet, surf: SurfaceG, h: Hit
         live = pk.alive & pk.pupil_mask()
         ctx.update(contact="side_wall", pupil_rays_live=int(live.sum()), pupil_rays_on_wall=int((live & h.wall).sum()))
         reason = "chief ray meets the opaque side wall"
-        action = "check the glass outline and beam position"
+        action = "Inspect the wall contact in the ray data."
     else:
+        ctx["contact"] = "aperture_rim"
         ctx["suggested_min_aperture_radius_mm"] = required + (max(pk.gstate.radius("x"), pk.gstate.radius("y")) if pk.gstate.valid else 0.0)
         reason = "chief ray falls outside the clear aperture"
         action = "Inspect the blocked path in the ray data."
     message = f"{reason}: beam blocked"
     if promoted is not None:
         ctx.update(promoted)
-        message = (f"{reason}: {promoted['pupil_rays_passing']} of its "
-                   f"{promoted['pupil_rays_live']} pupil rays pass ("
-                   + (f"{promoted['transmitted_power_W']:.4g} W" if "transmitted_power_W" in promoted
-                      else f"power not computed, at most {promoted['power_upper_bound_W']:.4g} W")
-                   + "); the beam goes on as "
-                   "them, the one nearest their centroid its reference ray from here (the position, direction, angles of "
-                   "incidence and optical path reported behind this surface are that ray's), its Gaussian beam metrics not "
-                   "available")
+        power = (f"{promoted['transmitted_power_W']:.4g} W" if "transmitted_power_W" in promoted
+                 else f"at most {promoted['power_upper_bound_W']:.4g} W")
+        message = (f"{reason} and {promoted['pupil_rays_passing']} of {promoted['pupil_rays_live']} pupil rays pass "
+                   f"({power}), with the ray nearest their centroid as the new reference and no Gaussian metrics.")
+        action = "Inspect the passing pupil rays in the ray data."
     accounting.issue(make_issue(
         # (a physical outcome the calculation completes: the beam is stopped there, a target on what it reaches decides)
         ErrorCode.CLIPPED, Status.WARNING, message,
@@ -644,8 +642,8 @@ class ApertureClipping:
         power_text = (f"sampled power {p_in:.4g} W at {pk.sampling * p_in:.4g} W resolution" if known else "power unknown")
         self.accounting.issue(make_issue(
             ErrorCode.GEOMETRIC_POWER_BASIS, Status.WARNING,
-            f"All {n_live} pupil rays pass, but the aperture edge may cut the cells of {frontier} samples ({power_text}).",
-            location=f"surface:{surf.surface_id}", path_id=pk.path_id,
+            f"The aperture cuts no live pupil ray but may clip the cells of {frontier} of the {n_live} samples "
+            f"({power_text}).", location=f"surface:{surf.surface_id}", path_id=pk.path_id,
             reason_code=reason.value, pupil_rays_cut=0, pupil_rays_live=n_live, pupil_rays_on_boundary=frontier,
             transmitted_fraction=1.0, **({"transmitted_power_W": p_in, "sampling_resolution_W": pk.sampling * p_in} if known else {}),
             suggested_action="read power_W within its sampling resolution; raise compute_budget.pupil_ring_count and pupil_points_per_ring together to narrow it (about as 1 / rings)"))
@@ -714,7 +712,7 @@ class ApertureClipping:
                 pk.take(surface_id, p_in * bound)
                 self.accounting.issue(make_issue(
                     ErrorCode.POWER_TAKEN_BEFORE_PLANE, Status.WARNING,
-                    f"At most {p_in * bound:.4g} W reaches this surface before the chief ray's next interaction.",
+                    f"This surface intercepts at most {p_in * bound:.4g} W before the next chief-ray hit.",
                     taken_fraction_upper=bound, taken_power_upper_W=p_in * bound, **context))
                 continue
             pk.power_scope = (*pk.power_scope, surface_id)
@@ -769,9 +767,8 @@ class ApertureClipping:
                       if known else "transmitted power unknown")
         self.accounting.issue(make_issue(
             ErrorCode.GEOMETRIC_POWER_BASIS, Status.WARNING,
-            f"The aperture cuts {n_cut} of {n_live} equal-power pupil samples, leaving a sampled fraction of {fraction:.4g} "
-            f"({power_text}).",
-            location=f"surface:{surf.surface_id}", path_id=pk.path_id, reason_code=reason.value,
+            f"Without a valid Gaussian profile, power follows the surviving pupil samples after the aperture "
+            f"cuts {n_cut} of {n_live} rays ({power_text}).", location=f"surface:{surf.surface_id}", path_id=pk.path_id, reason_code=reason.value,
             pupil_rays_cut=n_cut, pupil_rays_live=n_live, pupil_rays_on_boundary=boundary, transmitted_fraction=fraction,
             **({"transmitted_power_W": p_in * fraction, "cut_power_W": cut_W,
                 "sampling_resolution_W": pk.sampling * p_in * fraction} if known else {}),
@@ -814,8 +811,8 @@ class ApertureClipping:
         power_text = f"{power:.4g} W at {sampling * power:.4g} W resolution" if known else "power unknown"
         self.accounting.issue(make_issue(
             ErrorCode.GEOMETRIC_POWER_BASIS, Status.WARNING,
-            f"The active area receives {n_on} of {n_live} equal-power pupil samples, a detected fraction of {share:.4g} ({power_text}).",
-            location=f"observation:{oid}", path_id=pk.path_id, reason_code=reason.value,
+            f"Without a valid Gaussian profile, detected power follows the {n_on} of {n_live} pupil rays "
+            f"that reach the active area ({power_text}).", location=f"observation:{oid}", path_id=pk.path_id, reason_code=reason.value,
             pupil_rays_on_area=n_on, pupil_rays_live=n_live, pupil_rays_on_boundary=n_b, active_area_power_fraction=share,
             **({"detected_power_W": power, "sampling_resolution_W": sampling * power} if known else {}),
             suggested_action="read the detected power within its sampling resolution; raise compute_budget.pupil_ring_count and pupil_points_per_ring together to narrow it (about as 1 / rings)"))

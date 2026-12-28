@@ -38,6 +38,10 @@ def test_exact_interaction_allowance_reaches_downstream_monitor(count):
     limited = run(project, numerical=NumericalConfig(max_interactions_per_path=count - 1))
     assert not limited.outcome.execution.complete
     assert limited.paths[0].termination == "MAX_INTERACTIONS"
+    context = next(i.numerical_context for i in limited.issues if i.code.value == "MAX_INTERACTIONS")
+    assert context["budget"] == ["max_interactions_per_path"] and context["phase"] == "primary"
+    assert context["limit"] == count - 1
+    assert context["affected_source_ids"] == ["S"] and context["affected_path_ids"] == [limited.paths[0].path_id]
     assert not limited.observations[0].arrivals
 
 

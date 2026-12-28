@@ -1219,7 +1219,7 @@
    "affected_targets": [],
    "code": "GRATING_RESPONSE_UNAVAILABLE",
    "location": "surface:H/grating",
-   "message": "633.0 nm light from a grating order of mixed TE and TM meets H/grating, whose share depends on the polarization: the response states powers, not the relative phase of the two components, so its power is not known from here on and its direction is",
+   "message": "Power after this polarization-dependent surface is unknown because the grating response omits the relative phase of the TE and TM components.",
    "numerical_context": {
     "incident_power_W": 0.00040000000000000013,
     "path_id": "S#0.1",
@@ -1409,7 +1409,7 @@
   "prng_id": null,
   "project_hash_identity_masked": "7ea36b0810f801eed0070ea5cb44125bb823835e3e8748510eb52784057f32ed",
   "random_seed": null,
-  "result_hash": "e7c8d2c172b08ab4788996de22512a6f65c66e064d79a7f370d3f282a0e271b6",
+  "result_hash": "4887417415cdfe0d243677390b9f2b50934eb10b4ad0dabf154e9a05640a4582",
   "trace_hash": "b0292a3ff16c1fc795bfd73fd8bba1c477cf3b3e0629ca514470f3e4796622b4",
   "warnings": []
  },

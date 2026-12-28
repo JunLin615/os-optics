@@ -328,8 +328,8 @@ def test_a_wavelength_beyond_a_spectrum_is_out_of_model_scope():
     run = _run([source(position=(-100.0, 0.0, 0.0), wavelength_nm=720.0), _element("F", "filter", BANDPASS)], [plane("T", (100.0, 0.0, 0.0))])
     codes = scope_codes(run)
     assert ("F", "COATING_WAVELENGTH_OUTSIDE_BANDS", "S1") in codes and ("F", "MODEL_WAVELENGTH_OUTSIDE_BAND", None) in codes
-    message = next(i.message for i in run.model_scope_issues if i.code == "COATING_WAVELENGTH_OUTSIDE_BANDS")
-    assert "whose spectrum is published for 400-700 nm only" in message
+    facts = next(i.numerical_context for i in run.model_scope_issues if i.code == "COATING_WAVELENGTH_OUTSIDE_BANDS")
+    assert facts["data_kind"] == "SPECTRUM" and facts["bands_nm"] == [[400, 700]]
     assert run.status.value == "OUT_OF_MODEL_SCOPE"
 
 
@@ -351,8 +351,8 @@ def test_coating_band_and_angle_edges_are_out_of_model_scope():
 
     assert not [i for i in turned(2.0).model_scope_issues if i.code == "COATING_AOI_OUTSIDE_RANGE" and i.surface_id == "S2"]
     issue = next(i for i in turned(5.0).model_scope_issues if i.code == "COATING_AOI_OUTSIDE_RANGE" and i.surface_id == "S2")
-    assert "angle of incidence in the medium the light arrives from" in issue.message
-    assert "matched within +-2 deg" in issue.message
+    assert issue.numerical_context["aoi_reference"] == "INCIDENT_MEDIUM"
+    assert issue.numerical_context["tolerance_deg"] == 2
 
 
 def test_a_beam_through_a_prism_body_sideways_is_out_of_model_scope():
@@ -361,7 +361,7 @@ def test_a_beam_through_a_prism_body_sideways_is_out_of_model_scope():
     run = _run([source(position=(0.0, 0.0, -100.0), quaternion=IDENTITY_Q, wavelength_nm=WAVELENGTH_NM), _element("P", "prism", RIGHT_ANGLE)],
                [plane("T", (0.0, 0.0, 100.0), IDENTITY_Q)])
     issue = next(i for i in run.model_scope_issues if i.code == "RAY_CROSSES_ELEMENT_BODY")
-    assert issue.instance_id == "P" and "through its edge or a face that is not a traced surface" in issue.message
+    assert issue.instance_id == "P" and issue.numerical_context["paths"] == [{"path_id": "SRC#0", "wavelength_nm": WAVELENGTH_NM}]
     assert run.status.value == "OUT_OF_MODEL_SCOPE"
 
 
@@ -373,7 +373,7 @@ def test_light_leaving_a_cube_through_an_untraced_face_is_out_of_model_scope():
     hit = _rotate(ALONG_X, (0.0, 4.5, -6.35))
     run = _run([_source_at(hit, q, distance=50.0), _element("C", "splitter", CUBE)], [plane("T", (0.0, 0.0, 200.0), IDENTITY_Q, radius_mm=400.0)])
     issue = next(i for i in run.model_scope_issues if i.code == "RAY_LEFT_ELEMENT_THROUGH_EDGE")
-    assert "through its edge or a face that is not a traced surface" in issue.message
+    assert issue.numerical_context["paths"][0]["wavelength_nm"] == WAVELENGTH_NM
 
 
 def test_wedged_sampler_reflects_the_bare_fresnel_fraction():

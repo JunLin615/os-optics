@@ -100,5 +100,7 @@ def test_the_beam_pair_limit_leaves_unselected_pairs_unknown_and_names_them():
     # names the plane)
     (capped,) = [i for i in result.issues if i.code.value == "MAX_BEAM_PAIRS"]
     assert capped.status is Status.NOT_APPLICABLE and capped.numerical_context["limit"] == 1
+    arrivals = len(result.observations[0].arrivals)
+    assert capped.numerical_context["pair_count"] == arrivals * (arrivals - 1) // 2
     assert "det" in result.outcome.execution.budgets.affected_observation_ids
     assert "max_interference_pairs" in result.outcome.execution.budgets.exhausted

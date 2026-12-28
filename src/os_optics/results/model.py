@@ -125,7 +125,7 @@ TABLE_FILTERS = {
     "monitors": (), "arrivals": ("monitor", "path"), "rays": ("monitor", "path", "crossing_index"), "paths": ("path",),
     "segments": ("path",), "power-budget": (), "superpositions": ("monitor",), "metrics": (),
     "wavefront": ("monitor", "path", "crossing_index", "reference", "center", "min_rays"),
-    "irradiance": ("monitor", "wavelength_nm", "half_extent_mm", "samples", "source_id", "center_uv_mm", "roi", "max_untraced_fraction"),
+    "irradiance": ("monitor", "wavelength_nm", "half_extent_mm", "samples", "work_limits", "source_id", "center_uv_mm", "roi", "max_untraced_fraction"),
     "sampled-light": ("monitor",), "sampled-crossings": ("monitor",),
     "handoff": ("monitor", "path", "crossing_index", "element"), "exposures": ("element",), "power-ratings": ("element",),
     "grating-orders": ("element",), "nonlinear": ("element",),
@@ -530,7 +530,7 @@ class RunResults:
                           "problems": list(self.integrity_problems or ())},
             # (present only beside a stop record: a later run into this directory stopped and left this run as it was)
             **({"later_attempt": dict(self.later_attempt)} if self.later_attempt is not None else {}),
-            "issues": [{"code": i.code.value, "status": i.status.value, "message": i.message, "location": i.location} for i in r.issues],
+            "issues": [i.model_dump(mode="json") for i in r.issues],
             "available": self._available({
                 "monitors": [o.observation_id for o in r.observations],
                 "arrivals": sum(len(o.arrivals) for o in r.observations),
@@ -560,7 +560,7 @@ class RunResults:
                         "rays(monitor=None, path=None, crossing_index=None)",
                         "wavefront(monitor, path, crossing_index=0, reference='plane'|'sphere', center=None)",
                         "irradiance_map(monitor, wavelength_nm=None, half_extent_mm=None, samples=None, source_id=None, max_untraced_fraction=0.1, "
-                        "center_uv_mm=None, roi=None)", "radiometry(monitor, request)", "sampled_light(monitor=None)",
+                        "center_uv_mm=None, roi=None, work_limits=None)", "radiometry(monitor, request)", "sampled_light(monitor=None)",
                         "superpositions(monitor=None)", "handoff(monitor, path=None, crossing_index=None, element=None)",
                         "exposures(element=None)", "grating_orders(element=None)", "nonlinear(element=None)", "metrics()", "table(kind, ...)", "export(kind, fmt, ...)"],
             "exports": {"kinds": list(EXPORT_KINDS), "formats": {k: list(formats.FORMATS if k in formats.NPZ_KINDS else formats.FORMATS[:-1])
@@ -591,7 +591,7 @@ class RunResults:
         has status ``OUT_OF_MODEL_SCOPE`` (a tabulated thin lens and a Faraday rotator report their domain as Engine issues,
         also listed in ``model_scope_issues``).
         ``out_of_model_issues`` lists all of them in one place -- each ``{source, code, message, ...}`` with ``source``
-        ``ENGINE_ISSUE`` (plus ``location``), ``MODEL_SCOPE`` (plus ``instance_id``, ``surface_id`` / ``member_id``) or
+        ``ENGINE_ISSUE`` (the full first issue including ``numerical_context``), ``MODEL_SCOPE`` (plus ``instance_id``, ``surface_id`` / ``member_id``) or
         ``TARGET`` (plus ``target_id``), one entry per distinct source, code and place (the run's ``issues`` keep every
         message) -- and ``in_model_scope`` is ``False`` when that list is not empty (``None`` when it is empty but the
         run has no manifest, so the model-scope check is not available). The status is the worst of all outcomes, so a
@@ -625,7 +625,7 @@ class RunResults:
             assessments[str(row["assessment"])] = assessments.get(str(row["assessment"]), 0) + 1
         scope = self._scope_findings()
         out_of_model: list[dict[str, Any]] = [
-            {"source": "ENGINE_ISSUE", "code": i.code.value, "message": i.message, "location": i.location}
+            {"source": "ENGINE_ISSUE", **i.model_dump(mode="json")}
             for i in self.result.issues if i.status.value == "OUT_OF_MODEL_SCOPE"]
         out_of_model += [{"source": "MODEL_SCOPE", **issue} for issue in scope or ()]
         out_of_model += [{"source": "TARGET", "code": row["issue_codes"][0] if row["issue_codes"] else "OUT_OF_MODEL_SCOPE",
@@ -879,7 +879,8 @@ class RunResults:
 
     def irradiance_map(self, monitor: str, wavelength_nm: float | None = None, half_extent_mm: float | None = None,
                        samples: int | None = None, source_id: str | None = None, center_uv_mm: Any = None,
-                       roi: dict[str, Any] | None = None, max_untraced_fraction: float | None = MAX_UNTRACED_FRACTION) -> dict[str, Any]:
+                       roi: dict[str, Any] | None = None, max_untraced_fraction: float | None = MAX_UNTRACED_FRACTION,
+                       work_limits: dict[str, int] | None = None) -> dict[str, Any]:
         """Irradiance on a grid of the plane: the paraxial Gaussian superposition model (incoherent and coherent sums) for
         beams, a histogram with explicit bins (incoherent) for the sampled rays of extended emitters; ``roi`` adds the
         uniformity over a region. Without ``wavelength_nm`` on a plane several wavelengths reach: their sum.
@@ -891,7 +892,7 @@ class RunResults:
         self._need("irradiance_map")
         self._observation(monitor)
         doc = irradiance_map(self.result, monitor, cfg=self.numerical, wavelength_nm=wavelength_nm, half_extent_mm=half_extent_mm,
-                             samples=samples, sources=request_source_coherence(self.request), source_id=source_id,
+                             samples=samples, work_limits=work_limits, sources=request_source_coherence(self.request), source_id=source_id,
                              center_uv_mm=center_uv_mm, roi=roi, max_untraced_fraction=max_untraced_fraction)
         findings = self._scope_findings()
         if doc.get("status") != "OK" or not findings:
@@ -1176,7 +1177,7 @@ class RunResults:
             if filters.get("monitor") is None:
                 raise ResultsError(EXPORT_INVALID, "an irradiance export needs a monitor")
             doc = self.irradiance_map(filters["monitor"], wavelength_nm=filters.get("wavelength_nm"),
-                                      half_extent_mm=filters.get("half_extent_mm"), samples=filters.get("samples"),
+                                      half_extent_mm=filters.get("half_extent_mm"), samples=filters.get("samples"), work_limits=filters.get("work_limits"),
                                       source_id=filters.get("source_id"), center_uv_mm=filters.get("center_uv_mm"), roi=filters.get("roi"),
                                       **({"max_untraced_fraction": filters["max_untraced_fraction"]} if "max_untraced_fraction" in filters else {}))
             summary_keys = ("observation_id", "wavelength_nm", "path_ids", "crossing_indices", "coherent_reason",

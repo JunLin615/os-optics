@@ -137,7 +137,7 @@
    "affected_targets": [],
    "code": "MAX_PATHS",
    "location": null,
-   "message": "the run's trace budget was reached (4 beam paths): 4 beam branches not traced, 6 source spectral lines not launched; they carry 0.0008 W (80 % of the launched power), which the results do not include",
+   "message": "The trace reached its work limit and left 0.0008 W untraced.",
    "numerical_context": {
     "affected_path_ids": [
      "SRC#0",
@@ -345,10 +345,10 @@
   "prng_id": null,
   "project_hash_identity_masked": "93da3dd21115735685ca0daff6eda26abf6ecfb7cc78dfd74a9c5d4b780fd75e",
   "random_seed": null,
-  "result_hash": "85a791f0409b939dc4e56bea63a78cd106744d5e517a838a889e4f22de849344",
+  "result_hash": "44b91a14820a83602a19fece867433aa6868a1aa56abab8256a1b42971f4f519",
   "trace_hash": "de6cb102e4bc41c6cac20bc61e7857e3ff5ced02b19571ce2e59752407873ea9",
   "warnings": [
-   "MAX_PATHS: the run's trace budget was reached (4 beam paths): 4 beam branches not traced, 6 source spectral lines not launched; they carry 0.0008 W (80 % of the launched power), which the results do not include"
+   "MAX_PATHS: The trace reached its work limit and left 0.0008 W untraced."
   ]
  },
  "observations": [

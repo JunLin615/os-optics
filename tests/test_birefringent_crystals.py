@@ -577,7 +577,7 @@ def test_a_curved_crystal_face_is_refused() -> None:
                 SphereSurface(surface_id="back", center_mm=(-20.0, 0.0, 0.0), radius_mm=22.0, cap_axis=(1.0, 0.0, 0.0), aperture_radius_mm=10.0,
                               medium_positive="air", medium_negative="calcite", interaction=RefractInteraction()))
     error = _refused(project([material], [source(), lens], out_plane()))
-    assert "curved" in error.message and error.location == "surface:X/back"
+    assert error.numerical_context["geometry"] == "sphere" and error.location == "surface:X/back"
 
 
 def test_light_starting_or_observed_inside_a_crystal_is_refused() -> None:

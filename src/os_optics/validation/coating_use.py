@@ -137,6 +137,8 @@ class CoatingUse:
         """The use, as an issue's context."""
         return {"coating_record": self.record_id, "incident_medium": self.medium, "incident_index": self.index,
                 "valid_aoi_deg": list(self.valid_aoi_deg),
+                "valid_band_min_nm": [low for low, _ in self.valid_wavelength_nm],
+                "valid_band_max_nm": [high for _, high in self.valid_wavelength_nm],
                 "extent_in_medium_deg": None if self.refused == NOT_BOUNDED else [self.low * _DEGREES, self.high * _DEGREES],
                 "air_equivalent_deg": None if self.air_deg is None else list(self.air_deg), "coating_refusal": self.refused}
 

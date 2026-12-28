@@ -29,10 +29,9 @@ def _named(item: Any, key: str, kind: str, position: int) -> str:
 def _problem(what: str, model_kind: str, item: str, location: str) -> LocalRunProblem:
     boundary = BOUNDARY_BY_ITEM[item]
     if boundary["disposition"] == IN_SCOPE_SUPPORTED:
-        message = f"{what} model_kind {model_kind} is not a kind of the Project format: it is declared as {boundary['route']}"
+        message = f"The Project represents {model_kind} through observation plane detection instead of a {what} model."
     else:
-        message = (f"{what} model_kind {model_kind} is outside the model's scope: it needs {boundary['missing_model']}, which the "
-                   f"Engine does not model. Route: {boundary['route']}")
+        message = f"The {what} model kind {model_kind} is outside the Engine's scope."
     return LocalRunProblem(LocalRunErrorCode.SIMULATION_MODEL_UNSUPPORTED, message, location,
                            {"model_kind": model_kind, "boundary_item": item, "disposition": boundary["disposition"],
                             "missing_model": boundary["missing_model"], "route": boundary["route"]})
