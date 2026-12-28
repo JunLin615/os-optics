@@ -79,7 +79,7 @@ MOST_DROPPED = 4096
 DROPPED_LEVEL_DIVISOR = 8.0
 
 
-def _scatters(scene: Scene, library: MaterialLibrary, media: Iterable[str]) -> bool:
+def scattering_possible(scene: Scene, library: MaterialLibrary, media: Iterable[str]) -> bool:
     """Whether a medium of the scene (or one of ``media``) scatters, or its scattering is not known."""
     names = {name for s in scene.surfaces for name in (s.medium_pos, s.medium_neg)} | set(media)
     for name in sorted(names):
@@ -145,7 +145,7 @@ def stop_charges(trace: TraceOutput, scene: Scene, library: MaterialLibrary, cfg
     stops = [stop for stop in trace.stopped_light if _valid(trace, stop)]
     inputs = {(i.source_id, i.spectral_index): i.power_W for i in trace.inputs}
     stops = [stop for stop in stops if (stop.source_id, stop.spectral_index) in inputs]
-    if not stops or not observation_ids or _scatters(scene, library, {stop.medium for stop in stops}):
+    if not stops or not observation_ids or scattering_possible(scene, library, {stop.medium for stop in stops}):
         return {}
     order = sorted(range(len(stops)), key=lambda k: (-stops[k].power_W, k))[:MOST_FOLLOWED]
     followed = [stops[k] for k in sorted(order)]

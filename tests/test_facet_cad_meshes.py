@@ -22,7 +22,7 @@ from os_optics.contracts import FacetApproximation, MeshFacetGroup
 from os_optics.contracts.materials import ConstantIndexMaterial
 from os_optics.contracts.optics import AbsorberInteraction, CircularAperture, PlaneSurface, RefractInteraction
 from os_optics.optics.surfaces.facets import (COPLANAR_FLOOR_MM, COPLANAR_MAX_FRACTION, COPLANAR_QUANTA, FITTED_FACE_NOTICE_FRACTION,
-                                              MAX_FACET_OUTLINE_CORNERS, coordinate_quantum, coplanar_tolerance, face_problem,
+                                              coordinate_quantum, coplanar_tolerance, face_problem,
                                               mesh_extent, outline_problem, planar_patches)
 from os_optics._vendor.shared_contracts.common.polygons import polygon_problem
 from os_optics.validation.exposures import NAMED_RETURNS
@@ -298,7 +298,7 @@ def test_a_beam_on_an_annular_face_is_absorbed_whole_and_a_beam_through_its_bore
     assert [p.termination for p in result.paths] == ["ESCAPED"] and result.power_budget.conserved
 
 
-def test_a_facet_outline_is_checked_as_a_polygon_beyond_64_corners_and_up_to_its_limit():
+def test_a_facet_outline_is_checked_as_a_polygon_beyond_64_corners():
     def ring(n, r=5.0):
         return [(r * math.cos(2 * math.pi * k / n), r * math.sin(2 * math.pi * k / n)) for k in range(n)]
     # the same verdicts as the aperture contract's check up to 64 corners
@@ -306,14 +306,13 @@ def test_a_facet_outline_is_checked_as_a_polygon_beyond_64_corners_and_up_to_its
     cases = [ring(3), ring(64), list(reversed(ring(12))), star, [(0, 0), (2, 0), (1, 0), (1, 1)], [(0, 0), (1, 0), (1, 1), (0, 0)]]
     for points in cases:
         assert (outline_problem(points) is None) == (polygon_problem(points) is None), points
-    # beyond 64 corners: simple rings pass, a crossing is found, more than the limit is refused
-    assert outline_problem(ring(65)) is None and outline_problem(ring(MAX_FACET_OUTLINE_CORNERS)) is None
+    # beyond 64 corners: simple rings pass, a crossing is found
+    assert outline_problem(ring(65)) is None and outline_problem(ring(2000)) is None
     crossed = ring(400)
     crossed[10], crossed[200] = crossed[200], crossed[10]
     assert "meet" in outline_problem(crossed)
-    assert "at most" in outline_problem(ring(MAX_FACET_OUTLINE_CORNERS + 1))
     start = time.perf_counter()
-    outline_problem(ring(MAX_FACET_OUTLINE_CORNERS))
+    outline_problem(ring(2000))
     assert time.perf_counter() - start < 2.0  # (the sweep compares neighbouring edges only: about 10 ms)
 
 
@@ -330,9 +329,9 @@ def test_a_face_with_holes_is_one_region_only_when_its_holes_lie_inside_and_apar
                "clockwise": [square(0, 0, 2)[::-1]]}
     for name, holes in refused.items():
         assert face_problem(outer, holes) is not None, name
-    # the corner limit counts the outline's and the holes' corners together
+    # the outline and holes draw their corners from the mesh
     assert face_problem(circle(512, 10.0), [circle(512, 5.0)]) is None
-    assert face_problem(circle(512, 10.0), [circle(MAX_FACET_OUTLINE_CORNERS - 511, 5.0)]) is not None
+    assert face_problem(circle(512, 10.0), [circle(1500, 5.0)]) is None
 
 
 # ------------------------------------------------------------------------------------------------ facet edge, no Gaussian
@@ -387,3 +386,32 @@ def test_a_withheld_bound_notice_names_a_bounded_number_of_pairs_and_counts_them
     # six faces facing each other inside the glass (total internal reflection: gain bound 1): 15 pairs, 12 named
     assert ctx["return_pair_count"] == 15 and len(ctx["return_pair_surfaces"]) == NAMED_RETURNS
     assert notice.message.count(" and C/c.t") == NAMED_RETURNS and "15 pairs of surfaces (among them" in notice.message
+
+
+def test_a_plane_of_two_thousand_corners_is_traced_as_one_patch():
+    from os_optics.contracts import MeshSurface
+
+    n = 2000
+    vertices = tuple((5 * math.cos(math.tau * k / n), 5 * math.sin(math.tau * k / n), 0.0) for k in range(n))
+    triangles = tuple((0, i, i + 1) for i in range(1, n - 1))
+    (patch,) = planar_patches(vertices, triangles)
+    assert len(patch.polygon) == n
+    sheet = MeshSurface(surface_id="sheet", vertices_mm=vertices, triangles=triangles,
+                        approximation=FacetApproximation(kind="FACETED_EXACT"), interaction=AbsorberInteraction())
+    result = validate(request(_laser((0.0, 0.0, 0.0), (0, 0, -1)), part("M", sheet)))
+    assert [(e.kind, e.power_W) for e in result.power_budget.entries] == [("ABSORBED", pytest.approx(1e-3, rel=1e-12))]
+
+
+def test_a_thousand_sided_rod_skips_a_pair_screen_that_cannot_fit():
+    rod = _rod(1000)
+    plane = _plane("out", (0, 0, -30.0), (0, 0, -1))
+    result = validate(request(_laser((0.3, 0.2, 3.0), (0, 0, -1), back=10.0), part("R", rod),
+                              observations=[plane], materials=(IDEAL_GLASS,)))
+    (arrival,) = result.observations[0].arrivals
+    assert arrival.beam.power_W == pytest.approx(1e-3 * T_FACE ** 2, rel=1e-12)
+    assert result.power_budget.conserved
+    (issue,) = [i for i in result.issues if i.code.value == "RETURN_ANALYSIS_BUDGET"]
+    assert issue.numerical_context["stage"] == ["pairs"]
+    assert issue.numerical_context["work_done"] == [0]
+    assert issue.numerical_context["skipped_pair_work_min"] == [501_501_000]
+    assert result.observations[0].power_upper_bound_W is None

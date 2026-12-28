@@ -1635,7 +1635,7 @@ os-optics catalog material CDGM:F5                                              
   sampled map) sits in an `APERTURE_STOP`'s opening (`sample`): rays take its optical path and phase gradient, the beam its
   Gaussian-weighted transmittance. Triangle-facet surfaces (`MeshSurface` in an Engine request, `FACET_SOLID` in a
   Project) are traced facet by facet: coplanar edge-connected facets of one interaction form one planar face whose clear
-  aperture is its outline, less its holes for a face around holes (up to 1024 corners: a round face of a tessellated window
+  aperture is its outline, less its holes for a face around holes (a round face of a tessellated window
   or rod, and the annular face of a ring mount, is one face), so a polyhedral
   part (a prism, a corner cube, a penta prism with mirrored faces) is traced exactly. Rounded or single-precision CAD
   coordinates keep a flat face whole: facets are coplanar when their corners lie within a tolerance read from the
@@ -1645,7 +1645,7 @@ os-optics catalog material CDGM:F5                                              
   curved surface (`TESSELLATED_FROM_CAD`) are traced as the facets, with no Gaussian beam
   behind them (`GAUSSIAN_UNDEFINED_AFTER_FACETS`). The share of a beam beyond a face's edge is not followed by that beam
   (`FACET_EDGE_DIVIDES_BEAM`, booked with an unknown fate). An open facet sheet between two different media, a uniaxial
-  crystal on a side of the facets, more than 1024 planar faces and a closed surface that does not bound consistent solids
+  crystal on a side of the facets, more than `max_mesh_patches` planar faces and a closed surface that does not bound consistent solids
   (shells that cross, overlap or touch, a corner where the surface touches itself, a shell facing the wrong way for its nesting)
   are refused as out of the model's scope (`FACET_SURFACE_NOT_TRACED`, termination `OUT_OF_MODEL_SCOPE`, with the reason);
   separate solids, hollow solids (the cavity's facets facing into it) and solids in cavities are traced. The faces are found
@@ -1804,8 +1804,7 @@ the 3D view as its real body. A Project made only of declared models needs no ca
     of `vertices_mm`), at least 1e-10 mm and at most 1e-4 of the part's size; a face is traced as the plane fitted to its
     corners, and the run summary's `element_models` row states the tolerance (`facets.coplanar_tolerance_mm`) and the
     largest distance of a corner from its face's plane (`facets.max_face_deviation_mm`). A face around holes (the annular
-    face of a ring mount or a tube) is one face with its holes as openings; a face's outlines have up to 1024 corners
-    together (more: its facets are traced one by one). A face whose corners lie farther from its plane than 1e-5 of the part's
+    face of a ring mount or a tube) is one face with its holes as openings. The mesh vertices bound its corner count. A face whose corners lie farther from its plane than 1e-5 of the part's
     size is stated in a notice (`FACET_FACE_FITTED`): a bend that small is traced flat. As a member of a `COMPOUND` unit the part
     has the faces it has placed directly (the member pose moves the faces found from `vertices_mm` as written). Several separate
     shells, a hollow solid (its cavity's triangles counter-clockwise seen from the cavity) and a solid in a cavity are traced;
@@ -1813,12 +1812,13 @@ the 3D view as its real body. A Project made only of declared models needs no ca
     separate components. Behind a tessellated surface
     the Gaussian beam metrics are out of model scope (`GAUSSIAN_UNDEFINED_AFTER_FACETS`; rays and powers are traced on
     the facets), and the part of a beam beyond a face's edge is not followed by that beam
-    (`FACET_EDGE_DIVIDES_BEAM`: its share is booked with an unknown fate). A part with more than 1024 planar faces is
+    (`FACET_EDGE_DIVIDES_BEAM`: its share is booked with an unknown fate). A part with more than `max_mesh_patches` planar faces is
     refused (`FACET_SURFACE_NOT_TRACED`). Inside a glass solid every pair of faces may return light by total internal
     reflection, so the return-light analysis of the light left out of the trace examines every pair of faces within its
     work limit (`compute_budget.max_return_analysis_work`, 4,000,000 units by default for the whole run, about 15 s on a
     desktop CPU); a part of many faces reaches it and the planes' power upper bounds are withheld (`RETURN_ANALYSIS_BUDGET`).
-    One beam through a rod of 50 / 191 / 284 faces runs in 4 / 15 / 18 s (native, one thread). Its body in the views and
+    For n reflecting faces the pair screen needs at least `1000 n(n−1)/2` units. If this exceeds the remaining budget,
+    the screen stops before examining any pair. The body in the views and
     in the optical-solid check is its facets (a lens may sit inside a ring mount of facets); its design geometry, when not
     stated, is the box around them (the layout's reservation).
   * `NONLINEAR_CRYSTAL`: a rectangular slab (`length_mm`, `width_mm`, `height_mm`; entrance face at z = 0, light along +Z) of a
@@ -2313,6 +2313,23 @@ The PLAN_OPTICS check reports it (`_declared_exit_finding` in
 (`tests/test_plan_dof_reason_and_declared_exit.py`): every earlier revision loads unchanged. A revision that holds
 either value does not load in 0.15.0 to 0.19.0: they refuse the plan with `PLAN_DIR_INCONSISTENT` (exit 66), the problem
 naming the revision file and the field.
+
+Each derived placement has an `insertion` step in `assembly_order` (`assembly_plan/contract.py`,
+`assembly_plan/insertion.py`, `tests/test_plan_insertion.py`). Earlier placements may omit it and retain their
+digests. For progress `t` from 0 to 1, final pose `(p, R)`, direction `d = direction_lab`, travel `s` and signed
+rotation `a` degrees, the pose is `(p + (t-1) s d, Rot(d, (t-1) a) R)`. This preserves multiple turns.
+A compound unit has ordered `member_steps` after its own step. Compose `pose_in_unit` with the unit's placed pose
+to obtain each final pose. Resolve member IDs, including array cells, through the bound Project.
+Keep each member separate from the enclosing reference volume when testing internal sweeps. Only actual material
+geometry can establish contact with a barrel wall. A compound unit remains one item on both BOMs.
+
+The default trial translates down one longer board dimension (the board itself starts in place).
+Catalog optics approach along their local +Z instead. Compound members advance along unit +Z by the envelope's
+axial length, in descending local origin Z, stable at ties. These are preview assumptions, including zero turn,
+without evidence of tool access, threads, bore geometry, separable members or clear travel. `set_insertion`
+sets a user motion per step or a complete member order. Motions stay in lab axes on edits and rederive
+for the same item and SKU or design instance, and the same member IDs within it. A user order carries
+only across unchanged sets of member IDs. These decisions enter the digest and leave static checks independent.
 
 A plan puts the Project's design +Z axis along lab height. Design items the plan does not mount are checked against the
 board (`_placement_findings` in `assembly_plan/interfaces.py`, `tests/test_plan_placement.py`).

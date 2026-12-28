@@ -114,7 +114,7 @@ from .sampled_light import (
     trace_sampled_light,
     underived_lines,
 )
-from .scattered_light import scatter_issues, scattered_reach, scattered_sources, trace_scattered_light
+from .scattered_light import scatter_issues, scattered_sources, trace_scattered_light
 from ..optics.interference.source_coherence import source_coherence
 from ..optics.interference.spectrum import source_spectra
 from .untraced import (FAINT_POWER, STORED_KINDS, PlaneReach, Probes, follow_untraced, merge_reach, partial_surfaces, plane_reach, probe_budget_issues,
@@ -599,8 +599,10 @@ def _plane_bounds_node(ev: _Evaluation) -> _Bounds:
         reach, reach_issues = plane_reach(trace, scene, lowered.library, readings.kept, readings.rejected, obs_ids, cfg, probes, gains,
                                           diffraction_roots(project, scene, _media(ev)), followed, run_budget=_probes_run_budget(ev),
                                           turned_light=_turned_light(ev))
-        reach = sampled_reach(reach, secondary.sampled, trace, obs_ids, cfg)
-        reach = scattered_reach(reach, secondary.scattered, obs_ids, cfg)
+        lines = list(secondary.sampled.lines) if secondary.sampled is not None else []
+        if secondary.scattered is not None:
+            lines.extend(item.line for item in secondary.scattered.lines)
+        reach = sampled_reach(reach, lines, obs_ids, cfg, _turned_light(ev))
         unknown_harmonics = tuple(sorted({c.harmonic_wavelength_nm for c in trace.nonlinear_conversions
                                           if c.status is Status.UNKNOWN}))
         observations = complete_power_by_wavelength(readings.observations, budget, cfg, reach, followed, unknown_harmonics)
@@ -951,15 +953,15 @@ def return_work_issues(gains: Mapping[float, ReturnGains] | None, scene: Scene) 
         f"the power upper bounds of {', '.join(power_planes)}" if power_planes else "",
         f"the coherent-power and irradiance upper bounds of {', '.join(observations)}" if observations else "",
         f"the exposure upper bounds of {', '.join(surfaces)}" if surfaces else "") if part) or "the upper bounds that read it"
-    action = "raise compute_budget.max_return_analysis_work to obtain these bounds"
+    action = "raise compute_budget.max_return_analysis_work to continue the analysis"
     return [make_issue(
         ErrorCode.RETURN_ANALYSIS_BUDGET, Status.NOT_APPLICABLE,
-        f"the return-light analysis at {wavelengths} nm reached the run's work limit of {limit} units before it could bound "
+        f"the return-light analysis at {wavelengths} nm cannot fit within the run's work limit of {limit} units to bound "
         f"how often surfaces facing each other or a closed path of three or more surfaces may return the light left out of "
         f"the trace: {held} are withheld",
         phase="return_analysis", budget=["max_return_analysis_work"], limit=limit,
         wavelength_nm=[g.wavelength_nm for g in spent], work_done=[g.work.steps for g in spent],
-        stage=[g.work.stage for g in spent],
+        stage=[g.work.stage for g in spent], skipped_pair_work_min=[g.work.skipped_pair_work_min for g in spent],
         affected_observation_ids=observations, power_bound_observation_ids=power_planes, affected_surface_ids=surfaces,
         suggested_action=action)]
 
