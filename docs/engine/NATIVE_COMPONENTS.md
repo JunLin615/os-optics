@@ -239,6 +239,15 @@ without `evidence` is an assumed response: the run summary reports `data_kind` `
 
 ### Mirrors and splitters
 
+For each mirror, hollow retroreflector and plate splitter below, supply either `reflectance` or both
+`reflectance_s` and `reflectance_p`. Each parameter is individually optional because the two forms are alternatives.
+If you specify transmittance, use the same form.
+
+For a single mirror the front normal at the vertex is local +Z. The incident direction **d** must satisfy
+`d · n < 0` with the front normal **n** at the hit. Incidence from the back can give `BLOCKED_BY_BACK_SIDE`.
+For light along +X at normal incidence, rotate +Z to −X with
+`--quaternion 0.7071067811865476,0,-0.7071067811865476,0` (w, x, y, z).
+
 **`mirror.flat`**: one reflecting plane with a declared reflectance.
 
 **`mirror.curved`**: a concave (`f > 0`) or convex (`f < 0`) mirror with vertex radius `R = 2 f`. `conic` is optional;
@@ -258,7 +267,9 @@ with their axis along the cube diagonal. Every ray that meets all three mirrors 
 
 Both are compound units of flat mirror members with the declared `reflectance` (as `mirror.flat`). Neighbouring faces
 leave a seam of `seam_mm` (default 0.01 mm) along their common edge, so the mirror bodies never touch; light that falls
-on a seam passes between the mirrors. Member poses are written to 1 nm.
+on a seam passes between the mirrors. The unit's +Z points from the apex towards the incident light. A chief ray
+on the axis travelling along −Z meets a seam. Offset the beam laterally to hit the faces clear of all seams.
+Member poses are written to 1 nm.
 
 ### Prisms
 

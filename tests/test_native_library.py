@@ -597,6 +597,22 @@ def test_window_and_cuvette_surfaces_media_and_outline():
     assert physics["edge_half_widths_mm"] == ["6.25", "22.5"] and cell["optical_model"]["design_geometry"]["kind"] == "BOX"
 
 
+@pytest.mark.parametrize("class_id", ["mirror.flat", "mirror.curved", "mirror.hollow_roof", "retroreflector.hollow_corner"])
+def test_mirror_description_matches_the_two_accepted_reflectance_forms(class_id):
+    description = describe_native_class(class_id)
+    parameters = {p["name"]: p for p in description["parameters"]}
+    assert "local +z" in description["description"].lower()
+    if "seam_mm" in parameters:
+        assert "axial chief ray" in parameters["seam_mm"]["description"]
+    assert not parameters["reflectance"]["required"]
+    assert "required unless both reflectance_s and reflectance_p" in parameters["reflectance"]["description"]
+    base = {k: v for k, v in ALL_CLASSES[class_id].items() if not k.startswith("reflectance")}
+    with pytest.raises(NativeComponentError, match="reflectance"):
+        build_native_model(class_id, base)
+    build_native_model(class_id, {**base, "reflectance": "0.98"})
+    build_native_model(class_id, {**base, "reflectance_s": "0.99", "reflectance_p": "0.97"})
+
+
 def test_mirrors_have_radius_twice_the_focal_length_and_their_declared_coating():
     concave = model_of("mirror.curved", ALL_CLASSES["mirror.curved"])
     surface = concave["optical_model"]["model"]["surfaces"][0]
