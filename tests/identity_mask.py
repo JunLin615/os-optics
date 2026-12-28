@@ -85,3 +85,14 @@ def mask_result_identity(result: dict, request: Any) -> dict:
         # a result refused before its Project was read has no project hash: it stays empty, which is content too
         manifest[f"{field}_identity_masked"] = masked[field] if manifest.pop(field) else ""
     return document
+
+
+def restore_pre_box_budgets(document: dict) -> None:
+    """Remove only the new default work budgets from a request pinned before config 1.8.0."""
+    numerical = document["configuration"]["numerical"]
+    for name, default in (("max_lower_boxes", 1_500_000), ("max_region_boxes", 600_000),
+                          ("max_path_boxes", 96_000_000), ("max_deeper_passes", 4),
+                          ("max_emitter_samples", 65_536), ("max_density_lines", 256), ("max_density_rows", 4096),
+                          ("max_source_grid_samples", 256), ("max_speckle_grid_samples", 1024), ("max_speckle_realizations", 256)):
+        assert numerical.pop(name) == default
+    numerical["config_version"] = "1.7.0"

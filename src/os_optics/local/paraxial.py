@@ -459,11 +459,12 @@ class _Placed:
 
 
 def _vertex_span(element: CompiledElement) -> tuple[float, float]:
-    """Local z of the first and the last vertex (0, 0 for a thin element)."""
+    """Local z of the first and the last vertex (the plane coordinate twice for a thin element)."""
 
     surfaces = getattr(element.model, "surfaces", None)
     if not surfaces or not hasattr(surfaces[0], "vertex_z_mm"):
-        return 0.0, 0.0
+        z = float(getattr(element.model, "plane_z_mm", 0))
+        return z, z
     return float(Decimal(surfaces[0].vertex_z_mm)), float(Decimal(surfaces[-1].vertex_z_mm))
 
 

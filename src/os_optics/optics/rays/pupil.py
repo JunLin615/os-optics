@@ -21,6 +21,16 @@ Array = NDArray[np.float64]
 def pupil_offsets(w_x: float, w_y: float, ring_count: int, points_per_ring: int) -> Array:
     """``(K*M, 2)`` transverse offsets ``(x, y)`` in the beam frame (mm)."""
     rho = [math.sqrt(-0.5 * log(1.0 - (k + 0.5) / ring_count)) for k in range(ring_count)]
+    return _rings(w_x, w_y, rho, points_per_ring)
+
+
+def point_pupil(ring_count: int, points_per_ring: int) -> Array:
+    """Equal-area annuli in the unit direction-cosine disc, sampled at their outer radii to include the rim."""
+    return _rings(1., 1., [math.sqrt((k + 1) / ring_count) for k in range(ring_count)], points_per_ring)
+
+
+def _rings(w_x: float, w_y: float, rho: list[float], points_per_ring: int) -> Array:
+    ring_count = len(rho)
     offset = [0.5 if (k % 2) else 0.0 for k in range(ring_count)]
     # every sample at once, ring after ring: phi = 2 pi (m + offset_k) / M, radius rho_k
     steps = np.tile(np.arange(points_per_ring), ring_count) + np.repeat(np.array(offset, dtype=np.float64), points_per_ring)

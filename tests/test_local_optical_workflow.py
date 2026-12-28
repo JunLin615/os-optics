@@ -151,6 +151,9 @@ VACUUM_AIR = {"absorption_coefficient_per_mm": 0.0, "kind": "constant", "materia
 def _pre_air_and_wall_request(request) -> dict:
     """Reconstruct the request pin after checking the added air and opaque wall."""
     document = mask_request_identity(request)
+    from identity_mask import restore_pre_box_budgets
+
+    restore_pre_box_budgets(document)
     restore_pre_wall_request(document, "L1")
     assert document["project"]["materials"][0] == VACUUM_AIR
     document["project"]["materials"] = document["project"]["materials"][1:]

@@ -31,7 +31,7 @@ from ..monitor_providers import RUN, providing
 from ..optical_view import OpticalViewBindingError
 from ..optical_view.builder import _scene_from_evaluation
 from ..validation.pipeline import NUMERICAL_FAILURE_MESSAGE
-from ..validation.pipeline import evaluate, quadrature_refusal
+from ..validation.pipeline import evaluate, primary_footprints, quadrature_refusal
 from ..validation.ray_paths import RAY_DATA_FULL, RAY_DATA_LEVELS, RayPathTrace, recorded_ray_paths
 from .artifacts import RUN_STATUS_NOTE, RunArtifacts, committed_run, fixed_run_file_bytes, record_stopped_run, write_run_artifacts
 from .catalog import _raw, _validation_message, load_project, load_public_catalog, pinned_catalog_version, resolved_release
@@ -764,14 +764,20 @@ def run_record(document: ProjectDocumentV2, lowered: Any, result: ValidationResu
 
 
 def run_view(document: ProjectDocumentV2, catalog: Any, lowered: Any, result: ValidationResult, ray_paths: RayPathTrace, *,
-             view_settings: OpticalViewSettingsV1 | None, model_kind: str | None) -> OpticalSimulationSceneV1:
+             view_settings: OpticalViewSettingsV1 | None, model_kind: str | None, primary_state: Any = None) -> OpticalSimulationSceneV1:
     """The capability ``view`` (phase ``scene``): the Optical Simulation View scene of the evaluation."""
 
     try:
         with phase("scene", total=len(ray_paths.paths), unit="beam paths"):
             # (the result, the ray paths and the request are this evaluation's own objects: their hashes are compared as
             # stated, and the result is not serialized and hashed again)
-            return _scene_from_evaluation(document, catalog, lowered, result, ray_paths, view_settings, model_kind)
+            if primary_state is not None:
+                ids, arrivals = primary_footprints(lowered.request, primary_state)
+                # Only the drawing reads this projection. Keep the producing evaluation and its manifest untouched.
+                ray_paths = replace(ray_paths, paths=tuple(p for p in ray_paths.paths if p.path_id in ids), sampled=None, scattered=None)
+                result = result.model_copy(update={"observations": arrivals, "paths": [p for p in result.paths if p.path_id in ids]})
+            scene = _scene_from_evaluation(document, catalog, lowered, result, ray_paths, view_settings, model_kind)
+            return scene if primary_state is None else scene.model_copy(update={"beam_scope": "PRIMARY_ONLY"})
     except OpticalViewBindingError as exc:
         raise fail(LocalRunErrorCode.OPTICAL_VIEW_BINDING_FAILED, str(exc)) from None
     except ValidationError as exc:  # defensive: a run the scene contract cannot express is refused, never raised raw

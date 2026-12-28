@@ -276,7 +276,8 @@ class Observations:
             surf = self.scene.surfaces[other]
             if pk.medium in self.interior.get(surf.owner_id, ()):
                 return None
-            return possible_meeting_share(surf, leg, straight.beam_envelope_sigmas(self.accounting, pk), self.cfg)  # type: ignore[arg-type]
+            return possible_meeting_share(surf, leg, straight.beam_envelope_sigmas(self.accounting, pk), self.cfg,  # type: ignore[arg-type]
+                                          self.accounting.boxes(pk, self.cfg.max_path_boxes))
 
         lead_surface = self.straight.next_surface(pk, times, leg)
         weighed = taken_before(self.index, straight.view(self.accounting, pk), self.straight.blocking_view(times), si, hit.t, t_block, nearest, leg,

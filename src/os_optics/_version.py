@@ -305,7 +305,7 @@ MIN_PYTHON = (3, 11)
 # issue codes and the sink `UNTRACED_DIFFRACTION_ORDERS`; a sample's excitation between two ends
 # (`SampleEmission.excitation_power_max_W`, `SampleEmissionLine.power_max_W`) and the sink `SOURCE_NOT_DERIVED`; a
 # radial gradient in an axial gradient-index medium (`AxialGradientIndexMaterial.gradient`); the issue code
-# `CRYSTAL_LAYER_INTERFERENCE`.
+# `CRYSTAL_LAYER_INTERFERENCE`, optional `SourceSpec.point_pupil_sine` and `GAUSSIAN_POINT_PUPIL`.
 SCHEMA_VERSION = "1.15.0"
 
 # The last release of DISTRIBUTION_NAME published on PyPI and the SCHEMA_VERSION it carries. Publishing a release sets
@@ -324,7 +324,8 @@ MANIFEST_VERSION = "1.0.0"
 # (negligible_power_fraction), the power-rating match windows (rating_*), the tolerances of published design points
 # (design_point_*) and the scatter-origin and mesh-patch budgets (max_scatter_origins, max_mesh_patches) -- every default
 # today's value; a Project sets them through numerical_settings and compute_budget.
-NUMERICAL_CONFIG_VERSION = "1.7.0"
+# 1.8.0 records the source sampling, surface crossing and deeper exposure probe budgets.
+NUMERICAL_CONFIG_VERSION = "1.8.0"
 
 # Physics model versions recorded in every ValidationManifest.
 MODEL_VERSIONS: dict[str, str] = {

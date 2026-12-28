@@ -271,6 +271,8 @@ class SourceG:
     # ``polarization_component`` (0: ``jones``, 1: the orthogonal state) and that component's Jones vector and coherence group.
     degree_of_polarization: float | None = None
     polarization_component: int | None = None
+    point_pupil_sine: float | None = None
+    # A point pupil uses normalized direction cosines instead of transverse offsets.
     # An analysis-only pupil sampling (results/imaging_trace.py): launch offsets (N, 2) in units of the source's beam radii that
     # replace the equal-power rings; a Project never sets it, so a run's trace and its hashes do not depend on it.
     pupil_layout: Array | None = None

@@ -95,6 +95,11 @@ def test_a_finding_frames_and_highlights_its_pair(plan):
     hi = np.maximum(parts["mnt-1"].bounds[1], parts["pst-1"].bounds[1])
     assert np.allclose(scene.focus_min, lo) and np.allclose(scene.focus_max, hi)
     assert scene.identity["focus_items"] == ["mnt-1", "pst-1"]
+    from os_optics.viewer.palette import FINDING_OUTLINE_RGB
+    from os_optics.viewer.raster import render_view
+    image, _ = render_view(scene, "iso", 640, 480, labels=False)
+    outline = np.rint(np.array(FINDING_OUTLINE_RGB) * 255)
+    assert np.all(image == outline, axis=2).sum() > 100
     with pytest.raises(ViewerInputError):
         plan_view_scene(rev, ctx, findings=[finding], finding_id="f-000000000000")
     whole = f.make_finding(PlanFindingCodeV1.SEARCH_BUDGET_EXHAUSTED, (), check=FindingCheckV1.DERIVE,

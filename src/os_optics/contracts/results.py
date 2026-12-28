@@ -195,7 +195,7 @@ class ArrivalResult(BasisCarrier, OmitAbsentFields, StrictModel):
     polarization_state: PolarizationStateSummary | None = None
     first_order: FirstOrderTransfer | None = None
     first_order_issue: str | None = Field(None, description="Why first_order is absent.")
-    ray_opl_defined: bool = Field(True, description="False after an ideal or tabulated thin lens, a Faraday rotator or a diffraction grating: per-ray optical path lengths (wavefront data) are not modelled and beam.phase_rad is None.")
+    ray_opl_defined: bool = Field(True, description="False after an ideal or tabulated thin lens, a Faraday rotator or a diffraction grating: per-ray optical paths (wavefront data) are unavailable. Chief path and phase estimates carry THIN_ELEMENT_PATH in value_basis.")
     relative_path_mm: float | None = Field(
         None, description="Only where ray_opl_defined is false: the sum of n x length with the elements that state no optical path counted as "
         "nothing. It is not an optical path length; only its difference between two beams that crossed the same such passes means "
@@ -226,10 +226,10 @@ class ArrivalResult(BasisCarrier, OmitAbsentFields, StrictModel):
         "share has no stated phase at the line (no '#phase'), their phase difference is stated at the interfaces' own "
         "phases with an ESTIMATE entry (UNSTATED_PHASE_AS_INTERFACE); where such a pass states no optical path either (an "
         "ideal or tabulated thin lens, a Faraday rotator, a diffraction grating) on the thin-element path, an ESTIMATE "
-        "entry naming it (THIN_ELEMENT_PATH), and their optical path difference has no value. Two "
+        "entry naming it (THIN_ELEMENT_PATH), as is their optical path difference. Two "
         "beams' relative envelope delay, and with it their degree of coherence, is known when these agree (the same passes "
         "at the same angles, points and polarization states, in any order), and known within a bound when every pass that "
-        "differs carries one (InterferenceResult.group_delay_bound_mm); otherwise the coherence metrics have no value. "
+        "differs carries one (InterferenceResult.group_delay_bound_mm); otherwise the pair states an estimate at zero added delay and the interval [0, 1]. "
         "Omitted when there is none.")
     chief_ray_obstructed: bool = Field(
         False, description="The beam passed a central obstruction that its chief ray fell on: the beam is the annulus around it. "
@@ -755,7 +755,8 @@ class InterferenceResult(BasisCarrier, OmitAbsentFields, StrictModel):
 
     absent_omitted: ClassVar[tuple[str, ...]] = ("group_delay_bound_mm", "coherence_factor_min", "coherence_factor_max",
                                                  "combined_power_collinear_min_W", "combined_power_collinear_max_W", "phase_statement",
-                                                 "counter_propagating", "value_basis")
+                                                 "counter_propagating", "value_basis", "coherence_sensitivity_per_mm",
+                                                 "coherence_sensitivity_at")
 
     observation_id: str
     source_id_a: str
@@ -771,12 +772,11 @@ class InterferenceResult(BasisCarrier, OmitAbsentFields, StrictModel):
     fringe_period_nm: float | None = Field(None, description="In-plane period 2*pi/|dk_parallel|.")
     fringe_spacing_3d_nm: float | None = Field(None, description="lambda/(2 n sin(alpha/2)) perpendicular to the fringe planes.")
     fringe_direction: Vector3 | None = Field(None, description="Unit in-plane direction along dk_parallel (fringe modulation direction).")
-    optical_path_length_mm_a: float | None = Field(None, description="None where that beam's ray_opl_defined is false.")
-    optical_path_length_mm_b: float | None = Field(None, description="None where that beam's ray_opl_defined is false.")
+    optical_path_length_mm_a: float | None = Field(None, description="Chief path in mm, an ESTIMATE for thin elements (THIN_ELEMENT_PATH).")
+    optical_path_length_mm_b: float | None = Field(None, description="Chief path in mm, an ESTIMATE for thin elements (THIN_ELEMENT_PATH).")
     optical_path_difference_mm: float | None = Field(
-        None, description="None where a pass one beam makes and the other does not states no optical path: an ideal or "
-        "tabulated thin lens, a Faraday rotator or a diffraction grating (phase_difference_rad is then an ESTIMATE naming the "
-        "pass, THIN_ELEMENT_PATH), or a modulator beam of open phase (issue PHASE_UNDEFINED); passes both beams make alike cancel.")
+        None, description="Chief path difference, including the shared orders' relative groove phase. An ESTIMATE "
+        "for differing thin elements (THIN_ELEMENT_PATH). Passes made alike cancel. No value for open modulator phase.")
     phase_difference_rad: float | None = Field(
         None, description="phi_a - phi_b of the two fields at the plane, wrapped to (-pi, pi] in steps of 1e-6 rad. Where a pass one beam makes and "
         "the other does not has no stated phase at this wavelength (an element without a thickness, a coating that states no "
@@ -802,8 +802,12 @@ class InterferenceResult(BasisCarrier, OmitAbsentFields, StrictModel):
         None, description="Where the beams meet coatings differently whose data bound their group delay "
         "(CoatingModel.group_delay_bound_fs): the sum of the bounds of the passes that differ between them, as a group path "
         "length (c x delay). The beams' relative group delay lies within this of group_path_difference_mm, and the degree of "
-        "coherence within coherence_factor_min / coherence_factor_max (optics/interference/coherence.py). Omitted when no "
-        "such pass differs.")
+        "coherence within coherence_factor_min / coherence_factor_max (optics/interference/coherence.py). Omitted if no pass differs or a differing pass has unbounded delay.")
+    coherence_sensitivity_per_mm: float | None = Field(
+        None, description="Bound on change in complex coherence per mm of relative group path, the spectrum's mean absolute "
+        "wavenumber offset (2 / (sqrt(pi) Lc) for a Gaussian line). Only for a stated spectrum or coherence length.")
+    coherence_sensitivity_at: tuple[str, ...] = Field(
+        (), description="Differing pass ids contributing to the relative delay to which coherence_sensitivity_per_mm applies.")
     coherence_factor: float | None = Field(
         None, description="|gamma| of the Gaussian spectrum of the coherence length Lc after the relative group delay D and "
         "group-delay dispersion B of the two paths: (1 + b^2)^(-1/4) exp(-(D / Lc)^2 / (1 + b^2)) with b = 2 B / Lc^2 "
@@ -814,9 +818,9 @@ class InterferenceResult(BasisCarrier, OmitAbsentFields, StrictModel):
         "UNSTATED_PHASE_AS_INTERFACE).")
     coherence_factor_min: float | None = Field(
         None, description="With group_delay_bound_mm: the least degree of coherence the coatings' group-delay bounds allow. "
-        "Omitted where one line states no coherence length: its own length may be shorter, so no lower end above 0 is proven.")
+        "Omitted for an assumed length behind bounded delays. With unbounded delay the lower end is 0.")
     coherence_factor_max: float | None = Field(
-        None, description="With group_delay_bound_mm: the largest degree of coherence the coatings' group-delay bounds allow. "
+        None, description="With group_delay_bound_mm: upper bound on coherence. With unbounded delay this is 1. "
         "Where one line states no coherence length beside one that does: the largest degree of coherence any length of that "
         "line up to the stated one allows (1 behind bounded coating delays; above the stated length's value where the two "
         "paths' group-delay dispersions differ), stated where it exceeds the value; the values then carry value_basis "
@@ -838,10 +842,10 @@ class InterferenceResult(BasisCarrier, OmitAbsentFields, StrictModel):
         "group-delay dispersions differ, its magnitude coherence_factor); Pa + Pb for beams crossing it in opposite directions. Pa, Pb: the "
         "power the plane receives from each beam (on an absorbing plane its detected power). Where the beams meet passes "
         "differently that state no phase, the value at the trace's default phases (value_basis) beside its range "
-        "combined_power_collinear_min_W / _max_W; None where such a pass also states no optical path."
+        "combined_power_collinear_min_W / _max_W. An open modulator phase leaves no value."
     )
     combined_power_collinear_min_W: float | None = Field(
-        None, description="Where phi is open, or where one source states a coherence length and the other none while the "
+        None, description="Where phi or the delay is open, or where one source states a coherence length and the other none while the "
         "paths' group-delay dispersions or bounded coating delays differ (the phase of gamma then moves with the unstated "
         "length): the least combined power of the two (nearly) collinear beams over every phase, with the largest degree of "
         "coherence the passes' group delays and the unstated length allow (coherence_factor_max; 1 where a pass bounds none) "

@@ -50,6 +50,11 @@ coherence together with that delay bound. Where a coating does not state its pha
 Faraday rotator or a grating it is an `ESTIMATE` on the thin-element path (`THIN_ELEMENT_PATH`). It
 has no value, and the result lists `PHASE_UNDEFINED`, only behind a modulator beam of open phase.
 
+In the arrivals table, `value_basis` identifies estimated chief paths and phases behind thin elements.
+These estimates do not supply a wavefront or an absolute handoff phase. An unbounded delay difference
+leaves the coherence factor between 0 and 1, even when both beams have a stated coherence length.
+The pair reports the delay sensitivity per millimetre and the affected passes when the spectrum is known.
+
 ## 3. Simulate
 
 ```bash

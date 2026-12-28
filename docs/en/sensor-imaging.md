@@ -57,7 +57,7 @@ The [complete example](../../examples/sensor_imaging/evaluate.py) has a small le
 
 ## Choose the sampling
 
-`pupil_samples` takes one density or up to six, from 16 to 1025. With tolerances in `convergence`, the lens is sampled more densely until a
+By default `pupil_samples` takes one density or up to six, from 16 to 1025. Adjust `work_limits.levels` and `work_limits.pupil_samples` to change these limits. With tolerances in `convergence`, the lens is sampled more densely until a
 number settles, and only then does it get a `value`.
 
 For a measurement at a fixed density, leave out `convergence`:
@@ -70,7 +70,7 @@ Each reading is then in `numerical.values`, next to the reason `CONVERGENCE_NOT_
 show how much a denser pupil would change it. If one of several densities gives no reading, its value is `null`, `numerical.missing` says why, and the
 command exits with 2. You can also state only `mtf_absolute` or only `relative_illumination_absolute`.
 
-Any set of directions works, up to 512 per request. Set `mtf` or `relative_illumination` to `false` to skip what you do not need. `interface_loss` and
+Any set of directions works, up to 512 per request by default (`work_limits.fields`). Set `mtf` or `relative_illumination` to `false` to skip what you do not need. `interface_loss` and
 `bulk_loss` choose which losses count.
 
 ## Read the result

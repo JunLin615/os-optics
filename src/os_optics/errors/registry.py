@@ -58,11 +58,12 @@ class Raised:
 class Pending:
     """Refusals of class ``PER_ITEM`` that still end their whole operation: the exception that carries them, the codes
     (of ``Raised.vocabulary``; empty: every refusal of the class that is not a malformed request, where the reasons are
-    not a vocabulary yet) and what the per-item form is."""
+    not a vocabulary yet), the per-item form and why the operation still has to stop."""
 
     exception: str
     codes: tuple[str, ...]
     per_item_form: str
+    whole_operation_reason: str
 
 
 A, B, C, X = RefusalClass.WHOLE_OPERATION, RefusalClass.PER_ITEM, RefusalClass.RESOURCE_LIMIT, RefusalClass.CONTROL
@@ -242,36 +243,57 @@ INPUT_CONTRACT_CODES: tuple[str, ...] = (
 #: Refusals of class ``PER_ITEM`` that still end their whole operation.
 PENDING: tuple[Pending, ...] = (
     Pending("os_optics.errors.exceptions:ModelScopeRefusal", ("FACET_SURFACE_NOT_TRACED",),
-            "the paths that reach the facet surface end there out of model scope; the rest of the scene is traced"),
+            "the paths that reach the facet surface end there out of model scope; the rest of the scene is traced",
+            "An open or non-solid mesh has no verified interior. A conservative terminating envelope must cover all "
+            "rays and beam footprints before other paths can be reported."),
     Pending("os_optics.errors.exceptions:EngineInputError", ("BIREFRINGENT_MEDIUM_UNSUPPORTED", "GRADIENT_INDEX_UNSUPPORTED"),
-            "the observation plane in that medium is out of model scope; the other planes are evaluated"),
+            "the observation plane in that medium is out of model scope; the other planes are evaluated",
+            "The trace crosses the entire rod or follows crystal eigenmodes between faces. It has no intermediate "
+            "observation state inside those media."),
     Pending("os_optics.local.errors:LocalRunError",
             ("SIMULATION_MODEL_UNSUPPORTED", "CUSTOM_PART_UNSUPPORTED", "SELECTED_PARAMETERS_UNSUPPORTED", "SOURCE_PRODUCT_UNSUPPORTED",
              "BIREFRINGENT_MEDIUM_UNSUPPORTED", "GRADIENT_INDEX_UNSUPPORTED", "SAMPLE_EXCITATION_NOT_KNOWN"),
             "the component, source or plane is named in an issue and the quantities that depend on it are out of model scope; "
-            "the rest of the Project runs"),
+            "the rest of the Project runs",
+            "Lowering cannot supply geometry, medium, selected response or emitted power for these components. Dropping "
+            "one could invent an unobstructed beam or understate power."),
     Pending("os_optics.local.paraxial:ParaxialError",
             ("PARAXIAL_ELEMENT_UNSUPPORTED", "PARAXIAL_NOT_COAXIAL", "PARAXIAL_CYLINDER_ROTATED", "PARAXIAL_COMPOUND_MEMBER_NOT_COAXIAL",
              "PARAXIAL_REFLECTOR_BACK_FACE", "PARAXIAL_CURVED_REFLECTOR_TILTED", "PARAXIAL_REFLECTOR_BEHIND_SURFACES",
              "PARAXIAL_BIREFRINGENT_ELEMENT", "PARAXIAL_SURFACE_NOT_SUPPORTED", "PARAXIAL_NO_SOLUTION"),
             "the analysis document is returned with the quantities that depend on the element or the solve stated as out of "
-            "model scope or without a solution"),
+            "model scope or without a solution",
+            "The system matrix and reference ray require a complete ordered train. Removing one powered face changes "
+            "every downstream conjugate."),
     Pending("os_optics.local.cavity:CavityError",
             ("CAVITY_ELEMENT_UNSUPPORTED", "CAVITY_NOT_CLOSED", "CAVITY_SOURCE_UNSUPPORTED", "CAVITY_TOO_SHORT"),
-            "the analysis document is returned with the quantities the element, the source or the length affects out of model scope"),
+            "the analysis document is returned with the quantities the element, the source or the length affects out of model scope",
+            "The round-trip matrix requires a closed path and a supported response at every bounce."),
     Pending("os_optics.network.errors:NetworkExportError",
             ("CAVITY_NOT_SUPPORTED", "PARTIAL_MODE_OVERLAP", "PHASE_UNDEFINED_IDEAL_LENS", "PHASE_UNDEFINED_ATTENUATOR",
              "PHASE_UNDEFINED_FARADAY_ROTATOR", "PHASE_UNDEFINED_GRATING", "PHASE_UNDEFINED_SAMPLE", "PHASE_UNDEFINED_MODULATOR",
              "MODE_UNDEFINED", "MODE_TRUNCATED",
              "POLARIZING_NORMAL_INCIDENCE", "NETWORK_NOT_PASSIVE", "OUT_OF_MODEL_SCOPE"),
-            "the network is exported with the connections the element affects stated as not modelled"),
-    Pending("os_optics.results.imaging:ImagingError", (), "the imaging document with the quantity out of model scope"),
-    Pending("os_optics.results.ghosts:GhostError", (), "the ghost document with the quantity out of model scope"),
-    Pending("os_optics.results.field:FieldError", (), "the field document with the quantity out of model scope"),
-    Pending("os_optics.results.focal_field:FocalFieldError", (), "the focal-field document with the quantity out of model scope"),
-    Pending("os_optics.results.modulator_field:ModulatorFieldError", (), "the modulator-field document with its quantities unavailable"),
-    Pending("os_optics.results.pupil_field:PupilFieldError", (), "the pupil-field quantities stated as unavailable"),
-    Pending("os_optics.results.detector:DetectorError", (), "the detector quantities stated as unavailable"),
+            "the network is exported with the connections the element affects stated as not modelled",
+            "The export checks mode normalization and passivity for the assembled matrix. Omitting unknown connections "
+            "can make that check appear to pass."),
+    Pending("os_optics.results.imaging:ImagingError", (), "the imaging document with the quantity out of model scope",
+            "The imaging request shares a sampled pupil and reference sphere. Without them there is no normalized "
+            "image."),
+    Pending("os_optics.results.ghosts:GhostError", (), "the ghost document with the quantity out of model scope",
+            "The ghost report needs a primary reference and a complete bound on omitted power before it can rank paths."),
+    Pending("os_optics.results.field:FieldError", (), "the field document with the quantity out of model scope",
+            "The propagated field needs a source grid and a well-defined transfer to the stated output plane."),
+    Pending("os_optics.results.focal_field:FocalFieldError", (), "the focal-field document with the quantity out of model scope",
+            "The focus integral requires a common reference pupil and angular mapping across that pupil."),
+    Pending("os_optics.results.modulator_field:ModulatorFieldError", (), "the modulator-field document with its quantities unavailable",
+            "The field normalization and sampling depend on the complete illuminated pixel array."),
+    Pending("os_optics.results.pupil_field:PupilFieldError", (), "the pupil-field quantities stated as unavailable",
+            "All pupil samples must refer to one input grid and optical path for their relative phases to be "
+            "meaningful."),
+    Pending("os_optics.results.detector:DetectorError", (), "the detector quantities stated as unavailable",
+            "The response uses a shared detector grid, irradiance and calibration. No per-pixel validity mask is "
+            "available."),
 )
 
 __all__ = ["ALIASES", "EXCEPTIONS", "INPUT_CONTRACT_CODES", "PENDING", "Pending", "Raised", "RefusalClass", "VOCABULARIES", "Vocabulary"]

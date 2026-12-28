@@ -15,6 +15,7 @@ import numpy as np
 import pytest
 
 from os_optics.local import run_optical_project
+from os_optics.local.compile import environment_air, surrounding_index
 from os_optics.prescription import PrescriptionImportError
 from os_optics.prescription import read_prescription_project
 from os_optics.prescription.errors import PrescriptionErrorCode as E
@@ -246,8 +247,8 @@ def refused(tmp_path, rows, **options):
     return error.value.problems[0]
 
 
-def test_a_break_inside_an_element_is_refused(tmp_path):
-    problem = refused(tmp_path, [glass(0.0, 4.0), brk(tx=5.0), back(0.0, 20.0)])
+def test_a_break_inside_a_curved_element_is_refused(tmp_path):
+    problem = refused(tmp_path, [glass(0.01, 4.0), brk(tx=5.0), back(0.0, 20.0)])
     assert problem.code == E.UNSUPPORTED_FEATURE and problem.location.surface == "2" and "inside one element" in problem.message
 
 
@@ -283,3 +284,45 @@ def test_an_image_plane_an_earlier_leg_crosses_is_bounded(tmp_path):
 def test_a_virtual_image_behind_a_tilted_mirror_is_not_recorded(tmp_path):
     project, report = opened(tmp_path, [brk(tx=20.0), mirror(), brk(tx=20.0, gap=30.0)])
     assert not project.observations and "IMAGE_NOT_RECORDED" in {w["code"] for w in report["warnings"]}
+
+
+def test_two_plane_faces_with_distinct_axes_refract_as_a_wedge(tmp_path):
+    design, _ = opened(tmp_path, [glass(0., 4.), brk(ty=5.), back(0., 20.)])
+    ray = arrivals(design)["SRC1"]
+    n = 1.5 / surrounding_index(environment_air(design.environment), ray.beam.wavelength_nm)
+    angle = math.radians(5)
+    assert ray.beam.direction[0] == pytest.approx(math.sin(angle - math.asin(n * math.sin(angle))), abs=1e-10)
+
+
+@pytest.mark.parametrize("tilt", [0., 3.])
+def test_silvered_rear_plane_returns_through_glass(tmp_path, tilt):
+    rows = [glass(0., 4.), brk(ty=tilt), mirror(semi=10.), brk(ty=-tilt, gap=-4.), back(0., -30.)]
+    design, report = opened(tmp_path, rows)
+    assert report["members"][0]["return_surface"] == "5"
+    ray = arrivals(design)["SRC1"]
+    n = 1.5 / surrounding_index(environment_air(design.environment), ray.beam.wavelength_nm)
+    assert ray.beam.direction[0] == pytest.approx(-n * math.sin(math.radians(2 * tilt)), abs=1e-10)
+
+    # Same source, glass and image, replacing the imported optic and pose by an independently
+    # declared native plate. The silvered face's front (reflecting side) is inside the glass.
+    reference = design.payload()
+    glass_id = reference["model_materials"][0]["material_id"]
+    c, s = str(math.cos(math.radians(tilt))), str(math.sin(math.radians(tilt)))
+    inward = [str(-float(s)), "0", str(-float(c))]
+    origin, rear = ["0", "0", "0"], ["0", "0", "4"]
+    front = ["0", "0", "-1"]
+    part = next(item for item in reference["components"] if item.get("optical_model_id"))
+    part["nominal_pose"] = {"position_mm": [0, 0, 0], "quaternion_wxyz": [1, 0, 0, 0]}
+    reference["optical_models"] = [dict(model_id=part["optical_model_id"], model=dict(
+        model_kind="SURFACE_SET", fidelity="SURFACE_PRESCRIPTION", status="SPECIFIED",
+        valid_band_nm=reference["model_materials"][0]["valid_band_nm"],
+        approximations=["NOMINAL_PRESCRIPTION", "EDGE_AS_OPAQUE_RIM", "IDEAL_SURFACE_FIGURE", "GHOST_REFLECTIONS_NOT_TRACED"],
+        body=dict(medium=glass_id, side_radius_mm="10", faces=[
+            dict(point_mm=rear, outward_normal=[s, "0", c]), dict(point_mm=origin, outward_normal=front)]),
+        surfaces=[dict(surface_id="S1", origin_mm=origin, normal=front, u_axis=["1", "0", "0"], medium_front="AIR",
+                       medium_back=glass_id, clear_radius_mm="10", traced="TRANSMITTED", status="SPECIFIED"),
+                  dict(surface_id="S2", origin_mm=rear, normal=inward, u_axis=[c, "0", str(-float(s))], medium_front=glass_id,
+                       medium_back="AIR", clear_radius_mm="10", traced="REFLECTED", status="SPECIFIED")]))]
+    native = arrivals(reference)["SRC1"]
+    assert ray.uv_mm == pytest.approx(native.uv_mm, abs=1e-11)
+    assert ray.beam.optical_path_length_mm == pytest.approx(native.beam.optical_path_length_mm, abs=1e-11)

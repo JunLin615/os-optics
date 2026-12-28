@@ -65,6 +65,9 @@ from .identity import BUILDER_PACKAGE
 from .optic_mesh import AXIS_BAR_HALF_WIDTH_MM, AXIS_BAR_LIFT_MM  # noqa: F401  (re-exported: the axis bar's display sizes)
 from .surface_mesh import CHORD_TOLERANCE_MM
 
+#: Optional on-screen chord tolerance. Run and export meshes keep CHORD_TOLERANCE_MM.
+DISPLAY_CHORD_TOLERANCE_MM = 0.02
+
 GLB_MAGIC = 0x46546C67  # "glTF"
 GLB_VERSION = 2
 CHUNK_JSON = 0x4E4F534A
@@ -245,7 +248,8 @@ class _Glass:
 
 
 class _GltfBuilder:
-    def __init__(self, media: dict[str, float] | None = None) -> None:
+    def __init__(self, media: dict[str, float] | None = None, tolerance: float = CHORD_TOLERANCE_MM) -> None:
+        self.tolerance = tolerance
         self.media = media or {}
         self.bin = bytearray()
         self.buffer_views: list[dict[str, Any]] = []
@@ -394,7 +398,7 @@ def _body_content(b: _GltfBuilder, element: SceneElementV1, geom: OpticBodyGeome
     """An ``OPTIC_BODY``'s body primitives and its optical-surface child nodes (a compound member's surfaces are named
     ``<member_id>-<surface_id>``, as the Engine names them)."""
 
-    drawing = optic_mesh.draw_body(geom)
+    drawing = optic_mesh.draw_body(geom, b.tolerance)
     glasses = _surface_glasses(b, geom, drawing)
     children = []
     for surface, glass in zip(drawing.surfaces, glasses, strict=True):
@@ -469,7 +473,7 @@ def _element_node(b: _GltfBuilder, element: SceneElementV1) -> int:
             "opensci_view": "OPTICAL_SIMULATION_VIEW", "kind": "OPTICAL_ELEMENT", "element_id": element.element_id,
             "optical_role": element.optical_role.value, "part_class": element_part_class(element), "label": element.label,
             "geometry_kind": geom.kind, "length_unit": "mm", "geometry_status": geom.status.value, "geometry_basis": geom.basis.value,
-            "optical_model_id": element.optical_model_id, "chord_tolerance_mm": CHORD_TOLERANCE_MM,
+            "optical_model_id": element.optical_model_id, "chord_tolerance_mm": b.tolerance,
         }
         return _unit_node(b, element, geom, extras_unit)
     if isinstance(geom, OpticBodyGeometryV1):
@@ -495,7 +499,7 @@ def _element_node(b: _GltfBuilder, element: SceneElementV1) -> int:
         extras["optical_model_id"] = element.optical_model_id
     if isinstance(geom, OpticBodyGeometryV1):
         extras.update(_body_extras(geom))
-        extras["chord_tolerance_mm"] = CHORD_TOLERANCE_MM
+        extras["chord_tolerance_mm"] = b.tolerance
     node = {"name": f"element:{element.element_id}", **_pose_fields(element.pose), "extras": extras}
     if prims:
         node["mesh"] = b.mesh(f"element:{element.element_id}", prims)
@@ -507,7 +511,7 @@ def _element_node(b: _GltfBuilder, element: SceneElementV1) -> int:
 def _plane_node(b: _GltfBuilder, plane: ObservationPlaneV1, colours: dict[str, tuple[float, float, float]]) -> int:
     aperture = plane.aperture
     if isinstance(aperture, CircularApertureV1):
-        shape = g.disc(aperture.radius_mm, 0.0, segments=g.circle_segments(aperture.radius_mm, CHORD_TOLERANCE_MM))
+        shape = g.disc(aperture.radius_mm, 0.0, segments=g.circle_segments(aperture.radius_mm, b.tolerance))
         shape.positions = [(p[0] + aperture.center_offset_mm[0], p[1] + aperture.center_offset_mm[1], p[2]) for p in shape.positions]
     elif isinstance(aperture, RectangularApertureV1):
         shape = g.rectangle(aperture.half_width_mm, aperture.half_height_mm, center=aperture.center_offset_mm)
@@ -620,8 +624,10 @@ def _checked(node: int) -> int:
     return node
 
 
-def scene_glb_bytes(scene: OpticalSimulationSceneV1) -> bytes:
-    b = _GltfBuilder({m.medium_id: m.refractive_index for m in scene.display_media})
+def scene_glb_bytes(scene: OpticalSimulationSceneV1, *, display: bool = False) -> bytes:
+    """Use the coarser optical surface mesh only when a caller requests a display copy."""
+    b = _GltfBuilder({m.medium_id: m.refractive_index for m in scene.display_media},
+                     DISPLAY_CHORD_TOLERANCE_MM if display else CHORD_TOLERANCE_MM)
     colours = {p.path_id: tuple(p.display_rgb) for p in scene.beam_paths}
     # (each node is a checkpoint of the run's monitor: progress and cancellation while a large scene is drawn,
     # os_optics/run_control.py; nothing here depends on it)
@@ -636,7 +642,8 @@ def scene_glb_bytes(scene: OpticalSimulationSceneV1) -> bytes:
         "project_hash": scene.project.project_hash.digest, "engine_input_hash": scene.engine_run.input_hash.digest,
         "engine_result_hash": None if scene.engine_run.result_hash is None else scene.engine_run.result_hash.digest,
         "engine_trace_hash": scene.engine_run.trace_hash, "length_unit_in_scene": "mm", "design_frame_up_axis": "+Z",
-        "frame_mapping": FRAME_MAPPING_NOTE, "mesh_chord_tolerance_mm": CHORD_TOLERANCE_MM,
+        "frame_mapping": FRAME_MAPPING_NOTE, "mesh_chord_tolerance_mm": b.tolerance,
+        **({"beam_scope": scene.beam_scope} if scene.beam_scope else {}),
     }
     return _view_glb(b, children, view_extras, scene.camera_hint, root_name="optical_simulation_view", scene_name="Optical Simulation View")
 

@@ -648,13 +648,19 @@ def _drawing_command(args: argparse.Namespace) -> int:
     from .assembly_drawing.generate import drawing_output_files, unrelated_output_entries
 
     if args.assembly_command == "verify-drawing":
-        # Only the four drawing files are read and verified (strictly); anything else in the directory is reported as
-        # a warning, not read and not an error.
+        # Verify only the drawing files. A local plan stores the two source packages beside them.
+        from ._vendor.shared_contracts.assembly_detail import ASSEMBLY_DETAIL_FILE_NAME, DRAWING_MANIFEST_PATH
+        from .assembly_plan.drawing import PREVIEW_ARCHIVE_NAME
+
         warnings: list[str] = []
         try:
             files = drawing_output_files(args.drawing_dir, known_only=True)
-            warnings = [f"{name}: not a drawing file, ignored" for name in unrelated_output_entries(args.drawing_dir)]
             problems = verify_assembly_drawing(files)
+            related = set()
+            if not problems and json.loads(files[DRAWING_MANIFEST_PATH])["binding"].get("local_plan"):
+                related = {PREVIEW_ARCHIVE_NAME, ASSEMBLY_DETAIL_FILE_NAME}
+            warnings = [f"{name}: not a drawing file, ignored"
+                        for name in unrelated_output_entries(args.drawing_dir) if name not in related]
         except AssemblyDrawingError as exc:
             problems = exc.problems
         except OSError as exc:

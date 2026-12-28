@@ -382,12 +382,8 @@ def test_a_phase_statement_lists_the_first_passes_and_counts_the_rest():
 
 def test_a_thin_lens_in_one_arm_estimates_the_phase_and_names_the_element_never_a_coating_phase():
     """Where a pass one beam makes states neither its phase nor its optical path (here an ideal thin lens in one arm of a
-    combiner of stated phases) the phase difference and the combined power are estimates on the thin-element path
-    (THIN_ELEMENT_PATH, the lens named), beside the combined power's range over every phase, and the optical path
-    difference has no value; a coating without a stated phase alone gives the phase on the default phases with an
-    ESTIMATE entry (``test_phase_difference_open.py``). So the pair's statement and a target on the optical path difference
-    name that element and its remedy -- model it with its surfaces / thickness and material -- and never ask for the
-    coating's phases; a target on the phase difference is reported and not decided."""
+    combiner of stated phases) the phase difference, path difference and combined power are estimates on the thin-element
+    path. The statement names that element and the remedy, and neither estimate decides a target."""
 
     from os_optics import builders as B
     from os_optics.contracts import ProjectSnapshot, Target
@@ -414,7 +410,7 @@ def test_a_thin_lens_in_one_arm_estimates_the_phase_and_names_the_element_never_
     result = run(ProjectSnapshot(project_id="c", components=(a, b, bs, lens), observations=(out,), targets=targets))
     (pair,) = result.interference
     assert "PHASE_UNDEFINED" not in pair.issue_codes and not [i for i in result.issues if i.code.value == "PHASE_UNDEFINED"]
-    assert pair.optical_path_difference_mm is None and pair.optical_path_length_mm_b is None
+    assert pair.optical_path_difference_mm == 0 and pair.optical_path_length_mm_b == 150.0
     for name in ("phase_difference_rad", "combined_power_collinear_W"):
         entry = pair.value_basis[name]
         assert entry.kind.value == "ESTIMATE" and getattr(pair, name) is not None
@@ -427,8 +423,8 @@ def test_a_thin_lens_in_one_arm_estimates_the_phase_and_names_the_element_never_
     graded = {t.target_id: t for t in result.targets}
     assert graded["phi"].value == pair.phase_difference_rad and graded["phi"].assessment.value == "INDETERMINATE"
     assert graded["phi"].value_basis["value"].kind.value == "ESTIMATE"
-    assert graded["opd"].value is None and graded["opd"].status.value == "UNKNOWN" and "PHASE_UNDEFINED" in graded["opd"].issue_codes
-    assert "thin lens, a Faraday rotator or a diffraction grating" in graded["opd"].message
+    assert graded["opd"].value == 0 and graded["opd"].assessment.value == "INDETERMINATE"
+    assert graded["opd"].value_basis["value"].kind.value == "ESTIMATE"
     for text in (pair.phase_statement, graded["opd"].message):
         assert "coating" not in text, text
 

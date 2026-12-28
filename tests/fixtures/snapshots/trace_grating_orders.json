@@ -1233,7 +1233,7 @@
  "layout": null,
  "manifest": {
   "design_projection_hash": "bca2436208e75e035f54c3109d89e7885de89928d6605269503445e077fe6b72",
-  "input_hash_identity_masked": "0e166b7cfd704f26462b1ad8c5ef69463ed0cb3a21344b9e192ffbcefb972a41",
+  "input_hash_identity_masked": "60688183d2461728dca4895c1b823a986b1a58bc9e2f97e093b23a036a7ce21a",
   "manifest_version": "1.0.0",
   "model_scope": [
    "geometric_optics_3d: plane, sphere and sag surfaces (conic, even asphere, cylinder, off-axis sections), reflection, Snell refraction, TIR, ideal thin lens, apertures, grating order directions (vector grating equation)",
@@ -1289,7 +1289,7 @@
    "ray_geometry": "1.3",
    "surface_scatter": "1.0"
   },
-  "numerical_config_version": "1.7.0",
+  "numerical_config_version": "1.8.0",
   "numerical_tolerances": {
    "antiparallel_tol": 1e-12,
    "aperture_edge_tol_mm": 1e-09,
@@ -1356,12 +1356,22 @@
    "lm_residual_tol": 1e-06,
    "lm_scaling_floor": 1e-12,
    "lm_step_tol": 1e-12,
+   "max_deeper_passes": 4.0,
+   "max_density_lines": 256.0,
+   "max_density_rows": 4096.0,
+   "max_emitter_samples": 65536.0,
    "max_interactions_per_path": 64.0,
    "max_interference_pairs": 256.0,
+   "max_lower_boxes": 1500000.0,
    "max_mesh_patches": 1024.0,
+   "max_path_boxes": 96000000.0,
    "max_paths": 512.0,
+   "max_region_boxes": 600000.0,
    "max_return_analysis_work": 4000000.0,
    "max_scatter_origins": 64.0,
+   "max_source_grid_samples": 256.0,
+   "max_speckle_grid_samples": 1024.0,
+   "max_speckle_realizations": 256.0,
    "max_trace_steps": 2048.0,
    "moving_envelope_rotation_samples": 9.0,
    "negligible_power_fraction": 1e-09,
@@ -1399,7 +1409,7 @@
   "prng_id": null,
   "project_hash_identity_masked": "7ea36b0810f801eed0070ea5cb44125bb823835e3e8748510eb52784057f32ed",
   "random_seed": null,
-  "result_hash": "91a62b5d47db3ae1f0d7bf50230055bd9104cd39826a822a0ceae39a8739564b",
+  "result_hash": "4ef861ebcae529bc93af38a04bec91065bfa16f99452b2d6d7adafb20e6a1be6",
   "trace_hash": "b0292a3ff16c1fc795bfd73fd8bba1c477cf3b3e0629ca514470f3e4796622b4",
   "warnings": []
  },
@@ -1475,7 +1485,7 @@
        "wavelength_nm": 633.0
       },
       "geometric_length_mm": 130.5560144244644,
-      "optical_path_length_mm": null,
+      "optical_path_length_mm": 130.5560144244644,
       "path_id": "S#0.0",
       "phase_rad": null,
       "polarization": null,
@@ -1565,6 +1575,19 @@
       -5.802587139205789,
       0.0
      ],
+     "value_basis": {
+      "beam.optical_path_length_mm": {
+       "assumed": [
+        {
+         "at": [
+          "G/grating:grating_order_-1:-"
+         ],
+         "input": "THIN_ELEMENT_PATH"
+        }
+       ],
+       "kind": "ESTIMATE"
+      }
+     },
      "within_acceptance": null
     },
     {
@@ -1636,7 +1659,7 @@
        "wavelength_nm": 633.0
       },
       "geometric_length_mm": 130.0,
-      "optical_path_length_mm": null,
+      "optical_path_length_mm": 130.0,
       "path_id": "S#0.1",
       "phase_rad": null,
       "polarization": null,
@@ -1725,6 +1748,19 @@
       0.0,
       0.0
      ],
+     "value_basis": {
+      "beam.optical_path_length_mm": {
+       "assumed": [
+        {
+         "at": [
+          "G/grating:grating_order_+0:-"
+         ],
+         "input": "THIN_ELEMENT_PATH"
+        }
+       ],
+       "kind": "ESTIMATE"
+      }
+     },
      "within_acceptance": null
     },
     {
@@ -1796,7 +1832,7 @@
        "wavelength_nm": 633.0
       },
       "geometric_length_mm": 130.5560144244644,
-      "optical_path_length_mm": null,
+      "optical_path_length_mm": 130.5560144244644,
       "path_id": "S#0.2",
       "phase_rad": null,
       "polarization": null,
@@ -1885,6 +1921,19 @@
       5.802587139205789,
       0.0
      ],
+     "value_basis": {
+      "beam.optical_path_length_mm": {
+       "assumed": [
+        {
+         "at": [
+          "G/grating:grating_order_+1:-"
+         ],
+         "input": "THIN_ELEMENT_PATH"
+        }
+       ],
+       "kind": "ESTIMATE"
+      }
+     },
      "within_acceptance": null
     }
    ],
@@ -2031,7 +2080,7 @@
        "wavelength_nm": 633.0
       },
       "geometric_length_mm": 222.22405769785757,
-      "optical_path_length_mm": null,
+      "optical_path_length_mm": 222.22405769785757,
       "path_id": "S#0.0.0",
       "phase_rad": null,
       "polarization": null,
@@ -2127,6 +2176,20 @@
       -23.210348556823156,
       0.0
      ],
+     "value_basis": {
+      "beam.optical_path_length_mm": {
+       "assumed": [
+        {
+         "at": [
+          "G/grating:grating_order_-1:-",
+          "H/grating:grating_order_+0:-"
+         ],
+         "input": "THIN_ELEMENT_PATH"
+        }
+       ],
+       "kind": "ESTIMATE"
+      }
+     },
      "within_acceptance": null
     },
     {
@@ -2198,7 +2261,7 @@
        "wavelength_nm": 633.0
       },
       "geometric_length_mm": 220.0,
-      "optical_path_length_mm": null,
+      "optical_path_length_mm": 220.0,
       "path_id": "S#0.1.0",
       "phase_rad": null,
       "polarization": null,
@@ -2294,6 +2357,20 @@
       0.0,
       0.0
      ],
+     "value_basis": {
+      "beam.optical_path_length_mm": {
+       "assumed": [
+        {
+         "at": [
+          "G/grating:grating_order_+0:-",
+          "H/grating:grating_order_+0:-"
+         ],
+         "input": "THIN_ELEMENT_PATH"
+        }
+       ],
+       "kind": "ESTIMATE"
+      }
+     },
      "within_acceptance": null
     },
     {
@@ -2365,7 +2442,7 @@
        "wavelength_nm": 633.0
       },
       "geometric_length_mm": 222.22405769785757,
-      "optical_path_length_mm": null,
+      "optical_path_length_mm": 222.22405769785757,
       "path_id": "S#0.2.0",
       "phase_rad": null,
       "polarization": null,
@@ -2461,6 +2538,20 @@
       23.210348556823156,
       0.0
      ],
+     "value_basis": {
+      "beam.optical_path_length_mm": {
+       "assumed": [
+        {
+         "at": [
+          "G/grating:grating_order_+1:-",
+          "H/grating:grating_order_+0:-"
+         ],
+         "input": "THIN_ELEMENT_PATH"
+        }
+       ],
+       "kind": "ESTIMATE"
+      }
+     },
      "within_acceptance": null
     }
    ],

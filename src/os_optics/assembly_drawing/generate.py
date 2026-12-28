@@ -4,7 +4,7 @@ The generator reads the bytes of an opened delivery, a path, or already verified
 fail-closed:
 
 1. verify the Assembly Preview Package (canonical contract verifier) and require its commercial binding -- or its
-   LOCAL_PLAN binding (a package generated on this device from a local assembly plan), drawn as schema 4.2 with the
+   LOCAL_PLAN binding (a package generated on this device from a local assembly plan), drawn as schema 4.3 with the
    plan's design BOM (``design_bom``, bound by its digest) as the parts legend;
 2. verify the Assembly Detail Package against it (top-level version, then the schema BEFORE anything walks the
    untrusted document, content hash, canonical bytes, binding field by field, every dimension measured from the
@@ -60,6 +60,7 @@ from .._vendor.shared_contracts.assembly_detail import (
     load_assembly_detail,
     verify_drawing_outputs,
 )
+from .._vendor.shared_contracts.assembly_detail.drawing import drawing_status_for
 from .._vendor.shared_contracts.assembly_preview import (
     ISSUE_RULES,
     AssemblyLocalValidationV1,
@@ -339,7 +340,7 @@ def legend_supply_of(preview: AssemblyPreviewPackageV1, design_bom: Mapping[str,
 #: The supplies a 4.2 parts legend row states.
 LEGEND_SUPPLIES = frozenset({"OPENSCI", "CUSTOMER_OWNED", "UNRESOLVED"})
 COMMERCIAL_SCHEMA_VERSION = "4.1"
-LOCAL_SCHEMA_VERSION = "4.2"
+LOCAL_SCHEMA_VERSION = "4.3"
 
 
 def validation_refusal(validation: AssemblyLocalValidationV1) -> DrawingErrorCode | None:
@@ -356,14 +357,18 @@ def layout_sheet(detail: VerifiedAssemblyDetailV1, validation: AssemblyLocalVali
                  locale: str = DEFAULT_LOCALE) -> tuple[SheetBuilder, Canvas]:
     """Place the views, balloons, dimensions and text in memory, before SVG and PDF rendering."""
 
-    status = DRAWING_STATUS_FOR_VALIDATION[validation.status]
+    plan_findings = detail.detail.plan_findings or ()
+    status = drawing_status_for(validation.status, plan_findings)
     facts = drawing_facts(detail)
     try:
         steps = assembly_steps(facts, locale)
     except ValueError as exc:
         raise AssemblyDrawingError(DrawingErrorCode.MISSING_REQUIRED_FACT, (str(exc),)) from None
+    issues = [f"{f.severity} {f.code}: {', '.join(f.item_ids) or '-'}"
+              for f in plan_findings if f.severity in ("ERROR", "UNKNOWN")]
+    issues.extend(_issue_lines(validation, DRAWING_STATUS_FOR_VALIDATION[validation.status]))
     builder = SheetBuilder(facts, drawing_status=status, validation_status=validation.status.value,
-                           validation_issues=_issue_lines(validation, status), checker_version=validation.checker.checker_version,
+                           validation_issues=issues, checker_version=validation.checker.checker_version,
                            validation_interference=validation.summary.interference.value,
                            steps=steps, generator_version=GENERATOR_VERSION, locale=locale,
                            checks_passed=sum(1 for c in validation.checks if c.status.value == "PASS"),
@@ -400,7 +405,10 @@ def generate_assembly_drawing(preview_source: PreviewSource, detail_source: Deta
     if not _usable_validation(validation, preview):
         validation = validate_assembly_layout(preview)
     state = validation.status.value
-    status = DRAWING_STATUS_FOR_VALIDATION[validation.status]
+    plan_findings = detail.detail.plan_findings or ()
+    status = drawing_status_for(validation.status, plan_findings)
+    if not diagnostic and any(f.severity in ("ERROR", "UNKNOWN") for f in plan_findings):
+        raise AssemblyDrawingError(DrawingErrorCode.INPUT_INVALID, ("blocking plan findings require a diagnostic sheet",))
     refusal = validation_refusal(validation)
     if refusal is not None and not diagnostic:
         if refusal is DrawingErrorCode.DRAWING_REFUSED_VALIDATION_FAILED:
@@ -451,7 +459,8 @@ def generate_assembly_drawing(preview_source: PreviewSource, detail_source: Deta
         "binding": drawing_binding,
         "validation": {"status": state, "result_hash": validation.result_hash, "checker_version": validation.checker.checker_version,
                        "runtime_kind": validation.checker.runtime_kind.value, "checks_passed": builder.checks_passed,
-                       "checks_evaluated": builder.checks_evaluated},
+                       "checks_evaluated": builder.checks_evaluated,
+                       **({"plan_findings": [f.model_dump(mode="json") for f in plan_findings]} if local else {})},
         "locale": locale,
         "drawing_status": status.value,
         "delivery_ready": status is DrawingStatusV1.DETAILED_ASSEMBLY_DRAWING,

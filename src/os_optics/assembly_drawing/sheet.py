@@ -1069,12 +1069,17 @@ class SheetBuilder:
         envelope = None if supply is None else supply.reserved_envelope
         if envelope is None:
             return None
-        r = envelope.diameter_mm / 2.0
+        if envelope.shape == "BOX":
+            xs, ys, zs = zip(envelope.min_mm, envelope.max_mm, strict=True)
+        else:
+            r = envelope.diameter_mm / 2.0
+            xs = ys = (-r, r)
+            zs = (envelope.z_min_mm, envelope.z_max_mm)
         q = supply.orientation_wxyz
         corners = []
-        for x in (-r, r):
-            for y in (-r, r):
-                for z in (envelope.z_min_mm, envelope.z_max_mm):
+        for x in xs:
+            for y in ys:
+                for z in zs:
                     w, qx, qy, qz = q
                     tx, ty, tz = 2 * (qy * z - qz * y), 2 * (qz * x - qx * z), 2 * (qx * y - qy * x)
                     v = (x + w * tx + (qy * tz - qz * ty), y + w * ty + (qz * tx - qx * tz), z + w * tz + (qx * ty - qy * tx))
@@ -2132,6 +2137,8 @@ class SheetBuilder:
                      self.w("customer.axis", axis=world_axis(row.axis))]
             if row.envelope is not None:
                 parts.append(self.w("customer.envelope", d=mm(row.envelope[0]), z0=mm(row.envelope[1]), z1=mm(row.envelope[2])))
+            elif row.box_size is not None:
+                parts.append(self.w("customer.box", size=" x ".join(mm(length) for length in row.box_size)))
             elif row.role != "source":
                 parts.append(self.w("customer.no_outline"))
             warn = None

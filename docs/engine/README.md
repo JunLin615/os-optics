@@ -232,7 +232,7 @@ render_snapshots(run.artifacts.directory, "shots")           # iso / top / front
 ### Read the result
 
 A run answers four questions in four places. **Did the calculation complete?** `outcome.execution` (`COMPLETED`, or
-`PARTIAL` when a budget stopped the beam trace, `FAILED`, `CANCELLED`). **Are the targets met?** Each target's
+`PARTIAL` when arithmetic prevented tracing a line or a budget stopped the beam trace, `FAILED`, `CANCELLED`). **Are the targets met?** Each target's
 `assessment` (`MET`, `UNMET`, `INDETERMINATE`, `NOT_APPLICABLE`) and `outcome.requirements`, which lists them; the exit
 code reads these two. **Is a number usable?** The quantity's state and its `value_basis`. **How severe are the findings
 together?** The diagnostic summary `status`, which sorts and flags and decides nothing.
@@ -304,6 +304,43 @@ more work limits live here: `max_scatter_origins` (default 64), the scattering o
 rays, and `max_mesh_patches` (default 1024), the traced patches one faceted surface may have. A run's size is bounded by
 its memory and run-file limits (`--max-memory-mib`, `resource_limits`), whose estimate before the trace refuses a run that
 would exceed them, not by these fields.
+
+The same block controls source sampling and refinement. `capabilities` gives the `meaning` and
+`preflight_cost` of each field under `compute_budget.fields` and `numerical_settings.fields`.
+These describe work counts and scaling. The actual cost depends on the design and machine.
+
+* [Source checks](../../src/os_optics/source_limits.py) apply before generating a grid or expanding a density.
+  The defaults are `max_emitter_samples` 65536 rays per line, `max_density_lines` 256 bins, `max_density_rows` 4096
+  input rows, `max_source_grid_samples` 256 points per axis for supplied arrays, `max_speckle_grid_samples` 1024
+  points per axis for generated screens and `max_speckle_realizations` 256 screens. Exceeding one refuses that
+  source. The [spectrum](../../tests/test_continuous_spectrum.py) and [sampling](../../tests/test_sampled_sources.py)
+  tests raise each limit independently.
+* A box pairs a beam profile cell with an interval along the ray. [Crossing bounds](../../src/os_optics/optics/rays/lower_share.py)
+  refine possible crossings while the next level over the whole leg fits `max_lower_boxes` (1500000).
+  A [sag region](../../src/os_optics/optics/rays/footprint/bounds.py) examines up to `max_region_boxes` (600000).
+  Both draw from `max_path_boxes` for each path (96000000, one default refinement allowance per default physical
+  interaction). When a batch cannot fit, only previously proved minima count and an unresolved crossing can take
+  the whole beam. This can [leave a target indeterminate](../../tests/test_start_and_certain_shares.py).
+* The [exposure calculation](../../src/os_optics/validation/pipeline.py) runs up to `max_deeper_passes` (4)
+  extra traces when faint light alone leaves a power rating undecided. The last supported bound stands.
+
+For a finite point object, set `source_model.point_pupil_sine` on a `GAUSSIAN_BEAM` source (or
+`builders.laser(point_pupil_sine=...)`). This is the sine of the forward cone half-angle, strictly between 0 and 1.
+At wavelength λ the object NA is n(λ) times this sine. The [tracer](../../src/os_optics/optics/rays/tracer.py)
+starts every pupil ray at the source origin about local +Z. The [rings](../../src/os_optics/optics/rays/pupil.py)
+sample uniform projected solid angle, one equal-weight sample per azimuth sector of each equal-area annulus in
+transverse direction cosines. Ring k (1 through K) samples its outer radius sqrt(k/K) times the declared sine,
+including the rim. This one-sided quadrature can overestimate clipping at a stop. Increase both sampling counts
+to check resolution. In `ray_data.json`, `pupil.point_pupil_sine` marks this layout and `launch_offset` gives local
+transverse direction cosines divided by the declared sine. The geometric wavefront has zero launch path correction.
+
+The waist and M² fields still describe the Gaussian template, independent of the cone. No Gaussian state represents
+this point pupil, even when that template alone would be in scope (`GAUSSIAN_POINT_PUPIL`). A failed divergence
+check remains `GAUSSIAN_HIGH_NA`. Clipping uses geometric sample shares. The ghost bound counts the unbounded
+source cells whole. Imaging uses the declared direction-cosine disc, or a fraction of its radius selected with
+`launch_radius_beam_radii` (capped at one), without a beam-radius search. The effective sine is in the field's
+`rays` record. A point has no spatial launch area for `TRANSMITTED_FLUX` normalization. See the
+[point pupil tests](../../tests/test_point_pupil.py).
 
 Use the same edit operation in Python, the CLI or a workspace:
 
@@ -532,6 +569,17 @@ os-optics-kit package (<https://github.com/JunLin615/os-optics-kit>). Install an
 declared `os-optics` dependency includes the Engine version on your machine; its own guide gives the compatible
 installation and commands.
 
+**From an edit to a run.** The next `json_api.run_project` in the same execution context consumes the
+latest `update_project` check. Python callers can instead pass the same `session=EvaluationSession()`
+object to both calls or to `json_api.check_project` and the run. The session counts completed lowerings
+under `statistics()["prepared"]`. The [handoff](../../src/os_optics/local/checked.py) compares the full
+normalized Project, resolves the catalog again and checks the model selection and external pattern bytes.
+Configurations share that binding and reuse their own lowerings. A matching refusal returns the same problems.
+The run reply's `lowering` reports `reused`, `reason` (null on reuse, otherwise `PROJECT_CHANGED`,
+`CATALOG_CHANGED`, `MODEL_KIND_CHANGED`, `PATTERN_CHANGED`, `PATTERN_RECHECK` or `NO_CHECK`)
+and the completed run's `engine_input_hash`. These cache facts stay outside scientific hashes and saved files.
+See the [edit and run tests](../../tests/test_project_update.py). Separate CLI processes share no session.
+
 **Any value by its stable-id address.** An address is a `/`-separated path into the Project whose list segments are
 the items' ids, never their positions, so inserting a surface, a member or a component leaves every other address as
 it was: `optical_models/<model_id>/model/...` (inside a model `surfaces/<surface_id>`, `members/<member_id>`,
@@ -720,6 +768,19 @@ read it, its numerical controls and phases (for a preset: the capabilities it ru
 `json_api.evaluate_project(document, outputs, exclude, targets, view_settings)`, `json_api.evaluation_capabilities(capability_id)` (a
 capability, analysis, export or preset id) and `capabilities()["evaluation"]`.
 
+The [capability index](../../src/os_optics/local/evaluate.py) and each descriptor retain the English
+`summary` and give `description` in `en` and `zh-CN`. Their [reference costs](../../src/os_optics/evaluation/reference_costs.py)
+report `reference_ms`, `class` (decade bands with inclusive lower bounds), `scope`, `phases` and `benchmark`.
+An empty phase list means no dedicated monitored phase. Selection timing includes dependencies and lowering
+in a fresh session with the build already identified. The [benchmark](../../benchmarks/bench_evaluation.py)
+uses the double Gauss Project except for `secondary_rays`, which uses an extended emitter. Analysis rows
+time individual queries on prepared inputs. The write row times writing a complete run. These Linux medians
+over three samples describe the fixtures and machine used. They are unsuitable for estimating a time limit.
+Run `uv run --no-sync python benchmarks/bench_evaluation.py --costs --repeats 3` with the test extra
+to measure locally. The compact `capabilities()` reply still lists ids only for this index and measured
+35,876 bytes with the fixture catalog and Python's default JSON encoding, below
+the 39,000-byte bound. [Discovery tests](../../tests/test_local_evaluation_discovery.py) cover every descriptor.
+
 Parametric candidates: an optimizer's candidates differ from one Project in a few numbers. `ParametricSession(project,
 variables, outputs, targets, catalog)` resolves each variable once -- an address of a number the Project holds
 (`os_optics.local.project_address`: list items by their id, such as
@@ -771,6 +832,25 @@ as `optical_scene`; `os-optics project evaluate project.json --outputs view` pri
 --glb-out scene.glb` writes the scene JSON and its glTF binary (the view computed beside the other outputs), with
 `--pupil-rays` choosing the pupil rays it draws. A JSON host turns that `optical_scene` into its glTF binary with
 `json_api.optical_scene_glb(scene)` (`files["optical_scene.glb"]`: the bytes a run directory holds for that scene).
+
+For a beam preview, `outputs=("primary_view",)` draws the retained primary trace, including split beam branches,
+and builds footprints from its arrivals. It skips the secondary trace unless another requested output needs it.
+The [evaluation](../../src/os_optics/local/evaluate.py) returns `ev.primary_view` (JSON `primary_optical_scene`).
+Its `beam_scope` is `PRIMARY_ONLY`. An extended emitter alone therefore gives an empty beam list.
+Requesting both scenes keeps them separate. Scene file options then write the full view. Run files always use
+the full view and the 0.002 mm optical mesh tolerance. For screen display,
+`scene_glb_bytes(scene, display=True)` uses 0.02 mm and writes `mesh_chord_tolerance_mm` in the root extras.
+See the [preview tests](../../tests/test_primary_view.py).
+
+The [view benchmark](../../benchmarks/bench_primary_view.py) measures three fresh sessions per row.
+These medians on Linux with CPython 3.14 show the cost of each view and the cost of meshing the same full scene.
+
+| Design | Full view (ms) | Primary (ms) | Paths full / primary | Export (ms) | Display (ms) | Export / display bytes |
+| --- | ---: | ---: | --- | ---: | ---: | --- |
+| Emitter with 8192 samples | 4687 | 10.1 | 32 / 0 | 19.2 | 9.0 | 356204 / 144212 |
+| Double Gauss with two fields | 275 | 298 | 2 / 2 | 122 | 35.5 | 2045624 / 511200 |
+
+The Double Gauss has no sampled emitter to skip. A primary preview need not be faster on a beam-only design.
 
 A JSON host's candidate loop keeps its session between calls through a prepared handle:
 `json_api.prepare_evaluation(document)` lowers the Project in a session this runtime keeps and returns `handle`;
@@ -1019,7 +1099,7 @@ function (its quantities are `NOT_COMPUTED`), for a candidate loop that reads th
 wavefront states it as the full analysis does. A request with `"mtf_only": true` computes the MTF alone, from pairs of pupil points
 with no point spread function map, for a field scan at a short list of `frequencies_cyc_per_mm`: the curves equal the full
 analysis' and the Strehl ratio and the encircled-energy radii are `NOT_COMPUTED`. Outside a model's domain a quantity is `OUT_OF_MODEL_SCOPE` with
-a reason (`RAY_OPL_UNDEFINED` behind an ideal thin lens, `PUPIL_UNDERSAMPLED`, `PSF_WINDOW_TOO_SMALL`, `PSF_UNDERSAMPLED` for a map coarser than the cut-off allows at 512 samples, `GEOMETRIC_REGIME_NOT_MET`; the
+a reason (`RAY_OPL_UNDEFINED` behind an ideal thin lens, `PUPIL_UNDERSAMPLED`, `PSF_WINDOW_TOO_SMALL`, `PSF_UNDERSAMPLED` for a map coarser than the cut-off allows at the `work_limits.psf_samples` limit (default 512), `GEOMETRIC_REGIME_NOT_MET`; the
 geometric MTF is `UNKNOWN`, `GEOMETRIC_REGIME_UNKNOWN`, where no wavefront is defined; in both regime states its curve is stated with a
 `value_basis` of kind `ESTIMATE` that carries the regime check) and
 the geometric quantities stay. With `"image_plane": "OBSERVATION"` the spot, point spread function and MTF lie on the observation plane itself, such as a tilted
@@ -1910,10 +1990,16 @@ the 3D view as its real body. A Project made only of declared models needs no ca
   an aperture stop is an `aperture`, a thin lens a `lens`, a retarder a `waveplate`, a polarizer a `polarizer`, an attenuator a `filter`, a Faraday rotator or a diffraction grating
   `other_optical`; surface
   models and compound units may play any optical role; `other_optical` fits every model.
-* `frame` and `design_geometry` are optional. Without a frame, a transmissive element has its first surface vertex at
-  the origin and a reflector or plate splitter its coated face (the last surface, at z = 0); an element placed by its
-  ports states its frame. Without a design geometry, the body is the outline between the surfaces' extreme z
-  (`NOMINAL`); thin elements (stops, thin lenses, polarization elements, a single plane) have zero thickness.
+* A component pose places the origin of its supplied coordinates. The [compiler](../../src/os_optics/local/compile.py)
+  infers `frame.origin` from a first vertex or coated face at zero. Offset surfaces and nonzero `plane_z_mm` use
+  `MODEL_ORIGIN`. A named ports frame can use that origin even on a round lens. Its symmetry is `NONE` because
+  the port locations and directions also rotate with the frame. Catalog products keep their mounting conventions.
+* Without a `design_geometry`, the default envelope spans the outline and axial range of a surface sequence.
+  Thin elements have zero thickness. If a declared polyhedron misses the glass, the compiler takes the convex hull
+  of its vertices and the model body vertices. Round and curved bodies use their axial bounding prism so a chord
+  cannot cut inside the rim. The new body is `NOMINAL`. A hull exceeding 64 corners or unresolved at the contract’s
+  decimal tolerance uses the outer box corners. `DESIGN_GEOMETRY_EXTENDED` shows the supplied and used vertices.
+  See the [placement and hull tests](../../tests/test_declared_models.py).
 * `design_intent`: `LAB_ASSEMBLY` (the meaning when absent: a layout built from individually mounted components) or
   `OPTICAL_SYSTEM` (an optical design simulated, inspected and exported without laboratory mechanics). The run summary
   records it; physics does not depend on it.
@@ -2168,6 +2254,13 @@ section) without a token: each part on the board with the beam through it, colou
 parts of a finding highlighted (`--finding ID` frames them, `--revision N` shows an earlier revision); `--snapshot` works
 as for a run. From Python: `view_plan(revision, context)`, `view_assembly(preview)`.
 
+The [viewer page](../../src/os_optics/viewer/assets/viewer.js) and [snapshot renderer](../../src/os_optics/viewer/raster.py)
+outline the highlighted parts using mesh creases and view-dependent silhouettes over occluding geometry.
+The [browser test](../../tests/test_viewer_browser_pose.py) checks visibility with ordinary outlines disabled.
+The preview manifest’s `LOCAL_PLAN` terms are advisory. The package content hash does not establish provenance.
+The [CLI](../../src/os_optics/cli.py) verifies the four drawing outputs and recognizes the
+[plan's two input files](../../tests/test_plan_detail_drawing.py) alongside them without verifying those inputs.
+
 ## From design to hardware: local assembly plan, purchase BOM, Order
 
 Designing, simulating, planning the assembly, checking it and drawing it need no account and no network: `os-optics
@@ -2357,8 +2450,8 @@ contract keeps perpendicular to design Z and centered on it, so no rigid turn ca
 Project), and `configuration_ids`, the configurations that state component or observation poses of their own. A turned
 Project that keeps its system aperture gets the check warning `SYSTEM_APERTURE_AXIS_MISMATCH`. The
 finding carries no op list because finding details are limited to `FINDING_DETAILS_MAX_BYTES` and
-`FINDING_DETAILS_MAX_DEPTH`. The messages of the finding rules are fixed: a stored revision with another message does not
-load, so new guidance comes as a new code with its own message. With no optic
+`FINDING_DETAILS_MAX_DEPTH`. Finding messages are fixed by code. `assembly_plan/findings.py` also accepts the exact earlier
+`CONFIGURATION_NOT_SELECTED` text so saved plans with that advice reopen unchanged. With no optic
 to mount, `derive` sizes and centres the board on the XY span of the non-source origins, using all origins only when
 every part is a light source. On the anchor-only path, an explicit `--beam-height-mm` outside the mechanical policy's
 inclusive range is refused before writing a revision (`PROJECT_REJECTED`, with the requested and supported heights).
@@ -2377,23 +2470,38 @@ BOM body does not. Every printed command comes as `next`, `next_argv` and `next_
 `--catalog` and `--mechanical` files given and repeats the plan's recorded settings. Plan outputs give `next_commands`
 as `{shell: [text, ...]}`, one text per command; `order quote` gives `{shell: text}` for its one command.
 
+For plan refusals the commands are in `error.details`, including `draw` and
+`local.json_api.assembly_plan_drawing` when there is nothing to dimension. The JSON API uses `PLAN`
+as a placeholder and checks the edit against the supplied in-memory revision. On `RUN_HAS_CONFIGURATIONS`,
+`error.details.configuration_prefixes` follows `run_configurations` in order and includes trailing slashes.
+The `show` and `check` summaries of a base geometry offer direct `derive --configuration` commands using
+the bound Project. A historical revision omits `--from` to avoid inheriting settings from another revision.
+See `cli_plan_recovery.py`, `tests/test_plan_configurations.py` and `tests/test_plan_recovery_commands.py`.
+
 Each finding names its part or pair of parts, the interface when it is about one, the check that found it and its
 basis (`CONSERVATIVE_PROFILE` when the hardware rests on a conservative profile of the mechanical catalog). The status and
 exit code of every `assembly plan` command: 0 `READY` or `READY_WITH_WARNINGS`, 1 `HAS_ERRORS` (written), 2 `INCOMPLETE`
 (written: a check could not be evaluated; `draw`: a diagnostic sheet), 64 usage or file error, 65 refused (no new
 revision or drawing files, though opening a plan can restore `plan.json`), 66 inconsistent plan directory,
 70 internal error. `preview --out preview.zip` writes the plan's Assembly
-Preview Package (manifest 3.1, bound to the revision and its design BOM), `draw` the Detailed drawing 4.2 (title
+Preview Package (manifest 3.1, bound to the revision and its design BOM), `draw` the Detailed drawing 4.3 (title
 "Assembly drawing of your design", its parts legend from the design BOM with who supplies each row); neither is ever
 uploaded. `bom --design` lists every item of the plan; `bom --purchase` writes one `PLAN` line per part number you buy
 and one `SPARE` line per part number with spare units, and leaves out what you own or did not select (listed in its
-report). A plan with your own `USER-MECH` hardware is checked at plan level, but has no preview package or drawing yet.
+report). The [local projector](../../src/os_optics/assembly_plan/projection.py) writes scene 3.2 with `USER_MECH`
+identities, mate diameters and depths, and declared boxes in the anchor frame. The [layout check](../../src/os_optics/assembly/checks.py)
+tests mesh vertices and the axial line through the box centre with overlap tolerance. This sampling can miss edge-only
+intersections. The [CLI tests](../../tests/test_plan_cli.py) exercise customer hardware and invalid fixation.
+The [local detail supplement](../../src/os_optics/assembly_plan/detail.py) binds plan findings into its content hash
+so redrawing from files retains their severity and scope. Earlier supplements omit this field.
+Drawing 4.3 keeps layout status independent of `validation.plan_findings`. An error in either makes the diagnostic
+sheet failed, while an unknown without an error makes it incomplete. Neither sheet is delivery-ready.
 
 The `derive` summary, `check`, `derive_assembly_plan` and `check_assembly_plan` report `drawable` for an ordinary
 drawing of the checked revision. Only a drawable revision gets a `draw` command in the derive summary.
 If false, `drawing_refusal` gives the code. Missing dimensions also give `drawing_reason` and `remedy`.
 The check reuses the projection and lays out the default-language sheet in memory, including dimension lines,
-part numbers and assembly steps. It generates no SVG or PDF. If only layout validation blocks delivery,
+part numbers and assembly steps. It generates no SVG or PDF. If plan or layout findings block delivery and the diagnostic sheet fits,
 `diagnostic_available` is true.
 The revision schema and `derive --json` stay unchanged.
 
@@ -2683,6 +2791,11 @@ order = client.create_order(quote["resolution_id"])["order"]
 client.report_bank_transfer(order["order_id"])
 drawing = ap.plan_drawing("plan", "drawing")           # the drawing stays on this computer
 ```
+
+The client automatically retries connection failures, requests still being processed and temporary resolution
+capacity limits. Unknown service codes and responses with no service code retry on HTTP 502, 503 and 504.
+Known permanent refusals and rate limits suppress automatic retries even at these statuses. For a rate limit
+the caller can wait for the advised time before trying again.
 
 Repeating a call is safe: BOM quotes, Orders and payment reports carry an idempotency key derived from their input, so
 a repeat returns the first result (`replayed: true`). Every failure is an `OpenSciApiError` with `code`, `message`,

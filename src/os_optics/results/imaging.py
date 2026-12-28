@@ -93,7 +93,7 @@ from ..analysis import completed, document
 from ..contracts.analysis import AnalysisResultV1, Convergence, ConvergenceMethod, ModelBasis, Quantity, QuantityScope, ValidityCheck
 from ..contracts.basis import Assumed, ValueBasis, merge_bases
 from ..contracts.geometry import Pose3D
-from ..contracts.imaging import LAUNCH_SEARCH_DEFAULT_RADII, MAX_LAUNCH_GRID, MAX_PSF_SAMPLES, ImagingRequestV1
+from ..contracts.imaging import LAUNCH_SEARCH_DEFAULT_RADII, ImagingRequestV1
 from ..contracts.request import ValidationRequest
 from ..contracts.results import ObservationResult, OutsideCrossing
 from ..diffraction.metrics import maximize, radius_for_fraction
@@ -1263,8 +1263,12 @@ def _analyse_field(results: Any, monitor: str, request: ImagingRequestV1, plane:
     # One clipped ray establishes vignetting, but an off-axis pupil can still extend beyond the
     # opposite side of the disc. Keep the original search sequence for a fully open disc.
     count = request.launch_grid
-    stated = request.launch_radius_beam_radii is not None
+    point_sine = next(c["source"].get("point_pupil_sine") for c in results.request["project"]["components"]
+                      if c.get("source") and c["source"]["source_id"] == source)
+    stated = request.launch_radius_beam_radii is not None or point_sine is not None
     radius = request.launch_radius_beam_radii or LAUNCH_START_RADII
+    if point_sine is not None:
+        radius = min(radius, 1.)
     limit = request.max_launch_radius_beam_radii
     stand_in: ValueBasis | None = None
     traced = trace(radius, count)
@@ -1318,7 +1322,7 @@ def _analyse_field(results: Any, monitor: str, request: ImagingRequestV1, plane:
             traced = trace(radius, count)
     # (the doubled grid, traced only for the convergence evidence)
     check = request.convergence
-    finer = trace(radius, min(2 * count, 2 * MAX_LAUNCH_GRID)) if check else traced
+    finer = trace(radius, 2 * count) if check else traced
     if (traced is not None and traced.problem == PUPIL_RAYS_MISSING) or (finer is not None and finer.problem == PUPIL_RAYS_MISSING):
         add("field", "imaging field", None, None, basis=GEOMETRIC_MODEL_ID, state=QuantityState.OUT_OF_MODEL_SCOPE,
             reason=PUPIL_RAYS_MISSING,
@@ -1359,6 +1363,9 @@ def _analyse_field(results: Any, monitor: str, request: ImagingRequestV1, plane:
                                "crossing_index": fine_level.rays.crossing_index, "reference_point_mm": [_sig(float(c)) for c in fine_level.reference],
                                "image_axis": [_sig(float(c)) for c in fine_level.beam], "tangential_axis": [_sig(float(c)) for c in fine_level.tangential],
                                "reference_sphere_radius_mm": None if fine_level.radius is None else _sig(fine_level.radius)}
+    if point_sine is not None:
+        arrays[f"{prefix}rays"]["point_pupil_sine"] = point_sine * radius
+        del arrays[f"{prefix}rays"]["launch_radius_beam_radii"]
     plane_record = None
     if fine_level.on_plane:
         plane_record = _plane_record(plane, fine_level.beam, fine_level.axis, fine_level.tangential, fine_level.sagittal)
@@ -1388,8 +1395,8 @@ def _analyse_field(results: Any, monitor: str, request: ImagingRequestV1, plane:
         max(WINDOW_AIRY_RADII * airy / max(fine_level.incidence_cosine, MIN_IMAGE_SINE), WINDOW_SPOT_FACTOR * fine_level.spot_reach)
     samples = request.psf_samples
     # (doubled until the map resolves the cut-off, the last step to the limit rather than stopping short of it)
-    while samples / (4.0 * half) < cutoff and samples < MAX_PSF_SAMPLES:
-        samples = min(2 * samples, MAX_PSF_SAMPLES)
+    while samples / (4.0 * half) < cutoff and samples < request.limits.psf_samples:
+        samples = min(2 * samples, request.limits.psf_samples)
     nyquist = samples / (4.0 * half)
     frequencies = np.array(request.frequencies_cyc_per_mm, dtype=np.float64) if request.frequencies_cyc_per_mm is not None else \
         np.linspace(0.0, cutoff, MTF_STEPS + 1)
@@ -1628,8 +1635,8 @@ def _combined_image(spectrum: Spectrum, request: ImagingRequestV1, monitor: str,
     half = (request.psf_half_width_um / MM_TO_UM if request.psf_half_width_um is not None else max(spread.half_mm for spread in spreads) + shift)
     cutoff = max(spread.evidence["cutoff_cyc_per_mm"] for spread in spreads)
     samples = request.psf_samples
-    while samples / (4.0 * half) < cutoff and samples < MAX_PSF_SAMPLES:
-        samples = min(2 * samples, MAX_PSF_SAMPLES)
+    while samples / (4.0 * half) < cutoff and samples < request.limits.psf_samples:
+        samples = min(2 * samples, request.limits.psf_samples)
     pitch = 2.0 * half / samples
     a = (np.arange(samples) - samples // 2) * pitch
     refine = f"launch_grid {request.launch_grid} doubled"

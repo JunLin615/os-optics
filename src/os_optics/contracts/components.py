@@ -88,8 +88,6 @@ class TabulatedSpectralShape(StrictModel):
 
 SpectralShape = Annotated[GaussianSpectralShape | LorentzianSpectralShape | TopHatSpectralShape | TabulatedSpectralShape,
                           Field(discriminator="kind")]
-#: The most quadrature lines of one continuous spectrum.
-MAX_DENSITY_LINES = 256
 
 
 class SpectralDensity(StrictModel):
@@ -99,7 +97,7 @@ class SpectralDensity(StrictModel):
 
     shape: SpectralShape
     band_nm: tuple[float, float] = Field(description="[min, max] vacuum wavelengths the spectrum is traced over (nm).")
-    line_count: int = Field(ge=2, le=MAX_DENSITY_LINES)
+    line_count: int = Field(ge=2, le=2**53 - 1)
     quadrature: Literal["midpoint_bins"] = "midpoint_bins"
 
     @model_validator(mode="after")
@@ -117,7 +115,7 @@ class SourceSpec(OmitAbsentFields, StrictModel):
     with ``(1 + P) / 2`` of the line's power and the orthogonal state ``(-conj(E_y), conj(E_x))`` with ``(1 - P) / 2``
     (``optics/polarization/partial.py``). Omitted (or 1): fully polarized."""
 
-    absent_omitted: ClassVar[tuple[str, ...]] = ("pulse", "degree_of_polarization", "spectral_density")
+    absent_omitted: ClassVar[tuple[str, ...]] = ("pulse", "degree_of_polarization", "spectral_density", "point_pupil_sine")
 
     source_id: Id
     local_pose: Pose3D = Pose3D()
@@ -141,6 +139,9 @@ class SourceSpec(OmitAbsentFields, StrictModel):
     coherence_group: str | None = Field(
         None, description="Sources sharing a group id are mutually coherent; default: each source is its own group."
     )
+    point_pupil_sine: float | None = Field(None, gt=0, lt=1, description=(
+        "Sine of the half-angle of a geometric cone from the source origin about its local +Z. "
+        "Replaces Gaussian pupil sampling and takes Gaussian quantities out of scope."))
     pupil_ring_count: int | None = Field(None, ge=1)
     pupil_points_per_ring: int | None = Field(None, ge=1)
     pulse: PulseTrain | None = Field(None, description="Pulse train of a pulsed source (power_W is then the average power).")
@@ -161,7 +162,7 @@ class SourceSpec(OmitAbsentFields, StrictModel):
             from ..optics.interference.spectrum import bin_width_nm, quadrature_lines
 
             lines = tuple((line.wavelength_nm, line.weight) for line in self.spectrum)
-            if lines != quadrature_lines(self.spectral_density):
+            if len(lines) != self.spectral_density.line_count or lines != quadrature_lines(self.spectral_density):
                 raise ValueError("spectrum must be the quadrature lines of spectral_density (their wavelengths and bin weights)")
             if self.linewidth_nm != bin_width_nm(self.spectral_density) or self.coherence_length_mm is not None:
                 raise ValueError("a continuous spectrum's lines have the bin width as linewidth_nm and no coherence_length_mm")
@@ -270,7 +271,7 @@ class ExtendedEmitter(OmitAbsentFields, StrictModel):
     size_x_mm: float = Field(gt=0)
     size_y_mm: float = Field(gt=0)
     angular_law: Literal["LAMBERTIAN", "ISOTROPIC", "COSINE_POWER", "UNIFORM_CONE", "COLLIMATED"]
-    sample_count: int = Field(ge=1)
+    sample_count: int = Field(ge=1, le=2**32)
     seed: int = Field(ge=0)
     medium: Id = "air"
     angular_parameter: float | None = Field(None, gt=0, description="COSINE_POWER: the exponent; UNIFORM_CONE: the half angle, deg.")

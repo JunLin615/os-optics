@@ -114,7 +114,7 @@ def execution_record(issues, cfg: NumericalConfig, *, failed: TerminationReason 
                      cancelled: bool = False, analyses: tuple[ReturnAnalysisRecord, ...] = ()) -> ExecutionRecord:
     """The execution outcome: failed (input / numerical), cancelled, partial or complete.
 
-    ``PARTIAL`` only when the primary trace exhausted a budget (``budgets.exhausted_by_phase["primary"]``): the traced
+    ``PARTIAL`` when arithmetic prevented tracing a line or the primary trace exhausted a budget (``budgets.exhausted_by_phase["primary"]``): the traced
     beams themselves are then incomplete. A budget an auxiliary analysis exhausted -- the probes of untraced light
     (``untraced_light``), the return-light analysis (``return_analysis``), the pair listing (``interference``) -- is
     recorded in ``budgets.exhausted`` / ``exhausted_by_phase`` and on the quantities that lost a bound; the calculation
@@ -127,6 +127,10 @@ def execution_record(issues, cfg: NumericalConfig, *, failed: TerminationReason 
     if cancelled:
         return ExecutionRecord(outcome=ExecutionOutcome.CANCELLED, termination=TerminationReason.CANCELLED,
                                reason=reason or "the caller cancelled the run", complete=False, budgets=budgets)
+    if any(context.get("discarded_line") for context in _context(issues, ErrorCode.NUMERICAL_FAILURE)):
+        return ExecutionRecord(
+            outcome=ExecutionOutcome.PARTIAL, termination=TerminationReason.NUMERICAL_FAILURE,
+            reason="arithmetic failed on a source line and its power is untraced", complete=False, budgets=budgets)
     primary = budgets.exhausted_by_phase.get(PRIMARY_PHASE, ())
     if primary:
         return ExecutionRecord(

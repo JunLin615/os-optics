@@ -46,6 +46,7 @@ from .detail import (
     DimensionBasisV1,
     DimensionKindV1,
     DimensionV1,
+    DrawingPlanFindingV1,
     MeasureAxisV1,
     PointKindV1,
     PointRefV1,
@@ -107,6 +108,7 @@ def build_assembly_detail(
     preview: AssemblyPreviewPackageV1,
     release: DetailReleaseRefV1,
     dimensions: tuple[DimensionV1, ...],
+    plan_findings: tuple[DrawingPlanFindingV1, ...] | None = None,
     customer_supplied_models: tuple[CustomerSuppliedModelV1, ...] = (),
     line_display_names_zh_cn: Mapping[str, str] | None = None,
 ) -> AssemblyDetailPackageV1:
@@ -138,6 +140,7 @@ def build_assembly_detail(
         "usage": detail_usage_terms_for(binding).model_dump(mode="json", by_alias=True),
         "binding": binding.model_dump(mode="json", by_alias=True, exclude_none=True),
         "release": release.model_dump(mode="json", by_alias=True, exclude_none=True),
+        **({"plan_findings": [f.model_dump(mode="json") for f in plan_findings]} if plan_findings is not None else {}),
         "dimensions": [d.model_dump(mode="json", by_alias=True, exclude_none=True) for d in dimensions],
         "customer_supplied_models": [m.model_dump(mode="json", by_alias=True, exclude_none=True)
                                      for m in sorted(customer_supplied_models, key=lambda m: m.instance_id)],

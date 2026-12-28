@@ -124,9 +124,6 @@ from .window_bound import surface_room
 from .polarization_mixture import with_polarization_mixtures
 from ..optics.polarization.partial import GROUP_MARK, component_pair
 
-#: The most deeper probe passes a run makes to follow light left out as negligible where it alone keeps a power-rating
-#: comparison from being decided (``validation/exposures.py``: ``ExposureOutcome.deeper_levels``).
-MAX_DEEPER_PASSES = 4
 #: Notices (status NOT_APPLICABLE: no effect on the run's status) the manifest's ``warnings`` list too.
 MANIFEST_NOTICE_CODES = frozenset({ErrorCode.POWER_RATING_EXCEEDED, ErrorCode.EXPOSURE_BOUND_WITHHELD})
 MAX_REPORTED_CONTRACT_ERRORS = 20  # first N pydantic errors are echoed in the INVALID_INPUT issue
@@ -417,14 +414,28 @@ def _beam_trace_node(ev: _Evaluation) -> _Traced:
     # (a ray-path recorder keeps the record of the trace that starts here, and of no earlier one)
     ev.state.start_recording(ev.recorder)
     started = getattr(ev.recorder, "beam_trace_started", None)
-    if started is not None:
-        started()
+    omitted: dict[tuple[str, int], str] = {}
     with phase("trace", unit="beam paths"):
-        # (with ratings the trace also keeps the branches it leaves out as negligible: a deeper probe pass may follow them;
-        # the tracer builds the aperture rule, whose checkpoints are the trace's work)
-        tracer = Tracer(lowered.scene, lowered.library, ev.cfg, include_pupil=ev.physics.pupil_rays, recorder=ev.recorder,
-                        watch=watch, quad_rule=ev.quad_rule, keep_faint=bool(watch), hold_coating_data=True)
-        trace = tracer.run()
+        while True:
+            if started is not None:
+                started()
+            tracer = Tracer(lowered.scene, lowered.library, ev.cfg, include_pupil=ev.physics.pupil_rays, recorder=ev.recorder,
+                            watch=watch, quad_rule=ev.quad_rule, keep_faint=bool(watch), hold_coating_data=True)
+            tracer.omitted_lines = omitted
+            try:
+                trace = tracer.run()
+                break
+            except ArithmeticError as exc:
+                # The schedule interleaves lines and branches. Restart with a clean ledger, recorder and solver
+                # statistics rather than keeping partial arrivals or power from any branch of the failed line.
+                line = tracer.failed_line
+                if line is None or line in omitted or (ev.recorder is not None and started is None):
+                    raise
+                omitted[line] = type(exc).__name__
+                if len(omitted) >= sum(len(src.spectrum) for src in lowered.scene.sources):
+                    raise
+                _take_solver_stats(lowered.freeform)
+                checkpoint()
     # (the recorder's record is whole: a monitor that stopped the trace above leaves it open)
     finished = getattr(ev.recorder, "beam_trace_finished", None)
     if finished is not None:
@@ -472,7 +483,19 @@ def _plane_readings_node(ev: _Evaluation) -> _Readings:
     lowered: _Lowered = ev.product(SCENE)
     beams: _Traced = ev.product(BEAM_TRACE)
     secondary: _Secondary = ev.product(SECONDARY_RAYS)
-    project, cfg, scene, trace = ev.project, ev.cfg, lowered.scene, secondary.trace
+    return _arrival_readings(ev.project, ev.cfg, lowered.scene, beams, secondary)
+
+
+def primary_footprints(request: ValidationRequest, state: EvaluationState) -> tuple[set[str], list[ObservationResult]]:
+    """Read the primary trace for display without publishing partial arrivals as plane readings."""
+    beams: _Traced = state.product(BEAM_TRACE)
+    readings = _arrival_readings(request.project, request.configuration.numerical, state.product(SCENE).scene,
+                                 beams, _Secondary(beams.trace, None, None, ()))
+    return {path.path_id for path in beams.trace.paths}, readings.observations
+
+
+def _arrival_readings(project: ProjectSnapshot, cfg: NumericalConfig, scene: Scene, beams: _Traced, secondary: _Secondary) -> _Readings:
+    trace = secondary.trace
     obs_ids = [o.observation_id for o in project.observations]
     arrivals, aberration_issues = check_gaussian_aberration(trace.arrivals, cfg)
     kept, rejected = split_arrivals(arrivals, scene, cfg, beams.quad_rule)
@@ -788,7 +811,7 @@ def _exposures(trace, scene, library, cfg, project, watch, surface_hits, power_b
     exposure = build_exposure_report(surface_hits, project, cfg, power_budget, untraced, metric_scope, media, gains,
                                      room, converters, held)
     passes = 0
-    while untraced is not None and exposure.deeper_levels and passes < MAX_DEEPER_PASSES:
+    while untraced is not None and exposure.deeper_levels and passes < cfg.max_deeper_passes:
         # light left out as negligible alone keeps a rating comparison from being decided (its diffraction limit, or its
         # share of the light for a condition): follow those lines' light deeper, down to the level the decision needs,
         # and rebuild the exposures -- unless a pass runs out of its budget, meets light whose fate it cannot follow, or
