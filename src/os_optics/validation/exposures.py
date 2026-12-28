@@ -3646,8 +3646,7 @@ def build_exposure_report(hits: list[SurfaceHit], project: ProjectSnapshot, cfg:
                 exposure_value=value, exposure_is_lower_bound=exact_value is None, utilization=worst.utilization,
                 damage_threshold=threshold, threshold_ratio=ratio, utilization_target=assessed,
                 rating_status=worst.rating_status, rating_basis=worst.basis, rating_origin=worst.origin,
-                exceeded_ratings=len(exceeded),
-                suggested_action="reduce the power or enlarge the beam at this element, or choose an element rated for this exposure"))
+                exceeded_ratings=len(exceeded)))
     if closed_surfaces:
         issues.append(_closed_return_notice(gains, closed_at, closed_surfaces))
     elements = _elements(project, surfaces, ratings, open_run, (incomplete_codes if not trace_complete else ()) + unfollowed_codes)
@@ -3822,18 +3821,18 @@ def _refusal_text(use: CoatingUse) -> tuple[str, str]:
     states = f"coating record {use.record_id} states {low:g}-{high:g} deg air-equivalent"
     if use.refused == NOT_BOUNDED:
         met = "and the left-out light meets it at angles its beam state does not bound"
-        action = "keep the beam at this element a Gaussian beam inside the clear aperture, or use a coating whose record states this side's angles"
+        action = "Supply coating data covering this side and its full angular range."
     elif use.refused == OUTSIDE_WAVELENGTH:
         bands = ", ".join(f"{a:g}-{b:g}" for a, b in use.valid_wavelength_nm)
         states = f"coating record {use.record_id} states {bands} nm"
         met = f"and the left-out light meets it from {use.medium} at {use.wavelength_nm:g} nm"
-        action = "use a coating whose record states this wavelength"
+        action = "Supply coating data at this wavelength."
     elif use.refused == NO_AIR_EQUIVALENT:
         met = f"and the left-out light meets it from {use.medium} up to {use.high_deg:.3g} deg, above the critical angle, which has no air-equivalent angle"
-        action = "use a coating with data for this side above the critical angle, or reduce the beam at this surface"
+        action = "Supply coating data for this side above the critical angle."
     else:
         met = f"and the left-out light meets it from {use.medium} at up to {use.air_deg[1]:.3g} deg air-equivalent"  # type: ignore[index]
-        action = "use a coating whose record states these angles, or reduce the beam at this surface"
+        action = "Supply coating data for the incident angles."
     return f"{states} {met}", action
 
 
@@ -3847,12 +3846,12 @@ SCENE_WIDE = "SCENE_WIDE_NOT_LOCALIZED"
 
 #: What obtains a bound from a pair at a gain bound of 1, by why a surface's reflectance bound is 1 (``ReturnPair.saturation``;
 #: a cause absent here: a coating whose reflectance bound is below 1).
-_PAIR_ACTION = "state a coating on these surfaces whose reflectance bound is below 1"
+_PAIR_ACTION = "Inspect return_pair_saturation and return_pair_angles_deg in numerical_context."
 _SATURATION_ACTION = {
     COATING_DATA_RANGE: "state the coating's reflectance over the angles the pair's light meets it at (return_pair_angles_deg)",
     COATING_EVALUATION_ISSUE: "correct the coating record the pair's surfaces name",
     INDEX_UNKNOWN: "state the refractive index of the media at these surfaces for this wavelength",
-    REFUSED_COATING_USE: "use coatings whose records state the angles of the refused uses",
+    REFUSED_COATING_USE: "Supply coating data covering the angles of the refused uses",
 }
 
 
@@ -3914,7 +3913,7 @@ def _withheld_notices(surface_id: str, element_id: str, withheld: _Withheld) -> 
         if wavelength in refused_here:
             continue
         shown, named, counted = named_returns(found, _pair_text, "pairs of surfaces")
-        action = "use coatings whose records state the angles of the refused uses named on the facing surface"
+        action = "Supply coating data covering the angles of the refused uses named on the facing surface"
         out.append(make_issue(
             ErrorCode.EXPOSURE_BOUND_WITHHELD, Status.NOT_APPLICABLE,
             f"The exposure upper bound on {surface_id} is withheld at {wavelength:g} nm because a refused coating use leaves {named} with a "
@@ -3948,8 +3947,7 @@ def _withheld_notices(surface_id: str, element_id: str, withheld: _Withheld) -> 
             "no number of passes bounds it.",
             location=f"surface:{surface_id}", element_id=element_id, surface_id=surface_id, quantity="exposure_upper_bound",
             wavelength_nm=wavelengths, cause="LIGHT_HELD_IN_LENS", lens_surfaces=list(first.surfaces), held_at_surface=first.at,
-            held_angle_deg=first.angle_deg, critical_angle_deg=first.critical_deg,
-            suggested_action="reduce the beam or its angle at this lens so the light in the glass stays below the critical angle"))
+            held_angle_deg=first.angle_deg, critical_angle_deg=first.critical_deg))
     return out
 
 

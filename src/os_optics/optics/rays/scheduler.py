@@ -226,8 +226,7 @@ class TraceScheduler(Generic[T]):
             phase="primary", affected_path_ids=sorted(self._path_ids),
             affected_source_ids=sorted(self._source_ids),
             **known_power, **({"untraced_unknown_power_paths": unknown_paths} if unknown_paths else {}),
-            suggested_action="reduce what multiplies the beam paths: partially reflecting surfaces facing each other (each "
-                             "reflection back and forth doubles them), spectral lines per source, or sources")
+            suggested_action="Raise the limits listed in numerical_context.budget and run the trace again.")
 
     def interaction_issue(self, path_id: str, source_id: str, power_W: float, length_mm: float, power_bound_W: float | None = None) -> ValidationIssue:
         """The ``MAX_INTERACTIONS`` issue of a path ended at the per-path interaction limit (the guard against endless cavity
