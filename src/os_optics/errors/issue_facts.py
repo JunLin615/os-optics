@@ -153,6 +153,58 @@ ISSUE_FACTS: Mapping[ErrorCode, tuple[IssueFact, ...]] = {
         _INSTANCE, IssueFact("member_id", None, "member of the compound unit"), _WORLD_POINT, _ZONE,
         IssueFact("value_mm", "mm", "distance outside the unit envelope"),
     ),
+    ErrorCode.BULK_LOSS_NOT_ESTABLISHED: (
+        IssueFact("wavelength_nm", "nm", "vacuum wavelength for the missing bulk loss or unestablished pump power"),
+    ),
+    ErrorCode.GAUSSIAN_POINT_PUPIL: (
+        IssueFact("point_pupil_sine", None, "sine of the source cone half angle"),
+    ),
+    ErrorCode.GAUSSIAN_PLANE_AXIAL_SPREAD: (
+        IssueFact("pair", None, "two path and crossing identifiers in analysis order"),
+        IssueFact("path_id", None, "path whose footprint spans the axial range"),
+        IssueFact("axial_spread_mm", "mm", "axial extent of the tilted footprint over the larger beam diameter"),
+        IssueFact("rayleigh_range_mm", "mm", "shorter Rayleigh range of the two axes"),
+    ),
+    ErrorCode.GAUSSIAN_INVALIDATED_UPSTREAM: (),  # Reserved code. The tracer carries the original loss of validity forward.
+    ErrorCode.GAUSSIAN_ABERRATION_DOMINATED: (
+        IssueFact("path_id", None, "beam with excessive geometric spread"),
+        IssueFact("ray_spread_ratio", None, "geometric RMS spread divided by the Gaussian bound"),
+        IssueFact("ray_spread_limit", None, "largest accepted spread ratio"),
+        IssueFact("beam_axis", None, "transverse Gaussian axis with the greatest ratio"),
+        IssueFact("at_waist", None, "whether the comparison was on the waist plane"),
+        IssueFact("axial_distance_mm", "mm", "signed axial distance to the comparison plane from the monitor"),
+        IssueFact("geometric_rms_mm", "mm", "centred RMS of the projected live pupil rays"),
+        IssueFact("gaussian_bound_rms_mm", "mm", "Gaussian radius scaled by the RMS launch offset per axis"),
+    ),
+    ErrorCode.POLARIZATION_BASIS_DRIFT: (
+        IssueFact("path_id", None, "path whose polarization basis was restored"),
+        IssueFact("deviation", None, "largest orthogonality or squared unit length error before correction"),
+    ),
+    ErrorCode.BIREFRINGENT_MEDIUM_UNSUPPORTED: (
+        IssueFact("material", None, "uniaxial medium outside the supported geometry"),
+    ),
+    ErrorCode.BIREFRINGENT_INTERFACE_APPROXIMATE: (
+        IssueFact("aoi_deg", "deg", "incidence angle or largest incidence angle for overlapping waves"),
+        IssueFact("warn_deg", "deg", "active incidence angle warning threshold"),
+    ),
+    ErrorCode.GAUSSIAN_ANISOTROPIC_MEDIUM: (
+        IssueFact("path_id", None, "crystal path reported without a valid Gaussian state"),
+        IssueFact("reduced_path_error_mm", "mm", "accumulated reduced path uncertainty from anisotropic diffraction"),
+        IssueFact("reduced_rayleigh_range_mm", "mm", "shorter reduced Rayleigh range"),
+        IssueFact("birefringent_gaussian_rel_tol", None, "allowed error as a fraction of that range"),
+    ),
+    ErrorCode.NONLINEAR_CONVERSION_OUT_OF_SCOPE: (
+        IssueFact("path_id", None, "fundamental path entering the converter"),
+        IssueFact("wavelength_nm", "nm", "vacuum wavelength of the fundamental"),
+    ),
+    ErrorCode.HARMONIC_BEAM_NOT_GAUSSIAN: (
+        IssueFact("path_id", None, "harmonic path reported without a valid Gaussian state"),
+        IssueFact("walkoff_widening", None, "largest estimated relative widening of a harmonic waist by walk-off"),
+        IssueFact("nonlinear_harmonic_gaussian_rel_tol", None, "maximum accepted relative widening"),
+    ),
+    ErrorCode.GRADIENT_INDEX_UNSUPPORTED: (
+        IssueFact("material", None, "gradient-index medium outside the supported geometry or propagation model"),
+    ),
     ErrorCode.GAUSSIAN_HIGH_NA: (
         IssueFact("far_field_half_angle_rad", "rad", "larger far-field half angle of the two beam axes"),
         IssueFact("gaussian_scope_divergence_rad", "rad", "paraxial divergence limit in force"),
