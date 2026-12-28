@@ -97,6 +97,8 @@ os-optics project run project-updated.json --out-dir run-updated
 
 导入标有 `wavelengths_in = AIR` 的 [CSV 处方](../engine/PRESCRIPTION_IMPORT.md#wavelength-band)后，可在导入报告中查看 `wavelength_band_nm`。引擎按文件指定的温度和气压将设计波段两端换算为真空波长，保留到 0.000001 nm，使端点谱线落在波段内。若材料或镀膜的有效范围进一步缩小了波段，`BAND_NARROWED` 警告会说明限制来自哪里。
 
+在 [CSV 材料表](../engine/PRESCRIPTION_IMPORT.md#materials-table)中自定义玻璃时，折射率采样表使用 `TABULATED`，假设采用两项柯西色散公式时使用 `CAUCHY_ND_VD`。测量条件、来源、版本、署名和许可条款可随项目保存，供离线使用。分享项目前请核对数据许可。
+
 目录和引擎分别发布：产品数据更新不需要重新安装引擎。如果新的目录格式要求更新引擎，按[安装指南](installation.md)升级软件包即可。
 
 ## 红外材料通光预算

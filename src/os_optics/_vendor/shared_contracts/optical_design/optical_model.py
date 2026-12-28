@@ -64,7 +64,7 @@ from typing import Annotated, Any, ClassVar, Literal
 from pydantic import Field, StringConstraints, model_validator
 
 from ..base import OmitAbsentFields, StrictContractModel
-from ..common.decimal_string import OpticalDecimal, read_decimal
+from ..common.decimal_string import OpticalDecimal, decimal_to_string, read_decimal
 from ..common.text import AuthorName, AuthorText
 from ..common.geometry import PoseV1
 from ..common.hashes import Sha256Digest
@@ -75,6 +75,7 @@ from ..design_catalog.enums import FactStatus
 from ..design_catalog.modulator import ModulatorModelV1, ModulatorPatternV1, pattern_problem
 from ..design_catalog.material_physics import (
     AIR_MODEL_EDLEN_1953,
+    STANDARD_REFERENCE_AIR,
     AirModel,
     BulkLossV1,
     CatalogCopyV1,
@@ -418,6 +419,49 @@ class AxialGradientIndexV1(StrictContractModel):
             return min(self.offset_at(z) for z in candidates if lo <= z <= hi)
 
 
+class MaterialSourceV1(StrictContractModel):
+    """Source terms and measurement conditions, independent of the design environment and index convention."""
+
+    source: AuthorText | None = None
+    data_version: AuthorText | None = None
+    attribution: AuthorText | None = None
+    license: AuthorText | None = None
+    wavelength_unit: Literal["nm"] = "nm"
+    measurement_temperature_c: OpticalDecimal | None = None
+    measurement_pressure_pa: OpticalDecimal | None = None
+    conditions: AuthorText | None = None
+
+    @model_validator(mode="after")
+    def _conditions(self) -> MaterialSourceV1:
+        if self.measurement_temperature_c is not None and Decimal(self.measurement_temperature_c) <= Decimal("-273.15"):
+            raise ValueError("measurement_temperature_c must be above absolute zero")
+        if self.measurement_pressure_pa is not None and Decimal(self.measurement_pressure_pa) < 0:
+            raise ValueError("measurement_pressure_pa cannot be negative")
+        return self
+
+
+class CauchyGlassV1(StrictContractModel):
+    """Two-term model glass n = A + B / wavelength_um² fitted at the standard d, F and C air lines."""
+
+    kind: Literal["CAUCHY_ND_VD"] = "CAUCHY_ND_VD"
+    nd: OpticalDecimal
+    vd: OpticalDecimal
+
+    def law(self, high_nm: Decimal) -> PowerSeriesDispersionV1:
+        with localcontext(DECIMAL_CONTEXT):
+            nd, vd = Decimal(self.nd), Decimal(self.vd)
+            if nd <= 1 or vd <= 0:
+                raise ValueError("CAUCHY_ND_VD needs nd > 1 and vd > 0")
+            d, f, c = Decimal("0.5875618"), Decimal("0.4861327"), Decimal("0.6562725")
+            b = (nd - 1) / vd / (f ** -2 - c ** -2)
+            a = nd - b / d**2
+            # Check the minimum before squaring so a negative index cannot acquire a positive sign.
+            if a + b / (high_nm / 1000)**2 < 1:
+                raise ValueError("CAUCHY_ND_VD gives an index below 1 at max_nm")
+            return PowerSeriesDispersionV1(
+                coefficients=tuple(map(decimal_to_string, (a*a, 2*a*b, b*b))), exponents=(0, -2, -4))
+
+
 class ProjectModelMaterialV1(OmitAbsentFields, StrictContractModel):
     """A refractive material declared in the Project for its optical models.
 
@@ -447,7 +491,7 @@ class ProjectModelMaterialV1(OmitAbsentFields, StrictContractModel):
 
     # Serialized only when given: a document without it keeps its earlier payload and hash.
     _omit_when_none: ClassVar[tuple[str, ...]] = ("gradient", "axial_gradient", "index_reference", "bulk_loss", "thermo_optic",
-                                                  "copied_from")
+                                                  "copied_from", "material_source", "model_glass")
 
     material_id: MaterialId
     display_name: AuthorName
@@ -464,6 +508,8 @@ class ProjectModelMaterialV1(OmitAbsentFields, StrictContractModel):
     bulk_loss: BulkLossV1 | None = None
     thermo_optic: ThermoOpticV1 | None = None
     copied_from: CatalogCopyV1 | None = None
+    material_source: MaterialSourceV1 | None = None
+    model_glass: CauchyGlassV1 | None = None
 
     @model_validator(mode="before")
     @classmethod
@@ -505,6 +551,12 @@ class ProjectModelMaterialV1(OmitAbsentFields, StrictContractModel):
         if self.birefringence is not None:
             laws = [("ordinary index: ", self.dispersion), ("extraordinary index: ", self.birefringence.extraordinary)]
         low, high = Decimal(self.valid_band_nm.min_nm), Decimal(self.valid_band_nm.max_nm)
+        if self.model_glass is not None:
+            ref = self.index_reference
+            if not (ref and ref.air_wavelength and ref.relative_to_air and ref.reference_air == STANDARD_REFERENCE_AIR):
+                raise ValueError("CAUCHY_ND_VD requires indices and wavelengths in standard air")
+            if self.model_glass.law(Decimal(ref.source_band_nm[1])) != self.dispersion:
+                raise ValueError("the dispersion disagrees with the stated CAUCHY_ND_VD model")
         problem = material_physics_problem(self)
         if problem is not None:
             raise ValueError(f"material {self.material_id}: {problem}")

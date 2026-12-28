@@ -101,6 +101,8 @@ Save the project and the complete run directory. Its manifest records the engine
 
 For a [CSV prescription](../engine/PRESCRIPTION_IMPORT.md#wavelength-band) with `wavelengths_in = AIR`, check `wavelength_band_nm` in the import report. The reader converts both design limits to vacuum at the stated temperature and pressure, keeping endpoint lines to 0.000001 nm. A `BAND_NARROWED` warning identifies any material or coating that restricts the band.
 
+For a glass defined in the [CSV materials table](../engine/PRESCRIPTION_IMPORT.md#materials-table), use `TABULATED` for index samples or `CAUCHY_ND_VD` for an assumed two-term Cauchy curve. Save the measurement conditions, source, edition, credit and license with the Project for offline use. Check the data terms before sharing it.
+
 Catalog releases and engine releases are separate: updating product data does not require reinstalling the engine. If a catalog format requires a newer engine, upgrade the package using the [installation guide](installation.md).
 
 ## Infrared material budgets
