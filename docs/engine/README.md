@@ -551,6 +551,20 @@ not a path). The read reply carries `project_hash`, the value to give `--expect-
 writing.
 
 
+### Surface figure and inspection specifications
+
+[Prescription and posed surfaces](../../src/os_optics/_vendor/shared_contracts/design_catalog/optical_catalog.py)
+accept optional `surface_quality` in declared models and optical catalog schema 3.8.
+At least one of `scratch_dig`, `iso_10110_5` (printable drawing callouts),
+`roughness_ra_nm` or `roughness_rq_nm` (nonnegative decimal strings) is required when present.
+An optional `basis` records conditions. The full product document retains these values.
+Absence preserves existing payloads. No optical calculations derive from these declarations.
+
+For a figure trial, set the surface's `sag` in the model. `IDEAL_SURFACE_FIGURE` assumes that
+explicit trial profile exactly. [The tolerance regression](../../tests/test_tolerance_perturbations.py)
+adds a calibrated Fringe Z4 to a sphere, checks the center-to-edge sag change and traces
+the result. See the [trial recipe](../en/tolerances.md).
+
 ### Numerical settings
 
 The Project stores the limits and levels its results are computed under in `numerical_settings`: the power floor
