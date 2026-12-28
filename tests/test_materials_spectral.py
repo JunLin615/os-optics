@@ -99,7 +99,7 @@ def test_beam_outside_its_material_band_keeps_its_geometry_as_an_estimate():
     )
     targets = (Target(target_id="position", metric="position_u_mm", observation_id="d", target_value=0.0, tolerance_abs=1e-6),
                Target(target_id="size", metric="beam_radius_x_mm", observation_id="d", maximum=1.0),
-               Target(target_id="power", metric="power_W", observation_id="d", minimum=0.0))
+               Target(target_id="power", metric="power_W", observation_id="d", minimum=1.0))
     res = run(proj.model_copy(update={"targets": targets}))
     assert "MATERIAL_OUT_OF_RANGE" in issue_codes(res) and res.status.value == "OUT_OF_MODEL_SCOPE"  # (a data-coverage limit)
     arrival, = res.observations[0].arrivals
@@ -109,6 +109,7 @@ def test_beam_outside_its_material_band_keeps_its_geometry_as_an_estimate():
         arrival.beam.gaussian.value_basis["*"]]:
         assert entry.assumed[0].value == 300.0 and entry.validity[0].observed == 250.0 and not entry.validity[0].within
     assert set(res.outcome.requirements.indeterminate) == {"position", "size", "power"}
+    assert all("TARGET_NOT_MET" not in t.issue_codes for t in res.targets)
     assert all(t.value is not None and t.value_basis["value"].kind.value == "ESTIMATE" for t in res.targets)
 
 

@@ -935,9 +935,10 @@ def _held_scope(t: Target, result: TargetResult, obs: ObservationResult | None, 
     if not entries:
         return result
     entry = merge_bases((result.value_basis or {}).get("value"), *entries, monotone=None)
+    reasons = (*result.issue_codes, *(a.code for e in entries for a in e.assumed if a.code))
     return result.model_copy(update={
         "status": Status.OUT_OF_MODEL_SCOPE, BASIS_FIELD: {"value": entry},
-        "issue_codes": tuple(dict.fromkeys((*result.issue_codes, *(a.code for e in entries for a in e.assumed if a.code)))),
+        "issue_codes": tuple(dict.fromkeys(code for code in reasons if code != ErrorCode.TARGET_NOT_MET.value)),
         "message": f"{t.metric} uses optical data held at the nearest stated point. The estimate cannot decide the target."})
 
 
