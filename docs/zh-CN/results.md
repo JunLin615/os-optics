@@ -147,6 +147,12 @@ os-optics results freshness run --project project.json
 包括使其转向的表面（`turned_at`）以及它在该处可能产生的最大辐照度。这个上界较宽，因此即使到达的光很少，
 额定值也可能无法判定。将 `turned_at` 中的元件移出光束即可消除这部分光。
 
+表面额定值比较中的 `utilization_lower_bound` 和 `utilization_upper_bound` 分别为曝光量下界和上界除以标称额定值。
+请结合比较状态判断是否符合额定值。只有额定值明确覆盖所有光束直径和偏振态时，才能填写
+`"unrestricted_conditions": ["beam_diameter", "polarization"]`，并在 `basis` 中说明依据。
+此时，若仅有追迹中忽略的微弱光可能到达表面，且其他条件适用、曝光量上界不超过阈值，仍可判定符合额定值。
+未知条件请留空。若查表透镜后的曝光量缺少验证，`unvalidated_surfaces` 会列出相应表面。
+
 ## 退出码
 
 `project run`、`workspace run` 和 `validate` 通过 `--status-contract` 选择退出码规则；运行的

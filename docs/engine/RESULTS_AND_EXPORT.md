@@ -1033,7 +1033,10 @@ A beam without a valid Gaussian state there (invalidated upstream, behind a cent
 `UNKNOWN` with its reason; a beam that crossed a tabulated thin lens whose `supported_metrics` do not cover the exposure
 behind it (`power_rating_utilization`, or `power_W` with `beam_radius_mm` or both `beam_radius_x_mm` and
 `beam_radius_y_mm`) is `OUT_OF_MODEL_SCOPE` (`METRIC_NOT_VALIDATED_FOR_ELEMENT`): the spot behind the lens is the ideal
-focusing's. Their beam-size quantities are `null`.
+focusing's. Their beam-size quantities are `null`. The hit, rating comparison and utilization target list the
+response surfaces in `unvalidated_surfaces`. The target has no grade or utilization value. When the response also
+lacks power validation, the hit labels its incident power and any pulse energy as estimates with
+`RESPONSE_MODEL_UNVALIDATED` in `value_basis`.
 
 ### Combining light on a surface
 
@@ -1257,6 +1260,29 @@ beam on an uncoated window at normal incidence, whose left-out light has `Σ A²
 rear face: its range is [0.91, 1.49] times the traced value (the lower end from the window bound); a deeper pass narrows
 it when a rating lies there (rated at 1.1 times the traced value: [0.92, 1.09], within the rating). `untraced_light_included` says whether this was done; without ratings the values cover the traced
 beams only.
+
+**Reading a rating bound.** A rating may explicitly cover every beam diameter or every polarization, including
+mixtures. List each such condition in `unrestricted_conditions` as `beam_diameter` or `polarization` and cite the
+statement in `basis`. The comparison records `rated = ANY` and `state = VERIFIED` for that condition. A test
+diameter or polarization conflicts with an unrestricted declaration for the same condition. Silence about the test
+conditions never establishes this scope. A margin applied to the exposure cannot establish it either.
+
+When only light left out as negligible can reach the surface, its size and state are unknown. A rating explicitly
+covering both can still decide `WITHIN_RATING` if the remaining conditions allow a lower threshold and the finite
+exposure upper bound is at most that threshold. A larger upper bound alone leaves the result undecided. It cannot
+establish an exceedance. The normal checks on the source lines, pulse counts, value definition and status still apply.
+A comparison's `utilization_lower_bound` and `utilization_upper_bound` divide each available exposure bound by the
+stated `rating_value` even when the conditions cannot be verified. These ratios describe the range independently of
+the point value. Verdicts use the applicable damage threshold, which can differ from the stated value.
+
+Each condition records `light_state` as `FOLLOWED`, `FOLLOWED_AND_LEFT_OUT`, `LEFT_OUT_ONLY`, or `UNBOUNDED` when
+light of unknown fate keeps the exposure open above. A share test records the unrounded fraction `share` and its
+`quantity` (`power`, `energy`, `peak` irradiance, surface irradiance `surface`, `fluence`, or P/d as `linear` for 1/e²
+and `linear_fwhm` for FWHM). `share_basis` distinguishes the largest fraction carried by off-rating lines (`OFF_LINE`),
+by light of unknown size including minor beams (`UNKNOWN_SIZE`), or outside a polarization (`OUTSIDE_STATE`).
+`CENTRE_MINIMUM` is a lower bound at the named beam centre and `BEAM_MAXIMUM` the largest individual beam or
+coherent group fraction outside the state. `beam_share` records the latter among retained beams. `share_source_ids`
+identifies the sources of the off-rating lines, minor beams, or selected centre or group where known.
 
 Each surface is compared with the power ratings of its element (a catalog product's `specifications.power_ratings`, a
 declared model's `power_ratings`; a compound unit's member ratings apply to that member's surfaces). A comparison records
