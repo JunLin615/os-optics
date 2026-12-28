@@ -235,6 +235,12 @@ os-optics view run --write-html view.html
 os-optics view run --snapshot shots
 ```
 
+To draw the beam trace and its footprints without tracing extended emitters or scattered light, run
+`os-optics project evaluate project.json --outputs primary_view --scene-out preview.json`.
+The scene reports `beam_scope: PRIMARY_ONLY`. A design lit only by an extended emitter has no beams in
+this preview. Select `view` to include sampled rays. Both modes keep the usual export mesh for `--glb-out`.
+For a lighter on-screen copy, pass `display=True` to `json_api.optical_scene_glb(scene)`.
+
 The browser viewer includes camera presets, selectable components, beam visibility controls, and English/Chinese labels. It follows the system's light or dark appearance, 3D scene included; add `?theme=light` or `?theme=dark` to the page address to choose one. On the light scene each beam keeps its wavelength's colour, darkened only as far as it needs to stay readable. **Save PNG** and `--snapshot` always draw the run's own figure colours, whichever theme the page shows. Snapshots include orthographic PNG views, `scene_summary.json`, and a legend.
 
 ### Save and restore a camera view

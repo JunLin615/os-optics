@@ -102,6 +102,7 @@ from ..evaluation.capabilities import (
     PLANE_BOUNDS,
     PLANE_READINGS,
     PRESETS,
+    PRIMARY_VIEW,
     RAY_PATHS,
     READINGS,
     RECORD,
@@ -144,7 +145,7 @@ def _members(names: tuple[str, ...]) -> set[str]:
     out: set[str] = set()
     for name in names:
         if name == COMPLETE:
-            out.update(row.id for row in level_capabilities(LOCAL))
+            out.update(row.id for row in level_capabilities(LOCAL) if row.id != PRIMARY_VIEW)
         elif name in PRESETS:
             out.update(LOCAL_PRESET_MEMBERS[name])
             out.add(PLANE_READINGS)
@@ -538,6 +539,12 @@ class EvaluationSession:
             assert scope_issues is not None
             record = stages.run_record(document, lowered, result, scope_issues, runtime_kind=self.runtime_kind)
             did(RECORD)
+        primary = None
+        if plan.runs(PRIMARY_VIEW):
+            assert ray_paths is not None
+            primary = stages.run_view(document, catalog, lowered, result, ray_paths, view_settings=view_settings,
+                                      model_kind=self.model_kind, primary_state=self.state)
+            did(PRIMARY_VIEW)
         scene = None
         if plan.runs(VIEW):
             assert ray_paths is not None
@@ -560,7 +567,7 @@ class EvaluationSession:
                                       configuration_id=prepared.configuration_id if prepared is not None else configuration_id)
         return Evaluation(
             session=self, project=document, catalog=catalog, lowered=lowered, scope=plan, result=result, ray_paths=ray_paths,
-            model_scope_issues=scope_issues, local_validation=record, optical_view=scene, targets=target_ids,
+            model_scope_issues=scope_issues, local_validation=record, optical_view=scene, primary_view=primary, targets=target_ids,
             view_settings=view_settings, material_budgets=budgets,
             executed=(*self.state.last_executed, *ran), reused=(*self.state.last_reused, *read_again),
             configuration_id=prepared.configuration_id if prepared is not None else configuration_id,
@@ -658,6 +665,8 @@ class Evaluation:
     #: (``ReadingResultV1``: a ``Quantity``, or the refusal of that reading alone). ``extend`` reads them again.
     reading_requests: tuple[Any, ...] | None = None
     readings: tuple[Any, ...] | None = None
+    #: Optional preview. A run always takes the complete scene from optical_view.
+    primary_view: OpticalSimulationSceneV1 | None = None
 
     @property
     def request(self) -> ValidationRequest:
