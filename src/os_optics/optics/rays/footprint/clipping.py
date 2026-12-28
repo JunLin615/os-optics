@@ -565,7 +565,7 @@ class ApertureClipping:
             gstate, _code = mark_truncation(pk.gstate, 1.0 - frac, cfg)
             text = (f"the chief ray falls outside the clear aperture of {surf.surface_id}, which passes {frac:.4g} of the beam "
                     "power: the light that passes is not a Gaussian beam about the pupil ray that carries its reference from there")
-            behind = gstate if not gstate.valid else gstate.invalidated(ErrorCode.GAUSSIAN_SEVERE_TRUNCATION, text)
+            behind = gstate if not gstate.valid else gstate.invalidated(ErrorCode.GAUSSIAN_SEVERE_TRUNCATION, text, loss_fraction=1.0 - frac)
             self.accounting.issue(make_issue(ErrorCode.GAUSSIAN_SEVERE_TRUNCATION, Status.OUT_OF_MODEL_SCOPE,
                                    f"aperture truncates {1.0 - frac:.4g} of the beam power", location=f"surface:{surf.surface_id}",
                                    loss_fraction=1.0 - frac, path_id=pk.path_id,
@@ -721,7 +721,8 @@ class ApertureClipping:
                                             "read the power at a plane before that surface")
             bound = None
             if leg is not None and pk.medium not in self.interior.get(surfaces[si].owner_id, ()):
-                bound = possible_meeting_share(surfaces[si], leg, k_sigma, self.cfg)
+                bound = possible_meeting_share(surfaces[si], leg, k_sigma, self.cfg,
+                                               self.accounting.boxes(pk, self.cfg.max_path_boxes))
             if bound is not None and straight.stops_light(self.scene, surface_id):
                 pk.take(surface_id, p_in * bound)
                 self.accounting.issue(make_issue(

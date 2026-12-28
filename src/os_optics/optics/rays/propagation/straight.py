@@ -404,7 +404,8 @@ class StraightPropagation:
             return None
 
         def region() -> float | None:  # resolved only for a sag surface counted as taking a share
-            return bounds._sag_region_share(surfaces[lead], leg, beam_envelope_sigmas(self.accounting, pk), self.cfg)
+            return bounds._sag_region_share(surfaces[lead], leg, beam_envelope_sigmas(self.accounting, pk), self.cfg,
+                                            self.accounting.boxes(pk, self.cfg.max_path_boxes))
 
         inter = surfaces[lead].interaction
         stop_side: int | None = None  # (the sign of the surface function on the side that stops what it meets)
@@ -414,7 +415,8 @@ class StraightPropagation:
             stop_side = -1 if inter.reflective_side == "positive" else 1
 
         def certain() -> float:  # resolved only for a stopping surface counted with a bound
-            return certain_meeting_share(surfaces[lead], leg, beam_envelope_sigmas(self.accounting, pk), stop_side, self.cfg)  # type: ignore[arg-type]
+            return certain_meeting_share(surfaces[lead], leg, beam_envelope_sigmas(self.accounting, pk), stop_side, self.cfg,  # type: ignore[arg-type]
+                                         self.accounting.boxes(pk, self.cfg.max_path_boxes))
 
         return NextSurface(surfaces[lead].surface_id, sheet, region if surfaces[lead].geometry == "sag" else None,
                            certain if stop_side is not None else None)

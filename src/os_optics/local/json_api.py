@@ -666,7 +666,8 @@ def capabilities() -> dict[str, Any]:
         "compute_budget": {
             "defaults": {name: getattr(DEFAULT_NUMERICAL_CONFIG, name) for name in BUDGET_RANGES},
             "fields": {name: {"minimum": limits[0], "maximum": limits[1],
-                               "default": getattr(DEFAULT_NUMERICAL_CONFIG, name)}
+                               "default": getattr(DEFAULT_NUMERICAL_CONFIG, name),
+                               "meaning": SETTINGS[name].meaning, "preflight_cost": SETTINGS[name].preflight_cost}
                        for name, limits in BUDGET_RANGES.items()},
             "operation": "set_compute_budget",
             "persistence": "Project.compute_budget",
@@ -676,6 +677,7 @@ def capabilities() -> dict[str, Any]:
             "fields": {name: {"default": getattr(DEFAULT_NUMERICAL_CONFIG, name),
                               **({"unit": SETTINGS[name].unit} if SETTINGS[name].unit != "1" else {}),
                               "direction": SETTINGS[name].direction.value,
+                              "meaning": SETTINGS[name].meaning, "preflight_cost": SETTINGS[name].preflight_cost,
                               **({"path": SETTINGS[name].path} if name.startswith("design_point_") else {})}
                        for name in SETTING_NAMES},
             "operation": "set_numerical_settings",
@@ -1679,6 +1681,7 @@ def _evaluation_reply(evaluation: Any) -> dict[str, Any]:
         "model_scope_issues": None if evaluation.model_scope_issues is None else [i.as_dict() for i in evaluation.model_scope_issues],
         "identity": evaluation.identity,
         **({} if evaluation.optical_solids is None else {"optical_solids": evaluation.optical_solids.as_dict()}),
+        **({} if evaluation.primary_view is None else {"primary_optical_scene": evaluation.primary_view.payload()}),
         **({} if evaluation.optical_view is None else {"optical_scene": evaluation.optical_view.payload()}),
         **({} if evaluation.readings is None else
            {"readings": [quantize(json.loads(r.model_dump_json(by_alias=True)), sig, floor) for r in evaluation.readings]}),
@@ -2349,7 +2352,7 @@ def derive_assembly_plan(project: Any, mechanical: Any, options: Any = None, run
     derive options (``max_board_size_mm``, ``beam_height_mm``, ``customer_table``, ``customer_owned``, ``time_limit_s``);
     ``run`` a run's Local Validation record (or a run's ``{file name: bytes}`` with ``local_validation.json``) to bind; a
     run of a Project's configurations (its files with ``manifest.json``) is refused with ``RUN_HAS_CONFIGURATIONS``
-    (``details.run_configurations``: bind one configuration's run, ``configurations/<id>``, to the plan of that
+    (``details.run_configurations`` and ``details.configuration_prefixes``: bind one configuration's run, ``configurations/<id>``, to the plan of that
     configuration's ``project.json``). A Project that declares configurations is planned on its base geometry
     (finding ``CONFIGURATION_NOT_SELECTED``) unless ``configuration_id`` selects one of them: the plan is then that
     configuration's (its ``configured(id)`` Project, ``CONFIGURATION_UNKNOWN`` for an id it does not declare), records it
@@ -2443,7 +2446,7 @@ def assembly_plan_drawing(plan: Any, project: Any, mechanical: Any, options: Any
     """The assembly drawing of your design (drawing 4.2) of a plan revision: ``options``: ``{"locale": "en" | "zh-CN",
     "diagnostic": bool}``. Returns ``{"ok", "status", "files"}`` (the four drawing files, ``preview.zip`` and
     ``assembly-detail.json``). A refused drawing is ``{"ok": false, "error"}``: ``PLAN_HAS_FINDINGS`` (``details.findings``),
-    ``DRAWING_NOTHING_TO_DIMENSION`` (``details.anchor_items`` and ``details.mountable``, the plan ops of each optic a
+    ``DRAWING_NOTHING_TO_DIMENSION`` (``details.next_argv`` command templates, ``details.anchor_items`` and ``details.mountable``, the plan ops of each optic a
     re-derive with the same mechanical catalog would mount), or the layout check's ``DRAWING_REFUSED_*`` without ``diagnostic``."""
 
     from ..assembly_drawing import AssemblyDrawingError
@@ -2459,7 +2462,13 @@ def assembly_plan_drawing(plan: Any, project: Any, mechanical: Any, options: Any
         check = check_content(revision, context, derive_findings=[f for f in revision.findings if f.source.value == "DERIVE"])
         outcome = plan_drawing(revision, None, context=context, locale=options.get("locale", "en"),
                                diagnostic=bool(options.get("diagnostic", False)), findings=check.findings, validation=check.validation)
-    except (AssemblyPlanError, MechanicalCatalogError, ValidationError) as exc:
+    except AssemblyPlanError as exc:
+        if exc.code.value == "DRAWING_NOTHING_TO_DIMENSION":
+            from ..cli_plan_recovery import drawing_templates
+
+            exc.details.update(drawing_templates(revision, context, exc.details))
+        return _assembly_plan_error(exc)
+    except (MechanicalCatalogError, ValidationError) as exc:
         return _assembly_plan_error(exc)
     except AssemblyDrawingError as exc:
         return {"ok": False, "error": exc.as_dict()}
@@ -3005,11 +3014,12 @@ def project_layout(document: Any, view_settings: Any = None, grating_orders: Any
 
 
 @api_method("analysis")
-def optical_scene_glb(scene: Any) -> dict[str, Any]:
+def optical_scene_glb(scene: Any, *, display: bool = False) -> dict[str, Any]:
     """The glTF 2.0 binary of an Optical Simulation View scene (``OpticalSimulationSceneV1``): the ``optical_scene`` that
     ``evaluate_project`` and ``evaluate_prepared`` return when ``view`` is computed, or that ``run_project`` returns.
     ``{"ok": True, "files": {"optical_scene.glb": bytes}}``: the bytes a run directory holds for that scene. A document
-    that is not such a scene: ``INPUT_INVALID``, naming what does not fit."""
+    that is not such a scene: ``INPUT_INVALID``, naming what does not fit. With ``display=True``, use the coarser
+    screen mesh and report its chord tolerance in the GLB extras."""
 
     from ..optical_view.artifacts import GLB_FILE
     from ..optical_view.glb import scene_glb_bytes
@@ -3021,7 +3031,9 @@ def optical_scene_glb(scene: Any) -> dict[str, Any]:
         where = ".".join(str(part) for part in first["loc"]) or "the document"
         return _input_invalid(f"scene is not an optical scene (opensci.optical_simulation_scene): {where}: {first['msg']}; "
                               "give the optical_scene of an evaluation that computed view, or of a run")
-    return {"ok": True, "files": {GLB_FILE: scene_glb_bytes(document)}}
+    if not isinstance(display, bool):
+        return _input_invalid("display must be a boolean")
+    return {"ok": True, "files": {GLB_FILE: scene_glb_bytes(document, display=display)}}
 
 
 #: A layout whose drawing fails at the design's positions and sizes (e.g. parts so far apart that its numbers overflow).

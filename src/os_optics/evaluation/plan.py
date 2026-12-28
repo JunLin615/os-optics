@@ -32,6 +32,7 @@ from .capabilities import (
     FLAG_PHYSICS,
     LOCAL_PRESET_MEMBERS,
     PRESETS,
+    PRIMARY_VIEW,
     REQUIREMENTS,
     level_capabilities,
 )
@@ -276,7 +277,8 @@ def plan_evaluation(requested: Iterable[str] | str, *, exclude: Iterable[str] | 
     names, excluded_names = _ids(requested), _ids(exclude)
     _check_ids(names, level, what)
     _check_ids(excluded_names, level, "exclude")
-    scope = enabled_capabilities(request, level)
+    # The primary preview is an alternative presentation, never required for a complete run.
+    scope = tuple(c for c in enabled_capabilities(request, level) if c != PRIMARY_VIEW or c in names)
     wanted, via = _expand(names, scope, level)
     excluded_members, excluded_via = _expand(excluded_names, scope, level)
     excluded = set(excluded_members)

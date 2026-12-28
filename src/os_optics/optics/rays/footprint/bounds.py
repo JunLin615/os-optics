@@ -44,7 +44,7 @@ from ..decisions import (
 )
 from ..hits import SurfaceHit
 from ..lower_share import possible_meeting_share
-from ..operations import PacketOperations, TraceAccounting
+from ..operations import BoxBudget, PacketOperations, TraceAccounting
 from ..packet import _Packet
 from ..propagation import straight
 from ..records import TraceOutput, TurnedShare
@@ -75,11 +75,10 @@ SAG_WINDOW_STEPS = 12
 
 # ``_sag_region_share``: the beam's profile within ``K`` radii is cut into REGION_GRID x REGION_GRID cells, each split in four
 # up to REGION_CELL_DEPTH times where its lines may meet the surface before the plane, the chief ray's stretch halved up to
-# REGION_STRETCH_DEPTH times per cell; past REGION_BOX_BUDGET weighed boxes the region states no bound
+# REGION_STRETCH_DEPTH times per cell; past cfg.max_region_boxes weighed boxes the region states no bound
 REGION_GRID = 8
 REGION_CELL_DEPTH = 4
 REGION_STRETCH_DEPTH = 12
-REGION_BOX_BUDGET = 600_000
 
 
 def _sag_range(surf: SurfaceG, rho_max: float) -> tuple[float, float]:
@@ -176,7 +175,7 @@ def _profile_beyond(z: float) -> float:
     return tail if z >= 0.0 else 1.0 - tail
 
 
-def _sag_region_share(surf: SurfaceG, leg: Leg, k_sigma: float | None, cfg: NumericalConfig) -> float | None:
+def _sag_region_share(surf: SurfaceG, leg: Leg, k_sigma: float | None, cfg: NumericalConfig, budget: BoxBudget) -> float | None:
     """A bound of the fraction of a beam that may meet the sag surface ``surf`` before the plane ``leg`` ends at (its end
     plane: an observation plane the chief ray crosses first), from the surface itself rather than a plane standing for it.
 
@@ -192,7 +191,7 @@ def _sag_region_share(surf: SurfaceG, leg: Leg, k_sigma: float | None, cfg: Nume
     REGION_STRETCH_DEPTH times (only as far as a line of the cell may lie before the plane), fails a test; the others are
     split in four, up to REGION_CELL_DEPTH times, and those still not clear count whole, with the profile beyond ``K``
     radii. Every box is weighed element by element (the same bits in every runtime). ``None``: no bound this way (no stated
-    ``K``, a leg without a finite end plane, an unbounded support, more than REGION_BOX_BUDGET boxes)."""
+    ``K``, a leg without a finite end plane, an unbounded support, more than cfg.max_region_boxes boxes)."""
     support = support_of(surf)
     if k_sigma is None or support.shape == "none" or not math.isfinite(leg.length) or leg.end_offset is None:
         return None
@@ -290,7 +289,7 @@ def _sag_region_share(surf: SurfaceG, leg: Leg, k_sigma: float | None, cfg: Nume
             keep = (s0 <= last[rows]) & ~found[rows]
             rows, s0, s1 = rows[keep], s0[keep], s1[keep]
             weighed += len(rows)
-            if weighed > REGION_BOX_BUDGET:
+            if weighed > cfg.max_region_boxes or not budget.take(len(rows)):
                 return None
             if not len(rows):
                 break
@@ -842,7 +841,8 @@ class FootprintBounds:
                         break
             if not near:
                 continue
-            share = possible_meeting_share(surf, leg, k_sigma, cfg, None if limits is None else limits.get(si))
+            share = possible_meeting_share(surf, leg, k_sigma, cfg, self.accounting.boxes(pk, cfg.max_path_boxes),
+                                           None if limits is None else limits.get(si))
             if share is not None and self.accounting.negligible(pk, share * power):
                 continue
             out.append((si, share))
@@ -897,7 +897,8 @@ class FootprintBounds:
         (``lower_share.possible_meeting_share``; ``None``: not bounded, as for a face of the body the beam travels in)."""
         if leg is None or pk.medium in self.interior.get(self.scene.surfaces[si].owner_id, ()):
             return None
-        return possible_meeting_share(self.scene.surfaces[si], leg, straight.beam_envelope_sigmas(self.accounting, pk), self.cfg)
+        return possible_meeting_share(self.scene.surfaces[si], leg, straight.beam_envelope_sigmas(self.accounting, pk), self.cfg,
+                                      self.accounting.boxes(pk, self.cfg.max_path_boxes))
 
     def own_faces_beside(self, pk: _Packet, leg: Leg | None, skip: set[str], lead: int, lead_hit: Hits) -> list[tuple[int, float | None]]:
         """The other faces of the element the chief ray meets next (``lead``), of the one it comes from and of the body it

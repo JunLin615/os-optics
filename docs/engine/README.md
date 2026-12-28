@@ -305,6 +305,25 @@ rays, and `max_mesh_patches` (default 1024), the traced patches one faceted surf
 its memory and run-file limits (`--max-memory-mib`, `resource_limits`), whose estimate before the trace refuses a run that
 would exceed them, not by these fields.
 
+The same block controls source sampling and refinement. `capabilities` gives the `meaning` and
+`preflight_cost` of each field under `compute_budget.fields` and `numerical_settings.fields`.
+These describe work counts and scaling. The actual cost depends on the design and machine.
+
+* [Source checks](../../src/os_optics/source_limits.py) apply before generating a grid or expanding a density.
+  The defaults are `max_emitter_samples` 65536 rays per line, `max_density_lines` 256 bins, `max_density_rows` 4096
+  input rows, `max_source_grid_samples` 256 points per axis for supplied arrays, `max_speckle_grid_samples` 1024
+  points per axis for generated screens and `max_speckle_realizations` 256 screens. Exceeding one refuses that
+  source. The [spectrum](../../tests/test_continuous_spectrum.py) and [sampling](../../tests/test_sampled_sources.py)
+  tests raise each limit independently.
+* A box pairs a beam profile cell with an interval along the ray. [Crossing bounds](../../src/os_optics/optics/rays/lower_share.py)
+  refine possible crossings while the next level over the whole leg fits `max_lower_boxes` (1500000).
+  A [sag region](../../src/os_optics/optics/rays/footprint/bounds.py) examines up to `max_region_boxes` (600000).
+  Both draw from `max_path_boxes` for each path (96000000, one default refinement allowance per default physical
+  interaction). When a batch cannot fit, only previously proved minima count and an unresolved crossing can take
+  the whole beam. This can [leave a target indeterminate](../../tests/test_start_and_certain_shares.py).
+* The [exposure calculation](../../src/os_optics/validation/pipeline.py) runs up to `max_deeper_passes` (4)
+  extra traces when faint light alone leaves a power rating undecided. The last supported bound stands.
+
 For a finite point object, set `source_model.point_pupil_sine` on a `GAUSSIAN_BEAM` source (or
 `builders.laser(point_pupil_sine=...)`). This is the sine of the forward cone half-angle, strictly between 0 and 1.
 At wavelength λ the object NA is n(λ) times this sine. The [tracer](../../src/os_optics/optics/rays/tracer.py)
@@ -800,6 +819,25 @@ as `optical_scene`; `os-optics project evaluate project.json --outputs view` pri
 --glb-out scene.glb` writes the scene JSON and its glTF binary (the view computed beside the other outputs), with
 `--pupil-rays` choosing the pupil rays it draws. A JSON host turns that `optical_scene` into its glTF binary with
 `json_api.optical_scene_glb(scene)` (`files["optical_scene.glb"]`: the bytes a run directory holds for that scene).
+
+For a beam preview, `outputs=("primary_view",)` draws the retained primary trace, including split beam branches,
+and builds footprints from its arrivals. It skips the secondary trace unless another requested output needs it.
+The [evaluation](../../src/os_optics/local/evaluate.py) returns `ev.primary_view` (JSON `primary_optical_scene`).
+Its `beam_scope` is `PRIMARY_ONLY`. An extended emitter alone therefore gives an empty beam list.
+Requesting both scenes keeps them separate. Scene file options then write the full view. Run files always use
+the full view and the 0.002 mm optical mesh tolerance. For screen display,
+`scene_glb_bytes(scene, display=True)` uses 0.02 mm and writes `mesh_chord_tolerance_mm` in the root extras.
+See the [preview tests](../../tests/test_primary_view.py).
+
+The [view benchmark](../../benchmarks/bench_primary_view.py) measures three fresh sessions per row.
+These medians on Linux with CPython 3.14 show the cost of each view and the cost of meshing the same full scene.
+
+| Design | Full view (ms) | Primary (ms) | Paths full / primary | Export (ms) | Display (ms) | Export / display bytes |
+| --- | ---: | ---: | --- | ---: | ---: | --- |
+| Emitter with 8192 samples | 4687 | 10.1 | 32 / 0 | 19.2 | 9.0 | 356204 / 144212 |
+| Double Gauss with two fields | 275 | 298 | 2 / 2 | 122 | 35.5 | 2045624 / 511200 |
+
+The Double Gauss has no sampled emitter to skip. A primary preview need not be faster on a beam-only design.
 
 A JSON host's candidate loop keeps its session between calls through a prepared handle:
 `json_api.prepare_evaluation(document)` lowers the Project in a session this runtime keeps and returns `handle`;
@@ -2203,6 +2241,13 @@ section) without a token: each part on the board with the beam through it, colou
 parts of a finding highlighted (`--finding ID` frames them, `--revision N` shows an earlier revision); `--snapshot` works
 as for a run. From Python: `view_plan(revision, context)`, `view_assembly(preview)`.
 
+The [viewer page](../../src/os_optics/viewer/assets/viewer.js) and [snapshot renderer](../../src/os_optics/viewer/raster.py)
+outline the highlighted parts using mesh creases and view-dependent silhouettes over occluding geometry.
+The [browser test](../../tests/test_viewer_browser_pose.py) checks visibility with ordinary outlines disabled.
+The preview manifest’s `LOCAL_PLAN` terms are advisory. The package content hash does not establish provenance.
+The [CLI](../../src/os_optics/cli.py) verifies the four drawing outputs and recognizes the
+[plan's two input files](../../tests/test_plan_detail_drawing.py) alongside them without verifying those inputs.
+
 ## From design to hardware: local assembly plan, purchase BOM, Order
 
 Designing, simulating, planning the assembly, checking it and drawing it need no account and no network: `os-optics
@@ -2392,8 +2437,8 @@ contract keeps perpendicular to design Z and centered on it, so no rigid turn ca
 Project), and `configuration_ids`, the configurations that state component or observation poses of their own. A turned
 Project that keeps its system aperture gets the check warning `SYSTEM_APERTURE_AXIS_MISMATCH`. The
 finding carries no op list because finding details are limited to `FINDING_DETAILS_MAX_BYTES` and
-`FINDING_DETAILS_MAX_DEPTH`. The messages of the finding rules are fixed: a stored revision with another message does not
-load, so new guidance comes as a new code with its own message. With no optic
+`FINDING_DETAILS_MAX_DEPTH`. Finding messages are fixed by code. `assembly_plan/findings.py` also accepts the exact earlier
+`CONFIGURATION_NOT_SELECTED` text so saved plans with that advice reopen unchanged. With no optic
 to mount, `derive` sizes and centres the board on the XY span of the non-source origins, using all origins only when
 every part is a light source. On the anchor-only path, an explicit `--beam-height-mm` outside the mechanical policy's
 inclusive range is refused before writing a revision (`PROJECT_REJECTED`, with the requested and supported heights).
@@ -2411,6 +2456,14 @@ summaries, `check --json`'s `plan`, the design BOM's `plan` and the purchase BOM
 BOM body does not. Every printed command comes as `next`, `next_argv` and `next_commands` (per shell), names the
 `--catalog` and `--mechanical` files given and repeats the plan's recorded settings. Plan outputs give `next_commands`
 as `{shell: [text, ...]}`, one text per command; `order quote` gives `{shell: text}` for its one command.
+
+For plan refusals the commands are in `error.details`, including `draw` and
+`local.json_api.assembly_plan_drawing` when there is nothing to dimension. The JSON API uses `PLAN`
+as a placeholder and checks the edit against the supplied in-memory revision. On `RUN_HAS_CONFIGURATIONS`,
+`error.details.configuration_prefixes` follows `run_configurations` in order and includes trailing slashes.
+The `show` and `check` summaries of a base geometry offer direct `derive --configuration` commands using
+the bound Project. A historical revision omits `--from` to avoid inheriting settings from another revision.
+See `cli_plan_recovery.py`, `tests/test_plan_configurations.py` and `tests/test_plan_recovery_commands.py`.
 
 Each finding names its part or pair of parts, the interface when it is about one, the check that found it and its
 basis (`CONSERVATIVE_PROFILE` when the hardware rests on a conservative profile of the mechanical catalog). The status and

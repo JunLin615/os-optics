@@ -79,7 +79,7 @@ os-optics project run plan/projects/HASH.json --out-dir RUN_DIR
 os-optics assembly plan derive RUN_DIR/configurations/config-1/project.json --run RUN_DIR/configurations/config-1 --from plan --out NEW_PLAN_DIR_config-1
 ```
 
-用 `--from` 推导的方案保留基础方案的 `plan_id` 和条目 ID，其 `content_digest` 不同。配置运行把每个配置的运行放在 `RUN_DIR/configurations/<id>`，旁边是它运行的 `project.json`：把该目录作为 `--run`。整个运行目录作为方案的运行会被拒绝（`RUN_HAS_CONFIGURATIONS`，退出码 65），其 `details.next` 给出每个配置的目录，并重复被拒绝命令的设置、`--plan-id`、`--tolerance`、`--catalog` 和 `--mechanical`。
+用 `--from` 推导的方案保留基础方案的 `plan_id` 和条目 ID，其 `content_digest` 不同。配置运行把每个配置的运行放在 `RUN_DIR/configurations/<id>`，旁边是它运行的 `project.json`：把该目录作为 `--run`。整个运行目录作为方案的运行会被拒绝（`RUN_HAS_CONFIGURATIONS`，退出码 65），其 `error.details.next` 给出每个配置的目录，并重复被拒绝命令的设置、`--plan-id`、`--tolerance`、`--catalog` 和 `--mechanical`。
 
 也可以直接为某一配置推导方案：`derive project.json --configuration config-1` 按该配置的几何（其元件位姿，与 `project run --configuration config-1` 运行的相同）推导方案；此时 `--run` 可以是整个 `RUN_DIR`（绑定其中 `configurations/config-1` 的运行），也可以是该配置自己的运行。Project 未声明的配置 ID，或对不含配置的 Project 使用 `--configuration`，会被拒绝（`CONFIGURATION_UNKNOWN`，退出码 65）；`RUN_DIR` 中没有该配置已完成的运行时，以 `RUN_HAS_CONFIGURATIONS` 拒绝。
 
@@ -88,6 +88,10 @@ os-optics assembly plan derive project.json --configuration config-1 --run RUN_D
 ```
 
 某一配置的方案在每个修订版中记录该配置（`bindings.project.configuration_id`）；用上面打印的命令，从 `RUN_DIR/configurations/<id>/project.json` 加 `--run RUN_DIR/configurations/<id>` 推导的方案也会记录。用 `--from` 从绑定同一 Project 的方案推导时保留其配置，编辑和 `run-optics` 也保留。`derive`、`show`、`check` 和 `edit` 的摘要、`check --json` 的 `plan`、每条 `history` 记录、设计 BOM 的 `plan` 以及采购 BOM 报告的 `source` 都以 `configuration_id` 给出该配置；采购 BOM 本身（`order quote` 发送的请求体）不含它。独立 Project 的方案、基础几何的方案以及在此字段之前写入的方案没有 `configuration_id`，重新打开时不变，digest 也相同。
+
+方案被拒绝时，请在 `error.details` 中读取后续命令。例如 `draw` 无尺寸可标注时，命令参数列表在 `error.details.next_argv`。JSON API 返回相同的命令模板，其中 `PLAN` 代表头版本与所给修订版一致的本地方案目录。请传入相同的光学和机械目录文件。遇到 `RUN_HAS_CONFIGURATIONS` 时，JSON API 在 `error.details.configuration_prefixes` 中提供文件名前缀，例如 `configurations/config-1/`。从匹配的文件键中去掉此前缀即可使用该配置的文件。
+
+重新打开方案后若出现 `CONFIGURATION_NOT_SELECTED`，`show` 和 `check` 的摘要会在 `next_argv` 中给出 `derive --configuration ID` 命令。每条命令均使用已保存的 Project 和新的输出目录。头版本使用 `--from PLAN` 保留设置，历史修订版则省略该选项，以免继承当前头版本的设置。`show --json` 仍返回已保存的修订版本身。
 
 打印的命令有三种形式：`next`（你的默认 shell 的文本）、`next_argv`（参数列表，供不经 shell 运行的 Agent 使用）和 `next_commands`（每个 shell 一组文本：`posix`，在 Windows 上还有 `powershell`；`next_shells` 说明 `next` 的文本适用于哪些 shell）。只需把 `RUN_DIR`、`NEW_PLAN_DIR_<id>`、`NEW_PLAN_DIR` 和 `DRAWING_DIR` 换成你自己的目录。在 `next` 或 `next_commands` 的文本中，使用不含空格和引号的名称或相对路径，例如 `run1` 或 `runs/zoom`：占位符可能是更长参数的开头（`RUN_DIR/configurations/config-1`），在那里加引号的路径在 Windows PowerShell 中不会保持为一个参数。目录路径含空格时，在 `next_argv` 的参数中替换占位符，并不经 shell 运行该列表；`preview.zip` 和 `BOM.json` 写在当前目录。这些命令带上你给出的 `--catalog` 和 `--mechanical` 文件，并重复方案记录的设置：客户光学平台（尺寸、孔距、边距、螺纹和指定的厚度）、光束高度、面包板尺寸上限、时间限制，以及仍归你所有的光学元件（`--customer-owned`；之后改为 OpenSci 供货的不会重复）。如果记录的设置无效，`next_note` 会指出该设置，并省略依赖它的命令。`os-optics view PLAN --catalog FILE` 只为这次查看读取同一个光学目录文件，不会导入它，也不会改变本设备的当前版本，因此打印的 `view` 带上你给出的 `--catalog`。含 `"` 的参数（JSON `--op`）的 PowerShell 文本按 PowerShell 版本和 `$PSNativeCommandArgumentPassing` 选择引号写法，因此在 Windows PowerShell 5.1 和 PowerShell 7 中都能运行；以 `\` 结尾且含空格的参数也是如此。没有 PowerShell 文本时（这样的参数含换行），所有文本只适用于 `posix`，`next_note` 会说明。
 
@@ -219,6 +223,12 @@ os-optics view plan                                         # 在浏览器中按
 os-optics view plan --finding f-1a2b3c4d5e6f                # 聚焦某个发现项的零件
 os-optics assembly plan draw plan --out drawing             # 你的设计的装配图（SVG 和 PDF）
 ```
+
+使用 `--finding ID` 聚焦发现项涉及的一个或两个零件。浏览器和 `--snapshot` 图像中的黄色轮廓线可穿透其他零件。即使在浏览器中关闭普通轮廓线，这些线也仍然可见。
+
+运行 `os-optics assembly verify-drawing drawing` 校验四个图纸文件。对于本地方案，该命令识别并跳过同目录下的输入文件 `preview.zip` 和 `assembly-detail.json`，不会发出警告，也不会校验这两项输入。
+
+清单中的 `LOCAL_PLAN` 使用条款属于提示性声明。Viewer 根据该声明允许本地方案包使用 `--write-html`。包哈希值只校验内部一致性，无法认证包的创建者或授予再分发权。显示资产另有导出权限。
 
 预览包（清单 `3.1`、场景 `3.2`）绑定到方案修订版及其设计 BOM。布局检查涵盖你自己的 `USER-MECH-*` 硬件。配合关系保留已提供的直径和深度。声明的长方体保留局部坐标的两个对角点及 `USER_DECLARED` 依据。
 

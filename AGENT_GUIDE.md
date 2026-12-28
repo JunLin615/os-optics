@@ -169,11 +169,15 @@ is planned on its base geometry; plan one configuration from
 `RUN_DIR/configurations/ID/project.json` with `--run RUN_DIR/configurations/ID` (run the
 derive's `next_argv` without a shell, or `next_commands[shell]`; replace only `RUN_DIR` /
 `NEW_PLAN_DIR_<id>`, in a text by a name without spaces or quotes). `RUN_HAS_CONFIGURATIONS`: a whole configurations run given as
-`--run`; its `details.next_argv` lists the per-configuration commands, with the refused command's settings, `--plan-id` and `--tolerance`. A command that `next_note` names in prose is written so both shells read it back unchanged.
+`--run`; its `error.details.next_argv` lists the per-configuration commands, with the refused command's settings, `--plan-id` and `--tolerance`. A command that `next_note` names in prose is written so both shells read it back unchanged.
+After reopening a base plan, `show` and `check` summaries give direct `derive --configuration ID`
+commands in `next_argv`. Use the bound Project and a fresh output directory for each configuration.
+Read all plan refusal commands under `error.details`. In the JSON API, `configuration_prefixes` there lists
+the completed configurations' file prefixes. Drawing command templates use `PLAN` for a matching local plan.
 For `DRAWING_NOTHING_TO_DIMENSION`, read `error.details.reason` and
 [`error.details.remedy`](docs/en/assembly-plan.md) (`null` when no change is suggested).
 `details.mountable` names the optics a re-derive with the same mechanical catalog would mount.
-Follow `next_argv` for the current plan. It can offer a guarded edit (`--expect-base`), then
+Follow `error.details.next_argv` for the current plan. It can offer a guarded edit (`--expect-base`), then
 the draw. `BASE_CHANGED` means draw again. Plan outputs give `next_commands` as `{shell: [text, ...]}`, one text per
 command; `order quote` gives `{shell: text}` for its one command. Details:
 [assembly plans](docs/en/assembly-plan.md), [hardware](docs/en/hardware.md).

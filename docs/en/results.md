@@ -134,6 +134,13 @@ Gaussian beam values. Diffraction at the edge of the lens is not modelled. A tar
 a pair of beams reads the light through the lens. To read the light beside it, name its `path_id`
 (`path_id_a` or `path_id_b` for a pair). A `power_W` or `coherent_power_W` target takes both beams.
 
+In `ray_data.json`, find the path with `branch_kind` equal to `BESIDE`. Its `branch_surface_id`
+identifies the face it passed beside. In a full recording, match its `parent_path_id` and each pupil
+sample's `ray_index` to the parent ray marked `NOT_FOLLOWED`. That end applies to the parent path.
+The child continues the sample. The child's `chief.physical` is false at each step because its
+axis is only a reference. Skip these points when counting light incident on a surface.
+Older recordings can lack the branch and physical flags.
+
 The same beam can contribute bounds on several legs of its path. Their sum can exceed
 the launched power even at an absorbing detector. Never add this diagnostic to
 `total_power_W` or treat it as a loss. Check conservation in `results power-budget`.
@@ -194,6 +201,11 @@ part. `outcome.execution.budgets.exhausted_by_phase.untraced_light` names the Pr
 the probe budget comes from, `max_paths` or `max_trace_steps`. To follow ghost light further,
 declare the power target it matters for, or use `os-optics results ghosts`.
 
+The Project's `compute_budget` also controls source sampling. An input that exceeds a sampling limit is refused.
+Use `os-optics capabilities` to see the meaning and preflight cost of each setting. Increase `max_lower_boxes`,
+`max_region_boxes` or `max_path_boxes` for tighter bounds on light intercepted before a plane. Increase
+`max_deeper_passes` to allow more probe traces when faint light leaves a power rating undecided.
+
 A valid request that states something outside the traced model is refused with status
 `OUT_OF_MODEL_SCOPE`: exit 3 under `requirements` and `aggregate`, 1 under `execution`.
 `validate` exits 1 for input that is not a valid request, under every contract.
@@ -238,6 +250,12 @@ os-optics view run
 os-optics view run --write-html view.html
 os-optics view run --snapshot shots
 ```
+
+To draw the beam trace and its footprints without tracing extended emitters or scattered light, run
+`os-optics project evaluate project.json --outputs primary_view --scene-out preview.json`.
+The scene reports `beam_scope: PRIMARY_ONLY`. A design lit only by an extended emitter has no beams in
+this preview. Select `view` to include sampled rays. Both modes keep the usual export mesh for `--glb-out`.
+For a lighter on-screen copy, pass `display=True` to `json_api.optical_scene_glb(scene)`.
 
 The browser viewer includes camera presets, selectable components, beam visibility controls, and English/Chinese labels. It follows the system's light or dark appearance, 3D scene included; add `?theme=light` or `?theme=dark` to the page address to choose one. On the light scene each beam keeps its wavelength's colour, darkened only as far as it needs to stay readable. **Save PNG** and `--snapshot` always draw the run's own figure colours, whichever theme the page shows. Snapshots include orthographic PNG views, `scene_summary.json`, and a legend.
 

@@ -116,6 +116,12 @@ os-optics results freshness run --project project.json
 针对单束光或一对光束的目标读取穿过透镜的光；若要读取透镜旁边的光，请指定其 `path_id`（光束对用 `path_id_a` 或 `path_id_b`）。
 `power_W` 和 `coherent_power_W` 目标则计入两束光。
 
+在 `ray_data.json` 中查找 `branch_kind` 为 `BESIDE` 的路径。`branch_surface_id` 标出它绕过的面。
+在完整记录中，可用该路径的 `parent_path_id` 和每条瞳面采样光线的 `ray_index` 匹配父路径中
+标记为 `NOT_FOLLOWED` 的光线。该标记仅表示父路径停止追迹，子路径继续追迹同一条采样光线。
+子路径的轴线仅作参考，因此每一步的 `chief.physical` 均为 `false`。统计表面入射光时请跳过这些点。
+旧版记录可能缺少分支信息和主光线标记。
+
 同一束光可能在多段光路上分别贡献上界。即使观测面吸收光，这些上界的合计也可能超过输入功率。
 请勿将诊断值与 `total_power_W` 相加或当作损耗。核对能量守恒请看 `results power-budget`。
 判断观测面功率时请看 `quantity_state` 和给出的上下界。功率超出模型范围，或
@@ -165,6 +171,11 @@ JSON 摘要在 `exit_contract` 中注明所用规则。无法修改命令行的�
 `max_paths` 或 `max_trace_steps`。要进一步跟随鬼像光，请声明与之相关的功率目标，或使用
 `os-optics results ghosts`。
 
+Project 的 `compute_budget` 还控制光源采样。超出采样限额的输入会被拒绝。
+使用 `os-optics capabilities` 可查看每个设置的含义和预估计算开销。可调高 `max_lower_boxes`、
+`max_region_boxes` 或 `max_path_boxes`，以收紧光束到达观测面前被截获的功率界限。
+若微弱光导致功率额定值无法判定，可调高 `max_deeper_passes` 以允许更多轮探测追迹。
+
 有效请求若声明了追迹模型之外的内容，会以状态 `OUT_OF_MODEL_SCOPE` 被拒绝：在 `requirements` 和
 `aggregate` 下退出码为 3，在 `execution` 下为 1。对于不是有效请求的输入，`validate` 在任何规则下都以 1 退出。
 
@@ -202,6 +213,12 @@ os-optics view run
 os-optics view run --write-html view.html
 os-optics view run --snapshot shots
 ```
+
+若只需显示光束路径及其在观测面上的光斑，可运行
+`os-optics project evaluate project.json --outputs primary_view --scene-out preview.json`。
+场景标有 `beam_scope: PRIMARY_ONLY`，不追迹扩展光源或散射光。若设计中只有扩展光源，预览中就没有光束。
+选择 `view` 可包含采样光线。两种模式下，`--glb-out` 均使用常规导出网格。
+如需较小的屏幕显示文件，可向 `json_api.optical_scene_glb(scene)` 传入 `display=True`。
 
 浏览器查看器提供预设视角、元件选择、光束显隐和中英文标签。它跟随系统的浅色或深色外观，3D 场景也一起切换；在页面地址后加 `?theme=light` 或 `?theme=dark` 可指定其一。浅色场景中每条光束保留其波长的颜色，只在需要保持清晰可读时加深。**保存 PNG** 和 `--snapshot` 始终按运行本身的图像配色绘制，与页面当前的主题无关。截图输出包含正交视图 PNG、`scene_summary.json` 和图例。
 

@@ -41,6 +41,7 @@ from ...units import NM_TO_MM
 from ..surfaces.geometry import support_of
 from .. import apertures
 from .decisions import Leg, flow_stretch
+from .operations import BoxBudget
 from .share_bounds import _box_terms, _linear_ranges_of, _radius_ranges, _sag_ranges_between, _wall_contact
 
 Array = NDArray[np.float64]
@@ -52,8 +53,6 @@ LOWER_CELL_DEPTH = 3
 #: where a line may meet the surface (with a stretch on either side) cut again into LOWER_STRETCHES
 LOWER_ZONE_STRETCHES = 256
 LOWER_STRETCHES = 1024
-#: ``possible_meeting_share`` cuts a cell again only while that weighs at most this many boxes
-LOWER_BOX_BUDGET = 1_500_000
 #: the stopping side of a surface: either side (an absorber)
 EITHER_SIDE = 0
 
@@ -70,16 +69,18 @@ def _mass(below: list[float], lo: NDArray[np.intp], hi: NDArray[np.intp]) -> Arr
     return np.array([max(below[b] - below[a], 0.0) for a, b in zip(lo.tolist(), hi.tolist())])
 
 
-def certain_meeting_share(surf: SurfaceG, leg: Leg, k_sigma: float | None, stop_side: int, cfg: NumericalConfig) -> float:
+def certain_meeting_share(surf: SurfaceG, leg: Leg, k_sigma: float | None, stop_side: int, cfg: NumericalConfig,
+                          budget: BoxBudget) -> float:
     """A lower bound of the fraction of the beam of ``leg`` (the leg to the observation plane: its end plane) whose
     energy-flow lines certainly meet ``surf`` first, from its side ``stop_side`` (+1 / -1: the sign of ``F`` there;
     ``EITHER_SIDE``: any), before the plane (module docstring). 0 where nothing is certain (no stated ``K``, a leg
     without a finite end plane, a support other than a circle or a rectangle, a surface with holes, no stretch)."""
-    share = _meeting_share(surf, leg, k_sigma, stop_side, cfg, False)
+    share = _meeting_share(surf, leg, k_sigma, stop_side, cfg, budget, False)
     return 0.0 if share is None else share
 
 
-def possible_meeting_share(surf: SurfaceG, leg: Leg, k_sigma: float | None, cfg: NumericalConfig, limit: float | None = None) -> float | None:
+def possible_meeting_share(surf: SurfaceG, leg: Leg, k_sigma: float | None, cfg: NumericalConfig, budget: BoxBudget,
+                           limit: float | None = None) -> float | None:
     """An upper bound of the fraction of the beam of ``leg`` whose energy-flow lines may meet ``surf`` before the plane the
     leg ends at: the mass of the cells of the profile within ``K`` radii one of whose boxes, on a stretch of the chief ray
     from where the lines may leave their start surface to where they may still lie before the plane, may lie past the plane
@@ -90,12 +91,12 @@ def possible_meeting_share(surf: SurfaceG, leg: Leg, k_sigma: float | None, cfg:
     stated ``K``, a leg without a finite end plane, a support other than a circle or a rectangle, no stretch).
     ``limit``: a caller that needs the share only below ``limit`` gets ``limit`` itself for a larger one, mostly after
     few cuts: the cells whose lines all meet the surface count in the share however finely they are cut."""
-    share = _meeting_share(surf, leg, k_sigma, EITHER_SIDE, cfg, True, limit)
+    share = _meeting_share(surf, leg, k_sigma, EITHER_SIDE, cfg, budget, True, limit)
     return share if limit is None or share is None else min(share, limit)
 
 
-def _meeting_share(surf: SurfaceG, leg: Leg, k_sigma: float | None, stop_side: int, cfg: NumericalConfig, possible: bool,
-                   limit: float | None = None) -> float | None:
+def _meeting_share(surf: SurfaceG, leg: Leg, k_sigma: float | None, stop_side: int, cfg: NumericalConfig, budget: BoxBudget,
+                   possible: bool, limit: float | None = None) -> float | None:
     """``certain_meeting_share`` (``possible`` false) or ``possible_meeting_share`` (at least ``limit``: ``limit``); ``None``: not
     computed."""
     if k_sigma is None or not math.isfinite(leg.length) or leg.end_offset is None or surf.geometry not in ("plane", "sag", "sphere"):
@@ -281,6 +282,8 @@ def _meeting_share(surf: SurfaceG, leg: Leg, k_sigma: float | None, stop_side: i
     # the zone of the chief ray where a line of the profile may meet the surface, from a coarse cut, then cut finely there
     # (a share from above needs no fine cut: a coarse box is only wider. The boxes of the whole profile hold those of its
     # cells, which therefore meet nothing outside the stretches where the whole profile may meet the surface)
+    if not budget.take((1 if possible else len(cells)) * (len(cuts) - 1)):
+        return None
     zone = boxes(np.array([[0, fine, 0, fine]], dtype=np.intp))[4][0] if possible else boxes(cells)[0].any(axis=0)
     if not bool(zone.any()):
         return outside
@@ -296,12 +299,15 @@ def _meeting_share(surf: SurfaceG, leg: Leg, k_sigma: float | None, stop_side: i
     below: list[float] | None = None  # (``_below`` of every grid edge, once the first cell is weighed)
     total = 0.0
     for level in range(LOWER_CELL_DEPTH + 1):
+        if not budget.take(len(cells) * (len(cuts) - 1)):
+            # Only the lines already certified can count toward the minimum. For a maximum all unresolved light may cross.
+            return None if possible else total
         if possible:
             _, plus, minus, on, meets = boxes(cells)
             may = meets.any(axis=1)
             # (the cells that may meet it count whole at the last level, or once cutting them again would weigh more than
-            # LOWER_BOX_BUDGET boxes on the whole stretch)
-            last = level == LOWER_CELL_DEPTH or 4 * int(may.sum()) * LOWER_ZONE_STRETCHES > LOWER_BOX_BUDGET
+            # cfg.max_lower_boxes boxes on the whole stretch)
+            last = level == LOWER_CELL_DEPTH or 4 * int(may.sum()) * LOWER_ZONE_STRETCHES > cfg.max_lower_boxes
             sure = may if last else np.zeros(len(cells), dtype=bool)
         else:
             last = False

@@ -1305,6 +1305,7 @@ class OpticalSimulationSceneV1(StrictContractModel):
     builder: ViewBuilderRefV1
     elements: tuple[SceneElementV1, ...]
     observation_planes: tuple[ObservationPlaneV1, ...] = ()
+    beam_scope: Literal["PRIMARY_ONLY"] | None = Field(None, description="Primary beam trace only, excluding sampled emission and scatter.")
     beam_paths: tuple[BeamPathV1, ...] = ()
     axis_markers: tuple[AxisMarkerV1, ...] = ()
     display_media: tuple[DisplayMediumV1, ...] = Field((), description="The Engine materials of the run, ordered by id: what a viewer draws glass with.")
