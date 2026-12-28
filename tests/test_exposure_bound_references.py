@@ -333,6 +333,52 @@ def test_a_fold_before_a_lens_hides_no_light_the_lens_holds(fold):
     assert {i.location for i in _withheld(result) if i.numerical_context["cause"] == "LIGHT_HELD_IN_LENS"} == {"surface:L/front", "surface:L/back"}
 
 
+def test_weak_turn_can_feed_a_lossless_lens_return():
+    """A 0.9% mirror takes a window ghost into an R8 lens (#31). Trace 512 internal visits independently.
+    Each face gets at least 256 times the power transmitted by the entry face."""
+    half = math.sqrt(0.5)
+    window = B.window("W", position=(0.0, 0.0, 0.0), axis=(half, -half, 0.0), thickness_mm=3.0, clear_radius_mm=12.7, material="GLASS")
+    window = _coat(window, _constant(1e-12))
+    mirror = B.mirror_for_reflection("M", position=(0.0, 30.0, 0.0), d_in=(0.0, 1.0, 0.0), d_out=(1.0, 0.0, 0.0))
+    mirror = _coat(mirror, _constant(0.009))
+    turn = math.radians(-34.5751)
+    axis, across = (math.cos(turn), math.sin(turn), 0.0), (-math.sin(turn), math.cos(turn), 0.0)
+    offset = 8 - math.sqrt(64 - 6.1726**2) - 5.8608
+    middle = tuple(p - offset * a - 6.1726 * b for p, a, b in zip((30.0, 30.0, 0.0), axis, across))
+    lens = _lens("L", 0.0, 8.0, -8.0, 11.7216, 7.69, position=middle, axis=axis)
+    project = _project(_laser((-50.0, 0.0, 0.0), (1.0, 0.0, 0.0)), window, mirror, lens)
+    tree = _RayTree(project)
+    point, direction = [0.0, 5.0, 0.0], [0.0, 1.0, 0.0]
+    power = 1.0
+    visits = {"L/front": 0, "L/back": 0}
+    for visit in range(514):
+        _, k, point = tree.hit(point, direction)
+        surface = tree.surfaces[k][0].surface_id
+        ways = tree.onward(k, point, direction)
+        if visit >= 2:
+            visits[surface] += 1
+            assert len(ways) == 1 and ways[0][1] == 1.0
+        direction, amplitude = ways[-1]
+        direction = [v / math.sqrt(_dot(direction, direction)) for v in direction]
+        power *= amplitude**2
+    assert visits == {"L/front": 256, "L/back": 256}
+    assert 256 * power == pytest.approx(2.29824)
+    for sid in ("L/front", "L/back"):
+        assert 256 * power > tree.gains.crossings(sid) * tree.gains.power_factor(sid)
+    for maximum in (None, 1.0):
+        result = run(_rated(project, maximum=maximum))
+        assert _bounds(result)["L/front"] is None and _bounds(result)["L/back"] is None
+        assert {i.location for i in _withheld(result) if i.numerical_context["cause"] == "LIGHT_HELD_IN_LENS"} == {"surface:L/front", "surface:L/back"}
+
+
+def test_lens_screen_exhaustion_leaves_the_bound_open(monkeypatch):
+    monkeypatch.setattr(lens_bodies, "MAX_LIVE_RAYS", 0)
+    result = run(_rated(_fed_at(0.0)))
+    assert _bounds(result)["L/front"] is None and _bounds(result)["L/back"] is None
+    assert {i.location for i in _withheld(result) if i.numerical_context["cause"] == "LENS_RETURN_SCREEN_INCOMPLETE"} == {
+        "surface:L/front", "surface:L/back"}
+
+
 def test_light_a_prism_turns_into_a_lens_is_followed():
     """The entrance face's transmission, left out of the trace, is turned by total internal reflection in a right-angle prism and
     reaches a lens that holds it."""
