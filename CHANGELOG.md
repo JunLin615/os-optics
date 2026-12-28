@@ -5,6 +5,10 @@ Earlier releases are summarized in `src/os_optics/_version.py` and on
 
 ## Unreleased
 
+Imaging accepts `mtf_only` for diffraction MTF scans. It skips the PSF map where every grid supplies a
+smooth pupil and otherwise uses an internal map with the usual sampling limits. This option alone leaves
+the imaging analysis version unchanged.
+
 Changes merged to `main` since 0.19.0. `main` still reports `__version__` 0.19.0, so a run made from `main` differs from a
 0.19.0 run in `engine_build_id`, and in the analysis or model versions named below where one moved.
 
