@@ -636,7 +636,8 @@ def test_an_attached_plane_is_posed_in_its_instrument_frame():
     screen["pose"] = {"position_mm": [SCREEN_X, 0.0, 0.0], "quaternion_wxyz": [1.0, 0.0, 0.0, 0.0]}  # a design-frame pose
     run = _run(ProjectDocumentV2.model_validate(document))
     [missed] = [i for i in run.result.issues if i.code == "OBSERVATION_NOT_REACHED"]
-    assert "attached to 'CAM'" in missed.suggested_action and "local frame" in missed.suggested_action
+    assert missed.numerical_context["attached_to"] == "CAM"
+    assert missed.numerical_context["pose_frame"] == "COMPONENT_LOCAL"
 
     screen["pose"] = {"position_mm": [0.0, 0.0, -2.0], "quaternion_wxyz": [1.0, 0.0, 0.0, 0.0]}  # 2 mm in front of the camera
     project = ProjectDocumentV2.model_validate(document)

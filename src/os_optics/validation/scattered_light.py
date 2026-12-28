@@ -152,8 +152,7 @@ def scatter_issues(trace: TraceOutput, library: MaterialLibrary, scattered: Scat
             f"{ev.scattering_per_mm:.6g} /mm) and not followed: it may reach any plane, whose power is then not complete",
             location=f"material:{medium}", scattered_power_W=power, scattering_coefficient_per_mm=ev.scattering_per_mm,
             anisotropy_g=ev.anisotropy_g,
-            suggested_action="read power_upper_bound_W and untraced_power_W of the planes; the transmitted beams carry "
-                             "exp(-(absorption + scattering) x path) of their power"))
+            suggested_action="Read power_upper_bound_W and untraced_power_W on the observation planes."))
     return issues
 
 

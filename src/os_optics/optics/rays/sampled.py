@@ -337,8 +337,7 @@ class SampleTracer(Tracer):
             f"per declared sample): {untraced_W:.4g} W ({_PERCENT * fraction:.4g} % of the emitted power) was not traced, which the "
             "results do not include", budget=["max_interactions_per_path"], untraced_power_W=untraced_W,
             untraced_power_fraction=fraction, phase="primary", affected_source_ids=sorted({i.source_id for i in self.out.inputs}),
-            suggested_action="reduce what multiplies the rays (partially reflecting surfaces facing each other) or raise "
-                             "max_interactions_per_path"))
+            suggested_action="Raise max_interactions_per_path to increase the sample step budget."))
 
     # --------------------------------------------------------------------------------- what a ray records instead
     def _issue(self, issue: ValidationIssue) -> None:

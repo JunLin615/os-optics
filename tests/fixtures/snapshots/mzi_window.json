@@ -444,7 +444,7 @@
     ]
    },
    "status": "NOT_APPLICABLE",
-   "suggested_action": "state a coating on these surfaces whose reflectance bound is below 1"
+   "suggested_action": "Inspect return_pair_saturation and return_pair_angles_deg in numerical_context."
   },
   {
    "affected_targets": [],
@@ -470,7 +470,7 @@
     ]
    },
    "status": "NOT_APPLICABLE",
-   "suggested_action": "state a coating on these surfaces whose reflectance bound is below 1"
+   "suggested_action": "Inspect return_pair_saturation and return_pair_angles_deg in numerical_context."
   }
  ],
  "layout": null,
@@ -642,7 +642,7 @@
   "prng_id": null,
   "project_hash_identity_masked": "52e496c6f4eddab769c2d61c96fb58a536f69937d5e2eac304436917d33df42c",
   "random_seed": null,
-  "result_hash": "5385391d424abf2dadb94d7e76d7cabfd7238ddfb081f412b088ba9bc179d831",
+  "result_hash": "5da382d71cb7d1e09fa6471d97cc6711cb39cc417273b81cc6576a82aefe1aa4",
   "trace_hash": "ca26a5a870529b3c43cfcaf71ccdf427b850cab5227c40761e0cff03c7f590de",
   "warnings": [
    "EXPOSURE_BOUND_WITHHELD: The power upper bound on the plane port_x is withheld at 532 nm because MA/face and MB/face return left-out light with a round-trip gain bound of 1.",

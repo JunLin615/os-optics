@@ -342,8 +342,7 @@ class Observations:
                     ErrorCode.INCOMPLETE_ENVELOPE, Status.WARNING,
                     f"at most {beside:.3g} of the annular beam's power ({beside * pk.chief_power():.4g} W) may fall beside the "
                     f"active area of observation {oid!r} (less than capture_min_power_fraction); its whole power is counted",
-                    location=f"observation:{oid}", path_id=pk.path_id, annulus_power_beside_bound=beside,
-                    suggested_action="use a larger active area if the bound matters"))
+                    location=f"observation:{oid}", path_id=pk.path_id, annulus_power_beside_bound=beside))
         else:
             annulus = None
         area_share, sampling = None, pk.sampling

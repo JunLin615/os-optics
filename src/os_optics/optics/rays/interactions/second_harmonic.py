@@ -187,8 +187,7 @@ class SecondHarmonic:
             self.accounting.issue(make_issue(ErrorCode.NONLINEAR_CONVERSION_OUT_OF_SCOPE, Status.OUT_OF_MODEL_SCOPE,
                                    f"the second harmonic generated in {surf.owner_id} is out of model scope: {'; '.join(reasons)}",
                                    location=location, path_id=pk.path_id, wavelength_nm=pk.wavelength_nm,
-                                   suggested_action="keep the conversion inside the second-harmonic model's conditions "
-                                   "('os-optics results nonlinear' lists each pass's checks)"))
+                                   suggested_action="Use os-optics results nonlinear to inspect each pass and its model checks."))
             if surf.surface_id not in pk.power_scope:
                 pk.power_scope = (*pk.power_scope, surf.surface_id)
 

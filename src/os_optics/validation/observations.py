@@ -480,13 +480,12 @@ def build_observation_results(
             ctx: dict = {}
             if missed and ap is not None:
                 ctx = {"beams_crossing_outside_active_area": len(missed), "nearest_miss_mm": min(_miss_distance(r, ap) for r in missed)}
+            if surf.owner_id != "observation":
+                ctx.update(attached_to=surf.owner_id, pose_frame="COMPONENT_LOCAL")
             issues.append(make_issue(ErrorCode.OBSERVATION_NOT_REACHED, Status.NOT_APPLICABLE,
                                      "no beam reaches this observation plane's active area" if missed else "no beam reaches this observation plane",
                                      location=f"observation:{oid}",
-                                     suggested_action="check the beam path, apertures and element orientations upstream, or recentre the detector"
-                                     + ("" if surf.owner_id == "observation" else
-                                        f"; this plane is attached to {surf.owner_id!r}, so its pose is in that component's "
-                                        "local frame (the identity pose puts it at the component's position), not in the design frame"),
+                                     suggested_action="Inspect the paths and crossings with os-optics results rays RUN.",
                                      **ctx))
         spectral: dict[float, float] = {}
         # (a wavelength some of whose light's power is out of model scope: the surfaces, ArrivalResult.power_out_of_scope_at)
@@ -993,9 +992,8 @@ def grade_unlit_planes(observations: list[ObservationResult], issues: list[Valid
         capped = probe_capped and PROBE_BUDGET in fate.unknown_W
         larger = ("a larger max_paths or max_interactions_per_path" if not capped or SINK_PATH_LIMIT in fate.unknown_W else
                   "a larger max_interactions_per_path")
-        follow = (f"let the trace follow that light ({larger}, the issue that ended a "
-                  "path out of model scope, or a traced reflection / a beam that passes the aperture whole), then read "
-                  "this plane again" + (f"; if light should reach it: {issue.suggested_action}" if issue.suggested_action else ""))
+        follow = (f"For a trace limit, rerun with {larger}. "
+                  "Inspect untraced_causes for the other paths.")
         own = [action for kind, action in ((DIFFRACTED_BEAM, DIFFRACTED_BEAM_ACTION), (TURNED_LIGHT, TURNED_LIGHT_ACTION),
                                            (PAST_ACTIVE_AREA, PAST_ACTIVE_AREA_ACTION),
                                            (TURNED_LIGHT_RETURNING, TURNED_LIGHT_ACTION), (PROBE_BUDGET, probe_budget_capped_action()))

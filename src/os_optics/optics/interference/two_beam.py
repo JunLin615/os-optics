@@ -344,8 +344,7 @@ def _analyse_pair(a: ArrivalRecord, b: ArrivalRecord, cfg: NumericalConfig,
     if model == MIXED_SPECTRA:
         issue(ErrorCode.COHERENCE_UNDEFINED, Status.NOT_APPLICABLE,
               "the sources of this pair share a coherence group but state different spectra, one of them continuous, so the "
-              "pair's coherence quantities are not computed", source_ids=sorted({a.source_id, b.source_id}),
-              suggested_action="give the two sources the same spectral density, or put them in different coherence groups")
+              "pair's coherence quantities are not computed", source_ids=sorted({a.source_id, b.source_id}))
     elif isinstance(model, (LineCoherence, SpectrumCoherence)) and delay is not None:
         trains = sources.trains(a.source_id, b.source_id) if sources is not None else ()
         # (a revival anywhere the bounded delays allow; at the traced delay where no bound applies)
@@ -419,8 +418,7 @@ def _analyse_pair(a: ArrivalRecord, b: ArrivalRecord, cfg: NumericalConfig,
         # Informational for the overall status (NOT_APPLICABLE): only the coherence-dependent quantities are withheld, and
         # a target on one of them is UNKNOWN by itself (validation/metrics.py); every other two-beam quantity stands.
         issue(ErrorCode.COHERENCE_UNDEFINED, Status.NOT_APPLICABLE,
-              "the source coherence is not declared (coherence_length_mm or linewidth_nm): fringe visibility, peak "
-              "irradiance and the coherence metrics are not computed for this pair; other two-beam quantities are unaffected",
+              "Undeclared source coherence leaves fringe visibility, peak irradiance and coherence metrics unknown for this pair.",
               source_ids=sorted({a.source_id, b.source_id}),
               suggested_action="declare the source's coherence_length_mm or linewidth_nm (from the laser's data sheet)")
 

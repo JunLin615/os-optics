@@ -74,7 +74,7 @@
     "loss_fraction": 0.011108996538242266
    },
    "status": "WARNING",
-   "suggested_action": "enlarge the clear aperture or reduce the beam radius"
+   "suggested_action": "Read the power lost at the aperture in the power ledger."
   }
  ],
  "layout": null,
@@ -246,7 +246,7 @@
   "prng_id": null,
   "project_hash_identity_masked": "5d2bd68bf1aee2906fac0ebf0cf4344233bc22b1a0b73ac4bd4ddcd67f7fa8e5",
   "random_seed": null,
-  "result_hash": "3e5b88d74c7c227b109c9d22223c386a75980ced8756426293fccfc50b7c1f87",
+  "result_hash": "f126d2a5806cc0edb7de18566022cdb488ada57e340ddeae05d9dd75ebf1ccd8",
   "trace_hash": "b8a484b0f086fc71799ba2bdd34833319b22d537fcfee68512058db97046d29d",
   "warnings": [
    "GAUSSIAN_TRUNCATION: aperture truncates 0.01111 of the beam power"

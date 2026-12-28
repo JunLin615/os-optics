@@ -924,7 +924,7 @@
     "untraced_source_lines": 0
    },
    "status": "WARNING",
-   "suggested_action": "reduce what multiplies the beam paths: partially reflecting surfaces facing each other (each reflection back and forth doubles them), spectral lines per source, or sources"
+   "suggested_action": "Raise the limits listed in numerical_context.budget and run the trace again."
   },
   {
    "affected_targets": [],
@@ -1144,7 +1144,7 @@
   "prng_id": null,
   "project_hash_identity_masked": "582ef478f90c10c5022d93a3fee30f0740999ea0fd449fe81e541a024c5ee3d5",
   "random_seed": null,
-  "result_hash": "a4729476143fbe5334c0fee661dfdbb88f4e6928cf07c1d928f2fd15bc40b878",
+  "result_hash": "df4633754caacca42899660b7e853449037c832712115bbc0e14cd539b6bcf69",
   "trace_hash": "67f875f166d718f8bcf4ec9100c1c8e5abf08036dbdbb3cbb1759c6c80bd4ad4",
   "warnings": [
    "MAX_PATHS: the run's trace budget was reached (13 trace steps): 2 beam branches not traced, 1 beam path cut short; they carry 0.00025 W (25 % of the launched power), which the results do not include"

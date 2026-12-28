@@ -176,22 +176,11 @@ _CAUSE_TEXT = {
     PROBE_SCATTERED: "{w} W of untraced light was scattered by a surface or a medium and is not followed",
 }
 _ORDER = UNKNOWN_FATE_SINKS + REACH_KINDS
-#: What a finite bound of a plane no traced beam reaches decides (``validation/metrics.py`` ``_no_arrival``, decision B7):
-#: a power target only in the direction the bound proves; nothing else.
-BOUND_DECIDES = ("a finite bound decides a power target on this plane only in the direction it proves (a maximum at or above "
-                 "it is met, a minimum above it is not); other power limits and beam metrics are not decided")
-#: What makes a plane only part of a traced beam reaches (``PARTIAL_CROSSING``) readable, and what its bound decides.
-PARTIAL_CROSSING_PLACEMENT = "place the plane where the beam's chief ray crosses it, or outside the beam's envelope, to read its power"
-PARTIAL_CROSSING_ACTION = f"{PARTIAL_CROSSING_PLACEMENT}; {BOUND_DECIDES}"
-#: What takes away light a surface beside a beam's chief ray turns out of it (``TURNED_LIGHT``), and what its bound decides.
-TURNED_LIGHT_ACTION = ("move the element beside the beam, or the beam, until the beam clears it by more of its radius, or make the beam "
-                       f"narrower there; {BOUND_DECIDES}")
-#: What takes away light that passes beside an absorbing plane's active area (``PAST_ACTIVE_AREA``), and what its bound decides.
-PAST_ACTIVE_AREA_ACTION = ("give the absorbing plane the beam ends on a larger active area, center it on the beam, or make the beam narrower "
-                           f"there; {BOUND_DECIDES}")
-#: What makes a plane readable behind a severe hard-edge truncation (``DIFFRACTED_BEAM``), and what its bound decides.
-DIFFRACTED_BEAM_ACTION = ("open the aperture until the beam keeps its Gaussian state, or place the plane where this source line lights it; "
-                          f"{BOUND_DECIDES}")
+#: Inspect the available bounds without prescribing changes to the optical design.
+PARTIAL_CROSSING_ACTION = "Read power_upper_bound_W and partial_before_surface_ids for this crossing."
+TURNED_LIGHT_ACTION = "Inspect the turned light in the monitor's followed_light and untraced_light fields."
+PAST_ACTIVE_AREA_ACTION = "Inspect the absorbing plane's outside_active_area readings."
+DIFFRACTED_BEAM_ACTION = "Read power_upper_bound_W and the diffraction contribution in followed_light."
 #: Kinds of light that may reach a plane whose power there the probe traces measured (every crossing): a finite amount.
 FOLLOWED_REACH_KINDS = frozenset({SINK_UNTRACED_REFLECTION, SINK_UNTRACED_TRANSMISSION, SINK_CLIPPED, SINK_APERTURE_TRUNCATION,
                                   ACTIVE_AREA_TAIL, PARTIAL_CROSSING, TURNED_LIGHT, PAST_ACTIVE_AREA, DIFFRACTED_BEAM})

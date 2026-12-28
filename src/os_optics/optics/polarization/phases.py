@@ -78,7 +78,7 @@ class PhaseEvaluator:
                     "the coating's stated phases do not cover this wavelength: the interface's own phases are used, and the "
                     "phase of this pass is not stated",
                     location=location, wavelength_nm=wavelength_nm, valid_wavelength_nm=[lo, hi],
-                    suggested_action="restrict the operating wavelength or state the phases over it")
+                    suggested_action="Supply measured phases at this wavelength.")
             wl = min(max(wavelength_nm, lo), hi)
             values = {name: None if column is None else float(np.interp(wl, nodes, column)) for name, column in self._columns.items()}
         return PhaseValues(r_s=values["reflection_s_rad"], r_p=values["reflection_p_rad"], t_s=values["transmission_s_rad"],
