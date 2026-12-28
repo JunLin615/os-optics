@@ -114,7 +114,7 @@ from .sampled_light import (
     trace_sampled_light,
     underived_lines,
 )
-from .scattered_light import scatter_issues, scattered_reach, scattered_sources, trace_scattered_light
+from .scattered_light import scatter_issues, scattered_sources, trace_scattered_light
 from ..optics.interference.source_coherence import source_coherence
 from ..optics.interference.spectrum import source_spectra
 from .untraced import (FAINT_POWER, STORED_KINDS, PlaneReach, Probes, follow_untraced, merge_reach, partial_surfaces, plane_reach, probe_budget_issues,
@@ -599,8 +599,10 @@ def _plane_bounds_node(ev: _Evaluation) -> _Bounds:
         reach, reach_issues = plane_reach(trace, scene, lowered.library, readings.kept, readings.rejected, obs_ids, cfg, probes, gains,
                                           diffraction_roots(project, scene, _media(ev)), followed, run_budget=_probes_run_budget(ev),
                                           turned_light=_turned_light(ev))
-        reach = sampled_reach(reach, secondary.sampled, trace, obs_ids, cfg)
-        reach = scattered_reach(reach, secondary.scattered, obs_ids, cfg)
+        lines = list(secondary.sampled.lines) if secondary.sampled is not None else []
+        if secondary.scattered is not None:
+            lines.extend(item.line for item in secondary.scattered.lines)
+        reach = sampled_reach(reach, lines, obs_ids, cfg, _turned_light(ev))
         unknown_harmonics = tuple(sorted({c.harmonic_wavelength_nm for c in trace.nonlinear_conversions
                                           if c.status is Status.UNKNOWN}))
         observations = complete_power_by_wavelength(readings.observations, budget, cfg, reach, followed, unknown_harmonics)

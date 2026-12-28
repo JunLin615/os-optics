@@ -1787,9 +1787,13 @@ two lines, or between them and a Gaussian beam on the same plane. A Gaussian bea
 fluorescent or scattering re-emission law is not part of this source: power is emitted once, at the emitter.
 
 **Accounting.** Emitted power = the sum of the ledger's sinks for each line (`PowerBudgetLine.conserved`). Light a ray leaves behind at an
-interface whose reflection is not followed is booked `UNTRACED_REFLECTION` or `UNTRACED_TRANSMISSION`; it is not followed per ray, so it
-is stated on every plane as light that may reach it (`SAMPLED_RAY_BRANCH`, `power_complete` false, `power_upper_bound_W` on an absorbing
-plane; the plane's `value_basis` entry names the surfaces where it was left behind). A plane no ray of a line is counted on reads that line
+interface or mirror is booked `UNTRACED_REFLECTION` or `UNTRACED_TRANSMISSION`. For each line, surface, branch kind and medium,
+[SampleTracer](../../src/os_optics/optics/rays/sampled.py) keeps the power and encloses the origins and directions of these
+rays about the first ray. [The reach search](../../src/os_optics/validation/turned_light.py) follows each such group through
+further surfaces, including reflections, without a power cutoff. Only a plane the group may reach is charged its power
+(`SAMPLED_RAY_BRANCH`, `power_complete` false, upper bound on an absorbing plane). The cone can include extra directions.
+Bulk scattering, possible harmonic conversion and incomplete searches retain every plane. The same rule covers rays
+from scatter origins. [Tests](../../tests/test_sampled_branch_reach.py) compare a folded reflection with explicit tracing. A plane no ray of a line is counted on reads that line
 as a sampled zero: a `sampled_light` entry with `power_W` 0.0 and no counted crossing, and one ray's weight (`emitted_W / sample_count`) in
 the plane's `power_sampling_resolution_W`. Its power is `KNOWN`, never `KNOWN_ZERO` (a finite number of rays does not show it dark); a
 `power_W` limit within the resolution of the value is not decided, and more rays resolve smaller fractions.

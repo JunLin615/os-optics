@@ -45,6 +45,7 @@ from ..math.vectors import correctly_rounded_sum
 from ..optics import apertures
 from ..optics.materials.library import MaterialLibrary
 from ..optics.rays.records import TurnedShare
+from ..optics.rays.sampled import SampledBranch
 from ..scene.model import Scene
 from .resonance import (EITHER, NEGATIVE, OVERLAP_COS_RESOLUTION, POSITIVE, _angle, _asin, _cone, _cos_sin, _critical, _dot, _extent, _Face,
                         _face, _HALF_PI, _incidence, _kind, _Leg, _leg, _other, _overlap, _PI, _point, _reflected, _Scene, _side_from,
@@ -221,6 +222,28 @@ class TurnedLight:
                             if any(i in met for met in graph.met)}
             self._arrivals[id(share)] = (share, floor, arrivals)
         return graph
+
+    def sampled_reach(self, wavelength_nm: float, surface_id: str, medium: str, branch: SampledBranch) -> frozenset[str] | None:
+        """Reach of reflected or transmitted sample rays from one surface. A sample is a geometric ray, so its cone
+        contains only the spread of the recorded directions. Count all nonzero continuations and every possible
+        crossing. An unfinished search, conversion or curved path in a gradient medium leaves every plane possible."""
+        if medium in self.scene.gradients or medium in self.scene.nonlinear:
+            return None
+        if wavelength_nm not in self._scenes:
+            self._scenes[wavelength_nm] = _Scene(self.scene, self.library, wavelength_nm, self.faces)
+        sc = self._scenes[wavelength_nm]
+        i = self.index[surface_id]
+        d = _unit(branch.direction)
+        # Chord length on the unit sphere is 2 sin(angle / 2). Include roundoff of the unit directions.
+        spread = 2.0 * _asin(min(1.0, branch.chord / 2.0 + OVERLAP_COS_RESOLUTION))
+        patch = replace(_point(branch.position, branch.radius_mm, d), index=i, plane=self.faces[i].plane)
+        light = _Light(patch, _cone(d, spread, EITHER), sc.index(medium))
+        graph = self._spread(sc, _Graph(), [(-1.0, 0, 0, (i, EITHER, "sample"), light, 1.0, frozenset())],
+                             0.0, False, frozenset())
+        if graph is None or graph.may_convert or graph.dropped:
+            return None
+        return frozenset(self.scene.surfaces[j].interaction.observation_id or "" for j in self.planes
+                         if any(j in reached for reached in graph.reached))
 
     def beam_reach(self, wavelength_nm: float, centre, radius_mm: float, direction, reach_rad: float, medium: str, floor: float,
                    most_dropped: int) -> frozenset[str] | None:
