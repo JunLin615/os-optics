@@ -51,7 +51,7 @@ E2 (kernel port and derive)::
 E4 (local outputs)::
 
     projection.project_plan_package(revision: AssemblyPlanRevisionV1, context) -> AssemblyPreviewPackageV1
-        (part_ref = item_id; refuses USER_MECH plans with PLAN_USER_HARDWARE_NOT_PROJECTABLE)
+        (part_ref = item_id)
     detail.project_plan_detail(package, revision, context) -> AssemblyDetailPackageV1
         (refuses a scene with nothing to dimension with DRAWING_NOTHING_TO_DIMENSION)
     drawing.plan_drawing(plan_or_dir, out_dir, *, locale="en", diagnostic=False, revision=None) -> DrawingOutcome

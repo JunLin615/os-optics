@@ -216,11 +216,13 @@ os-optics view plan --finding f-1a2b3c4d5e6f                # frames the parts o
 os-optics assembly plan draw plan --out drawing             # the assembly drawing of your design (SVG and PDF)
 ```
 
-The preview package (manifest `3.1`) is bound to the plan revision and its design BOM. A plan that holds your own `USER-MECH` hardware has no preview package yet: the plan checks still run on it. `draw` writes the Detailed drawing (schema `4.2`) when the layout check passes. It refuses a plan with plan-level errors or unknown findings (`PLAN_HAS_FINDINGS`, which lists them), and with `--diagnostic` writes a diagnostic sheet for a layout check that did not pass (exit 2).
+The preview package (manifest `3.1`, scene `3.2`) binds the revision and its design BOM. The layout check includes your `USER-MECH-*` hardware. Mates retain the supplied diameter and depth. A declared box keeps its local corners and `USER_DECLARED` basis.
+
+Drawing `4.3` records plan findings by item or pair in `validation.plan_findings`. The independent layout result is `validation.status`. Ordinary drawing refuses blocking plan findings (`PLAN_HAS_FINDINGS`). Use `draw --diagnostic` to see a sheet with the errors or unknowns (exit 2). Both modes require dimensionable geometry.
 
 Check `drawable` in the `derive` summary or the output of `check` (including `--json` and `--out`). A `READY` plan can still have no dimensions. For example, if you supply L1 in the focus example, `drawable` is false and `remedy` is `SET_SUPPLY_OPENSCI`. Only a drawable plan gets a `draw` command in the derive summary. `derive --json` returns the stored revision unchanged.
 
-When `drawable` is false, `drawing_refusal` gives the reason code for ordinary drawing. A blocking plan finding takes precedence. If there are no dimensions, `drawing_reason` and `remedy` match the drawing error's details below. If only layout validation blocks a drawing, `diagnostic_available` is true and you can request `draw --diagnostic`.
+When `drawable` is false, `drawing_refusal` gives the reason code for ordinary drawing. A blocking plan finding takes precedence. If there are no dimensions, `drawing_reason` and `remedy` match the drawing error's details below. If a plan or layout finding blocks a drawing and the diagnostic sheet fits, `diagnostic_available` is true and you can request `draw --diagnostic`.
 
 Both checks lay out the views, dimensions, part numbers and notes in memory using the projected geometry and the default drawing language. They produce no drawing files. A check with custom tolerances reports the result for those tolerances. Run `check` with the default tolerances to match `draw`.
 
@@ -296,7 +298,7 @@ The design BOM lists every item, in lines `D1`, `D2`, ...: OpenSci optics, then 
 | 1 | done; the plan `HAS_ERRORS` (the revision or output is written; `derive` still writes the plan) |
 | 2 | done; the plan is `INCOMPLETE` (`draw`: a diagnostic sheet) |
 | 64 | usage error, or a file that cannot be read or written |
-| 65 | Refused due to an invalid Project or operation, missing mechanical catalog, `CONFIGURATION_NOT_SELECTED` on `run-optics`, `RUN_HAS_CONFIGURATIONS` on `--run`, `CONFIGURATION_UNKNOWN` on `derive --configuration`, or a drawing refusal (`PLAN_HAS_FINDINGS`, `DRAWING_NOTHING_TO_DIMENSION`, `PLAN_USER_HARDWARE_NOT_PROJECTABLE`, or a failed layout check without `--diagnostic`). No new revision or drawing files. Opening the plan may restore `plan.json`. |
+| 65 | Refused due to an invalid Project or operation, missing mechanical catalog, `CONFIGURATION_NOT_SELECTED` on `run-optics`, `RUN_HAS_CONFIGURATIONS` on `--run`, `CONFIGURATION_UNKNOWN` on `derive --configuration`, or a drawing refusal (`PLAN_HAS_FINDINGS`, `DRAWING_NOTHING_TO_DIMENSION`, or a failed layout check without `--diagnostic`). No new revision or drawing files. Opening the plan may restore `plan.json`. |
 | 66 | the plan directory is inconsistent |
 | 70 | an internal error of os-optics |
 

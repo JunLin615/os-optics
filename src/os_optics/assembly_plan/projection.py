@@ -4,8 +4,7 @@
 Project it binds and the public catalogs, the way OpenSci's server-side projector builds a delivered package from a
 resolution -- with no private input, so nothing needs redacting:
 
-1. refuse what the scene contract cannot carry: a translation stage or an item of the user's own hardware (``USER_MECH``,
-   ``PLAN_USER_HARDWARE_NOT_PROJECTABLE``; the plan-level checks still run on such a plan);
+1. reject a translation stage that has no static scene representation;
 2. parts: every item of a complete support chain (optic -> mount -> post -> holder -> board) and the board, with
    ``part_ref`` = the plan's ``item_id``, its identity, its design BOM line as ``commercial_line_ref`` (the customer's
    own optical table has none), its pose, support, datums, settings, fixation and geometry (the public mechanical
@@ -88,13 +87,13 @@ from .._vendor.shared_contracts.assembly_preview import (
     build_assembly_preview_package,
     dof_note_code,
     note_message,
-    required_scene_schema_version,
 )
 from .._vendor.shared_contracts.common.geometry import PoseV1
 from .._vendor.shared_contracts.common.hashes import HashProfile, HashRef, osc1_digest
 from .._vendor.shared_contracts.optical_design import (DofControlIntentV1, LocalValidationRecordV1, ProjectDocumentV2,
                                                         check_local_validation_binding, validated_project_ref)
 from .collision import verify_collision_binding
+from .._vendor.shared_contracts.assembly_preview.scene import LOCAL_SCENE_DESCRIPTION, ReservedBoxV1
 from .contract import (AssemblyPlanError, AssemblyPlanErrorCode, AssemblyPlanRevisionV1, ChainLinkKindV1, DofResultStatusV1,
                        DofResultV1, ItemIdentityKindV1, ItemRoleV1, MountingV1, PlanFactBasisV1, PlanItemV1,
                        ReservedEnvelopeV1 as PlanEnvelopeV1, SupplyReasonV1, SupplyV1)
@@ -388,11 +387,6 @@ class _Projection:
         self.c = context
         self.seat_fits: dict[str, dict[str, Any]] = {}
         self.items = {item.item_id: item for item in revision.items}
-        user = sorted(i.item_id for i in revision.items if i.identity.kind is ItemIdentityKindV1.USER_MECH)
-        if user:
-            raise _fail(AssemblyPlanErrorCode.PLAN_USER_HARDWARE_NOT_PROJECTABLE,
-                        "a plan with your own hardware (USER-MECH identities) has no preview package in this Engine; "
-                        "the plan checks still run", item_ids=user)
         project = context.project
         if project.content_hash() != revision.bindings.project.project_hash.digest:
             raise _fail(AssemblyPlanErrorCode.PROJECT_REJECTED, "the Project is not the one the plan revision binds",
@@ -455,7 +449,7 @@ class _Projection:
         beam, anchors = self._beam_reference(board, {p.part_ref for p in parts})
         dofs = self._dofs({p.part_ref for p in parts}, beam)
         scene = AssemblyPreviewSceneV1(
-            schema_version=required_scene_schema_version(beam.beam_axes),
+            schema_version="3.2", description=LOCAL_SCENE_DESCRIPTION,
             resolution=ResolutionSummaryV1(passed_checks=()),
             parts=tuple(parts),
             mates=mates,
@@ -676,6 +670,8 @@ class _Projection:
             return PartIdentityV1(opensci_sku=CUSTOMER_OPTICAL_TABLE_SKU, identity_kind=IdentityKindV1.CUSTOMER_SUPPLIED,
                                   display_name=name)
         namespace = IdentityKindV1.PUBLIC_OPTICAL_SKU if kind is ItemIdentityKindV1.OS_OPT else IdentityKindV1.COMMERCIAL_SKU
+        if kind is ItemIdentityKindV1.USER_MECH:
+            namespace = IdentityKindV1.USER_MECH
         return PartIdentityV1(opensci_sku=item.identity.opensci_sku, identity_kind=namespace,
                               display_name=item.identity.display_name)
 
@@ -744,10 +740,12 @@ class _Projection:
                 fastener = MateFastenerV1(kind=interface.fastener.kind.value,
                                           thread_designation=interface_thread(interface.fastener.thread))
             rows.append((a.item_id, link.datum_a, b.item_id, link.datum_b, _relative(frame_a, frame_b),
-                         interface.designation if interface is not None else None, fastener))
+                         interface, fastener))
         return tuple(MateV1(mate_ref=f"mate-{n}", part_a_ref=a, datum_a=da, part_b_ref=b, datum_b=db, b_in_a=pose,
-                            interface_designation=designation, fastener=fastener)
-                     for n, (a, da, b, db, pose, designation, fastener) in enumerate(sorted(rows, key=lambda r: r[:4]), start=1))
+                            interface_designation=interface.designation if interface else None, fastener=fastener,
+                            diameter_mm=interface.diameter_mm if interface else None,
+                            depth_mm=interface.depth_mm if interface else None)
+                     for n, (a, da, b, db, pose, interface, fastener) in enumerate(sorted(rows, key=lambda r: r[:4]), start=1))
 
     def _settings(self, part_items: list[PlanItemV1]) -> tuple[SettingV1, ...]:
         rows = [SettingV1(part_ref=i.item_id, kind=s.kind, value=s.value, unit=s.unit.value, basis=SETTING_BASIS[s.basis])
@@ -820,10 +818,12 @@ class _Projection:
         sku = item.identity.opensci_sku if catalog else None
         envelope = None
         if item.envelope is not None and (catalog or reason is CustomerSupplyReasonV1.NOT_IN_CATALOG):
-            diameter, z_min, z_max = envelope_cylinder(item.envelope)
-            envelope = ReservedEnvelopeV1(basis="CATALOG_DESIGN_GEOMETRY" if catalog else "PROJECT_DECLARED_GEOMETRY",
-                                          diameter_mm=_clean(diameter, POSITION_DECIMALS), z_min_mm=_clean(z_min, POSITION_DECIMALS),
-                                          z_max_mm=_clean(z_max, POSITION_DECIMALS))
+            source = item.envelope
+            if source.shape == "BOX":
+                envelope = ReservedBoxV1(shape="BOX", basis=source.basis.value, min_mm=source.min_mm, max_mm=source.max_mm)
+            else:
+                envelope = ReservedEnvelopeV1(basis=source.basis.value, diameter_mm=source.diameter_mm,
+                                              z_min_mm=source.z_min_mm, z_max_mm=source.z_max_mm)
         return CustomerSupplyV1(reason=reason, optical_role=role, opensci_sku=sku, orientation_wxyz=orientation,
                                 reserved_envelope=envelope)
 

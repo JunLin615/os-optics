@@ -209,11 +209,13 @@ os-optics view plan --finding f-1a2b3c4d5e6f                # 聚焦某个发现
 os-optics assembly plan draw plan --out drawing             # 你的设计的装配图（SVG 和 PDF）
 ```
 
-预览包（清单 `3.1`）绑定到方案修订版及其设计 BOM。包含你自己的 `USER-MECH` 硬件的方案暂时没有预览包，但方案检查仍然运行。布局检查通过时 `draw` 写出详细装配图（schema `4.2`）。方案有方案级错误或未知发现项时拒绝绘图（`PLAN_HAS_FINDINGS`，并列出这些发现项）；加 `--diagnostic` 时对未通过的布局检查写出诊断图（退出码 2）。
+预览包（清单 `3.1`、场景 `3.2`）绑定到方案修订版及其设计 BOM。布局检查涵盖你自己的 `USER-MECH-*` 硬件。配合关系保留已提供的直径和深度。声明的长方体保留局部坐标的两个对角点及 `USER_DECLARED` 依据。
+
+图纸 `4.3` 在 `validation.plan_findings` 中按条目或条目对记录方案发现项。布局检查的独立结果保存在 `validation.status` 中。方案有阻断项时，常规绘图会拒绝执行（`PLAN_HAS_FINDINGS`）。使用 `draw --diagnostic` 查看含错误或未知项的诊断图（退出码 2）。两种模式都需要能标注尺寸的几何体。
 
 查看 `derive` 摘要或 `check` 输出（含 `--json` 和 `--out`）中的 `drawable`，即可知道能否出图。状态为 `READY` 的方案也可能没有可标注的尺寸。例如，在 focus 示例中自行提供 L1 时，`drawable` 为 false，`remedy` 为 `SET_SUPPLY_OPENSCI`。只有能出图的方案才会在推导摘要中列出 `draw` 命令。`derive --json` 仍原样返回保存的修订版。
 
-`drawable` 为 false 时，`drawing_refusal` 给出常规绘图的拒绝码。阻止绘图的方案发现项优先。缺少可标注尺寸时，`drawing_reason` 和 `remedy` 与下文的绘图错误详情一致。如果只有布局检查阻止绘图，`diagnostic_available` 为 true，可用 `draw --diagnostic` 生成诊断图。
+`drawable` 为 false 时，`drawing_refusal` 给出常规绘图的拒绝码。阻止绘图的方案发现项优先。缺少可标注尺寸时，`drawing_reason` 和 `remedy` 与下文的绘图错误详情一致。如果方案或布局发现项阻止绘图且诊断图能排入图纸，`diagnostic_available` 为 true，可用 `draw --diagnostic` 生成诊断图。
 
 两项判断都采用投影得到的零件几何和默认绘图语言，在内存中排布视图、尺寸、零件编号和说明，不生成图纸文件。指定公差的 `check` 按所给公差判断。要和 `draw` 使用相同的公差，请使用默认值。
 
@@ -289,7 +291,7 @@ os-optics order quote bom.json
 | 1 | 完成；方案 `HAS_ERRORS`（修订版或输出已写入；`derive` 仍会写出方案） |
 | 2 | 完成；方案 `INCOMPLETE`（`draw`：诊断图） |
 | 64 | 用法错误，或文件无法读取或写入 |
-| 65 | 命令因无效的 Project 或操作、缺少机械目录、`run-optics` 遇到 `CONFIGURATION_NOT_SELECTED`、`--run` 遇到 `RUN_HAS_CONFIGURATIONS`、`derive --configuration` 遇到 `CONFIGURATION_UNKNOWN` 或绘图被拒绝而停止。绘图拒绝包括 `PLAN_HAS_FINDINGS`、`DRAWING_NOTHING_TO_DIMENSION`、`PLAN_USER_HARDWARE_NOT_PROJECTABLE` 和未加 `--diagnostic` 时布局检查未通过。不会写入新修订版或图纸。打开方案时可能恢复 `plan.json`。 |
+| 65 | 命令因无效的 Project 或操作、缺少机械目录、`run-optics` 遇到 `CONFIGURATION_NOT_SELECTED`、`--run` 遇到 `RUN_HAS_CONFIGURATIONS`、`derive --configuration` 遇到 `CONFIGURATION_UNKNOWN` 或绘图被拒绝而停止。绘图拒绝包括 `PLAN_HAS_FINDINGS`、`DRAWING_NOTHING_TO_DIMENSION` 和未加 `--diagnostic` 时布局检查未通过。不会写入新修订版或图纸。打开方案时可能恢复 `plan.json`。 |
 | 66 | 方案目录不一致 |
 | 70 | os-optics 内部错误 |
 

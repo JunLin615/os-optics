@@ -349,6 +349,15 @@ class DimensionV1(StrictContractModel):
 # -------------------------------------------------------------------------------------------- document
 
 
+class DrawingPlanFindingV1(StrictContractModel):
+    """A non-layout-validation finding of the bound plan. Empty item_ids means the whole plan."""
+
+    finding_id: str = Field(pattern=r"^f-[0-9a-f]{12}$")
+    code: str = Field(pattern=r"^[A-Z][A-Z0-9_]*$")
+    severity: Literal["ERROR", "UNKNOWN", "WARNING", "INFO"]
+    item_ids: tuple[PartRef, ...] = Field(max_length=2)
+
+
 class AssemblyDetailPackageV1(StrictContractModel):
     schema_id: Literal["opensci.assembly_detail.package"] = Field(ASSEMBLY_DETAIL_SCHEMA_ID, alias="schema")
     schema_version: Literal["3.1", "3.2"] = Field(
@@ -356,6 +365,7 @@ class AssemblyDetailPackageV1(StrictContractModel):
     usage: Annotated[DetailUsageTermsV1 | LocalDetailUsageTermsV1, Field(discriminator="scope")] = DetailUsageTermsV1()
     binding: DetailBindingV1
     release: DetailReleaseRefV1
+    plan_findings: tuple[DrawingPlanFindingV1, ...] | None = None
     dimensions: tuple[DimensionV1, ...] = Field(min_length=1, max_length=MAX_DIMENSIONS)
     customer_supplied_models: tuple[CustomerSuppliedModelV1, ...] = Field(
         (), max_length=MAX_DIMENSIONS, description="The catalog model of each customer-supplied catalog component, by instance id.")
@@ -367,6 +377,8 @@ class AssemblyDetailPackageV1(StrictContractModel):
 
     @model_validator(mode="after")
     def _check(self) -> AssemblyDetailPackageV1:
+        if self.plan_findings is not None and not self.binding.local:
+            raise ValueError("only local detail packages record plan findings")
         refs = [d.dim_ref for d in self.dimensions]
         if len(set(refs)) != len(refs):
             raise ValueError("dimension refs must be unique")

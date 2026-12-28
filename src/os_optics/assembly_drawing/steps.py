@@ -127,6 +127,8 @@ class CustomerRow:
     reserved: bool
     envelope: tuple[float, float, float] | None  # (diameter, z_min, z_max) of the reserved envelope
 
+    box_size: tuple[float, float, float] | None = None
+
     def result(self) -> dict:
         return {"design_instance_id": self.instance_id, "optical_role": self.role, "reason": self.reason,
                 **({"opensci_sku": self.sku} if self.sku else {}),
@@ -169,7 +171,10 @@ def customer_rows(facts: DrawingFacts, locale: str = "en") -> list[CustomerRow]:
         rows.append(CustomerRow(anchor.instance_id, supply.optical_role, supply.reason.value, supply.opensci_sku, name,
                                 model.display_name if model is not None and name is not None else None,
                                 position, local, axis, envelope is not None,  # type: ignore[arg-type]
-                                (envelope.diameter_mm, envelope.z_min_mm, envelope.z_max_mm) if envelope is not None else None))
+                                (envelope.diameter_mm, envelope.z_min_mm, envelope.z_max_mm)
+                                if envelope and envelope.shape == "CYLINDER" else None,
+                                tuple(hi - lo for lo, hi in zip(envelope.min_mm, envelope.max_mm, strict=True))
+                                if envelope and envelope.shape == "BOX" else None))
     return rows
 
 

@@ -48,10 +48,8 @@ Conventions a renderer needs:
   drawn thinner and fainter; its ``notes`` say when another input polarization would route it differently, or where
   its share is not a polarization-resolved value (``BeamAxisNoteV1``).
 
-Versions: ``schema_version`` ``"3.0"`` or ``"3.1"``. Scene 3.1 adds a beam axis's ``segment_roles`` and ``notes``; a
-scene uses 3.1 exactly when one of its beam axes carries them (``required_scene_schema_version``), so every other scene
-stays a 3.0 document, byte for byte, that readers of 3.0 (opensci-engine before 0.8.0) open. A 3.0 document with a 3.1
-field is refused, naming the fields. A reader of 3.1 reads both.
+Versions 3.0 and 3.1 retain their commercial description. Version 3.2 describes a local plan with its own hardware,
+interface dimensions and declared geometry.
 """
 
 from __future__ import annotations
@@ -76,7 +74,10 @@ ASSEMBLY_PREVIEW_SCENE_SCHEMA_ID: Literal["opensci.assembly_preview.scene"] = "o
 ASSEMBLY_PREVIEW_SCENE_SCHEMA_VERSION: Literal["3.0"] = "3.0"
 #: The scene version that adds a beam axis's ``segment_roles`` and ``notes``.
 ASSEMBLY_PREVIEW_SCENE_SCHEMA_VERSION_3_1: Literal["3.1"] = "3.1"
-ASSEMBLY_PREVIEW_SCENE_SCHEMA_VERSIONS: tuple[str, ...] = (ASSEMBLY_PREVIEW_SCENE_SCHEMA_VERSION, ASSEMBLY_PREVIEW_SCENE_SCHEMA_VERSION_3_1)
+ASSEMBLY_PREVIEW_SCENE_SCHEMA_VERSION_3_2: Literal["3.2"] = "3.2"
+LOCAL_SCENE_DESCRIPTION = "Local assembly plan with part identities, world poses and mates. Line references name the design BOM."
+ASSEMBLY_PREVIEW_SCENE_SCHEMA_VERSIONS: tuple[str, ...] = (ASSEMBLY_PREVIEW_SCENE_SCHEMA_VERSION, ASSEMBLY_PREVIEW_SCENE_SCHEMA_VERSION_3_1,
+                                                          ASSEMBLY_PREVIEW_SCENE_SCHEMA_VERSION_3_2)
 ASSEMBLY_PREVIEW_VIEW_KIND: Literal["EXPERIMENTAL_LAB_ASSEMBLY"] = "EXPERIMENTAL_LAB_ASSEMBLY"
 ASSEMBLY_PREVIEW_DESCRIPTION: Literal[
     "Experimental Lab Assembly of one resolved OpenSci project: every supplied part with its OpenSci product "
@@ -119,6 +120,9 @@ OpenSciSku = Annotated[
     str,
     StringConstraints(strict=True, min_length=4, max_length=120, pattern=r"^OS(-[A-Z0-9]+)+$"),
     Field(description="OpenSci product number: 'OS' followed by uppercase letter and digit segments."),
+]
+PartSku = OpenSciSku | Annotated[
+    str, StringConstraints(strict=True, max_length=120, pattern=r"^USER-MECH(-[A-Z0-9]+)+$"),
 ]
 DisplayText = Annotated[
     str,
@@ -169,6 +173,7 @@ class PartCategoryV1(StrEnum):
 class IdentityKindV1(StrEnum):
     """Which identity namespace ``opensci_sku`` comes from."""
 
+    USER_MECH = "USER_MECH"
     PUBLIC_OPTICAL_SKU = "PUBLIC_OPTICAL_SKU"  # 'OS-OPT-*' optical product identity
     COMMERCIAL_SKU = "COMMERCIAL_SKU"  # OpenSci mechanical and other product identity
     CUSTOMER_SUPPLIED = "CUSTOMER_SUPPLIED"  # not an OpenSci product: the customer's own optical table
@@ -181,13 +186,15 @@ CUSTOMER_OPTICAL_TABLE_SKU = "OS-CUSTOMER-OPTICAL-TABLE"
 class PartIdentityV1(StrictContractModel):
     """The OpenSci identity of a resolved part; the same identity the commercial BOM line shows."""
 
-    opensci_sku: OpenSciSku
+    opensci_sku: PartSku
     identity_kind: IdentityKindV1
     display_name: DisplayText
 
     @model_validator(mode="after")
     def _namespace(self) -> PartIdentityV1:
         sku, kind = self.opensci_sku, self.identity_kind
+        if (kind is IdentityKindV1.USER_MECH) != sku.startswith("USER-MECH-"):
+            raise ValueError("USER_MECH identities alone start with USER-MECH-")
         if kind is IdentityKindV1.PUBLIC_OPTICAL_SKU and not sku.startswith("OS-OPT-"):
             raise ValueError("PUBLIC_OPTICAL_SKU identities start with 'OS-OPT-'")
         if (kind is IdentityKindV1.CUSTOMER_SUPPLIED) != (sku == CUSTOMER_OPTICAL_TABLE_SKU):
@@ -374,6 +381,8 @@ class MateV1(StrictContractModel):
     datum_b: DatumKey
     b_in_a: PoseV1
     interface_designation: InterfaceDesignation | None = None
+    diameter_mm: float | None = Field(default=None, gt=0, allow_inf_nan=False)
+    depth_mm: float | None = Field(default=None, ge=0, allow_inf_nan=False)
     fastener: MateFastenerV1 | None = None
 
 
@@ -611,7 +620,23 @@ DesignRole = Annotated[
 #: Where a reserved envelope's geometry comes from: the public catalog's design geometry of the component's OpenSci
 #: product, or the optical model the Project declares for a component of its own (``ProjectOpticalModelV1``: its
 #: ``design_geometry``, a COMPOUND unit's ``envelope``, else the outline and surfaces of the model).
-ReservedEnvelopeBasis = Literal["CATALOG_DESIGN_GEOMETRY", "PROJECT_DECLARED_GEOMETRY"]
+ReservedEnvelopeBasis = Literal["CATALOG_DESIGN_GEOMETRY", "PROJECT_DECLARED_GEOMETRY", "USER_DECLARED"]
+
+
+class ReservedBoxV1(StrictContractModel):
+    """A reserved axis-aligned box in the component frame."""
+
+    shape: Literal["BOX"]
+    basis: ReservedEnvelopeBasis
+    min_mm: Vector3
+    max_mm: Vector3
+
+    @model_validator(mode="after")
+    def _extent(self) -> ReservedBoxV1:
+        _finite((*self.min_mm, *self.max_mm), "reserved box")
+        if not all(lo < hi for lo, hi in zip(self.min_mm, self.max_mm, strict=True)):
+            raise ValueError("a reserved box needs min_mm < max_mm on every axis")
+        return self
 
 
 class ReservedEnvelopeV1(StrictContractModel):
@@ -650,7 +675,7 @@ class CustomerSupplyV1(StrictContractModel):
     opensci_sku: Annotated[str, StringConstraints(strict=True, pattern=r"^OS-OPT(-[A-Z0-9]+)+$")] | None = None
     orientation_wxyz: tuple[float, float, float, float] = Field(
         description="The component frame's orientation in the assembly world (unit quaternion w, x, y, z).")
-    reserved_envelope: ReservedEnvelopeV1 | None = None
+    reserved_envelope: ReservedEnvelopeV1 | ReservedBoxV1 | None = None
 
     @model_validator(mode="after")
     def _consistent(self) -> CustomerSupplyV1:
@@ -667,6 +692,8 @@ class CustomerSupplyV1(StrictContractModel):
             if not (catalog or declared):
                 raise ValueError("only a catalog product or a component with a declared optical model has a reserved envelope")
             expected = "CATALOG_DESIGN_GEOMETRY" if catalog else "PROJECT_DECLARED_GEOMETRY"
+            if declared and self.reserved_envelope.basis == "USER_DECLARED":
+                return self
             if self.reserved_envelope.basis != expected:
                 raise ValueError(f"a customer-supplied {self.reason.value} component's reserved envelope has basis {expected}")
         return self
@@ -992,14 +1019,13 @@ class SceneBoundsV1(StrictContractModel):
 
 class AssemblyPreviewSceneV1(StrictContractModel):
     schema_id: Literal["opensci.assembly_preview.scene"] = Field(ASSEMBLY_PREVIEW_SCENE_SCHEMA_ID, alias="schema")
-    schema_version: Literal["3.0", "3.1"] = Field(
-        ASSEMBLY_PREVIEW_SCENE_SCHEMA_VERSION,
-        description="3.0, or 3.1 when a beam axis carries segment_roles or notes (required_scene_schema_version).")
+    schema_version: Literal["3.0", "3.1", "3.2"] = ASSEMBLY_PREVIEW_SCENE_SCHEMA_VERSION
     view_kind: Literal["EXPERIMENTAL_LAB_ASSEMBLY"] = ASSEMBLY_PREVIEW_VIEW_KIND
     description: Literal[
         "Experimental Lab Assembly of one resolved OpenSci project: every supplied part with its OpenSci product "
         "identity, world pose, support and mates on the resolved breadboard. Each part names its Customer Purchase BOM "
-        "line in commercial_line_ref; quantities and prices are those of that BOM."
+        "line in commercial_line_ref; quantities and prices are those of that BOM.",
+        "Local assembly plan with part identities, world poses and mates. Line references name the design BOM.",
     ] = ASSEMBLY_PREVIEW_DESCRIPTION
     frame: Literal["ASSEMBLY_WORLD"] = "ASSEMBLY_WORLD"
     length_unit: Literal["mm"] = "mm"
@@ -1021,6 +1047,16 @@ class AssemblyPreviewSceneV1(StrictContractModel):
         if self.schema_version == ASSEMBLY_PREVIEW_SCENE_SCHEMA_VERSION and (
                 features := scene_schema_3_1_features(self.beam_reference.beam_axes)):
             raise ValueError(f"a scene 3.0 document uses scene 3.1 fields {list(features)}: state schema_version 3.1")
+        local = self.schema_version == "3.2"
+        if local != (self.description == LOCAL_SCENE_DESCRIPTION):
+            raise ValueError("only a local scene 3.2 uses the local description")
+        if not local and (
+            any(p.identity.identity_kind is IdentityKindV1.USER_MECH for p in self.parts)
+            or any(m.diameter_mm is not None or m.depth_mm is not None for m in self.mates)
+            or any(a.customer_supply and (e := a.customer_supply.reserved_envelope)
+                   and (e.shape == "BOX" or e.basis == "USER_DECLARED") for a in self.beam_reference.design_anchors)
+        ):
+            raise ValueError("customer hardware, mate dimensions and declared boxes require scene 3.2")
         parts = {p.part_ref: p for p in self.parts}
         if dup := _duplicates([p.part_ref for p in self.parts]):
             raise ValueError(f"duplicate part_ref(s) {dup}")
