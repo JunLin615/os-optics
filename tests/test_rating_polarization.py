@@ -44,6 +44,10 @@ def _with_source_polarization(document: dict, polarization: dict) -> dict:
     return document
 
 
+def _polar(comparison):
+    return next(c for c in comparison.conditions if c.condition == "polarization")
+
+
 def _least_share(run_, own: float) -> float:
     """The least share of the light at the centre of the beam on the window's front face S1 that is outside a rating's
     state, written out: the beam carries ``own`` of its power outside it; the window's own reflections (one state with the
@@ -81,12 +85,11 @@ def test_the_review_case_a_linear_rating_does_not_match_a_circular_source():
     # circular light: half its power is on the minor axis of any linear state, sin^2(45 deg) = 0.5 -- the window's own
     # reflections at normal incidence keep that share; the light left out as negligible, of unknown state, may lower it at
     # most to ``_least_share`` (about 29 %), still far above the tolerance
-    (mismatch,) = comparison.mismatches
+    polar = _polar(comparison)
     least = _least_share(run_, 0.5)
     assert 0.25 < least < 0.5
-    assert mismatch == (f"polarization: at the centre of the beam of SRC (traced SRC#0, pass 0) at least {100.0 * least:.3g} % of "
-                        "the light's power is in the state orthogonal to the rating's linear polarization (tolerance 1 %)")
-    assert not any("not compared" in note for note in comparison.notes)
+    assert polar.share_basis == "CENTRE_MINIMUM" and polar.quantity == "peak"
+    assert polar.share == pytest.approx(least) and polar.share_source_ids == ("SRC",)
     (target,) = run_.result.targets
     assert (target.status.value, target.issue_codes) == ("UNKNOWN", ("POWER_RATING_CONDITIONS_MISMATCH",))
 
@@ -97,8 +100,7 @@ def test_a_linear_rating_matches_a_linear_source_and_says_what_it_checked():
     for surface_id in ("W/S1", "W/S2"):
         (comparison,) = _surface(run_, surface_id).ratings
         assert comparison.conditions_match and comparison.status == "WITHIN_RATING" and comparison.unverified_conditions == ()
-        assert comparison.notes == ("polarization: linear along one common axis at every beam here (largest share outside it "
-                                    "0 %)",)
+        assert _polar(comparison).beam_share == 0.0
     (target,) = run_.result.targets
     assert target.status.value == "PASS"
 
@@ -115,14 +117,11 @@ def test_an_elliptical_beam_matches_a_linear_rating_within_one_percent_on_its_mi
     (comparison,) = _surface(run_, "W/S1").ratings
     share = math.sin(math.radians(chi_deg)) ** 2
     assert comparison.conditions_match is match
-    if match:
-        assert f"largest share outside it {100.0 * share:.3g} %" in comparison.notes[0]
-    else:
+    assert _polar(comparison).beam_share == pytest.approx(share)
+    if not match:
         least = _least_share(run_, share)
         assert least < 0.01 and comparison.status == "CONDITIONS_NOT_VERIFIED" and comparison.mismatches == ()
-        assert comparison.unverified_conditions == (
-            f"polarization: the beams here are not all within 1 % of one linear state (up to {100.0 * share:.3g} % outside it: "
-            "the beam of SRC (traced SRC#0, pass 0)), and the state of their mixture where they overlap is not determined",)
+        assert _polar(comparison).reason == "LIGHT_STATE_UNKNOWN"
     assert run_.result.targets[0].status.value == ("PASS" if match else "UNKNOWN")
 
 
@@ -133,7 +132,7 @@ def test_a_circular_rating_matches_circular_light_and_not_linear_light():
     linear = run_optical_project(_document([_rating("CW", 1e9, "W/cm2", polarization_condition="circular")], targets=UTIL))
     (comparison,) = _surface(linear, "W/S1").ratings
     least = _least_share(linear, 0.5)  # (1 - |s3|) / 2 of the beam's own power, less what the left-out light may take
-    assert comparison.status == "CONDITIONS_MISMATCH" and f"at least {100.0 * least:.3g} %" in comparison.mismatches[0]
+    assert comparison.status == "CONDITIONS_MISMATCH" and _polar(comparison).share == pytest.approx(least)
 
 
 # ------------------------------------------------------------------------------------------- s and p at a surface
@@ -172,9 +171,9 @@ def test_light_at_45_deg_to_the_plane_of_incidence_is_neither_s_nor_p():
     for surface_id, own in (("W/S1", 0.5), ("W/S2", p_share)):
         (comparison,) = _surface(run_, surface_id).ratings
         assert comparison.status == "CONDITIONS_MISMATCH", surface_id
-        text = next(m for m in comparison.mismatches if m.startswith("polarization:"))
-        assert text.startswith("polarization: at the centre of the beam of SRC (traced SRC#0, pass 0) at least ")
-        least = float(text.split("at least ")[1].split(" %")[0]) / 100.0
+        polar = _polar(comparison)
+        assert polar.share_basis == "CENTRE_MINIMUM" and polar.share_source_ids == ("SRC",)
+        least = polar.share
         assert 0.01 < least <= own * (1.0 + 1e-3), (surface_id, least, own)
 
 
@@ -189,9 +188,7 @@ def test_light_at_45_deg_to_the_plane_of_incidence_of_a_mirror_carries_half_its_
     result = run(ProjectSnapshot(components=(source, mirror.model_copy(update={"power_ratings": (rating,)}))))
     (comparison,) = next(s for s in result.exposures.surfaces if s.surface_id == "M/face").ratings
     assert comparison.status == "CONDITIONS_MISMATCH"
-    assert comparison.mismatches == ("polarization: at the centre of the beam of SRC (traced SRC#0, pass 0) at least 50 % of the "
-                                     "light's power is in the state orthogonal to the rating's s-polarized polarization "
-                                     "(tolerance 1 %)",)
+    assert _polar(comparison).share == pytest.approx(0.5)
 
 
 def test_s_or_p_at_normal_incidence_is_not_verified():
@@ -233,9 +230,7 @@ def test_an_unpolarized_rating_does_not_match_a_polarized_beam():
     e = math.sqrt(hit.peak_irradiance_W_per_cm2) - sum(math.sqrt(g.peak_irradiance_W_per_cm2) for g in s1.untraced_hits)
     a = faint_amplitude(run_, "W/cm2", surface=s1)
     share = (e - a) ** 2 / ((e - a) ** 2 + a * a)
-    assert comparison.mismatches == ("polarization: the rating is for unpolarized light; at the centre of the beam of SRC (traced "
-                                     f"SRC#0, pass 0) at least {100.0 * share:.3g} % of the light is in one polarization state "
-                                     "(every traced beam is fully polarized)",)
+    assert _polar(comparison).share == pytest.approx(share)
 
 
 # -------------------------------------------------------------------------------- coherent beams of two states
@@ -288,7 +283,7 @@ def test_incoherent_beams_of_crossed_states_do_not_hold_a_linear_or_circular_con
     independent = run(_two_beams(90.0, None, "LINEAR"))
     (comparison,) = next(s for s in independent.exposures.surfaces if s.surface_id == "W/front").ratings
     assert comparison.status == "CONDITIONS_NOT_VERIFIED" and not comparison.conditions_match and comparison.mismatches == ()
-    assert any("not all within 1 % of one linear state" in c for c in comparison.unverified_conditions)
+    assert _polar(comparison).beam_share > _polar(comparison).tolerance
     assert independent.targets[0].status.value == "UNKNOWN"
     def at_normal_incidence(project: ProjectSnapshot) -> ProjectSnapshot:
         # (B parallel to A, 1 mm beside it: at normal incidence each beam's ghost inside the window keeps its state,
@@ -393,7 +388,8 @@ def test_followed_light_of_another_state_below_the_share_counts_in_the_exposure_
         polarization = next(c for c in comparison.conditions if c.condition == "polarization")
         if held:
             assert (polarization.state, comparison.applicability, comparison.status) == ("VERIFIED", "AS_RATED", "WITHIN_RATING")
-            assert "at every beam here but the beam of B" in polarization.message and "counts in the exposure" in polarization.message
+            assert polarization.share_source_ids == ("B",) and polarization.share_basis == "OUTSIDE_STATE"
+            assert polarization.quantity in ("power", "peak", "linear") and polarization.share <= 0.01
         else:
             assert (polarization.state, polarization.reason) == ("NOT_VERIFIABLE", "LIGHT_STATE_UNKNOWN")
             assert comparison.applicability == "NOT_VERIFIED"
@@ -445,10 +441,10 @@ def test_beams_of_another_state_are_left_out_only_when_the_light_outside_it_stay
     target = result.targets[0].status.value
     if expected == "VERIFIED":
         assert (polarization.state, comparison.status, target) == ("VERIFIED", "WITHIN_RATING", "PASS")
-        assert "counts in the exposure, not in the rating's polarization" in polarization.message
+        assert polarization.share_source_ids == ("B",) and polarization.share <= 0.01
     elif expected == "DIFFERS":
         assert (polarization.state, comparison.status, target) == ("DIFFERS", "CONDITIONS_MISMATCH", "UNKNOWN")
-        assert "the beam of B" in polarization.message
+        assert polarization.share_source_ids == ("B",) and polarization.share_basis == "CENTRE_MINIMUM"
     else:
         assert (polarization.state, polarization.reason) == ("NOT_VERIFIABLE", "COHERENT_STATE_UNDETERMINED")
         assert "with different footprints" in polarization.message

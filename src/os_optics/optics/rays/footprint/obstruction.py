@@ -306,8 +306,7 @@ def met_beside_obstruction(scene: Scene, accounting: TraceAccounting, pk: _Packe
             f"light, so the power it carries behind {surf.surface_id} is not computed",
             location=f"surface:{surface_id}", path_id=pk.path_id, surface_ids=[surface_id], next_surface_id=surf.surface_id,
             pupil_rays_met=count, pupil_rays_live=n_live, met_fraction=count / n_live,
-            suggested_action="move the element or the beam so the beam passes the element whole or clears it, or read "
-                             "the power at a plane before that surface"))
+            suggested_action="Inspect the incident power at a monitor before the surface."))
 
 
 @dataclass(eq=False)
@@ -404,8 +403,7 @@ class Obstruction:
             chief_offset_mm=math.hypot(centre[0] - ap.offset_u, centre[1] - ap.offset_v), transmitted_fraction=passed,
             obstructed_fraction=max(opening - passed, 0.0), outside_aperture_fraction=max(1.0 - opening, 0.0),
             transmitted_power_W=p_in * passed, pupil_rays_continuing=continuing, pupil_ray_count=pk.pupil_total,
-            suggested_action="read power_W and the ray data (spot size, per-ray paths) behind the obstruction; Gaussian beam "
-                             "metrics are withheld there"))
+            suggested_action="Read power_W and the ray data behind the obstruction."))
         return None
 
     def obstructs(self, pk: _Packet, surf: SurfaceG, h: Hits) -> bool:
@@ -534,7 +532,7 @@ class Obstruction:
                 "times the tangent of that angle) from that outline, so the power passing beside it is not computed",
                 location=f"surface:{surf.surface_id}", path_id=pk.path_id, surface_ids=[surf.surface_id],
                 obstructed_fraction=on_support, shadow_margin_mm=pk.shadow.margin,
-                suggested_action="meet the element along its axis, or read the power at a plane before it"))
+                suggested_action="Inspect the incident power at a monitor before the element."))
         self.accounting.gaussian_reported.add((pk.path_id, ErrorCode.GAUSSIAN_CENTRAL_OBSTRUCTION.value))
         continuing = int(pk.alive[pk.pupil_slice()].sum())
         met = {"absorber": f"the absorber {surf.surface_id}", "stop": f"the opaque plate of the stop {surf.surface_id} beside its opening"
@@ -547,8 +545,7 @@ class Obstruction:
             "apertures and holes whole, the Gaussian beam metrics are not available and diffraction by the element is not modelled",
             location=f"surface:{surf.surface_id}", path_id=pk.path_id, transmitted_fraction=1.0 - on_support, obstructed_fraction=on_support,
             transmitted_power_W=p_in * (1.0 - on_support), pupil_rays_continuing=continuing, pupil_ray_count=pk.pupil_total,
-            suggested_action="read power_W and the ray data (spot size, per-ray paths) behind the obstruction; Gaussian beam "
-                             "metrics are withheld there"))
+            suggested_action="Read power_W and the ray data behind the obstruction."))
         self.paths.end_event(pk, "obstruction")
         pk.lineage.append(f"{surf.surface_id}:obstruction")
         if self.paths.recorder is not None:

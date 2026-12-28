@@ -1082,7 +1082,8 @@ def _metric_scope(t: Target, result: TargetResult, obs: ObservationResult | None
         message += "; the value is computed with the element's ideal thin-lens step and is not graded"
     assumed = None if element else Assumed(input=AssumedInput.RESPONSE_MODEL_UNVALIDATED, at=tuple(crossed),
                                            code=ErrorCode.METRIC_NOT_VALIDATED_FOR_ELEMENT.value)
-    return _not_graded(result, ErrorCode.METRIC_NOT_VALIDATED_FOR_ELEMENT, message, assumed)
+    scoped = _not_graded(result, ErrorCode.METRIC_NOT_VALIDATED_FOR_ELEMENT, message, assumed)
+    return scoped.model_copy(update={"unvalidated_surfaces": tuple(crossed)}) if element else scoped
 
 
 def _target_lines(t: Target, power_budget: PowerBudget | None, cfg: NumericalConfig) -> list:
@@ -1613,6 +1614,11 @@ def _measure(
         selected_path = bool(arrivals) and t.parameters.get("path_id") is not None
         selected_crossing = selected_path and t.parameters.get("crossing_index") is not None
         sampled = _select_sampled(obs, t, cfg)
+        if m in POWER_SUM_METRICS and not selected_path:
+            sources = sorted({line.source_id for line in _target_lines(t, power_budget, cfg) if line.emission_unbounded_reason})
+            if sources:
+                return MetricValue(None, unit, Status.UNKNOWN, (ErrorCode.INCOMPLETE_TRACE.value,),
+                                   f"the emission of sample(s) {', '.join(sources)} has no upper bound (SOURCE_NOT_DERIVED)")
         open_harmonics = [c for c in conversions if c.status is Status.UNKNOWN
                           and (t.source_id is None or t.source_id == c.source_id)
                           and abs(t.wavelength_nm - c.harmonic_wavelength_nm) <= cfg.interference_wavelength_tol_nm
@@ -2226,6 +2232,10 @@ def _detection_metric(t: Target, observations: dict[str, ObservationResult], det
         return MetricValue(None, unit, Status.UNKNOWN, (ErrorCode.DETECTION_QUANTITY_UNAVAILABLE.value,),
                            f"{t.metric} is not available: {reason}{missing}")
     entry = (quantity.value_basis or {}).get("value")
+    if entry is not None and any(part.part is OmittedPart.SOURCE_NOT_DERIVED and part.code == ErrorCode.INCOMPLETE_TRACE.value
+                                 for part in entry.omitted):
+        return MetricValue(None, unit, Status.UNKNOWN, (ErrorCode.INCOMPLETE_TRACE.value,),
+                           "the detector may receive additional sample emission without an upper bound (SOURCE_NOT_DERIVED)")
     left_out = t.metric in detected.reach
     if entry is None and not left_out:
         return MetricValue(quantity.value, unit)

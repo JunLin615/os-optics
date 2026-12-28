@@ -87,15 +87,29 @@ A format adapter with a fully parsed, single-state `ir.Prescription` can use
 source locations and the source digest. The adapter supplies inline materials or an explicit `catalog`. Missing
 glasses are refused by default. The entry point accepts the same `require_full_rims` option.
 
-Vertex spacing is signed in the file's fixed Z frame. The first surface after the object sets the origin, including when that surface is an unpowered reference plane. A negative spacing near a stop can place a curved vertex through its opening. The importer tests clearance at the opaque rim. A mirror reverses the travel direction, so a negative spacing on the return leg moves the ray toward smaller Z. The next encounter must be reachable along that leg. An unsupported layout raises an error with its source location. Immersed mirrors and terminal glass immersion require additional optical models.
+Vertex spacing is signed in the file's fixed Z frame. The first surface after the object sets the origin, including when that surface is an unpowered reference plane. A negative spacing near a stop can place a curved vertex through its opening. The importer tests clearance at the opaque rim. A mirror reverses the travel direction, so a negative spacing on the return leg moves the ray toward smaller Z. The next encounter must be reachable along that leg. An unsupported layout raises an error with its source location.
 
 #### Coordinate breaks
 
 A `COORDBRK` row moves the frame of every row after it ([placement](../../src/os_optics/prescription/placement.py)). `PARM 1` and `2` decentre X and Y in lens units, `PARM 3` to `5` tilt about X, Y and Z in degrees, and `DISZ` then moves along the new Z axis. Tilts are right-handed. With `PARM 6` equal to 0 a point `q` of the new frame lies at `d + Rx Ry Rz q` in the old one (decentre first, then the tilts about X, the new Y and the newest Z). Any other value reverses the order, `Rz Ry Rx (d + q)`, so a break with opposite signs undoes one of order 0. A break that only moves along Z is a spacing.
 
-Each element keeps its faces on one axis and is placed as a tilted or decentred component. A break between two faces of one element is refused, and so is a break row that carries a stop, a mirror or an aperture. `members[].frame` names the break that set an element's frame and gives its vertex and axis in the unit frame; `z_mm` is then measured in that frame. The image's pose is `image_plane_pose`, and `image_plane_z_mm` is null.
+The importer places each element as a component in its entrance frame. A break row cannot carry a stop, mirror or aperture. `members[].frame` names the break that set an element's frame and gives its vertex and axis in the unit frame; `z_mm` is then measured in that frame. The image's pose is `image_plane_pose`, and `image_plane_z_mm` is null.
 
 The native trace is not sequential: light meets whatever stands in its way, including a full round mirror body where the file relies on a section of it but states no such aperture. The import therefore traces every field's chief ray and compares the surfaces it meets with the rows. A field that does not follow them is reported as `SEQUENCE_NOT_FOLLOWED`. When no field follows them the import is refused with the first surface missed. The check on one common axis that limits a coaxial file to two mirrors does not apply. When an earlier leg cuts the image plane, the image observation is bounded to the room beside that leg (`IMAGE_APERTURE_BOUNDED`), unless the file states an image aperture.
+
+[Wedges and silvered plates](../../src/os_optics/prescription/wedge.py) use a round native `SURFACE_SET` body.
+A coordinate break between two circular plane faces sets the second face's vertex and normal. Both
+clear apertures must fit a common cylindrical edge and the faces must stay apart across that edge.
+For a back-silvered rear plane use a mirror row, then return to the entrance plane with the same
+opening, edge and coating. A negative spacing moves along the return leg. The two passes use the
+same physical surface, listed as S1 with its second row in `return_surface`. The
+[trace tests](../../tests/test_zmx_coordinate_breaks.py) check Snell deviation, reflected directions,
+image coordinates and optical path against a separately declared native plate.
+
+An [immersed plane mirror](../../tests/test_immersed_prescription.py) may instead end the rows
+with an axial image inside the incident medium. The image absorbs the returning light. The source
+must launch between the image and the mirror. For a finite source an intervening image would
+absorb the incident beam and the importer refuses it. A collimated probe can start past the image.
 
 The entrance pupil is the unfolded one when only plane mirrors are tilted before the stop. With a tilted or decentred lens or curved mirror before the stop there is no paraxial pupil on the object's axis: the Project then states no system aperture and the import reports `ENTRANCE_PUPIL_NOT_LOCATED`. Where the light leaves the axis, each field's probe is aimed by [real rays](../../src/os_optics/prescription/chief.py): the launch position (object at infinity) or direction (finite object) is solved so that the ray, followed through the rows without clear apertures, meets the marked stop's centre. A field without such a ray keeps its paraxial launch and is reported (`FIELD_NOT_AIMED`). This covers conics with even terms, cones and cylinders before the stop. Behind a freeform the paraxial launch remains. Distances between neighbouring elements and stop plates are checked at import only within one frame. The run's optical-solid check covers the placed bodies.
 
@@ -234,6 +248,7 @@ One row per surface, in the order light meets them. Header names are not case-se
 | `diffraction_order` | no | the traced order of a `DIFFRACTIVE` surface; blank: 1 |
 | `relief_design_nm`, `relief_depth_um`, `relief_levels` | no | the relief of a `DIFFRACTIVE` surface: the vacuum wavelength it is blazed for or its depth, and its number of steps |
 | `comment` | no | free text, not imported |
+| `elliptical` | no | `yes` selects an elliptical lens-face opening with the two half widths as semi-axes |
 | `half_width_x`, `half_width_y` | no | half widths of a rectangular clear aperture, on a mirror, a lens face or an aperture stop in air |
 | `aperture_decenter_x`, `aperture_decenter_y` | no | the centre of that surface's clear aperture (round or rectangular) from its vertex: an [off-axis section](#off-axis-sections) |
 | `hole_semi_diameter` | no | radius of a mirror's central hole |
@@ -643,13 +658,25 @@ the band that every material and coating used shares. A band you give that reach
 or coating is narrowed to the part all of them cover; the report's `wavelength_band_nm` holds the narrowed band and a
 `BAND_NARROWED` warning names what limits it. A band none of which they all cover is refused (`MATERIAL_OUTSIDE_BAND`).
 
+## Elliptical apertures and joined prisms
+
+The [CSV and LEN readers](../../tests/test_prescription_lens_face_apertures.py) support an elliptical
+clear aperture on a lens face. In CSV give `elliptical=yes` with both half widths. In LEN give
+`ATP A 1` with `AAC A 4` and the two coordinate intervals. The round glass must contain the bounding
+rectangle. The optical opening uses the inscribed ellipse.
+
+To import a catalog product formed of joined bodies, use
+`os-optics project model-from-catalog SKU` and insert the full `optical_models` list and the
+returned materials and coatings. The first model is the unit. See
+[catalog polarizing prisms](PHYSICS_SCOPE.md#catalog-polarizing-prisms-joined_bodies-catalog-schema-35).
+
 ## Not imported
 
 These are refused with an `UNSUPPORTED_FEATURE` error naming the row:
 
-- decentres and tilts between two faces of one element;
-- an elliptical clear aperture on any surface, and a rectangular or decentred one on a plane in air that is no aperture stop;
-- mirrors in glass;
+- a break inside glass other than the two-plane bodies above;
+- an elliptical clear aperture outside a lens face, and a rectangular or decentred one on a plane in air that is no aperture stop;
+- curved mirrors in glass and folds with additional internal faces;
 - non-sequential surfaces, gradient-index media, gratings, holograms, ideal paraxial surfaces, and a diffractive phase on a
   mirror or with air on both sides;
 - profiles other than plane, sphere, conic, radial asphere, axicon, cylinder, Zernike, XY polynomial, biconic and toroid

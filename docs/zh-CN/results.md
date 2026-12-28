@@ -8,6 +8,10 @@
 
 ## 阅读运行目录
 
+`project run --out-dir RUN` 完成后会替换该目录中的上一次运行。若要保留两次运行，请指定新目录。
+运行中断后，可用 `project verify RUN` 检查保存的文件，用 `results freshness RUN --project P` 与项目比对。
+详见[运行目录参考](../engine/RESULTS_AND_EXPORT.md#run-directory-replacement-and-recovery)。
+
 | 文件 | 内容 |
 | --- | --- |
 | `manifest.json` | 整体状态、目标结果、标识和文件哈希 |
@@ -142,6 +146,12 @@ os-optics results freshness run --project project.json
 光束旁边的元件可能把一部分光转到有功率额定值的表面上。该表面的曝光结果会在 `turned_light` 中列出这部分光，
 包括使其转向的表面（`turned_at`）以及它在该处可能产生的最大辐照度。这个上界较宽，因此即使到达的光很少，
 额定值也可能无法判定。将 `turned_at` 中的元件移出光束即可消除这部分光。
+
+表面额定值比较中的 `utilization_lower_bound` 和 `utilization_upper_bound` 分别为曝光量下界和上界除以标称额定值。
+请结合比较状态判断是否符合额定值。只有额定值明确覆盖所有光束直径和偏振态时，才能填写
+`"unrestricted_conditions": ["beam_diameter", "polarization"]`，并在 `basis` 中说明依据。
+此时，若仅有追迹中忽略的微弱光可能到达表面，且其他条件适用、曝光量上界不超过阈值，仍可判定符合额定值。
+未知条件请留空。若查表透镜后的曝光量缺少验证，`unvalidated_surfaces` 会列出相应表面。
 
 ## 退出码
 
@@ -432,6 +442,23 @@ print(results.describe())
 print(results.power_budget())
 Path("arrivals.csv").write_bytes(results.export("arrivals", "csv"))
 ```
+
+## 分析计算量上限
+
+成像、离焦扫描、传感器成像、鬼像、光瞳场、焦场和采样光源场分析均接受可选的 `work_limits` 对象。各项填写正整数，只影响本次请求。
+例如，在成像请求中用 `{"launch_grid":300,"convergence":false,"work_limits":{"launch_grid":300}}` 计算一次每边 300 点的网格。
+单独提高上限不会要求发射更多光线。每个发射圆盘有 90,000 个候选点，启用收敛性检查后，加密网格另有 360,000 个候选点。
+离焦扫描须将这些选项置于 `imaging` 中，在顶层用 `work_limits.focus_offsets_mm` 指定位置数量上限。
+
+用 `os-optics schema imaging-request` 或相应请求的结构定义查看默认值与 `preflight_cost`。
+JSON API 的 `capabilities()["analysis_work_limits"]` 按请求列出这些信息。估算只针对单项操作，未计入其他缓冲区、重复计算和解释器开销。
+提高上限前请检查内存和采样要求。
+
+- 光瞳场的 `fft_size` 按轴检查，自动补零时也生效。仅一个 4098 × 16 的 complex128 平面就占 1,049,088 字节。
+  `output_points` 限制返回矩形的总点数。采样光源场分别用 `padding`、`map_points`、`field_points` 控制各项上限。
+- 焦场检查输出图的边长 `samples` 和请求的采样数 `grid_cells`、`quadrature_nodes`，自动增大采样数和加密可能使用更多点。
+  成像分析的点扩散函数加密到 `work_limits.psf_samples` 为止，该上限须为偶数。
+- 提高 `work_limits.max_bounce_order` 后可请求更多次反射。分支数可能随反射阶数呈指数增长。路径和步数预算及物理适用性检查仍生效。
 
 ## 单位与约定
 
