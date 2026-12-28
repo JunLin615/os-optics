@@ -140,6 +140,9 @@ def verify_stage(plan, context):
         stage = _solve(plan, context, request, fixed=None if plan.origin.value == "DERIVE" else item.stage)
         expected = _item(item.item_id, item.placement.assembly_order, context, stage)
         expected["pinned"] = item.pinned
+        # The insertion choice belongs to the plan, independent of the solved stage snapshot.
+        if item.placement.insertion is not None:
+            expected["placement"]["insertion"] = item.placement.insertion.model_dump(mode="json")
         if PlanItemV1.model_validate(normalize_numbers(expected)) != item:
             raise ValueError("STAGE_SNAPSHOT_MISMATCH")
     except ValueError as exc:

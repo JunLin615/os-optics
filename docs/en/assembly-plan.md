@@ -185,6 +185,7 @@ A finding whose part rests on a conservative profile of the mechanical catalog h
 | `adjust` | moves an optic within one of its declared ranges (`range_id`, `delta`) |
 | `set_hardware` | replaces a mount, post, holder or clamp (`opensci_sku`, OS-MECH or USER-MECH) |
 | `set_fixation` | moves the integrated base or separate clamp to another fixing hole (`hole: [i, j]`) |
+| `set_insertion` | Set an item's or compound member's insertion path, or change the member order. |
 | `set_frame` | sets absolute `translation_mm` and `yaw_deg` for the whole design. Refit existing hardware around `occupied` holes and preserve the fixing item IDs in `keep_fixations`. |
 | `set_board` | replaces the board (`opensci_sku` or `customer_table`), `recentre` to centre the layout on it |
 | `set_supply` | `OPENSCI` or `CUSTOMER_OWNED` for an item |
@@ -206,6 +207,16 @@ os-optics assembly plan edit plan --op '{"op": "move_optic", "item_id": "opt-2",
 Findings of the derivation, such as `MOUNT_NOT_FOUND`, stay with their part until an operation changes how it is placed, held or supplied: `set_purchase` and `pin` keep them. `revert_to` restores the findings the target revision recorded, together with its decisions. `rebind_catalogs` checks `MOUNT_NOT_FOUND` and an unsupported orientation again against the catalogs it binds: the finding stays when it still holds and is dropped when a mount of the new catalog holds the optic, which `set_mounting` with `CHAIN` then mounts. To clear such a finding, fit hardware that holds the part or derive the plan again with `--from`.
 
 Moving an optic changes the Project, so the optics results bound to the plan become stale. The edit reports `project_changed` and `run_freshness`, and the status says `optics_results: STALE`. `os-optics assembly plan run-optics PLAN --out RUN_DIR` runs the Project on your computer and binds the new run; the results are then `CURRENT` again. A plan does not hold the pattern files of a modulator (`.npy`): name their directory with `--pattern-dir DIR`.
+
+Read `placement.insertion` in `derive --json` or the stored revision. Follow `assembly_order`. Each `path` ends at the placed pose. Subtract the unit vector `direction_lab` times `travel_mm` from the final position to get the start. Translation and rotation progress together. `rotation_deg` counts signed right-hand degrees about this direction through the moving origin, including full turns.
+
+Default paths are `PREVIEW_ASSUMPTION`. The board stays in place. Other items move down by the board's longer side length, except catalog optics which move along local +Z. The default turn is zero. A `COMPOUND` unit lists `member_steps` after placing the unit. Members enter along unit +Z by the envelope length, deepest first. A member's `pose_in_unit` is relative to the unit. Supply a `member_id` to change its path or a full `member_order` list to change the order. User motions keep their lab directions after edits. Review them after a move. Earlier plans may lack paths. The check does not certify swept clearance, thread fit or barrel access.
+
+This example models two turns over 2 mm along a tilted axis. Use your own measured motion.
+
+```bash
+os-optics assembly plan edit plan --op '{"op":"set_insertion","item_id":"mnt-1","path":{"direction_lab":[0.6,0,-0.8],"travel_mm":2,"rotation_deg":720}}'
+```
 
 ## Preview, view and draw
 

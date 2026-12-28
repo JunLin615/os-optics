@@ -2314,6 +2314,23 @@ The PLAN_OPTICS check reports it (`_declared_exit_finding` in
 either value does not load in 0.15.0 to 0.19.0: they refuse the plan with `PLAN_DIR_INCONSISTENT` (exit 66), the problem
 naming the revision file and the field.
 
+Each derived placement has an `insertion` step in `assembly_order` (`assembly_plan/contract.py`,
+`assembly_plan/insertion.py`, `tests/test_plan_insertion.py`). Earlier placements may omit it and retain their
+digests. For progress `t` from 0 to 1, final pose `(p, R)`, direction `d = direction_lab`, travel `s` and signed
+rotation `a` degrees, the pose is `(p + (t-1) s d, Rot(d, (t-1) a) R)`. This preserves multiple turns.
+A compound unit has ordered `member_steps` after its own step. Compose `pose_in_unit` with the unit's placed pose
+to obtain each final pose. Resolve member IDs, including array cells, through the bound Project.
+Keep each member separate from the enclosing reference volume when testing internal sweeps. Only actual material
+geometry can establish contact with a barrel wall. A compound unit remains one item on both BOMs.
+
+The default trial translates down one longer board dimension (the board itself starts in place).
+Catalog optics approach along their local +Z instead. Compound members advance along unit +Z by the envelope's
+axial length, in descending local origin Z, stable at ties. These are preview assumptions, including zero turn,
+without evidence of tool access, threads, bore geometry, separable members or clear travel. `set_insertion`
+sets a user motion per step or a complete member order. Motions stay in lab axes on edits and rederive
+for the same item and SKU or design instance, and the same member IDs within it. A user order carries
+only across unchanged sets of member IDs. These decisions enter the digest and leave static checks independent.
+
 A plan puts the Project's design +Z axis along lab height. Design items the plan does not mount are checked against the
 board (`_placement_findings` in `assembly_plan/interfaces.py`, `tests/test_plan_placement.py`).
 `PLACEMENT_BELOW_BOARD`, an error, judges the body of an item that reserves an envelope: the corners of its box or
