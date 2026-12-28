@@ -387,6 +387,10 @@ ISSUE_FACTS: Mapping[ErrorCode, tuple[IssueFact, ...]] = {
         IssueFact("max_iterations", None, "most refinement steps used at this surface"),
     ),
     ErrorCode.CRYSTAL_LAYER_INTERFERENCE: (
+        IssueFact("path_id", None, "representative beam path crossing the layer"),
+        IssueFact("surface_ids", None, "entrance and exit faces of the layer in traversal order"),
+        IssueFact("material", None, "medium between the crystal faces"),
+        IssueFact("wavelength_count", None, "number of spectral lines covered by the reported range"),
         IssueFact("layer_thickness_mm", "mm", "thickness of the layer between the two parallel crystal faces"),
         IssueFact("round_trip_path_mm", "mm", "optical path difference between successive passages of the layer"),
         IssueFact("power_factor_min", None, "least multiple of the stated power the passed beam may have, over every phase of the layer"),
