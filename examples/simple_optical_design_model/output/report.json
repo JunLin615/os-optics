@@ -1,0 +1,87 @@
+{
+  "task": "two-lens ideal thin-lens laser beam expander",
+  "requirements": {
+    "target_beam_magnification": 2.0,
+    "target_divergence_ratio": 0.5,
+    "input_waist_mm": 0.8,
+    "wavelength_nm": 632.8,
+    "observation_distance_after_L2_mm": 500.0
+  },
+  "model": {
+    "type": "conditional forward MLP + surrogate-driven inverse search + exact local refinement",
+    "inputs": [
+      "f1_mm",
+      "f2_mm",
+      "spacing_mm",
+      "input_waist_mm",
+      "wavelength_nm"
+    ],
+    "expanded_feature_count": 8,
+    "outputs_log_space": [
+      "beam_magnification",
+      "divergence_ratio"
+    ],
+    "hidden_layers": [
+      96,
+      96,
+      64
+    ],
+    "activations": "tanh",
+    "parameter_count": 16514,
+    "epochs": 1000,
+    "train_samples": 2016,
+    "validation_samples": 384
+  },
+  "surrogate_validation": {
+    "normalized_mse_log_space": 0.013686168022901539,
+    "beam_ratio_median_relative_error": 0.04269213088565254,
+    "beam_ratio_p95_relative_error": 0.14725705055261054,
+    "divergence_ratio_median_relative_error": 0.06401772887150053,
+    "divergence_ratio_p95_relative_error": 0.24468990485959433,
+    "prediction_log_for_first_val_output": [
+      2.2380767310706844,
+      5.8606011310173765
+    ]
+  },
+  "inverse_search": {
+    "surrogate_proposal_design": [
+      42.62700578570822,
+      99.28315247968513,
+      142.6085846402986
+    ],
+    "surrogate_prediction": [
+      2.000016042078312,
+      0.4999970308431801
+    ],
+    "top_candidate_count": 5,
+    "engine_check_before_refinement": {
+      "beam_magnification": 2.2649776409718325,
+      "divergence_ratio": 0.6717475652847326,
+      "beam_target_relative_error": 0.13248882048591626,
+      "divergence_target_relative_error": 0.3434951305694651,
+      "spacing_mm": 142.6085846402986,
+      "valid": true
+    }
+  },
+  "final_design": {
+    "f1_mm": 46.53442615327727,
+    "f2_mm": 93.14780273287327,
+    "spacing_mm": 139.72412807524353,
+    "engine_metrics": {
+      "beam_magnification": 2.000145887976839,
+      "divergence_ratio": 0.5000035686476189,
+      "beam_target_relative_error": 7.294398841950489e-05,
+      "divergence_target_relative_error": 7.137295237713559e-06,
+      "spacing_mm": 139.72412807524353,
+      "valid": true
+    },
+    "refinement": {
+      "engine_calls": 96,
+      "success": true,
+      "message": "Optimization terminated successfully."
+    }
+  },
+  "seed": 2026,
+  "numpy_version": "2.5.3",
+  "scipy_version": "1.18.1"
+}
