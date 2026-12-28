@@ -56,7 +56,7 @@ def test_three_partial_reflectors_stop_at_the_budget_with_one_issue():
     assert len(result.paths) <= cfg.max_paths
     assert sum(len(p.segments) for p in result.paths) <= cfg.max_trace_steps
     assert result.power_budget.conserved
-    assert "beam branches not traced" in issue.message and "% of the launched power" in issue.message
+    assert ctx["phase"] == "primary" and ctx["affected_source_ids"] == ["SRC"]
 
 
 def test_the_step_budget_cuts_a_path_short_and_skips_the_queue():
@@ -64,7 +64,7 @@ def test_the_step_budget_cuts_a_path_short_and_skips_the_queue():
     result = run(_plates(3), numerical=cfg)
     (issue,) = _budget_issues(result)
     assert issue.numerical_context["budget"] == ["max_trace_steps"]
-    assert "1 beam path cut short" in issue.message
+    assert issue.numerical_context["paths_cut_short"] == 1
     assert issue.numerical_context["trace_steps"] == 12
     assert issue.numerical_context["phase"] == "primary"
     cut = {p.path_id for p in result.paths if p.termination == "TRACE_BUDGET"}
@@ -82,7 +82,7 @@ def test_source_lines_beyond_the_path_budget_are_not_traced_and_counted():
     assert len(result.paths) == 4
     assert issue.numerical_context["untraced_source_lines"] == 6  # never launched
     assert issue.numerical_context["untraced_branches"] == 4  # the 4 traced lines' reflections
-    assert "4 beam branches not traced, 6 source spectral lines not launched" in issue.message
+    assert issue.numerical_context["budget"] == ["max_paths"]
     assert result.power_budget.total_sinks["PATH_LIMIT"] == pytest.approx(issue.numerical_context["untraced_power_W"], rel=1e-12)
     assert result.power_budget.conserved
 

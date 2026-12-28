@@ -56,8 +56,9 @@ def test_trapped_wedge_light_cannot_pass_a_transparent_plane_power_limit():
         result = run(_wedge(limit=limit))
         assert result.observations[0].power_upper_bound_W is None
         assert result.targets[0].status.value == "UNKNOWN"
-        assert any(i.code.value == "EXPOSURE_BOUND_WITHHELD" and "W/front" in i.message and "W/back" in i.message
-                   for i in result.issues)
+        withheld = [i.numerical_context for i in result.issues if i.code.value == "EXPOSURE_BOUND_WITHHELD"]
+        assert any(ctx["cause"] == "CLOSED_RETURN_NOT_BOUNDED" and ctx["closed_return_surfaces"] == ["W/front, W/back"]
+                   for ctx in withheld)
 
 
 @pytest.mark.parametrize("changes", [{"tilt": 0.0}, {"absorbing": True}])

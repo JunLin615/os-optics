@@ -172,8 +172,7 @@ def test_a_raised_run_budget_without_a_power_requirement_caps_the_probes(small_d
     assert ctx["max_paths"] == RAISED.max_paths and ctx["max_trace_steps"] == RAISED.max_trace_steps
     assert set(ctx["budget"]) <= {"max_probe_paths", "max_probe_steps"} and ctx["budget"]
     assert {untraced.PROBE_BUDGET_OF[name] for name in ctx["budget"]} == set(stopped)
-    assert (f"{SMALL[0]} paths and {SMALL[1]} steps, the probes' allowance without a power rating or a target that reads "
-            f"their bound; the run's is {RAISED.max_paths} paths and {RAISED.max_trace_steps} steps") in notice.message
+    assert ctx["phase"] == "untraced_light"
     action = untraced.probe_budget_capped_action()
     assert notice.suggested_action == action and "raise max_paths" not in action
     assert "os-optics results ghosts" in action and "power_W" in action and f"({SMALL[0]} paths and {SMALL[1]} steps)" in action
@@ -209,7 +208,8 @@ def test_a_power_target_keeps_the_run_budget_for_the_probes(small_default, passe
     notice = _probe_notice(result)
     assert notice.suggested_action == OLD_ACTION
     assert "max_probe_paths" not in notice.numerical_context and "max_probe_steps" not in notice.numerical_context
-    assert f"clipped light, {RAISED.max_paths} paths and {RAISED.max_trace_steps} steps) was reached" in notice.message
+    assert notice.numerical_context["max_paths"] == RAISED.max_paths
+    assert notice.numerical_context["max_trace_steps"] == RAISED.max_trace_steps
 
     # the same Project with every probe pass on the run's budget, as before the allowance: the same bytes
     with monkeypatch.context() as patched:
@@ -399,8 +399,7 @@ def test_a_run_below_the_default_budget_keeps_its_probe_record(budget, rated, pa
     assert set(ctx["budget"]) <= {"max_paths", "max_trace_steps"} and ctx["budget"]
     assert (ctx["max_paths"], ctx["max_trace_steps"]) == budget
     assert notice.suggested_action == OLD_ACTION
-    assert notice.message.startswith("the trace budget for following untraced light (ghost reflections, coating "
-                                     f"transmissions, clipped light, {budget[0]} paths and {budget[1]} steps) was reached")
+    assert ctx["phase"] == "untraced_light"
     budgets = result.outcome.execution.budgets
     assert (budgets.limits["max_paths"], budgets.limits["max_trace_steps"]) == budget
     assert set(budgets.exhausted_by_phase["untraced_light"]) == set(ctx["budget"])

@@ -111,7 +111,8 @@ def test_selection_problems_are_reported():
     assert ambiguous.result.targets[0].status.value == "UNKNOWN" and ambiguous.result.targets[0].issue_codes == ("INVALID_INPUT",)
     missing = run_optical_project(project([laser], det, [{"target_id": "t", "metric": "centroid_separation_mm", "observation_id": "det",
                                                             "wavelength_nm": 532.0, "wavelength_nm_b": 777.0, "maximum": 1.0}]))
-    assert missing.result.targets[0].issue_codes == ("TARGET_SELECTION_EMPTY",) and "777 nm" in missing.result.targets[0].message
+    assert missing.result.targets[0].issue_codes == ("TARGET_SELECTION_EMPTY",)
+    assert missing.result.targets[0].numerical_context["requested"] == 777.0
 
 
 def test_a_beam_without_a_valid_gaussian_state_is_out_of_scope_for_envelope_metrics():

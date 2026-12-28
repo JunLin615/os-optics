@@ -189,6 +189,9 @@ Project 的 `compute_budget` 还控制光源采样。超出采样限额的输入
 使用 `os-optics capabilities` 可查看每个设置的含义和预估计算开销。可调高 `max_lower_boxes`、
 `max_region_boxes` 或 `max_path_boxes`，以收紧光束到达观测面前被截获的功率界限。
 若微弱光导致功率额定值无法判定，可调高 `max_deeper_passes` 以允许更多轮探测追迹。
+每次散射事件的采样光线数上限为 `max_scatter_samples`。若回返光筛查无法给出上界，可查看工作量记录、
+单个实体的 `max_fold_*` 设置或 `max_lens_live_rays`。调高限额允许进行更多计算，仍可能无法得到有限上界。
+相位斜坡、光谱相干性、二次谐波和梯度折射率光路也有各自的采样或积分预算。
 
 有效请求若声明了追迹模型之外的内容，会以状态 `OUT_OF_MODEL_SCOPE` 被拒绝：在 `requirements` 和
 `aggregate` 下退出码为 3，在 `execution` 下为 1。对于不是有效请求的输入，`validate` 在任何规则下都以 1 退出。
@@ -462,6 +465,10 @@ JSON API 的 `capabilities()["analysis_work_limits"]` 按请求列出这些信�
   `output_points` 限制返回矩形的总点数。采样光源场分别用 `padding`、`map_points`、`field_points` 控制各项上限。
 - 焦场检查输出图的边长 `samples` 和请求的采样数 `grid_cells`、`quadrature_nodes`，自动增大采样数和加密可能使用更多点。
   成像分析的点扩散函数加密到 `work_limits.psf_samples` 为止，该上限须为偶数。
+- 调制器场请求可用 `work_limits` 限制输出网格、衍射级次表、归一化和偏振界限的计算量。要生成 2050 × 3 的方向图，
+  将 `output.samples` 设为 `[2050, 3]`，并将 `work_limits.samples` 设为 `2050`。`work_limits.roi_beam_radii` 接受不小于 1.5 的实数。
+- 谐振腔请求可在顶层用 `work_limits` 限制模式阶数、失谐扫描和加密计算。例如，将 `work_limits.scan_points`
+  与 `injection.scan.points` 均设为 4003。默认值及开销见 `capabilities()["analysis_work_limits"]["cavity-work-limits"]`。降低加密预算可能使区间变宽。
 - 提高 `work_limits.max_bounce_order` 后可请求更多次反射。分支数可能随反射阶数呈指数增长。路径和步数预算及物理适用性检查仍生效。
 
 对 `results irradiance`，用 `--max-samples` 设置每轴点数上限（默认 1001），适用于指定网格和自动网格。

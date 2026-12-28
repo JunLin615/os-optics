@@ -6,6 +6,8 @@ was truncated (one ``MAX_PATHS`` issue per exhausted phase) and still carries th
 
 from __future__ import annotations
 
+import pytest
+
 from os_optics.local import LocalValidationStatusV1
 from os_optics.local.artifacts import verify_run_artifacts
 
@@ -38,8 +40,10 @@ def test_a_plate_stack_reports_each_exhausted_phase_and_its_run_directory_is_bou
     assert len(budget) == 2
     by_phase = {issue["numerical_context"]["phase"]: issue for issue in budget}
     assert set(by_phase) == {"primary", "untraced_light"}
-    primary = by_phase["primary"]
-    assert "the run's trace budget was reached" in primary["message"] and "% of the launched power" in primary["message"]
+    primary = by_phase["primary"]["numerical_context"]
+    ledger = result.result.power_budget
+    assert primary["budget"] and ledger.total_sinks["PATH_LIMIT"] > 0
+    assert primary["untraced_power_fraction"] == pytest.approx(ledger.total_sinks["PATH_LIMIT"] / ledger.total_input_W, rel=1e-12)
     execution = summary["outcome"]["execution"]
     assert execution["outcome"] == "PARTIAL" and not execution["complete"]  # (through the primary phase)
     assert execution["budgets"]["exhausted_by_phase"] == {

@@ -503,7 +503,11 @@ def test_a_line_inside_the_table_keeps_its_result_beside_one_outside_it():
     assert outside.beam.wavelength_nm == 1200 and outside.beam.power_W == pytest.approx(POWER_W / 2 * 0.94)
     assert "beam.power_W" not in (arrival.value_basis or {})
     assert outside.value_basis["beam.power_W"].assumed[0].value == 1090
-    assert "1200" in next(i for i in run.result.issues if i.code.value == "MODEL_WAVELENGTH_OUTSIDE_BAND").message
+    issue, = [i for i in run.result.issues if i.code.value == "MODEL_WAVELENGTH_OUTSIDE_BAND"]
+    facts = issue.numerical_context
+    assert facts["wavelength_nm"] == 1200.0 and facts["nearest_row_quantities"] == ["rotation", "transmittance"]
+    assert facts["held_wavelength_nm"] == 1090.0 and facts["table_wavelengths_nm"][-1] == 1090.0
+    assert facts["points_only"] is False and facts["point_tolerance_rel"] == 0.0
 
 
 def test_an_angle_outside_the_stated_range_is_out_of_model_scope_and_inside_it_is_not():

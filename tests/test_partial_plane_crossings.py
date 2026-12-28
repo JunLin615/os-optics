@@ -116,8 +116,7 @@ def test_a_plane_part_of_the_beam_crosses_before_a_tilted_detector_is_not_a_know
     assert issue.status.value == "NOT_APPLICABLE"  # (a notice: the plane's interval and its followed_light carry the fact)
     assert issue.numerical_context["untraced_light"] == ["PARTIAL_CROSSING"]
     assert issue.numerical_context["partial_before_surface_id"] == "observation/D"
-    assert issue.message.startswith("part of a traced beam reaches this observation plane before observation plane D, while "
-                                    "the beam's chief ray does not cross it: it receives between 0 W and ")
+    assert issue.numerical_context["untraced_power_W"] == pytest.approx(_part(dx), rel=1e-9)
     assert "power_upper_bound_W" in issue.suggested_action
 
 

@@ -503,9 +503,11 @@ class SecondHarmonic:
         gstate = g_f.with_(wavelength_nm=wavelength_nm, n=index_h, qx=g_f.qx * scale, qy=g_f.qy * scale, m2x=1.0, m2y=1.0)
         widening = max((float(dot(walk, b)) * path / gstate.waist_radius(a)) ** 2 / 3.0 for a, b in (("x", gstate.bx), ("y", gstate.by)))
         if widening > cfg.nonlinear_harmonic_gaussian_rel_tol:
-            gstate = gstate.invalidated(ErrorCode.HARMONIC_BEAM_NOT_GAUSSIAN, (
-                f"walk-off spreads the harmonic generated along the crystal over a strip: its width grows by about {widening:.3g}, more "
-                f"than {cfg.nonlinear_harmonic_gaussian_rel_tol:g}, so it is traced without a Gaussian state (its power is known)"))
+            gstate = gstate.invalidated(
+                ErrorCode.HARMONIC_BEAM_NOT_GAUSSIAN,
+                f"Harmonic walk-off widens the beam by about {widening:.3g}, above {cfg.nonlinear_harmonic_gaussian_rel_tol:g}, "
+                "so the trace retains its power without a Gaussian state.",
+                walkoff_widening=widening, nonlinear_harmonic_gaussian_rel_tol=cfg.nonlinear_harmonic_gaussian_rel_tol)
         child.gstate = gstate
         child.gaussian_error_mm = 0.0
         child.crystal = _CrystalLeg(waves.mode, crystal, waves.K, waves.ray_index, uniaxial.ray_group(crystal, waves), per_mm,  # type: ignore[arg-type]
