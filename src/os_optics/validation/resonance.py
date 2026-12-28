@@ -1097,10 +1097,8 @@ class ReturnGains:
     withheld_by_work: set[str] = field(default_factory=set, compare=False, repr=False)
     power_withheld_by_work: set[str] = field(default_factory=set, compare=False, repr=False)
     #: The internal returns of plane-faced solids (``validation/solid_folds.py``): per entry of ``reflecting``, the sums of the
-    #: closed walks inside its solid at that surface and of the alternations with a paired surface alone, in amplitude and in
-    #: power (``G``, ``G2``, ``A``, ``A2``; empty: no solid with a fold), and the solids analysed. The open paths' counts add the
-    #: walks with other loops: ``_looped``.
-    loops: tuple[tuple[float, float, float, float], ...] = ()
+    #: closed walks inside its solid at that surface, in amplitude and in power (empty: no solid with a fold).
+    loops: tuple[tuple[float, float], ...] = ()
     solid_folds: tuple = ()
 
     @property
@@ -1312,26 +1310,29 @@ class ReturnGains:
         """What the walks with loops inside plane-faced solids add (``validation/solid_folds.py``), as a multiple of one crossing
         of the piece (``power`` 1: its field; 2: its power): over the open paths of distinct reflecting surfaces ``s_1 .. s_j``,
         each reflection at one of its ``m`` meetings with weight ``m r`` (``m R`` in power), the walks that close at least one
-        loop other than alternations with a paired surface (which the pairs count) add at most ``prod m r (prod G - prod A)``
-        (``G - A`` holds those loops at a surface, ``A`` the alternations alone; telescoping over the path): ``sum_j j!
-        (e_j(m r G) - e_j(m r A))`` (the ordered sums of the elementary symmetric polynomials, each bounded on its own side of
-        rounding). inf where a loop sum is not bounded (``certified_only``: such a surface counts without its loops)."""
+        loop add at most ``prod(m r) (prod G - 1)``. Accumulate that difference directly. Adding a surface either
+        extends a path that already has a loop or supplies the first nonempty loop. A path of length ``j`` has
+        ``j`` positions for that surface. An uncertified sum gives infinity except for the nominal estimate."""
         n = len(self.reflecting)
-        with_loops, without = [1.0] + [0.0] * n, [1.0] + [0.0] * n
-        for (r, meets), (g, g2, a, a2) in zip(self.reflecting, self.loops):
+        plain = [1.0] + [0.0] * n
+        looped = [0.0] * (n + 1)
+        for k, ((r, meets), bounds) in enumerate(zip(self.reflecting, self.loops)):
             weight = meets * r if power == 1 else meets * (r * r)
-            factor, paired = (g, a) if power == 1 else (g2, a2)
-            if not (math.isfinite(factor) and math.isfinite(paired)):
+            factor = bounds[power - 1]
+            if not math.isfinite(factor):
                 if not certified_only:
                     return math.inf
-                factor = paired = 1.0
-            for j in range(n, 0, -1):
-                with_loops[j] += j * (weight * factor) * with_loops[j - 1]
-                without[j] += j * (weight * paired) * without[j - 1]
-        extra = 0.0
-        for j in range(1, n + 1):
-            extra += with_loops[j] * (1.0 + LOOP_ROUNDING) - without[j] * (1.0 - LOOP_ROUNDING)
-        return max(extra, 0.0)
+                factor = 1.0
+            for j in range(k + 1, 0, -1):
+                extra = factor * looped[j - 1]
+                if factor > 1.0:
+                    extra += (factor - 1.0) * plain[j - 1]
+                looped[j] += j * weight * extra
+                plain[j] += j * weight * plain[j - 1]
+        total = 0.0
+        for term in looped:
+            total += term
+        return total * (1.0 + LOOP_ROUNDING)
 
 
 # ------------------------------------------------------------------------------------------------ the scene
@@ -2268,13 +2269,12 @@ def _gains_at(scene: Scene, library: MaterialLibrary, wavelength: float, here: d
     from .solid_folds import solid_folds
     sc.stage = SOLID_FOLD_STAGE
     try:
-        folds = solid_folds(sc, frozenset(frozenset(p.surfaces) for p in pairs if math.isfinite(p.returns)))
+        folds = solid_folds(sc)
         folded = True
     except OutOfReturnWork:
         folds, folded = (), False
-    in_solid = {sid: (step, g, g2, a, a2) for fold in folds
-                for sid, step, g, g2, a, a2 in zip(fold.surfaces, fold.step, fold.loop, fold.loop_power, fold.alternation,
-                                                   fold.alternation_power)}
+    in_solid = {sid: (step, g, g2) for fold in folds
+                for sid, step, g, g2 in zip(fold.surfaces, fold.step, fold.loop, fold.loop_power)}
     reflecting = []
     loops = []
     for i, kind in enumerate(sc.kinds):
@@ -2287,7 +2287,7 @@ def _gains_at(scene: Scene, library: MaterialLibrary, wavelength: float, here: d
                 r = max(r, inside[0])
             if r > 0.0:
                 reflecting.append((r, 1 if i in once else legs * per_line[i]))
-                loops.append((1.0, 1.0, 1.0, 1.0) if inside is None else (inside[1], inside[2], inside[3], inside[4]))
+                loops.append((1.0, 1.0) if inside is None else (inside[1], inside[2]))
     from .closed_returns import closed_returns, curved_returns
     if folded:
         cycles, series = closed_returns(sc)
