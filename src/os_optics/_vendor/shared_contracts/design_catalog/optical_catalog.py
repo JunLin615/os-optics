@@ -2346,7 +2346,7 @@ class PrescriptionSurfaceV1(_SurfaceProfile, OmitAbsentFields, StrictContractMod
     linear_sag_coefficient: OpticalDecimal | None = None
     cylinder_axis: CylinderAxis | None = None
     sag: SagShapeV1 | None = None
-    _omit_when_none = ("surface_quality",)
+    _omit_when_none = ("surface_quality", "odd_aspheric_coefficients", "rim_finish")
     surface_quality: SurfaceQualityV1 | None = None
     clear_radius_mm: OpticalDecimal | None = None
     clear_half_widths_mm: DecimalPair | None = None
@@ -2357,6 +2357,7 @@ class PrescriptionSurfaceV1(_SurfaceProfile, OmitAbsentFields, StrictContractMod
     diffractive: DiffractivePhaseV1 | None = None
     edge_radius_mm: OpticalDecimal | None = None
     edge_half_widths_mm: DecimalPair | None = None
+    rim_finish: Literal["FLAT"] | None = Field(None, description="Sharp opaque platform from the round profile edge to the glass outline.")
     coating_id: CoatingId | None = None
     traced: TracedBranches
     status: FactStatus
@@ -2373,6 +2374,15 @@ class PrescriptionSurfaceV1(_SurfaceProfile, OmitAbsentFields, StrictContractMod
         self._check_scatter()
         self._check_diffractive()
         sid = self.surface_id
+        if self.rim_finish is not None:
+            if self.edge_radius_mm is None or self.cylinder_axis is not None:
+                raise ValueError(f"surface {sid}: a flat rim needs edge_radius_mm and a rotational profile")
+            if self.sag is not None:
+                # An equal pair of quadratic terms is the radial A2 term of an imported asphere.
+                terms = self.sag.form.terms
+                if (self.sag.kind != "XY_POLYNOMIAL" or len(terms) != 2 or terms[0][2] != terms[1][2]
+                        or {(x, y) for x, y, _ in terms} != {(2, 0), (0, 2)}):
+                    raise ValueError(f"surface {sid}: a flat rim needs a rotational profile")
         if self.edge_radius_mm is not None and self.edge_half_widths_mm is not None:
             raise ValueError(f"surface {sid}: publish at most one of edge_radius_mm (a round edge) and edge_half_widths_mm (a rectangular edge)")
         with localcontext(DECIMAL_CONTEXT):
@@ -2551,7 +2561,9 @@ class SurfaceSequenceModelV1(StrictContractModel):
         if not any(s.has_own_edge for s in self.surfaces):
             return
         outline = self.outline_half_widths_mm()
-        for surface in self.surfaces:
+        for index, surface in enumerate(self.surfaces):
+            if surface.rim_finish and self.surface_edge_mm(index) == self.glass_outline_mm(index):
+                raise ValueError(f"surface {surface.surface_id}: a flat rim needs glass beyond the profile edge")
             if self.is_round and surface.edge_half_widths_mm is not None:
                 raise ValueError(f"surface {surface.surface_id}: a round element's surfaces state edge_radius_mm, not edge_half_widths_mm")
             if not self.is_round and surface.edge_radius_mm is not None:
@@ -3006,7 +3018,7 @@ class PosedSurfaceV1(_SurfaceProfile, OmitAbsentFields, StrictContractModel):
     linear_sag_coefficient: OpticalDecimal | None = None
     cylinder_axis: CylinderAxis | None = None
     sag: SagShapeV1 | None = None
-    _omit_when_none = ("surface_quality",)
+    _omit_when_none = ("surface_quality", "odd_aspheric_coefficients")
     surface_quality: SurfaceQualityV1 | None = None
     clear_radius_mm: OpticalDecimal | None = None
     clear_half_widths_mm: DecimalPair | None = None
