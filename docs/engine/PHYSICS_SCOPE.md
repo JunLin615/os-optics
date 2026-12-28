@@ -1822,6 +1822,8 @@ rectangle (aligned identical rectangles), an isotropic emitter (`Ω / 4π`) and,
 
 ## P8b. Sampled sources: intensity patterns, sampled complex fields, speckle
 
+See [source preparation costs](SOURCE_INPUT_COSTS.md) for measured time and memory as grid size and screen count grow.
+
 Three source kinds state their emission on a grid of the source's local XY plane (`SourceGridV1`: `column_count` x `row_count`
 points at `pitch_mm`, centred on the local origin; arrays `[row][column]`, row 0 at the most negative y; up to 256 points per axis
 written in the Project, up to 1024 for a generated speckle field).
