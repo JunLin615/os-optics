@@ -428,7 +428,7 @@ def test_the_exceedance_notice_names_the_damage_threshold_a_total_per_area_value
     assert notice.numerical_context["utilization_target"] is True
     # (a PEAK value is its own threshold: the notice reads in units of the rating)
     notice, _ = _notice((_cw(0.5 * peak),), target=False)
-    assert notice.numerical_context["threshold_ratio"] == pytest.approx(2.)
+    assert notice.numerical_context["threshold_ratio"] == pytest.approx(2.0)
     assert notice.numerical_context["damage_threshold"] == pytest.approx(0.5 * peak)
 
 

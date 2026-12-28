@@ -315,6 +315,46 @@ ISSUE_FACTS: Mapping[ErrorCode, tuple[IssueFact, ...]] = {
         IssueFact("untraced_power_W", "W", "annular power the trace no longer follows"),
     ),
     ErrorCode.GAUSSIAN_UNDEFINED_AFTER_AXICON: (_PATH,),
+    ErrorCode.MODEL_WAVELENGTH_OUTSIDE_BAND: (
+        IssueFact("path_id", None, "path incident on the tabulated element"),
+        IssueFact("wavelength_nm", "nm", "wavelength of the incident line"),
+        IssueFact("table_wavelengths_nm", "nm", "ordered wavelengths of the response table"),
+        IssueFact("points_only", None, "whether at least one quantity is stated only at discrete wavelengths"),
+        IssueFact("point_tolerance_rel", None, "relative tolerance for matching a discrete wavelength, zero for an exact match"),
+        IssueFact("nearest_row_quantities", None, "quantities taken from the nearest row"),
+        IssueFact("held_wavelength_nm", "nm", "nearest table wavelength used for the estimate"),
+    ),
+    ErrorCode.MODEL_FIELD_ANGLE_EXCEEDED: (
+        IssueFact("path_id", None, "path incident on the lens"),
+        IssueFact("field_angle_deg", "deg", "chief ray angle to the lens axis"),
+        IssueFact("max_field_angle_deg", "deg", "largest validated field angle"),
+    ),
+    ErrorCode.MODEL_BEAM_SIZE_EXCEEDED: (
+        IssueFact("path_id", None, "path incident on the lens"),
+        IssueFact("beam_radius_mm", "mm", "larger incident radius, null without a valid Gaussian state"),
+        IssueFact("max_beam_radius_mm", "mm", "largest validated beam radius"),
+    ),
+    ErrorCode.MODEL_POLARIZATION_NOT_VALIDATED: (
+        IssueFact("path_id", None, "path incident on the lens"),
+        IssueFact("validated_polarizations", None, "validated orientations in the local lens frame"),
+        IssueFact("orthogonal_power_fraction", None, "least fraction orthogonal to a validated polarization"),
+    ),
+    # Target-only findings use TargetResult.numerical_context. Comparison values use the enclosing metric's unit.
+    ErrorCode.METRIC_NOT_VALIDATED_FOR_ELEMENT: (
+        IssueFact("unvalidated_surface_ids", None, "crossed surfaces lacking validation for the target"),
+        IssueFact("validated_metric_surface_ids", None, "surface for each item in validated_metrics, in the same order"),
+        IssueFact("validated_metrics", None, "metrics validated at the corresponding surface"),
+        IssueFact("exposure", None, "whether the target needs an exposure at rated surfaces behind the element"),
+    ),
+    ErrorCode.TARGET_NOT_MET: (
+        IssueFact("comparison_end", None, "point, lower or upper according to the compared value"),
+        IssueFact("compared_value", None, "value that proves failure against the target's stated limits"),
+    ),
+    ErrorCode.TARGET_SELECTION_EMPTY: (
+        IssueFact("selector", None, "selector without a match, including the unit for a wavelength"),
+        IssueFact("requested", None, "requested selector value"),
+        IssueFact("available", None, "corresponding values present in the run"),
+    ),
     ErrorCode.RETARDER_OBLIQUE_INCIDENCE: (
         IssueFact("aoi_deg", "deg", "angle of incidence on the polarizing element"),
         IssueFact("warn_deg", "deg", "angle above which the thin-element polarization model is reported (retarder_warn_aoi_deg)"),
@@ -352,6 +392,76 @@ ISSUE_FACTS: Mapping[ErrorCode, tuple[IssueFact, ...]] = {
         IssueFact("round_trip_path_mm", "mm", "optical path difference between successive passages of the layer"),
         IssueFact("power_factor_min", None, "least multiple of the stated power the passed beam may have, over every phase of the layer"),
         IssueFact("power_factor_max", None, "largest multiple of the stated power the passed beam may have, over every phase of the layer"),
+    ),
+    ErrorCode.GRATING_RESPONSE_UNAVAILABLE: (
+        IssueFact("path_id", None, "incident beam path"),
+        IssueFact("wavelength_nm", "nm", "incident wavelength"),
+        IssueFact("incident_power_W", "W", "incident power bounding all order powers together"),
+        IssueFact("reason", None, "response limitation that leaves the power unknown"),
+    ),
+    ErrorCode.GRATING_ORDER_NONPROPAGATING: (
+        IssueFact("path_id", None, "incident beam path"),
+        IssueFact("wavelength_nm", "nm", "incident wavelength"),
+        IssueFact("order", None, "signed diffraction order with no propagating solution"),
+        IssueFact("incidence_deg", "deg", "signed in-plane angle to the grating normal"),
+    ),
+    ErrorCode.POWER_RATING_EXCEEDED: (
+        IssueFact("element_id", None, "rated element"),
+        IssueFact("surface_id", None, "surface with the excessive exposure"),
+        IssueFact("rating_index", None, "zero-based index of the most exceeded rating on this surface"),
+        IssueFact("regime", None, "continuous or pulsed rating"),
+        IssueFact("unit", None, "unit shared by the rated value, exposure and threshold"),
+        IssueFact("rating_value", None, "stated rating in unit"),
+        IssueFact("rating_wavelength_nm", "nm", "test wavelength"),
+        IssueFact("exposure_value", None, "surface exposure or its lower bound in unit"),
+        IssueFact("exposure_is_lower_bound", None, "whether exposure_value is a lower bound"),
+        IssueFact("utilization", None, "exposure divided by the stated rating"),
+        IssueFact("damage_threshold", None, "applicable damage threshold in unit"),
+        IssueFact("threshold_ratio", None, "exposure divided by the damage threshold"),
+        IssueFact("utilization_target", None, "whether a utilization target assesses this element"),
+        IssueFact("rating_status", None, "fact status of the rating"),
+        IssueFact("rating_basis", None, "source of the rating"),
+        IssueFact("rating_origin", None, "product or model stating the rating"),
+        IssueFact("exceeded_ratings", None, "number of exceeded ratings on this surface"),
+    ),
+    # Target and comparison codes have no standalone ValidationIssue context.
+    ErrorCode.POWER_RATING_MISSING: (),
+    ErrorCode.POWER_RATING_CONDITIONS_MISMATCH: (),
+    ErrorCode.POWER_RATING_CONDITIONS_NOT_VERIFIED: (),
+    ErrorCode.INCOMPLETE_TRACE: (
+        IssueFact("observation_id", None, "plane of the undecided power target"),
+        IssueFact("untraced_power_W", "W", "power that untraced branches can bring to the plane"),
+        IssueFact("untraced_causes", None, "codes identifying the untraced light"),
+        IssueFact("untraced_light", None, "kinds of untraced branches"),
+    ),
+    # Exposure, observation and omission reason codes, carried directly by those records.
+    ErrorCode.COHERENT_BEAMS_BOUNDED: (),
+    ErrorCode.FAINT_LIGHT_BOUNDED: (),
+    ErrorCode.FAINT_LIGHT_RECIRCULATES: (),
+    ErrorCode.UNTRACED_LIGHT_BOUNDED: (),
+    ErrorCode.SCATTERED_LIGHT_NOT_FOLLOWED: (
+        IssueFact("scattered_power_W", "W", "power scattered at this surface or in this medium and left untraced"),
+    ),
+    ErrorCode.EXPOSURE_BOUND_WITHHELD: (
+        IssueFact("quantity", None, "exposure or plane power upper bound withheld"),
+        IssueFact("wavelength_nm", "nm", "list of affected wavelengths"),
+        IssueFact("cause", None, "obstacle to computing the upper bound"),
+    ),
+    ErrorCode.SURFACE_COINCIDENT_ARRIVAL: (
+        IssueFact("surface_id", None, "physical surface hit on the observation plane"),
+        IssueFact("roles", None, "arrival roles at the hit, in sorted order"),
+    ),
+    ErrorCode.POWER_INCOHERENT_SUM: (),  # target code for the power basis of the observation
+    ErrorCode.GEOMETRIC_POWER_BASIS: (
+        IssueFact("path_id", None, "sampled beam path"),
+        IssueFact("reason_code", None, "reason Gaussian power integration was unavailable"),
+        IssueFact("pupil_rays_live", None, "live equal-power samples before the selection"),
+        IssueFact("pupil_rays_on_boundary", None, "samples whose cells may straddle the boundary"),
+    ),
+    ErrorCode.POWER_TAKEN_BEFORE_PLANE: (
+        IssueFact("path_id", None, "beam path whose power can be reduced"),
+        IssueFact("surface_ids", None, "surfaces that can intercept part of the beam"),
+        IssueFact("next_surface_id", None, "surface reached by the chief ray"),
     ),
     # Request and scene validation. More specific values (e.g. an aperture reach) depend on the reason.
     ErrorCode.INVALID_INPUT: (IssueFact("reason", None, "input check that failed, such as REQUEST_CONTRACT or SOURCE_BUDGET"),),

@@ -60,6 +60,7 @@ def test_faint_ring_withholds_unsupported_bound_and_names_its_cause(corners):
     # (the trail's round gain bound: the product of its mirrors' amplitude reflectances, sqrt(R) each)
     assert context["closed_return_gain"] == pytest.approx(math.sqrt((1 - 1e-12) * (1 - 1e-6) ** (corners - 1)), rel=1e-12)
     assert context["closed_return_candidate_count"] == 1
+    assert len(cause.message) <= 220
     assert cause.suggested_action is None
     # An unavailable exposure bound does not turn a completed execution into a failure.
     assert result.outcome.execution.outcome.value == "COMPLETED"

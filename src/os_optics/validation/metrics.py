@@ -156,6 +156,7 @@ from ..contracts.results import (
     TargetResult,
 )
 from ..errors import ErrorCode, Status, worst
+from ..errors.issues import ContextValue
 from ..errors.status import AssumedInput, OmittedPart, ValueKind
 from ..evaluation.capabilities import (BEAM_PAIRS, CONTROL, LAYOUT, PLANE_BOUNDS, PLANE_READINGS, POWER_LEDGER, SURFACE_EXPOSURES,
                                        UNTRACED_LIGHT)
@@ -218,6 +219,7 @@ class MetricValue:
     # could have read, ``{"beams": [beam, ...]}`` (``beam_row``; a pair's two beams, ``"operand"`` ``a`` / ``b`` for an
     # operand of a geometric pair metric), for the reading that names them (``local/readings.py``)
     candidates: tuple[dict[str, Any], ...] = ()
+    numerical_context: dict[str, ContextValue] | None = None
 
 
 def beam_row(a: ArrivalResult) -> dict[str, Any]:
@@ -294,18 +296,21 @@ def _power_interval(mv: MetricValue, arrivals: list[ArrivalResult]) -> MetricVal
     low = max((mv.lower if mv.lower is not None else mv.value) - sampling - share, 0.0)
     high = max(mv.value + sampling - certain, low)
     codes, notes = list(mv.codes), []
+    facts = dict(mv.numerical_context or {})
     if geometric:
         codes.append(ErrorCode.GEOMETRIC_POWER_BASIS.value)
+        facts.update(sampled_beam_count=len(geometric), sampling_resolution_W=sampling)
         notes.append(f"{len(geometric)} beam(s) carry a power sampled by their pupil rays ({_geometric_causes(geometric)}), within a "
                      f"sampling resolution of {sampling:.4g} W (convergence evidence of the sampled value, not a proven bound)")
     if taken:
         codes.append(ErrorCode.POWER_TAKEN_BEFORE_PLANE.value)
         surfaces = sorted({surface for a in taken for surface in a.power_taken_before_at})
+        facts.update(taken_before_surface_ids=surfaces, taken_before_lower_W=certain, taken_before_upper_W=share)
         notes.append(f"{', '.join(surfaces)} {'take' if len(surfaces) > 1 else 'takes'} at most {share:.4g} W of the beam before "
                      "this plane" + (f" and at least {certain:.4g} W" if certain > 0.0 else ""))
     subject = "within that resolution the plane receives" if geometric else "the plane receives"
     return MetricValue(mv.value, mv.unit, mv.status, tuple(dict.fromkeys(codes)), "; ".join(notes), lower=mv.lower,
-                       untraced=(low, high), subject=subject, basis=mv.basis)
+                       untraced=(low, high), subject=subject, basis=mv.basis, numerical_context=facts)
 
 
 #: Why a beam's power is on the geometric pupil-sample basis, by the code that ended its Gaussian state (``GaussianBeamState.reason``).
@@ -1107,23 +1112,22 @@ def _metric_scope(t: Target, result: TargetResult, obs: ObservationResult | None
     element = t.metric in ELEMENT_METRICS
     if element:
         crossed = sorted(set(element_scope.get(t.device_id or "", ())))
-        what = f"the exposure of {t.device_id}'s rated surfaces behind it (power_W with a beam-size metric, or {t.metric})"
+        message = "The response model is not validated for the exposure of the rated surfaces behind it."
     else:
         crossed = sorted({step.rsplit(":", 1)[0] for a in _scope_arrivals(t, obs, cfg, interference) for step in a.lineage
                           if step.rsplit(":", 1)[0] in scope and t.metric not in scope[step.rsplit(":", 1)[0]]})
-        what = t.metric
+        message = "The response model crossed by the selected light is not validated for this target metric."
     if not crossed:
         return result
-    validated = "; ".join(f"{surface}: {', '.join(sorted(scope[surface]))}" for surface in crossed)
-    message = (f"the beams of this target crossed the response model at {', '.join(crossed)}, which is not validated for "
-               f"{what} (validated metrics -- {validated})")
-    kept = not element and result.value is not None
-    if kept:
-        message += "; the value is computed with the element's ideal thin-lens step and is not graded"
     assumed = None if element else Assumed(input=AssumedInput.RESPONSE_MODEL_UNVALIDATED, at=tuple(crossed),
                                            code=ErrorCode.METRIC_NOT_VALIDATED_FOR_ELEMENT.value)
-    scoped = _not_graded(result, ErrorCode.METRIC_NOT_VALIDATED_FOR_ELEMENT, message, assumed)
-    return scoped.model_copy(update={"unvalidated_surfaces": tuple(crossed)}) if element else scoped
+    ungraded = _not_graded(result, ErrorCode.METRIC_NOT_VALIDATED_FOR_ELEMENT, message, assumed)
+    validated = [(surface, metric) for surface in crossed for metric in sorted(scope[surface])]
+    facts = dict(ungraded.numerical_context or {})
+    facts.update(unvalidated_surface_ids=crossed, validated_metric_surface_ids=[s for s, _ in validated],
+                 validated_metrics=[m for _, m in validated], exposure=element)
+    return ungraded.model_copy(update={"numerical_context": facts,
+                                       "unvalidated_surfaces": tuple(crossed) if element else ungraded.unvalidated_surfaces})
 
 
 def _target_lines(t: Target, power_budget: PowerBudget | None, cfg: NumericalConfig) -> list:
@@ -1196,7 +1200,7 @@ def _fmt_list(values, limit: int = 8) -> str:
 
 
 def _selection_problem(t: Target, obs: ObservationResult | None, power_budget: PowerBudget | None, cfg: NumericalConfig,
-                       fate: LineFate, *, pair: bool) -> str | None:
+                       fate: LineFate, *, pair: bool) -> tuple[str, dict[str, ContextValue]] | None:
     """Why the target's selectors select no beam of this run (``None``: they are satisfiable). A source or wavelength that
     no launched line has is always empty. A path or a later crossing (``crossing_index`` >= 1) that does not occur is empty
     only when the selected lines were traced completely (otherwise the untraced light might have formed it)."""
@@ -1206,14 +1210,14 @@ def _selection_problem(t: Target, obs: ObservationResult | None, power_budget: P
     for name in ("source_id", "source_id_b"):
         source = getattr(t, name)
         if source is not None and source not in launched:
-            return f"{name} {source!r} is not a source of this run (sources: {_fmt_list(launched)})"
+            return "The selected source is absent from this run.", {"selector": name, "requested": source, "available": launched}
     sources = {t.source_id, t.source_id_b} - {None}
     lines = [line for line in power_budget.lines if not sources or line.source_id in sources]
     if t.wavelength_nm is not None and not any(abs(line.wavelength_nm - t.wavelength_nm) <= cfg.interference_wavelength_tol_nm
                                                for line in lines):
         offered = sorted({line.wavelength_nm for line in lines})
-        return (f"no source line of the selected source(s) is at {t.wavelength_nm:g} nm (launched lines: "
-                f"{_fmt_list(f'{w:g} nm' for w in offered)})")
+        return ("The selected sources have no line at the requested wavelength.",
+                {"selector": "wavelength_nm", "requested": t.wavelength_nm, "available": offered})
     if not fate.complete:
         return None
     keys = {(line.source_id, line.spectral_index) for line in _target_lines(t, power_budget, cfg)}
@@ -1228,21 +1232,21 @@ def _selection_problem(t: Target, obs: ObservationResult | None, power_budget: P
     for path_key, crossing_key in selectors:
         path = t.parameters.get(path_key)
         if path is not None and path not in paths:
-            return f"{path_key} {path!r} is not a beam path of the selected source lines in this run (paths: {_fmt_list(paths)})"
+            return ("The selected source lines have no such beam path.",
+                    {"selector": path_key, "requested": path, "available": paths})
         crossing = t.parameters.get(crossing_key)
         if crossing is None or crossing == 0:  # the first crossing: a path that misses the plane is not reached
             continue
         matching = [a for a in arrivals if path is None or a.beam.path_id == path]
         if crossing < 0 or not any(a.crossing_index == crossing for a in matching):
             seen = sorted({a.crossing_index for a in matching})
-            return (f"{crossing_key} {int(crossing)} does not occur: the selected beams cross this plane "
-                    f"{'at crossing indices ' + _fmt_list(seen) if seen else 'never'}")
+            return ("The selected beams have no such crossing of this plane.",
+                    {"selector": crossing_key, "requested": int(crossing), "available": seen})
     return None
 
 
-def _empty_selection(unit: str, problem: str) -> MetricValue:
-    return MetricValue(None, unit, Status.UNKNOWN, (ErrorCode.TARGET_SELECTION_EMPTY.value,),
-                       f"the target selects no beam: {problem}")
+def _empty_selection(unit: str, problem: str, facts: dict[str, ContextValue]) -> MetricValue:
+    return MetricValue(None, unit, Status.UNKNOWN, (ErrorCode.TARGET_SELECTION_EMPTY.value,), problem, numerical_context=facts)
 
 
 def _not_followed(fate: LineFate) -> str:
@@ -1274,6 +1278,8 @@ def _untraced_bounds(mv: MetricValue, fate: LineFate, obs: ObservationResult | N
     """``_untraced_interval``, whose upper end for ``power_W`` on an absorbing plane is at most the power the target's lines
     launch (``observations.capped_by_launch``: each watt is absorbed once): an interval end above it says nothing."""
     out = _untraced_interval(mv, fate, obs, coherent=coherent)
+    if mv.numerical_context and out.numerical_context is None:
+        out = replace(out, numerical_context=mv.numerical_context)
     if mv.basis is not None and out.basis is None and out.value is not None:  # (the value keeps the entry it was stated with)
         out = replace(out, basis=mv.basis)
     if coherent or out.untraced is None or not _absorbing(obs) or out.untraced[1] <= fate.input_W:
@@ -1543,7 +1549,7 @@ def _no_arrival(t: Target, unit: str, obs: ObservationResult | None, power_budge
     ledger = _fate(t, power_budget, cfg)
     problem = _selection_problem(t, obs, power_budget, cfg, ledger, pair=pair)
     if problem is not None:
-        return _empty_selection(unit, problem)
+        return _empty_selection(unit, *problem)
     # a power is dark only if none of the lines' untraced light can reach the plane either, and a beam metric, or a pair metric
     # on a plane nothing lights, has nothing to fail on while that light may be there
     fate = _dark_fate(t, power_budget, cfg, reach, obs) if known_zero or not pair or (obs is not None and not obs.lit) else ledger
@@ -1633,10 +1639,12 @@ def _measure(
         return _detection_metric(t, observations, detections or {}, detection_left_out_W(read, power_budget, cfg, reach))
     if m in MECHANICAL_METRICS:
         declared = mechanical_value(t, actuators)
-        return MetricValue(declared.value, declared.unit, declared.status, declared.codes, declared.message)
+        return MetricValue(declared.value, declared.unit, declared.status, declared.codes, declared.message,
+                           numerical_context=declared.numerical_context)
     if m in NONLINEAR_METRICS:
         got = nonlinear_value(t, conversions, power_budget, cfg)
-        return MetricValue(got.value, got.unit, got.status, got.codes, got.message)
+        return MetricValue(got.value, got.unit, got.status, got.codes, got.message,
+                           numerical_context=got.numerical_context)
     if m in ELEMENT_METRICS:
         # an exposure that is not exact gives an interval of utilizations (validation/exposures.py), graded like a bounded power
         got = measure_utilization(t, exposures)
@@ -2210,8 +2218,8 @@ def _alignment(t: Target, observations: dict[str, ObservationResult], cfg: Numer
         lines = [line for line in power_budget.lines if not sources or line.source_id in sources]
         if not any(abs(line.wavelength_nm - t.wavelength_nm_b) <= cfg.interference_wavelength_tol_nm for line in lines):
             offered = sorted({line.wavelength_nm for line in lines})
-            return _empty_selection(unit, f"no source line of the second operand's source(s) is at {t.wavelength_nm_b:g} nm "
-                                          f"(launched lines: {_fmt_list(f'{w:g} nm' for w in offered)})")
+            return _empty_selection(unit, "The second operand's sources have no line at the requested wavelength.",
+                                    {"selector": "wavelength_nm_b", "requested": t.wavelength_nm_b, "available": offered})
     if not plane_bounds:
         return _needs_plane_bounds(unit, "pair of beams for this target")
     return _no_arrival(t, unit, obs, power_budget, cfg, pair=True, what="pair of beams for this target", known_zero=False, reach=reach)
@@ -2321,11 +2329,23 @@ def _evaluate(t: Target, observations: dict[str, ObservationResult], interferenc
                                actuators, detections, conversions, plane_bounds))
 
 
+def _interval_facts(low: float, high: float, *, reach: float | None = None) -> dict[str, ContextValue]:
+    """The target's reported interval, in its metric unit. JSON null denotes an unbounded end or omission."""
+    facts: dict[str, ContextValue] = {"interval_lower": low if math.isfinite(low) else None,
+                                      "interval_upper": high if math.isfinite(high) else None}
+    if reach is not None:
+        facts["left_out_upper"] = reach if math.isfinite(reach) else None
+    return facts
+
+
 def _graded(t: Target, mv: MetricValue) -> TargetResult:
     """The result of target ``t`` whose measurement is ``mv``: the value compared with the target."""
     base = dict(target_id=t.target_id, device_id=t.device_id, observation_id=t.observation_id, metric=t.metric,
                 target_value=t.target_value, minimum=t.minimum, maximum=t.maximum, unit=mv.unit or t.unit,
                 source_revision=t.source_revision, issue_codes=tuple(mv.codes))
+    facts = dict(mv.numerical_context or {})
+    if facts:
+        base["numerical_context"] = facts
     tol = None
     if t.target_value is not None:
         cands = []
@@ -2381,10 +2401,15 @@ def _graded(t: Target, mv: MetricValue) -> TargetResult:
             ends = _left_out_ends(t, mv.value, reach)
             if _undecided_on(requirement, *ends):
                 base["issue_codes"] = codes
+                facts.update(_interval_facts(*ends, reach=reach))
+                base["numerical_context"] = facts
                 return TargetResult(status=undecided_status(mv.basis), value=mv.value, tolerance=tol, error=err,
                                     message=_left_out_note(mv.message, mv.value, reach, ends, fmt), **base)
         unmet = status is Status.FAIL
         base["issue_codes"] = codes + ((ErrorCode.TARGET_NOT_MET.value,) if unmet else ())
+        if unmet:
+            facts.update(comparison_end="point", compared_value=mv.value)
+            base["numerical_context"] = facts
         if unmet or status in (Status.PASS, Status.WARNING, Status.NOT_APPLICABLE):
             message = "; ".join(msgs) or mv.message
         else:  # undecided: why the number decides nothing, then how it stands to the target
@@ -2396,8 +2421,11 @@ def _graded(t: Target, mv: MetricValue) -> TargetResult:
     # met values, and is otherwise not decided (UNKNOWN). The reported value stays the traced value.
     low, high = mv.untraced if mv.untraced is not None else (mv.lower, mv.value)
     assert low is not None
+    facts.update(_interval_facts(low, high))
+    base["numerical_context"] = facts
     notes = []
     if mv.lower is not None:
+        facts.update(annular_lower=mv.lower, annular_width=mv.value - mv.lower)
         codes = codes + (ErrorCode.INCOMPLETE_ENVELOPE.value,)
         digits = next((d for d in range(INTERVAL_MIN_DIGITS, INTERVAL_MAX_DIGITS + 1)  # enough to tell the ends apart
                        if f"{mv.lower:.{d}g}" != f"{mv.value:.{d}g}"), INTERVAL_MAX_DIGITS)
@@ -2415,6 +2443,7 @@ def _graded(t: Target, mv: MetricValue) -> TargetResult:
         wide = (_left_out_ends(t, low, reach)[0], _left_out_ends(t, high, reach)[1])
         decided = (not judge(low) and not judge(high)) or above(low) or below(high)
         if decided and _undecided_on(requirement, *wide):
+            facts.update(_interval_facts(*wide, reach=reach))
             base["issue_codes"] = codes
             return TargetResult(status=Status.UNKNOWN, value=mv.value, tolerance=tol, error=err,
                                 message=_left_out_note(bound, mv.value, reach, wide, fmt), **base)
@@ -2428,6 +2457,7 @@ def _graded(t: Target, mv: MetricValue) -> TargetResult:
         reasons = judge(low) if above(low) else judge(high)
         base["issue_codes"] = codes + (ErrorCode.TARGET_NOT_MET.value,)
         end = "lower" if above(low) else "upper"
+        facts.update(comparison_end=end, compared_value=low if end == "lower" else high)
         return TargetResult(status=Status.FAIL, value=mv.value, tolerance=tol, error=err,
                             message=f"{bound}: the target is not met even at the {end} end ({'; '.join(reasons)})", **base)
     base["issue_codes"] = codes

@@ -93,13 +93,16 @@ class ThinElements:
         if inter.table is not None:  # a tabulated thin lens: this line's focal length and transmittance
             focal_length, transmittance, in_domain = response_at(inter.table, pk.wavelength_nm)
             if not in_domain:
-                taken = " and ".join(nearest_row_quantities(inter.table, pk.wavelength_nm))
+                table = inter.table
+                discrete = len(table.wavelength_nm) == 1 or "points_only" in (table.focal_interpolation, table.transmittance_interpolation)
+                taken = nearest_row_quantities(table, pk.wavelength_nm)
+                held = min(table.wavelength_nm, key=lambda w: abs(w - pk.wavelength_nm))
                 self.table_issue(pk, surf, ErrorCode.MODEL_WAVELENGTH_OUTSIDE_BAND,
-                                  f"{pk.wavelength_nm!r} nm light meets the tabulated thin lens {surf.surface_id}, whose response is "
-                                  f"characterized for {inter.table.domain_text()}; the nearest row's {taken} "
-                                  f"{'were' if ' and ' in taken else 'was'} used. Use a source wavelength inside that domain, or a "
-                                  "response model that covers it.",
-                                  wavelength_nm=pk.wavelength_nm)
+                                 f"The wavelength falls outside the lens table's domain, so the trace uses the nearest row's "
+                                 f"{' and '.join(taken)}.",
+                                 wavelength_nm=pk.wavelength_nm, table_wavelengths_nm=list(table.wavelength_nm),
+                                 points_only=discrete, point_tolerance_rel=table.point_tolerance if discrete else 0.0,
+                                 nearest_row_quantities=list(taken), held_wavelength_nm=held)
         d_in0 = pk.d[0].copy()
         d_out, ok = thin_lens_dir(h.point, surf.origin, axis, pk.d, focal_length, cfg.parallel_dot_tol)
         cos_i = np.abs(dot(pk.d, axis))
@@ -138,39 +141,31 @@ class ThinElements:
         if key in self.table_reported:
             return
         self.table_reported.add(key)
-        self.accounting.issue(make_issue(code, Status.OUT_OF_MODEL_SCOPE, message, location=f"surface:{surf.surface_id}", path_id=pk.path_id,
-                               suggested_action="Supply response data validated for the incident conditions.", **context))
+        self.accounting.issue(make_issue(code, Status.OUT_OF_MODEL_SCOPE, message, location=f"surface:{surf.surface_id}",
+                                         path_id=pk.path_id, **context))
 
     def check_table_domain(self, pk: _Packet, surf: SurfaceG, table: ThinLensTable, field_angle_deg: float) -> None:
         """The validity domain of a tabulated thin lens at the chief ray's arrival: field angle, beam size, polarization."""
         if table.max_field_angle_deg is not None and beyond_limit(field_angle_deg, table.max_field_angle_deg, DOMAIN_LIMIT_ABS_TOLERANCE_DEG):
             self.table_issue(pk, surf, ErrorCode.MODEL_FIELD_ANGLE_EXCEEDED,
-                              f"the chief ray meets the tabulated thin lens {surf.surface_id} at {field_angle_deg:.6g} deg from its "
-                              f"axis; its response is validated up to {table.max_field_angle_deg:.6g} deg. Keep the field angle "
-                              "within that limit, or use a response model validated for it.",
+                              "The chief ray meets the lens beyond its validated field angle.",
                               field_angle_deg=field_angle_deg, max_field_angle_deg=table.max_field_angle_deg)
         if table.max_beam_radius_mm is not None:
             radius = max(pk.gstate.radius("x"), pk.gstate.radius("y")) if pk.gstate.valid else None
             if radius is None:
                 self.table_issue(pk, surf, ErrorCode.MODEL_BEAM_SIZE_EXCEEDED,
-                                  f"the beam arriving at the tabulated thin lens {surf.surface_id} has no valid Gaussian state "
-                                  f"({pk.gstate.reason_text or 'unknown'}), so its size cannot be checked against the validated "
-                                  f"{table.max_beam_radius_mm:.6g} mm", max_beam_radius_mm=table.max_beam_radius_mm)
+                                  "The beam has no valid Gaussian state for checking the lens's beam radius limit.",
+                                  beam_radius_mm=None, max_beam_radius_mm=table.max_beam_radius_mm)
             elif beyond_limit(radius, table.max_beam_radius_mm, DOMAIN_LIMIT_ABS_TOLERANCE_MM):
                 self.table_issue(pk, surf, ErrorCode.MODEL_BEAM_SIZE_EXCEEDED,
-                                  f"the beam arriving at the tabulated thin lens {surf.surface_id} has a 1/e^2 radius of {radius:.6g} mm; "
-                                  f"its response is validated up to {table.max_beam_radius_mm:.6g} mm. Use a smaller beam at the lens, "
-                                  "or a response model validated for that beam size.",
+                                  "The incident beam radius exceeds the lens's validated limit.",
                                   beam_radius_mm=radius, max_beam_radius_mm=table.max_beam_radius_mm)
         if table.validated_polarizations is not None and table.u_axis is not None and table.v_axis is not None:
             fractions = orthogonal_fractions(pk.jones[0], pk.e1[0], pk.e2[0], pk.d[0], table.u_axis, table.v_axis)
             if not any(fractions[name] <= POLARIZATION_MATCH_FRACTION for name in table.validated_polarizations):
-                names = {"linear_u": "linear along the element's local X", "linear_v": "linear along the element's local Y"}
-                wanted = " or ".join(names[n] for n in table.validated_polarizations)
                 self.table_issue(pk, surf, ErrorCode.MODEL_POLARIZATION_NOT_VALIDATED,
-                                  f"the light arriving at the tabulated thin lens {surf.surface_id} is not polarized {wanted}, the "
-                                  "polarization its response was validated for. Use light polarized that way, or a response model "
-                                  "validated for the arriving polarization.",
+                                  "The incident polarization falls outside the set validated for the lens.",
+                                  validated_polarizations=list(table.validated_polarizations),
                                   orthogonal_power_fraction=min(fractions[n] for n in table.validated_polarizations))
 
     def polarizer(self, pk: _Packet, surf: SurfaceG, h: Hits, inter: InteractionG) -> str | None:

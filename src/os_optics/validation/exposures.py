@@ -413,12 +413,7 @@ def kinds_context(cycles, kinds: dict[tuple[str, ...], str]) -> dict:
 
 
 def closed_return_facts(gains, wavelengths) -> dict:
-    """The context for a closed return at these wavelengths includes the surfaces of every group the trail
-    search screens (``closed_return_candidates``, each
-    group's ids joined by ", "; at most ``NAMED_RETURNS``, with ``closed_return_candidate_count``: closed returns of the
-    screened kind run only among the surfaces of one group, whichever one the search names), the round gain bound of the
-    trail it found (``closed_return_gain``: the product of its surfaces' reflectance bounds; the largest over the
-    wavelengths) and, per solid whose folds have no certified sum, why (``solid_fold_reasons``, ``<owner>: <reason>``)."""
+    """The screened groups, largest closed-trail gain and any unresolved solid folds, by wavelength."""
     groups = sorted({group for w in wavelengths for group in gains[w].search.candidates})
     found = [gains[w].search.cycle_gain for w in wavelengths if gains[w].search.cycle_gain is not None]
     reasons = sorted({f"{fold.owner_id}: {fold.uncertified}" for w in wavelengths for fold in gains[w].solid_folds
@@ -434,10 +429,17 @@ def closed_return_facts(gains, wavelengths) -> dict:
     return context
 
 
-def named_returns(items, count_key: str) -> tuple[list, dict]:
-    """Keep up to NAMED_RETURNS pairs or closed paths and state the full count if the list is truncated."""
+def exposure_notice(identifier: str, finding: str) -> str:
+    """Name the affected surface or plane in manifest warnings and keep the full ID in the issue location."""
+    prefix = f"At {identifier}, "
+    return prefix + finding if len(prefix) + len(finding) <= 220 else finding[0].upper() + finding[1:]
+
+
+def named_returns(items, *, pairs: bool = False) -> tuple[list, dict]:
+    """List the first returns in order and record a count if the list was truncated."""
     items = list(items)
-    return items[:NAMED_RETURNS], {count_key: len(items)} if len(items) > NAMED_RETURNS else {}
+    key = "return_pair_count" if pairs else "closed_return_count"
+    return items[:NAMED_RETURNS], {key: len(items)} if len(items) > NAMED_RETURNS else {}
 
 
 #: |d x n| at or below which a beam meets a surface at normal incidence: no plane of incidence, s and p not defined.
@@ -3603,8 +3605,8 @@ def build_exposure_report(hits: list[SurfaceHit], project: ProjectSnapshot, cfg:
             assessed = any(t.metric == POWER_RATING_UTILIZATION and t.device_id == element_id for t in project.targets)
             issues.append(make_issue(
                 ErrorCode.POWER_RATING_EXCEEDED, Status.NOT_APPLICABLE,
-                f"The exposure of {bound}{value:.4g} {worst.unit} exceeds this element's damage threshold "
-                f"of {threshold:.4g} {worst.unit} at {worst.rating_wavelength_nm:g} nm.",
+                exposure_notice(surface_id, f"the {worst.regime} exposure reaches {bound}{value:.4g} {worst.unit}, "
+                                f"above the damage threshold of {threshold:.4g} {worst.unit} for this rating."),
                 location=f"surface:{surface_id}", element_id=element_id, surface_id=surface_id, rating_index=worst.rating_index,
                 regime=worst.regime, unit=worst.unit, rating_value=worst.rating_value, rating_wavelength_nm=worst.rating_wavelength_nm,
                 exposure_value=value, exposure_is_lower_bound=exact_value is None, utilization=worst.utilization,
@@ -3693,13 +3695,13 @@ def _closed_return_notice(gains, closed: dict[float, tuple[tuple[str, ...], ...]
     comparison, target or status."""
     wavelengths = sorted(closed)
     kinds = closed_return_kinds(gains, wavelengths)
-    cycles, counted = named_returns(sorted({cycle for groups in closed.values() for cycle in groups}), "closed_return_count")
+    cycles, counted = named_returns(sorted({cycle for groups in closed.values() for cycle in groups}))
     facts = closed_return_facts(gains, wavelengths)
     surface_ids = [surface_id for surface_id, _ in affected]
     element_ids = list(dict.fromkeys(element_id for _, element_id in affected))
     return make_issue(
         ErrorCode.EXPOSURE_BOUND_WITHHELD, Status.NOT_APPLICABLE,
-        "Exposure upper bounds are unavailable where omitted light may arrive from a closed path with unknown total power.",
+        f"A closed return without a proven finite sum leaves {len(surface_ids)} surface exposure bounds unresolved.",
         location="exposures", quantity="exposure_upper_bound", wavelength_nm=wavelengths, cause="CLOSED_RETURN_NOT_BOUNDED",
         closed_return_surfaces=[", ".join(cycle) for cycle in cycles], surface_ids=surface_ids[:NAMED_RETURNS],
         surface_count=len(surface_ids), element_ids=element_ids, return_scope=SCENE_WIDE,
@@ -3776,20 +3778,18 @@ def unbounded_pairs(found: ReturnGains) -> tuple[tuple[str, str], ...]:
 
 
 def _refusal_text(use: CoatingUse) -> tuple[str, str]:
-    """(how the left-out light meets a refused coating, what obtains a bound)."""
+    """Why the coating record cannot bound this exposure and which data would resolve it."""
     if use.refused == NOT_BOUNDED:
-        met = "the incidence angles of the omitted light are unknown"
-        action = "Supply coating data covering this side and its full angular range."
-    elif use.refused == OUTSIDE_WAVELENGTH:
-        met = f"the coating record does not cover {use.wavelength_nm:g} nm"
-        action = "Supply coating data at this wavelength."
-    elif use.refused == NO_AIR_EQUIVALENT:
-        met = "some incidence angles exceed the critical angle and have no air equivalent"
-        action = "Supply coating data for this side above the critical angle."
-    else:
-        met = "the coating record does not cover the air-equivalent incidence angles"
-        action = "Supply coating data for the incident angles."
-    return met, action
+        return ("the model cannot bound exposure because the beam state leaves the incidence angles unknown.",
+                "Supply coating data covering this side and its full angular range.")
+    if use.refused == OUTSIDE_WAVELENGTH:
+        return (f"the model cannot bound exposure because the coating record excludes {use.wavelength_nm:g} nm.",
+                "Supply coating data at this wavelength.")
+    if use.refused == NO_AIR_EQUIVALENT:
+        return ("the model cannot bound exposure because incidence above the critical angle has no air-equivalent angle.",
+                "Supply coating data for this side above the critical angle.")
+    return ("the model cannot bound exposure because the incidence angles exceed the coating record's range.",
+            "Supply coating data for the incident angles.")
 
 
 #: The scope of a pair's return factor: every surface and plane of the scene (the light a pair sends out may reach any of
@@ -3831,7 +3831,7 @@ def pair_facts(shown: list[tuple[str, str]], records) -> tuple[str, dict]:
 
 def _held_pairs(pairs) -> dict:
     """The context naming the pairs a refused coating use leaves at gain bound 1 (at most ``NAMED_RETURNS``, then counted)."""
-    shown, counted = named_returns(pairs, "return_pair_count")
+    shown, counted = named_returns(pairs, pairs=True)
     return {"return_pair_surfaces": [", ".join(pair) for pair in shown], **counted}
 
 
@@ -3841,11 +3841,11 @@ def _withheld_notices(surface_id: str, element_id: str, withheld: _Withheld) -> 
     out: list[ValidationIssue] = []
     if withheld.pairs:
         wavelengths = [wavelength for wavelength, _ in withheld.pairs]
-        pairs, counted = named_returns(sorted({pair for _, found in withheld.pairs for pair in found}), "return_pair_count")
+        pairs, counted = named_returns(sorted({pair for _, found in withheld.pairs for pair in found}), pairs=True)
         action, facts = pair_facts(pairs, withheld.records)
         out.append(make_issue(
             ErrorCode.EXPOSURE_BOUND_WITHHELD, Status.NOT_APPLICABLE,
-            "The exposure upper bound is unavailable because a surface pair may return all the omitted light on each round trip.",
+            exposure_notice(surface_id, "a round-trip gain bound of unity prevents an upper bound on exposure."),
             location=f"surface:{surface_id}", element_id=element_id, surface_id=surface_id, quantity="exposure_upper_bound",
             wavelength_nm=wavelengths, return_pair_surfaces=[", ".join(pair) for pair in pairs], cause="RETURN_PAIR_GAIN_BOUND_1",
             suggested_action=action, **counted, **facts))
@@ -3854,21 +3854,19 @@ def _withheld_notices(surface_id: str, element_id: str, withheld: _Withheld) -> 
         text, action = _refusal_text(use)
         out.append(make_issue(
             ErrorCode.EXPOSURE_BOUND_WITHHELD, Status.NOT_APPLICABLE,
-            f"The exposure upper bound is unavailable because {text}.",
+            exposure_notice(surface_id, text),
             location=f"surface:{surface_id}", element_id=element_id, surface_id=surface_id, quantity="exposure_upper_bound",
             wavelength_nm=[use.wavelength_nm], cause="COATING_USE_REFUSED", suggested_action=action,
-            valid_wavelength_min_nm=[a for a, _ in use.valid_wavelength_nm],
-            valid_wavelength_max_nm=[b for _, b in use.valid_wavelength_nm],
             **_held_pairs(held.get(use.wavelength_nm, ())), **use.context()))
     refused_here = {use.wavelength_nm for use in withheld.uses}
     for wavelength, found in withheld.partners:
         if wavelength in refused_here:
             continue
-        shown, counted = named_returns(found, "return_pair_count")
+        shown, counted = named_returns(found, pairs=True)
         action = "Supply coating data covering the angles of the refused uses named on the facing surface"
         out.append(make_issue(
             ErrorCode.EXPOSURE_BOUND_WITHHELD, Status.NOT_APPLICABLE,
-            "The exposure upper bound is unavailable because missing coating coverage on the facing surface leaves the return gain unresolved.",
+            exposure_notice(surface_id, "the model cannot bound exposure because the facing coating record excludes this return."),
             location=f"surface:{surface_id}", element_id=element_id, surface_id=surface_id, quantity="exposure_upper_bound",
             wavelength_nm=[wavelength], cause="COATING_USE_REFUSED_ON_FACING_SURFACE",
             return_pair_surfaces=[", ".join(pair) for pair in shown], suggested_action=action, **counted))
@@ -3877,7 +3875,7 @@ def _withheld_notices(surface_id: str, element_id: str, withheld: _Withheld) -> 
         if unfinished:
             out.append(make_issue(
                 ErrorCode.EXPOSURE_BOUND_WITHHELD, Status.NOT_APPLICABLE,
-                "The lens return screen reached its ray or step limit before it could bound the exposure from omitted light.",
+                exposure_notice(surface_id, "the lens return screen reached its ray or step limit before bounding exposure."),
                 location=f"surface:{surface_id}", element_id=element_id, surface_id=surface_id, quantity="exposure_upper_bound",
                 wavelength_nm=unfinished, cause="LENS_RETURN_SCREEN_INCOMPLETE", lens_surfaces=list(withheld.holds[0].surfaces)))
         resolved = [hold for hold in withheld.holds if hold.at is not None]
@@ -3885,12 +3883,11 @@ def _withheld_notices(surface_id: str, element_id: str, withheld: _Withheld) -> 
             return out
         wavelengths = [hold.wavelength_nm for hold in resolved]
         first = resolved[0]
-        path = ("refraction redirects omitted light onto the same surface" if first.angle_deg is None else
-                f"omitted light strikes the glass interface at up to {first.angle_deg:.4g} deg, "
-                f"above its critical angle of {first.critical_deg:.4g} deg")
+        path = ("refraction can bring light back to the same face before its next reflection"
+                if first.angle_deg is None else "total internal reflection can retain light in the lens")
         out.append(make_issue(
             ErrorCode.EXPOSURE_BOUND_WITHHELD, Status.NOT_APPLICABLE,
-            f"The exposure upper bound is unavailable because {path}.",
+            exposure_notice(surface_id, f"the model cannot bound exposure because {path}."),
             location=f"surface:{surface_id}", element_id=element_id, surface_id=surface_id, quantity="exposure_upper_bound",
             wavelength_nm=wavelengths, cause="LIGHT_HELD_IN_LENS", lens_surfaces=list(first.surfaces), held_at_surface=first.at,
             held_angle_deg=first.angle_deg, critical_angle_deg=first.critical_deg))

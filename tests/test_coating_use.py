@@ -299,8 +299,8 @@ def test_a_wavelength_the_record_does_not_state_is_refused():
     result = run(rated(tilted_window(5.0, banded((400.0, 700.0))), "W"))
     (notice,) = [i for i in result.issues if i.code.value == "EXPOSURE_BOUND_WITHHELD"]
     assert notice.numerical_context["coating_refusal"] == OUTSIDE_WAVELENGTH
-    assert notice.numerical_context["valid_wavelength_min_nm"] == [400.]
-    assert notice.numerical_context["valid_wavelength_max_nm"] == [700.]
+    assert notice.numerical_context["valid_band_min_nm"] == [400.]
+    assert notice.numerical_context["valid_band_max_nm"] == [700.]
     assert notice.numerical_context["wavelength_nm"] == [1064.]
 
 
@@ -416,6 +416,7 @@ def test_a_pair_refusal_names_each_surface_at_run_level():
         assert ctx["element_id"] == "L1" and ctx["surface_id"] == sid and ctx["quantity"] == "exposure_upper_bound"
         assert ctx["wavelength_nm"] == [LAM] and ctx["cause"] == "RETURN_PAIR_GAIN_BOUND_1"
         assert ctx["return_pair_surfaces"] == ["L1/front, L1/back"]
+        assert len(notice.message) <= 220
         assert "return_pair_saturation" in notice.suggested_action and ctx["return_pair_saturation"]
         for hedge in ("may be", "caution", "cannot guarantee", "unreliable"):
             assert hedge not in notice.message
@@ -623,8 +624,7 @@ def test_a_face_a_refusal_holds_through_its_pair_has_its_own_notice():
     (notice,) = _withheld_notices("M/face", "M", withheld)
     assert notice.numerical_context["cause"] == "COATING_USE_REFUSED_ON_FACING_SURFACE"
     assert notice.numerical_context["return_pair_surfaces"] == ["L/front, M/face"]
-    assert notice.numerical_context["wavelength_nm"] == [1064.]
-    assert notice.numerical_context["surface_id"] == "M/face"
+    assert notice.numerical_context["wavelength_nm"] == [LAM] and notice.numerical_context["surface_id"] == "M/face"
 
 
 # ------------------------------------------------------------------------------------------------ the catalog's reference designs

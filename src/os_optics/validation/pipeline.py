@@ -82,7 +82,7 @@ from ..contracts.results import SurfaceProfileEvidence
 from ..units import NM_TO_MM
 from .affected import lit_reach_issues, name_affected_targets
 from .coating_use import coating_uses, declared_air_equivalent
-from .exposures import (POWER_RATING_UTILIZATION, build_exposure_report, closed_return_kinds, kinds_context,
+from .exposures import (POWER_RATING_UTILIZATION, build_exposure_report, closed_return_kinds, exposure_notice, kinds_context,
                         named_returns, pair_facts, rated_surfaces, spectral_factor, unbounded_pairs, closed_return_facts,
                         SCENE_WIDE)
 from .detection import detect
@@ -1019,23 +1019,23 @@ def plane_bound_notices(gains: Mapping[float, ReturnGains] | None, reach: PlaneR
                         if line in wavelengths and not math.isfinite(kinds.get(FAINT_POWER, 0.0))})
         held = [w for w in found if w in gains and not math.isfinite(gains[w].factor(planes[oid])) and unbounded_pairs(gains[w])]
         if held:
-            pairs, counted = named_returns(sorted({pair for w in held for pair in unbounded_pairs(gains[w])}), "return_pair_count")
+            pairs, counted = named_returns(sorted({pair for w in held for pair in unbounded_pairs(gains[w])}), pairs=True)
             action, facts = pair_facts(pairs, [record for w in held for record in gains[w].saturated_pairs()])
             out.append(make_issue(
                 ErrorCode.EXPOSURE_BOUND_WITHHELD, Status.NOT_APPLICABLE,
-                "The upper bound on plane power is unavailable because a surface pair may return all the omitted light on each round trip.",
+                exposure_notice(oid, "a round-trip gain bound of unity prevents an upper bound on plane power."),
                 location=f"observation:{oid}", observation_id=oid, quantity="power_upper_bound", wavelength_nm=held,
                 return_pair_surfaces=[", ".join(pair) for pair in pairs], cause="RETURN_PAIR_GAIN_BOUND_1", suggested_action=action,
                 **counted, **facts))
         closed = [w for w in found if w in gains and gains[w].closed_cycles and gains[w].closed_series is None]
         if closed:
             kinds = closed_return_kinds(gains, closed)
-            cycles, counted = named_returns(sorted({cycle for w in closed for cycle in gains[w].closed_cycles}), "closed_return_count")
+            cycles, counted = named_returns(sorted({cycle for w in closed for cycle in gains[w].closed_cycles}))
             counted = {**counted, **kinds_context(cycles, kinds)}
             facts = closed_return_facts(gains, closed)
             out.append(make_issue(
                 ErrorCode.EXPOSURE_BOUND_WITHHELD, Status.NOT_APPLICABLE,
-                "The upper bound on plane power is unavailable because the total contribution from omitted light on a closed path is unknown.",
+                exposure_notice(oid, "a closed return prevents an upper bound on plane power."),
                 location=f"observation:{oid}", observation_id=oid, quantity="power_upper_bound", wavelength_nm=closed,
                 closed_return_surfaces=[", ".join(cycle) for cycle in cycles], cause="CLOSED_RETURN_NOT_BOUNDED",
                 return_scope=SCENE_WIDE, **counted, **facts))
@@ -1162,12 +1162,8 @@ def _manifest(
     body = model_parts(result, update={"manifest": None})
     tolerances = {k: float(v) for k, v in cfg.model_dump().items() if isinstance(v, (int, float)) and not isinstance(v, bool)}
     # the WARNING issues, and the rating notices (informational: they do not change the run's status)
-    # Short findings can coincide at multiple locations. Keep one warning per affected surface or plane.
-    warnings = tuple(sorted({
-        f"{i.code.value}: {i.location}: {i.message}" if i.code in MANIFEST_NOTICE_CODES and i.location else
-        f"{i.code.value}: {i.message}"
-        for i in issues if i.status is Status.WARNING or i.code in MANIFEST_NOTICE_CODES
-    }))
+    warnings = tuple(sorted({f"{i.code.value}: {i.message}" for i in issues
+                             if i.status is Status.WARNING or i.code in MANIFEST_NOTICE_CODES}))
     return ValidationManifest(
         engine_version=ENGINE_VERSION,
         engine_build_id=build_id if build_id is not None else engine_build_id(),

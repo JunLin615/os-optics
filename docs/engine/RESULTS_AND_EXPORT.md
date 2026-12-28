@@ -716,6 +716,13 @@ No exported value is NaN or infinite: a quantity the model does not define is em
 * **Metric signs.** `results metrics` gives each metric's sign convention and operand order, e.g.
   `optical_path_difference_mm = OPL(a) − OPL(b)` with `a` the beam selected by `parameters.path_id_a`.
 
+* **Target diagnostic facts.** The optional `TargetResult.numerical_context` records the selector, requested and available
+  values for empty selections, the surfaces and supported metrics for unvalidated targets, and the point or interval
+  endpoint that proves a failure. `interval_lower` and `interval_upper` give the reported interval in the target's unit.
+  A null endpoint is unbounded. When omitted light changes a decision, these endpoints include its contribution and
+  `left_out_upper` gives the maximum change (null if unbounded). `annular_lower` and `annular_width` describe the
+  counted annular beam before that change. For sampled or intercepted power the context also identifies the number of
+  sampled beams, resolution in watts, intercepting surfaces and the power range taken before the plane.
 * **Metric names and result fields.** A target metric and the result field that carries its value can differ in name:
   `divergence_half_angle_x_rad` is the arrival column `far_field_half_angle_x_rad`. Each descriptor's `result_fields`
   lists them as `<export kind>.<column>` (e.g. `arrivals.far_field_half_angle_x_rad`) and `monitor:<field>` (a field of
@@ -1247,13 +1254,21 @@ return pair, read the angle range and saturation cause before interpreting the b
 reports its component in `numerical_context.attached_to` and its frame in `pose_frame` (`COMPONENT_LOCAL`).
 See the [action checks](../../tests/test_issue_text_contract.py).
 
-Read a finding's location and `numerical_context` alongside its short message.
-The [issue facts](../../src/os_optics/errors/issue_facts.py) describe keys common to a code.
+The [issue facts registry](../../src/os_optics/errors/issue_facts.py) lists the keys common to each diagnostic in
+`numerical_context`. A result-only power code such as `FAINT_LIGHT_BOUNDED` has an empty entry. Read its parent
+record for the bound. For `POWER_RATING_EXCEEDED`, read `threshold_ratio` for exposure divided by the damage
+threshold and `utilization` for the ratio to the stated rating. The `unit` field applies to both values in the
+denominators and to `exposure_value`.
+
+Some fields depend on the cause. A coating refusal includes paired lists of wavelength limits in
+`valid_band_min_nm` and `valid_band_max_nm`. A grating response failure outside the table reports
+`incidence_deg`, `response_wavelength_nm`, `response_incidence_deg` and `interpolation`. A conical angle beyond
+the table limit reports `conical_angle_deg` and `max_conical_angle_deg`.
+See the [grating and power examples](../../tests/test_grating_power_facts.py).
+
 For `OBSERVATION_NOT_REACHED`, `beams_crossing_outside_active_area` counts rejected beam crossings.
 When plane bounds were evaluated, `plane_bounds_evaluated` is true and `power_upper_bound_W`
 holds the supported upper bound or null. An omitted calculation sets `plane_bounds_evaluated` to false.
-For a refused coating use, corresponding entries of `valid_wavelength_min_nm` and
-`valid_wavelength_max_nm` give the limits of each stated wavelength band.
 A JSON request that fails contract validation carries `first_field`, `error_count` and `errors`.
 The [validation tests](../../tests/test_validation_issue_facts.py) check the values independently.
 
@@ -1627,13 +1642,22 @@ beam behind a TE / TM response, whose relative phase is open): it is never taken
 | `output.kind` | Fields | Result |
 | --- | --- | --- |
 | `DEVICE_PLANE` (default) | -- | the reflected field at the pixel centres of the region, or at the samples of a pattern's sub-pixel field (`arrays.device_plane`) |
-| `FOURIER_LENS` | `focal_length_mm`, `half_extent_mm` (one or `[u, v]`), `samples` (one or `[u, v]`, 3 to 2049) | the back focal plane of an ideal lens: `focal_plane` (`u_mm`, `v_mm`, `relative_irradiance_per_mm2`; `field_a` / `field_b` with `include_complex_field`), `grid_relative_power` and `grid_power_W` |
+| `FOURIER_LENS` | `focal_length_mm`, `half_extent_mm` (one or `[u, v]`), `samples` (one or `[u, v]`, 3 to 2049 by default) | the back focal plane of an ideal lens: `focal_plane` (`u_mm`, `v_mm`, `relative_irradiance_per_mm2`; `field_a` / `field_b` with `include_complex_field`), `grid_relative_power` and `grid_power_W` |
 | `DIRECTIONS` | `half_extent_sine` (one or `[alpha, beta]`) about the specular direction, `samples` | `directions` (relative density per unit direction cosine and per bin), `grid_relative_power`, `grid_power_W` |
 | `ORDERS` | `period_px` `[columns, rows]` of a periodic pattern, `max_order` (one or `[p, q]`) | `orders` (`rows`: `p`, `q`, `alpha`, `beta`, `gamma`, `propagating`, `relative_power`, absolute power), `table_relative_power`, `table_power_W` |
 | `COLLECTION` | `observation_id` of an observation plane of the run | the power through that plane's active area: `collected_relative_power`, `collected_power_W` (scope `observation_id`), `arrays.collection` |
 
-A collection grid, and the samples of a beam narrower than the pixels, hold at most 4,194,304 points; an order table at most 268,435,456,
-taken one lattice period at a time above 4,194,304 (`MODULATOR_FIELD_GRID_TOO_LARGE`).
+Optional request `work_limits` set the maximum `samples`, `period_px`, `max_order` and `roi_beam_radii`. Each real density map
+takes eight bytes per sample (49,200 bytes measured at 2050 × 3), excluding the other arrays. `grid_points` (4,194,304)
+bounds each collection grid and each narrow beam's subpixel samples. Larger order tables are tiled one lattice period at
+a time with a minimum strip of one row. The entire table must fit `order_table_points` (268,435,456) or the request fails
+with `MODULATOR_FIELD_GRID_TOO_LARGE`. Above `order_fine_points` (1,048,576), the table uses the illuminated pixels'
+resolution with at least four bins per order on each axis.
+
+Normalization uses powers of two, from 64 through `zone_samples` (1024) per axis, doubling within `zone_evaluations`
+(16,777,216 envelope evaluations beyond the minimum grid). The polarization search starts with 128 cells and can
+refine up to `polarization_cells` (4096) new cells per round for `polarization_rounds` (40) rounds including the first.
+Lower refinement budgets can widen bounds or leave normalization unresolved. Model validity checks still apply.
 
 **Conventions** (`arrays.conventions`). The device frame: x along device +X, y along +Y, z along the active face's outward normal; pixel (row r,
 column c) is centred at `x = (c - (Nx - 1) / 2) pitch_x`, `y = ((Ny - 1) / 2 - r) pitch_y` (row 0 at +Y). `alpha`, `beta` are the direction
