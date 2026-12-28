@@ -24,9 +24,9 @@ or more fitted planes meet, the outlines meet within the planes' deviations.
 A patch around holes (the annular face of a ring, a tube or a plate with bores) is one plane surface too: its clear
 aperture is its outer outline less its holes (inner outlines), when every outline is a simple polygon, the holes lie inside
 the outer outline and apart from each other and no two outlines cross or touch. A patch whose outlines are not such a
-region (a patch touching itself at a corner, an outline crossing another after the corners moved), or that has more than
-``MAX_FACET_OUTLINE_CORNERS`` outline corners in all, is traced triangle by triangle. Every outline corner is a mesh vertex
-(moved onto the planes it lies on).
+region (a patch touching itself at a corner, an outline crossing another after the corners moved) is traced triangle by triangle.
+Every outline corner is a mesh vertex (moved onto the planes it lies on), so the mesh vertex budget already
+bounds the number of corners.
 
 Pure Python floats (correctly rounded IEEE operations, no fused multiply-add): the same patches, planes and outlines in
 every runtime.
@@ -57,8 +57,6 @@ COPLANAR_MAX_FRACTION = 1e-4
 #: A face fitted to facets whose corners lie farther from its plane than this fraction of the mesh's extent is stated in a
 #: notice (``FACET_FACE_FITTED``): a bend of the part that small is traced flat.
 FITTED_FACE_NOTICE_FRACTION = 1e-5
-#: The most corners a patch's outlines keep, its holes' included (more: the patch is traced triangle by triangle).
-MAX_FACET_OUTLINE_CORNERS = 1024
 #: The base of the decimals coordinates are written in, and the significand bits of a single-precision (float32) number.
 _DECIMAL_BASE = 10.0
 _FLOAT32_BITS = 24
@@ -270,15 +268,13 @@ def _meeting_edges(rings: Sequence[Sequence[tuple[float, float]]], within: bool)
 
 
 def outline_problem(points: Sequence[tuple[float, float]]) -> str | None:
-    """Why ``points`` is not a simple counter-clockwise polygon of at most ``MAX_FACET_OUTLINE_CORNERS`` corners (``None``:
+    """Why ``points`` is not a simple counter-clockwise polygon (``None``:
     it is one): the checks of ``shared_contracts.common.polygons.polygon_problem`` without its limit of
     ``MAX_POLYGON_VERTICES`` corners, the edge pairs found by a sweep along ``u`` (only edges whose ``u`` and ``v`` ranges
     overlap are compared)."""
     n = len(points)
     if n < 3:
         return "a polygon needs at least 3 corners"
-    if n > MAX_FACET_OUTLINE_CORNERS:
-        return f"a facet outline has at most {MAX_FACET_OUTLINE_CORNERS} corners, got {n}"
     if len(set(points)) != n:
         return "a polygon's corners are distinct"
     met = _meeting_edges((points,), True)
@@ -308,14 +304,11 @@ def _contains(points: Sequence[tuple[float, float]], p: tuple[float, float]) -> 
 
 def face_problem(outline: Sequence[tuple[float, float]], holes: Sequence[Sequence[tuple[float, float]]] = ()) -> str | None:
     """Why ``outline`` less ``holes`` is not a face the trace takes as one plane (``None``: it is one): every outline a
-    simple counter-clockwise polygon (``outline_problem``), at most ``MAX_FACET_OUTLINE_CORNERS`` corners in all, no edge
+    simple counter-clockwise polygon (``outline_problem``), no edge
     of one outline crossing or touching an edge of another, every hole inside ``outline`` and outside the other holes."""
     problem = outline_problem(outline)
     if problem is not None or not holes:
         return problem
-    corners = len(outline) + sum(len(hole) for hole in holes)
-    if corners > MAX_FACET_OUTLINE_CORNERS:
-        return f"a facet face has at most {MAX_FACET_OUTLINE_CORNERS} outline corners, its holes' included, got {corners}"
     for k, hole in enumerate(holes):
         problem = outline_problem(hole)
         if problem is not None:
@@ -581,5 +574,5 @@ def _patch(plane: _Plane, loops: list[list[int]], vertices, corners: dict[int, V
 
 
 __all__ = ["COPLANAR_FLOOR_MM", "COPLANAR_MAX_FRACTION", "COPLANAR_QUANTA", "COPLANAR_TOL_MM", "FITTED_FACE_NOTICE_FRACTION",
-           "MAX_FACET_OUTLINE_CORNERS", "MAX_POLYGON_VERTICES", "Patch", "coordinate_quantum", "coplanar_tolerance", "face_problem",
+           "MAX_POLYGON_VERTICES", "Patch", "coordinate_quantum", "coplanar_tolerance", "face_problem",
            "mesh_extent", "outline_problem", "planar_patches", "triangle_normal"]

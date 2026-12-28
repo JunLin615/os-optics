@@ -1115,3 +1115,34 @@ def test_the_identity_hashes_a_project_once(monkeypatch):
     identities = [first.identity, again.identity, again.identity]
     assert len(hashed) == 1 and identities[0] == identities[1] == identities[2] and identities[1] is not identities[2]
     assert identities[0]["project_hash"] == real(load_project(document))
+
+
+def test_alternating_candidates_reuse_products_and_recorders_until_lru_eviction():
+    a = example_project().payload()
+    b, c = (_moved(a, "L1", dx) for dx in (1.0, 2.0))
+    session = EvaluationSession()
+    fresh = [evaluate_project(project) for project in (a, b)]
+    traces = []
+    for i, project in enumerate((a, b, a, b)):
+        ev = session.evaluate(project)
+        assert ev.result.model_dump_json() == fresh[i % 2].result.model_dump_json()
+        assert ev.result.manifest.result_hash == fresh[i % 2].result.manifest.result_hash
+        assert ev.ray_paths == fresh[i % 2].ray_paths
+        traces.append(session.state.product("beam_trace"))
+    assert traces[0] is traces[2] and traces[1] is traces[3]
+    assert session.statistics()["executions"]["beam_trace"] == 2
+    session.evaluate(a)
+    session.evaluate(c)
+    assert "beam_trace" in session.evaluate(a).reused
+    assert "beam_trace" in session.evaluate(b).executed
+    stats = session.statistics()
+    assert stats["held_identities"] == stats["identity_cache_size"] == stats["evicted_identities"] == 2
+    session.state.clear()
+    assert session.state.held_identities == 0
+    assert "beam_trace" in session.evaluate(b).executed
+
+
+@pytest.mark.parametrize("settings", [{"identity_cache_size": 0}, {"catalog_cache_size": -1}, {"identity_cache_size": True}])
+def test_invalid_session_cache_counts(settings):
+    with pytest.raises(ValueError):
+        EvaluationSession(**settings)

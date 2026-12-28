@@ -5,7 +5,7 @@ The element's own optical path (its thickness and index) is not modelled, so nei
 phase is the model's value. The phase difference and the combined power are stated on the thin-element path -- an ideal lens
 adds its paraxial ``-n h^2 / 2f`` at the chief ray's height, a grating both beams take in the same orders the groove phase
 ``m K . (r_a - r_b)`` of their hit points, a Faraday rotator or any other grating nothing, and none a substrate path -- with an ``ESTIMATE`` entry naming the passes, beside the combined power's range over every phase (the bound the
-estimate stands within). The optical path difference stays without a value: the error of any estimate of it has no bound.
+estimate stands within). The optical path difference is also an estimate: the error of any estimate of it has no bound.
 Every other consumer of the beams' phase refuses explicitly (issue #44).
 """
 
@@ -47,11 +47,11 @@ def _combiner(lens_x: float = 0.0, focal_mm: float = 1e6, targets: tuple[Target,
 def test_a_thin_lens_in_one_arm_gives_the_phase_as_an_estimate_within_the_range_over_every_phase():
     (pair,) = _combiner().interference
     assert "PHASE_UNDEFINED" not in pair.issue_codes
-    # (no optical path difference: the lens's own path is not modelled and its error has no bound)
-    assert pair.optical_path_difference_mm is None and pair.optical_path_length_mm_b is None
+    assert pair.optical_path_difference_mm == 0 and pair.optical_path_length_mm_b == 150.0
+    assert (pair.coherence_factor_min, pair.coherence_factor_max) == (0.0, 1.0)
     # the splitter states its phases: A transmitted (0), B reflected (pi/2), equal geometric arms
     assert pair.phase_difference_rad == pytest.approx(-math.pi / 2, abs=1e-6)
-    for name in ("phase_difference_rad", "combined_power_collinear_W"):
+    for name in ("phase_difference_rad", "combined_power_collinear_W", "optical_path_difference_mm", "optical_path_length_mm_b"):
         entry = pair.value_basis[name]
         assert entry.kind.value == "ESTIMATE"
         assert [(x.input.value, x.at) for x in entry.assumed if x.input.value == "THIN_ELEMENT_PATH"] == [("THIN_ELEMENT_PATH", (LENS_PASS,))]
@@ -75,7 +75,7 @@ def test_the_estimate_adds_the_lens_paraxial_path_at_the_chief_ray_height():
     assert offset.phase_difference_rad - centred.phase_difference_rad == pytest.approx(expected, abs=2e-3)
 
 
-def test_targets_on_the_estimated_phase_are_not_decided_and_the_path_difference_refuses():
+def test_targets_on_the_estimated_phase_and_path_difference_are_not_decided():
     targets = (Target(target_id="PH", metric="phase_difference_rad", observation_id="P", minimum=-4.0, maximum=4.0),
                Target(target_id="OPD", metric="optical_path_difference_mm", observation_id="P", minimum=-1.0, maximum=1.0),
                Target(target_id="ABS", metric="optical_path_difference_abs_mm", observation_id="P", maximum=1.0))
@@ -88,17 +88,17 @@ def test_targets_on_the_estimated_phase_are_not_decided_and_the_path_difference_
     assert [x.input.value for x in phase.value_basis["value"].assumed] == ["THIN_ELEMENT_PATH"]
     for name in ("OPD", "ABS"):
         target = found[name]
-        assert target.value is None and target.status.value == "UNKNOWN" and "PHASE_UNDEFINED" in target.issue_codes
-        assert "no optical path" in target.message
+        assert target.value == 0 and target.assessment.value == "INDETERMINATE"
+        assert target.value_basis["value"].kind.value == "ESTIMATE"
 
 
 def test_every_other_consumer_of_the_phase_refuses_explicitly():
     result = _combiner()
     (observation,) = result.observations
     behind = [a for a in observation.arrivals if a.beam.source_id == "B"]
-    assert behind and all(a.ray_opl_defined is False and a.beam.phase_rad is None and a.beam.optical_path_length_mm is None
+    assert behind and all(a.ray_opl_defined is False and a.beam.phase_rad is not None and a.beam.optical_path_length_mm == 150.0
                           for a in behind)
-    # the plane's coherent sum has no value (it reads the arrivals, whose path behind the lens is not stated)
+    # the plane's coherent sum has no value (it reads the arrivals, whose path behind the lens is estimated)
     (superposition,) = observation.superpositions
     assert superposition.total_power_W is None and superposition.status.value == "UNKNOWN"
     assert "PHASE_UNDEFINED" in superposition.issue_codes
@@ -202,13 +202,13 @@ def test_two_beams_taking_one_order_of_a_grating_at_different_points_carry_its_g
     """Two beams of one wavefront take the same order of one grating ``apart`` across it: between their hit points the order
     adds the groove phase ``m K . (r_a - r_b)`` (``k0 dx (sin(theta_m) - sin(theta_i))``), which cancels the two chief rays'
     different geometric paths -- the order of a plane wave is a plane wave. The estimate states it, against the hand
-    calculation; the grating's own path stays unmodelled (the ESTIMATE entry names it, no optical path difference)."""
+    calculation; the grating's own path stays unmodelled (the ESTIMATE entry names it, estimated path difference)."""
     result, _, d_out, point, normal = _grating_pair(theta_i_deg, apart_mm, ahead_mm, order=order, reflection=reflection,
                                                     plane_tilt_deg=tilt_deg)
     (pair,) = result.interference
     expected = _plane_wave_phase(theta_i_deg, apart_mm, ahead_mm, d_out, point, normal)
     assert _wrapped(pair.phase_difference_rad - expected) == pytest.approx(0.0, abs=1e-5)
-    assert "PHASE_UNDEFINED" not in pair.issue_codes and pair.optical_path_difference_mm is None
+    assert "PHASE_UNDEFINED" not in pair.issue_codes and pair.value_basis["optical_path_difference_mm"].kind.value == "ESTIMATE"
     entry = pair.value_basis["phase_difference_rad"]
     assert entry.kind.value == "ESTIMATE"
     assert [(x.input.value, x.at) for x in entry.assumed] == [("THIN_ELEMENT_PATH", (f"G/g:grating_order_{order:+d}:{'+' if reflection else '-'}",))]

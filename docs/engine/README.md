@@ -232,7 +232,7 @@ render_snapshots(run.artifacts.directory, "shots")           # iso / top / front
 ### Read the result
 
 A run answers four questions in four places. **Did the calculation complete?** `outcome.execution` (`COMPLETED`, or
-`PARTIAL` when a budget stopped the beam trace, `FAILED`, `CANCELLED`). **Are the targets met?** Each target's
+`PARTIAL` when arithmetic prevented tracing a line or a budget stopped the beam trace, `FAILED`, `CANCELLED`). **Are the targets met?** Each target's
 `assessment` (`MET`, `UNMET`, `INDETERMINATE`, `NOT_APPLICABLE`) and `outcome.requirements`, which lists them; the exit
 code reads these two. **Is a number usable?** The quantity's state and its `value_basis`. **How severe are the findings
 together?** The diagnostic summary `status`, which sorts and flags and decides nothing.
@@ -529,7 +529,14 @@ for a tabulated thin lens or a Faraday rotator also as an Engine issue in `issue
 trace, and the run reports them per element and surface. An input the simulation does not read -- a `selected_parameters` entry that is not an attenuator
 position, an entry of the Project's `materials` list -- is listed as `INPUT_NOT_SIMULATED` (`details.field`,
 `details.key`): the run's results are those of the Project without it, and its summary and manifest carry the same list
-(`inputs_not_simulated`). A declared `system_aperture` (of the Project or of the configuration checked) that a Gaussian-beam
+(`inputs_not_simulated`). The component’s `optical_role` is a compatibility constraint.
+[Lowering](../../src/os_optics/local/lowering.py) checks the declared model kind
+(`OPTICAL_MODEL_ROLE_MISMATCH`) or product category and form (`PRODUCT_ROLE_MISMATCH`).
+The role selects no optical law. [Declared model tests](../../tests/test_declared_models.py) also check
+that the [catalog validators](../../src/os_optics/_vendor/shared_contracts/design_catalog/optical_catalog.py)
+use `DECIMAL_CONTEXT` even under a caller’s low-precision decimal context.
+
+A declared `system_aperture` (of the Project or of the configuration checked) that a Gaussian-beam
 field source does not propagate along -- its beam axis has a design Z component of at most `FIELD_AXIS_TOLERANCE`
 (`local/advisories.py`), as after a rigid turn of the design, which moves no system aperture -- is
 `SYSTEM_APERTURE_AXIS_MISMATCH` (location `system_aperture`; `details.source_ids`, `details.beam_axes`,
@@ -668,7 +675,17 @@ run = full.run()                       # the complete LocalOpticalRun (record, 3
 print(session.statistics()["executions"]["beam_trace"])        # 1
 ```
 
-A candidate loop keeps one session: a moved element invalidates the Engine's products and reuses the compiled elements; a
+A candidate loop keeps one session. [EvaluationState](../../src/os_optics/evaluation/state.py) and
+`EvaluationSession` keep two physical identities by default, including each trace recorder. Set
+`identity_cache_size` to a positive count including the active identity. The session's `catalog_cache_size`
+also defaults to two and accepts zero to disable retention. Each cache evicts its least recently used entry.
+`statistics()` reports `held_identities`, `catalogs`, both bounds, `evicted_identities` and `evicted_catalogs`.
+Prepared evaluations report `EVALUATION_CACHE_EVICTED` notices with the cache and eviction count for that call.
+[Alternating candidates](../../tests/test_local_evaluation_session.py) reuse retained products even after
+evaluating a different design. The [benchmark](../../benchmarks/bench_evaluation.py) compares one entry
+and the default on two alternating poses, checking each result against fresh JSON.
+
+A moved element selects a different set of Engine products and reuses the compiled elements. A
 changed prescription, material or coating of a declared model compiles again only the elements -- and the members of a
 `COMPOUND` unit -- whose model names it, and a candidate seen before (the base point of a finite-difference step) reuses
 the elements compiled for it. The session keeps the compiled elements of earlier candidates up to a bound, least recently
@@ -1636,7 +1653,7 @@ os-optics catalog material CDGM:F5                                              
   sampled map) sits in an `APERTURE_STOP`'s opening (`sample`): rays take its optical path and phase gradient, the beam its
   Gaussian-weighted transmittance. Triangle-facet surfaces (`MeshSurface` in an Engine request, `FACET_SOLID` in a
   Project) are traced facet by facet: coplanar edge-connected facets of one interaction form one planar face whose clear
-  aperture is its outline, less its holes for a face around holes (up to 1024 corners: a round face of a tessellated window
+  aperture is its outline, less its holes for a face around holes (a round face of a tessellated window
   or rod, and the annular face of a ring mount, is one face), so a polyhedral
   part (a prism, a corner cube, a penta prism with mirrored faces) is traced exactly. Rounded or single-precision CAD
   coordinates keep a flat face whole: facets are coplanar when their corners lie within a tolerance read from the
@@ -1646,7 +1663,7 @@ os-optics catalog material CDGM:F5                                              
   curved surface (`TESSELLATED_FROM_CAD`) are traced as the facets, with no Gaussian beam
   behind them (`GAUSSIAN_UNDEFINED_AFTER_FACETS`). The share of a beam beyond a face's edge is not followed by that beam
   (`FACET_EDGE_DIVIDES_BEAM`, booked with an unknown fate). An open facet sheet between two different media, a uniaxial
-  crystal on a side of the facets, more than 1024 planar faces and a closed surface that does not bound consistent solids
+  crystal on a side of the facets, more than `max_mesh_patches` planar faces and a closed surface that does not bound consistent solids
   (shells that cross, overlap or touch, a corner where the surface touches itself, a shell facing the wrong way for its nesting)
   are refused as out of the model's scope (`FACET_SURFACE_NOT_TRACED`, termination `OUT_OF_MODEL_SCOPE`, with the reason);
   separate solids, hollow solids (the cavity's facets facing into it) and solids in cavities are traced. The faces are found
@@ -1805,8 +1822,7 @@ the 3D view as its real body. A Project made only of declared models needs no ca
     of `vertices_mm`), at least 1e-10 mm and at most 1e-4 of the part's size; a face is traced as the plane fitted to its
     corners, and the run summary's `element_models` row states the tolerance (`facets.coplanar_tolerance_mm`) and the
     largest distance of a corner from its face's plane (`facets.max_face_deviation_mm`). A face around holes (the annular
-    face of a ring mount or a tube) is one face with its holes as openings; a face's outlines have up to 1024 corners
-    together (more: its facets are traced one by one). A face whose corners lie farther from its plane than 1e-5 of the part's
+    face of a ring mount or a tube) is one face with its holes as openings. The mesh vertices bound its corner count. A face whose corners lie farther from its plane than 1e-5 of the part's
     size is stated in a notice (`FACET_FACE_FITTED`): a bend that small is traced flat. As a member of a `COMPOUND` unit the part
     has the faces it has placed directly (the member pose moves the faces found from `vertices_mm` as written). Several separate
     shells, a hollow solid (its cavity's triangles counter-clockwise seen from the cavity) and a solid in a cavity are traced;
@@ -1814,12 +1830,13 @@ the 3D view as its real body. A Project made only of declared models needs no ca
     separate components. Behind a tessellated surface
     the Gaussian beam metrics are out of model scope (`GAUSSIAN_UNDEFINED_AFTER_FACETS`; rays and powers are traced on
     the facets), and the part of a beam beyond a face's edge is not followed by that beam
-    (`FACET_EDGE_DIVIDES_BEAM`: its share is booked with an unknown fate). A part with more than 1024 planar faces is
+    (`FACET_EDGE_DIVIDES_BEAM`: its share is booked with an unknown fate). A part with more than `max_mesh_patches` planar faces is
     refused (`FACET_SURFACE_NOT_TRACED`). Inside a glass solid every pair of faces may return light by total internal
     reflection, so the return-light analysis of the light left out of the trace examines every pair of faces within its
     work limit (`compute_budget.max_return_analysis_work`, 4,000,000 units by default for the whole run, about 15 s on a
     desktop CPU); a part of many faces reaches it and the planes' power upper bounds are withheld (`RETURN_ANALYSIS_BUDGET`).
-    One beam through a rod of 50 / 191 / 284 faces runs in 4 / 15 / 18 s (native, one thread). Its body in the views and
+    For n reflecting faces the pair screen needs at least `1000 n(n−1)/2` units. If this exceeds the remaining budget,
+    the screen stops before examining any pair. The body in the views and
     in the optical-solid check is its facets (a lens may sit inside a ring mount of facets); its design geometry, when not
     stated, is the box around them (the layout's reservation).
   * `NONLINEAR_CRYSTAL`: a rectangular slab (`length_mm`, `width_mm`, `height_mm`; entrance face at z = 0, light along +Z) of a
@@ -2315,6 +2332,23 @@ The PLAN_OPTICS check reports it (`_declared_exit_finding` in
 either value does not load in 0.15.0 to 0.19.0: they refuse the plan with `PLAN_DIR_INCONSISTENT` (exit 66), the problem
 naming the revision file and the field.
 
+Each derived placement has an `insertion` step in `assembly_order` (`assembly_plan/contract.py`,
+`assembly_plan/insertion.py`, `tests/test_plan_insertion.py`). Earlier placements may omit it and retain their
+digests. For progress `t` from 0 to 1, final pose `(p, R)`, direction `d = direction_lab`, travel `s` and signed
+rotation `a` degrees, the pose is `(p + (t-1) s d, Rot(d, (t-1) a) R)`. This preserves multiple turns.
+A compound unit has ordered `member_steps` after its own step. Compose `pose_in_unit` with the unit's placed pose
+to obtain each final pose. Resolve member IDs, including array cells, through the bound Project.
+Keep each member separate from the enclosing reference volume when testing internal sweeps. Only actual material
+geometry can establish contact with a barrel wall. A compound unit remains one item on both BOMs.
+
+The default trial translates down one longer board dimension (the board itself starts in place).
+Catalog optics approach along their local +Z instead. Compound members advance along unit +Z by the envelope's
+axial length, in descending local origin Z, stable at ties. These are preview assumptions, including zero turn,
+without evidence of tool access, threads, bore geometry, separable members or clear travel. `set_insertion`
+sets a user motion per step or a complete member order. Motions stay in lab axes on edits and rederive
+for the same item and SKU or design instance, and the same member IDs within it. A user order carries
+only across unchanged sets of member IDs. These decisions enter the digest and leave static checks independent.
+
 A plan puts the Project's design +Z axis along lab height. Design items the plan does not mount are checked against the
 board (`_placement_findings` in `assembly_plan/interfaces.py`, `tests/test_plan_placement.py`).
 `PLACEMENT_BELOW_BOARD`, an error, judges the body of an item that reserves an envelope: the corners of its box or
@@ -2667,6 +2701,11 @@ order = client.create_order(quote["resolution_id"])["order"]
 client.report_bank_transfer(order["order_id"])
 drawing = ap.plan_drawing("plan", "drawing")           # the drawing stays on this computer
 ```
+
+The client automatically retries connection failures, requests still being processed and temporary resolution
+capacity limits. Unknown service codes and responses with no service code retry on HTTP 502, 503 and 504.
+Known permanent refusals and rate limits suppress automatic retries even at these statuses. For a rate limit
+the caller can wait for the advised time before trying again.
 
 Repeating a call is safe: BOM quotes, Orders and payment reports carry an idempotency key derived from their input, so
 a repeat returns the first result (`replayed: true`). Every failure is an `OpenSciApiError` with `code`, `message`,

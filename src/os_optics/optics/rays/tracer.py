@@ -310,6 +310,9 @@ class Tracer:
         self.include_pupil = include_pupil
         self.recorder = recorder
         self.out = TraceOutput()
+        # Only a validation beam trace can restart after a line fails. A probe or auxiliary trace still raises.
+        self.failed_line: tuple[str, int] | None = None
+        self.omitted_lines: dict[tuple[str, int], str] = {}
         # the packets waiting to be traced and the trace budget: every scheduling decision and its accounting
         # (``scheduler.py``); the tracer books the power the budget leaves untraced
         # the resolution at which beams are ordered by power, one grid for the whole run (``scheduler.order_quantum``): a
@@ -337,7 +340,7 @@ class Tracer:
         # not a rated surface (``FootprintBounds.beside`` reads its row) and not one with holes (``obstruction.filled_chief``)
         holed = {i for i, s in enumerate(scene.surfaces) if s.interaction.kind != "observe" and s.aperture.holes}
         self._cullable = frozenset(i for i in self._other_ids if scene.surfaces[i].freeform is None
-                                   and (scene.surfaces[i].coefficients or scene.surfaces[i].linear != 0.0)
+                                   and (scene.surfaces[i].coefficients or scene.surfaces[i].odd_coefficients or scene.surfaces[i].linear != 0.0)
                                    and i not in self._watch and i not in holed)
         # observation planes, physical surfaces and the surfaces that stop or turn a ray (every physical surface and the
         # absorbing planes; a transparent observation plane is virtual: it never changes, stops or retires a ray), with the
@@ -479,6 +482,16 @@ class Tracer:
         lines = [(src, j, wl, weight) for src in self.scene.sources for j, (wl, weight) in enumerate(src.spectrum)]
         for src, j, wl, weight in lines:
             self.out.inputs.append(SourceInput(src.source_id, src.owner_id, j, wl, src.power_W * weight))
+            error = self.omitted_lines.get((src.source_id, j))
+            if error is not None:
+                self._issue(make_issue(ErrorCode.NUMERICAL_FAILURE, Status.UNKNOWN,
+                                       f"source line {src.source_id}#{j} could not be traced ({error}). Its power is untraced.",
+                                       location=f"source:{src.source_id}", spectral_index=j, wavelength_nm=wl,
+                                       error=error, discarded_line=True))
+                self.out.power_flows.append(PowerFlow(SINK_SOURCE_NOT_TRACED, src.power_W * weight, src.source_id,
+                                                      j, wl, None, None, src.owner_id, ErrorCode.NUMERICAL_FAILURE.value))
+        if self.omitted_lines:
+            lines = [line for line in lines if (line[0].source_id, line[1]) not in self.omitted_lines]
         # what each line launches: one root, or one per polarization component of a partially polarized source (each with its
         # share of the line's power: ``optics/polarization/partial.py``); a fully polarized line's share is 1.0 (exact)
         launches = [(src_k, j, wl, weight * share) for src, j, wl, weight in lines for src_k, share in source_components(src)]
@@ -488,7 +501,11 @@ class Tracer:
             if not self.schedule.paths_left():
                 break
             src, j, wl, weight = launches[i]
-            roots[i] = self._root_packet(src, j, wl, weight)
+            try:
+                roots[i] = self._root_packet(src, j, wl, weight)
+            except ArithmeticError:
+                self.failed_line = (src.source_id, j)
+                raise
             if roots[i] is not None:
                 self.schedule.admit_root()
         for i, (src, j, wl, weight) in enumerate(launches):
@@ -521,7 +538,12 @@ class Tracer:
                 if self.recorder is not None:
                     self.recorder.path_dropped(pk)
                 continue
-            self._trace(pk)
+            try:
+                self._trace(pk)
+            except ArithmeticError:
+                # A generated second harmonic has the same source and an index offset by its spectrum length.
+                self.failed_line = (pk.src.source_id, pk.spectral_index % len(pk.src.spectrum))
+                raise
             checkpoint()  # (one more beam path traced: the run's monitor may stop it here, os_optics/run_control.py)
 
     def trace_probes(self, roots: list[UntracedBranch]) -> list[ProbeOutcome]:

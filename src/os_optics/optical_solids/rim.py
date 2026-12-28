@@ -181,7 +181,8 @@ def with_rims(body: OpticalBody, rims: Mapping[str, RimSpec]) -> OpticalBody:
 
     old = _singlet(body)
     ids = {s.surface_id for s in body.surfaces}
-    if any(s.rim is not None for s in body.surfaces):
+    if any(s.rim is not None and (s.rim.shoulder or s.rim.bevel_width_mm or s.rim.outer_radius_mm != old)
+           for s in body.surfaces):
         raise ValueError("define rims on the original body")
     if not rims or not set(rims) <= ids or not all(isinstance(spec, RimSpec) for spec in rims.values()):
         raise ValueError("provide a RimSpec for each selected surface id of the singlet")

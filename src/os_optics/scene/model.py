@@ -226,6 +226,7 @@ class SurfaceG:
     curvature: float = 0.0
     conic: float = 0.0
     coefficients: tuple[float, ...] = ()
+    odd_coefficients: tuple[float, ...] = ()  # A3, A5, ...
     cylindrical: bool = False
     # axicon term L of the sag (L rho, 0 = none): a cone / roof with its apex at the vertex
     linear: float = 0.0

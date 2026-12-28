@@ -582,3 +582,69 @@ def test_flat_rim_request_is_independent_replayable_and_obeys_the_declared_platf
     chief = next(p for p in paths.paths if p.parent_path_id is None)
     assert chief.termination == "CLIPPED"
     assert chief.chief_points_mm[-1] == pytest.approx((0.5, 1.5, 0), abs=1e-8)
+
+
+@pytest.mark.parametrize("make", [_lens, _normalized_lens])
+def test_project_flat_platform_is_checked_and_traced_on_a_compound_member(make):
+    model = make()
+    baseline = load_project(_project(model, member=True))
+    with pytest.raises(LocalRunError, match="SURFACES_INTERSECT"):
+        lower_project(baseline)
+    payload = baseline.payload()["optical_models"][0]["model"]["surfaces"][0]
+    assert "rim_finish" not in payload and "odd_aspheric_coefficients" not in payload
+    model["surfaces"][0]["rim_finish"] = "FLAT"
+    doc = _project(model, member=True)
+    declared = load_project(doc)
+    assert declared.content_hash() != baseline.content_hash()
+    lowered = lower_project(load_project(declared.payload()))
+    assert lowered.solids.valid
+    gap = lowered.solids.elements[0]["gaps"][0]
+    assert gap["clear_aperture_min_thickness_mm"] == -0.8
+    assert gap["profile_comparison"]["basis"] == "EXPLICIT_RIM"
+    assert gap["profile_comparison"]["checked_clear_min_thickness_mm"] == pytest.approx(0.4)
+    assert gap["profile_comparison"]["rims"]["S1"]["platform_z_mm"] == 0.5
+    assert arrivals(validate(lowered.request), "P")
+    doc["components"][0]["nominal_pose"]["position_mm"][1] = 1.5
+    request = lower_project(doc).request
+    front = next(c for c in request.project.components if c.instance_id == "E").surfaces[0]
+    assert front.profile_edge.explicit_flat
+    result, paths = validate_with_ray_paths(request)
+    assert not arrivals(result, "P")
+    chief = next(p for p in paths.paths if p.parent_path_id is None)
+    assert chief.termination == "CLIPPED"
+    assert chief.chief_points_mm[-1] == pytest.approx((0.5, 1.5, 0), abs=1e-8)
+
+
+def test_flat_platform_at_a_cemented_interface_checks_both_glass_intervals():
+    from declared_helpers import flint
+
+    model = sequence([surface(1, "0", clear="1.5"),
+                      surface(2, "1", radius="1", conic="-1", clear="1", edge_radius_mm="1", rim_finish="FLAT"),
+                      surface(3, "1.8", clear="2")], ["N-BK7", "FLINT"], edge="2")
+    doc = _project(model)
+    doc["model_materials"].append(flint())
+    lowered = lower_project(doc)
+    first, last = lowered.solids.elements[0]["gaps"]
+    assert first["edge_thickness_mm"] == 1.5
+    assert last["edge_thickness_mm"] == 0.3
+    assert last["profile_comparison"]["checked_clear_min_thickness_mm"] == pytest.approx(.3)
+    assert arrivals(validate(lowered.request), "P")
+    model["surfaces"][1].pop("rim_finish")
+    with pytest.raises(LocalRunError, match="SURFACES_INTERSECT"):
+        lower_project(doc)
+
+
+def test_project_flat_finish_needs_a_real_round_edge_and_positive_glass():
+    model = _normalized_lens()
+    first = model["surfaces"][0]
+    first["rim_finish"] = "FLAT"
+    first["sag"]["terms"][0]["value_mm"] = "1"
+    with pytest.raises(ValueError, match="rotational"):
+        _element(model)
+    del first["sag"], first["edge_radius_mm"]
+    with pytest.raises(ValueError, match="edge_radius_mm"):
+        _element(model)
+    model = _lens(back="0.3")
+    model["surfaces"][0]["rim_finish"] = "FLAT"
+    with pytest.raises(LocalRunError, match="SURFACES_INTERSECT"):
+        lower_project(_project(model))

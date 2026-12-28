@@ -105,7 +105,7 @@ class CoaxialSurface:
     #: the exact clear region (an ``optics.apertures`` region, holes included) of a surface with a shaped clear aperture
     #: (ellipse, D shape, polygon) or holes; ``None``: ``aperture`` is exact
     region: Any = None
-    #: Explicit finite rim for inspection only. Without one the conservative clear-aperture check still applies.
+    #: Explicit finite rim in the Project or selected for inspection. Without one the conservative clear-aperture check still applies.
     rim: RadialRim | None = None
 
     @property
@@ -275,7 +275,7 @@ class Slab:
             rim = surface.rim
             knots = set(surface.radial_knots)
             profile = surface.profile
-            if profile.coefficients or profile.form is not None or profile.linear:
+            if profile.coefficients or profile.odd_coefficients or profile.form is not None or profile.linear:
                 stop = min(knots, default=radius)
                 knots.update(stationary(((1, profile),), 0, stop))
             if rim is not None and rim.shoulder is not None:
@@ -805,6 +805,7 @@ def _profile(surface: Any) -> Profile:
     return Profile(curvature=0.0 if surface.radius_mm is None else 1.0 / _f(surface.radius_mm),
                    conic=0.0 if surface.conic is None else _f(surface.conic),
                    coefficients=tuple(_f(a) for a in surface.aspheric_coefficients or ()), cylinder_axis=surface.cylinder_axis,
+                   odd_coefficients=tuple(_f(a) for a in surface.odd_aspheric_coefficients or ()),
                    linear=0.0 if getattr(surface, "linear_sag_coefficient", None) is None else _f(surface.linear_sag_coefficient),
                    form=None if getattr(surface, "sag", None) is None else sag_form(surface.sag))
 
@@ -1029,9 +1030,18 @@ def body_of(element: Any, *, member_id: str | None = None, design_geometry: Any 
             hx, hy = model.gap_outline_mm(k)
             return Circle(0.0, 0.0, float(hx)) if round_edge else Polygon.rectangle(0.0, 0.0, float(hx), float(hy))
 
-        surfaces = tuple(CoaxialSurface(s.surface_id, _f(s.vertex_z_mm), _profile(s), _aperture(s), edge_of(i, s), round_edge,
-                                        _clear_region(s))
-                         for i, s in enumerate(model.surfaces))
+        def face(index: int, s: Any) -> CoaxialSurface:
+            edge = edge_of(index, s)
+            surface = CoaxialSurface(s.surface_id, _f(s.vertex_z_mm), _profile(s), _aperture(s), edge, round_edge, _clear_region(s))
+            if s.rim_finish == "FLAT" and edge is not None:
+                z = surface.profile_z(edge[0], 0.0)
+                # An undefined endpoint still goes through the normal profile domain diagnostics.
+                if z is not None and math.isfinite(z):
+                    outer = float(model.glass_outline_mm(index)[0])
+                    surface = replace(surface, rim=RadialRim(edge[0], outer, z, None, 0.0, 0.0))
+            return surface
+
+        surfaces = tuple(face(i, s) for i, s in enumerate(model.surfaces))
         gaps = tuple(gap_outline(k) for k in range(len(model.media)))
         pieces: list[Piece] = [Slab(m, surfaces[k], surfaces[k + 1], gaps[k]) for k, m in enumerate(model.media) if m not in SURROUNDINGS]
         if len(surfaces) == 1:

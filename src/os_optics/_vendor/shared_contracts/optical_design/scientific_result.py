@@ -118,11 +118,13 @@ class ExecutionRecordV1(StrictContractModel):
 
     @model_validator(mode="after")
     def _consistent(self):
-        allowed = {"COMPLETED": {"COMPLETED"}, "PARTIAL": {"BUDGET_EXHAUSTED"},
+        allowed = {"COMPLETED": {"COMPLETED"}, "PARTIAL": {"BUDGET_EXHAUSTED", "NUMERICAL_FAILURE"},
                    "FAILED": {"NUMERICAL_FAILURE", "INVALID_INPUT", "OUT_OF_MODEL_SCOPE"}, "CANCELLED": {"CANCELLED"}}
         if self.complete != (self.outcome == "COMPLETED") or self.termination not in allowed[self.outcome]:
             raise ValueError("execution outcome, termination and completeness disagree")
-        # PARTIAL exactly when the primary trace exhausted a budget. A budget an auxiliary analysis exhausted (the probes of
+        if self.termination == "NUMERICAL_FAILURE":
+            return self  # A discarded source line can leave partial results with no exhausted budget.
+        # For budget stops, PARTIAL exactly when the primary trace exhausted a budget. A budget an auxiliary analysis exhausted (the probes of
         # untraced light, the return-light analysis, the pair listing) is recorded in exhausted / exhausted_by_phase and
         # leaves the execution COMPLETED. A record without the phase map (written before it existed) keeps the earlier
         # rule: PARTIAL exactly when any budget is listed.
@@ -222,6 +224,7 @@ class ModelScopeApplicabilityV1(StrictContractModel):
     message: str
     surface_id: str | None = None
     member_id: str | None = None
+    held_design_point: Literal[True] | None = None
     affected_observation_ids: tuple[str, ...] = ()
     affected_target_ids: tuple[str, ...] = ()
     affected_element_ids: tuple[str, ...] | None = None

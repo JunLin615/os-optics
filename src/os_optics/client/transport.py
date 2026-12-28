@@ -7,8 +7,8 @@
 * Transient conditions are repeated with bounded exponential back-off, always with the same idempotency key (so a
   repeated create replays instead of creating twice): a request that failed to reach the service, ``502`` / ``503`` /
   ``504`` (including ``503 RESOLUTION_CAPACITY_BUSY``: the service is at capacity for resolutions right now), and
-  ``409 IDEMPOTENCY_IN_PROGRESS`` (the request with this key is still being processed). ``503
-  ARTIFACT_STORAGE_NOT_CONFIGURED`` (recovery ``CONTACT_OPENSCI``: the service has no artifact storage) is not repeated.
+  ``409 IDEMPOTENCY_IN_PROGRESS`` (the request with this key is still being processed). Permanent and retry-later
+  codes in ``errors.RETRY_POLICY`` suppress retries even on 502, 503 or 504. Undeclared codes follow the HTTP status.
 
   - At most ``retries`` repeats (default 3). The wait before repeat ``n`` (0-based) is drawn with "equal jitter" from
     ``[c / 2, c]``, where ``c = min(8, 0.5 * 2 ** n)`` seconds (0.5, 1, 2, 4, 8, 8, ... s).
@@ -43,6 +43,7 @@ from .credentials import AccountToken
 from .errors import (
     API_URL_INVALID,
     NON_TRANSIENT_CODES,
+    RETRY_LATER_CODES,
     RETRYABLE_CODES,
     RETRYABLE_STATUSES,
     SERVICE_UNREACHABLE,
@@ -306,12 +307,15 @@ def parse_retry_after(value: str | None) -> float | None:
 
 
 def _is_transient(error: OpenSciApiError) -> bool:
-    """Whether the condition is repeated: unreachable, ``502`` / ``503`` / ``504``, or a transient service code -- never a
-    code the service declares not transient (``NON_TRANSIENT_CODES``)."""
+    """Retry a connection failure or a transient code. Leave retry-later codes to the caller.
+
+    An undeclared code, including one from a newer service, defaults to retry on HTTP 502, 503 and 504.
+    A response without a service code follows the same status rule.
+    """
 
     if isinstance(error, OpenSciConnectionError):
         return True
-    if error.http_status is None or error.code in NON_TRANSIENT_CODES:
+    if error.http_status is None or error.code in NON_TRANSIENT_CODES or error.code in RETRY_LATER_CODES:
         return False
     return error.http_status in RETRYABLE_STATUSES or error.code in RETRYABLE_CODES
 

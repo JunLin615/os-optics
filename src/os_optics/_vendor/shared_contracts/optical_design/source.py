@@ -97,7 +97,7 @@ from __future__ import annotations
 import math
 from typing import Annotated, Any, Literal
 
-from pydantic import Discriminator, Field, Tag, model_validator
+from pydantic import Discriminator, Field, Tag, ValidationInfo, field_validator, model_validator
 
 from ..base import StrictContractModel
 from ..common.identifiers import OpenSciId
@@ -1161,6 +1161,17 @@ class FluorescenceSourceV1(StrictContractModel):
         description="ISOTROPIC: uniform intensity over the whole sphere. LAMBERTIAN: uniform radiance over the hemisphere "
         "around local +Z.")
     sampling: EmitterSamplingV1 = Field(description="Rays per emission line and the shift of their sequence.")
+
+    @field_validator("absorbed_fraction")
+    @classmethod
+    def _absorption_once(cls, value: float | None, info: ValidationInfo) -> float | None:
+        """A consistent second statement is redundant. Compare at the precision of the two float evaluations."""
+        absorbance = info.data.get("absorbance")
+        if value is not None and absorbance is not None:
+            expected = -math.expm1(-absorbance * math.log(10.0))
+            if abs(value - expected) <= 4 * math.ulp(expected):
+                return None
+        return value
 
     @model_validator(mode="after")
     def _consistent(self) -> FluorescenceSourceV1:

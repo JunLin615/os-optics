@@ -322,13 +322,78 @@ FEEDBACK_RATE_LIMITED = "FEEDBACK_RATE_LIMITED"
 
 #: HTTP statuses of a transient service condition.
 RETRYABLE_STATUSES = frozenset({502, 503, 504})
-#: Service error codes of a transient condition (repeated whatever their status; the key never changes between attempts).
-RETRYABLE_CODES = frozenset({IDEMPOTENCY_IN_PROGRESS, RESOLUTION_CAPACITY_BUSY})
-#: ``ARTIFACT_STORAGE_NOT_CONFIGURED`` (503, recovery ``CONTACT_OPENSCI``): the service has no artifact storage configured,
-#: and sending the request again does not help.
 ARTIFACT_STORAGE_NOT_CONFIGURED = "ARTIFACT_STORAGE_NOT_CONFIGURED"
-#: Service error codes never repeated, whatever their status (a 503 the service declares not transient).
-NON_TRANSIENT_CODES = frozenset({ARTIFACT_STORAGE_NOT_CONFIGURED})
+
+
+class RetryClass(StrEnum):
+    """A client retry, a request the caller may send later, or a refusal needing a change."""
+
+    RETRY = "retry"
+    LATER = "retry later"
+    NEVER = "do not retry"
+
+
+# A known service refusal takes precedence over an HTTP gateway status. The local fallback for a
+# response with no service code (UNEXPECTED_RESPONSE) still follows the HTTP status.
+RETRY_POLICY = {
+    IDEMPOTENCY_IN_PROGRESS: RetryClass.RETRY,
+    RESOLUTION_CAPACITY_BUSY: RetryClass.RETRY,
+    SERVICE_UNREACHABLE: RetryClass.RETRY,
+    UNEXPECTED_RESPONSE: RetryClass.RETRY,
+    FEEDBACK_RATE_LIMITED: RetryClass.LATER,
+    ARTIFACT_UPLOAD_SUSPENDED: RetryClass.LATER,
+    ARTIFACT_STORAGE_NOT_CONFIGURED: RetryClass.NEVER,
+    ARTIFACT_BINDING_OTHER_RESOLUTION: RetryClass.NEVER,
+    ARTIFACT_DOWNLOAD_MISMATCH: RetryClass.NEVER,
+    ASSEMBLY_DETAIL_NOT_RELEASED: RetryClass.NEVER,
+    IDEMPOTENCY_KEY_CONFLICT: RetryClass.NEVER,
+    FEEDBACK_INVALID: RetryClass.NEVER,
+    API_URL_MISSING: RetryClass.NEVER,
+    API_URL_INVALID: RetryClass.NEVER,
+    TOKEN_MISSING: RetryClass.NEVER,
+    TOKEN_MALFORMED: RetryClass.NEVER,
+    TOKEN_FILE_UNREADABLE: RetryClass.NEVER,
+    RUN_DIRECTORY_INCONSISTENT: RetryClass.NEVER,
+    ORDERING_BASIS_RETIRED: RetryClass.NEVER,
+    ROUTE_RETIRED: RetryClass.NEVER,
+    ORDER_OPTION_RETIRED: RetryClass.NEVER,
+    BOM_CHANGES_UNCONFIRMED: RetryClass.NEVER,
+    BOM_NOT_ORDERABLE: RetryClass.NEVER,
+    BOM_CONFIRMATION_INVALID: RetryClass.NEVER,
+    RESOLUTION_NOT_FOUND: RetryClass.NEVER,
+    "ASSEMBLY_NOT_PART_OF_PURCHASE": RetryClass.NEVER,
+    "MOUNTING_SHEET_NOT_PART_OF_PURCHASE": RetryClass.NEVER,
+    "OPTICAL_LAYOUT_NOT_PART_OF_PURCHASE": RetryClass.NEVER,
+    "AUTHORIZATION_MISSING": RetryClass.NEVER,
+    "AUTHORIZATION_SCOPE_MISSING": RetryClass.NEVER,
+    "AUTHORIZATION_INVALID": RetryClass.NEVER,
+    "AUTHORIZATION_EXPIRED": RetryClass.NEVER,
+    "AUTHORIZATION_REVOKED": RetryClass.NEVER,
+    "AUTHORIZATION_CONSUMED": RetryClass.NEVER,
+    "SHIPPING_ADDRESS_REQUIRED": RetryClass.NEVER,
+    "ENGINE_VERSION_NOT_ACCEPTED": RetryClass.NEVER,
+    "DESIGN_ALREADY_ORDERED": RetryClass.NEVER,
+    "DESIGN_INTENT_HAS_NO_LAB_ASSEMBLY": RetryClass.NEVER,
+    "EXTENDED_EMITTER_NOT_RESOLVABLE": RetryClass.NEVER,
+    "PART_NOT_ORDERABLE": RetryClass.NEVER,
+    "MOUNTING_INPUT_REQUIRED": RetryClass.NEVER,
+    "MOUNTING_NOT_AVAILABLE": RetryClass.NEVER,
+    "ORDER_OPTION_ON_HOLD": RetryClass.NEVER,
+    "RESOLUTION_HAS_OPEN_ORDER": RetryClass.NEVER,
+    "PART_LIST_INVALID": RetryClass.NEVER,
+    "PURCHASE_OPTIONS_CONFLICT": RetryClass.NEVER,
+    "ASSEMBLY_SERVICE_REQUIRES_BREADBOARD": RetryClass.NEVER,
+    "CONFIRMATION_INCONSISTENT": RetryClass.NEVER,
+    "CONFIRMATION_NOT_POSSIBLE": RetryClass.NEVER,
+    "CONFIRMATION_BOM_MISMATCH": RetryClass.NEVER,
+    "REVIEW_OUT_COLLISION": RetryClass.NEVER,
+    "REVIEW_OUT_UNWRITABLE": RetryClass.NEVER,
+}
+NON_TRANSIENT_CODES = frozenset(code for code, policy in RETRY_POLICY.items() if policy is RetryClass.NEVER)
+RETRY_LATER_CODES = frozenset(code for code, policy in RETRY_POLICY.items() if policy is RetryClass.LATER)
+RETRYABLE_CODES = frozenset(code for code, policy in RETRY_POLICY.items()
+                            if policy is RetryClass.RETRY and code != UNEXPECTED_RESPONSE)
+
 HTTP_UNAUTHORIZED = 401
 HTTP_FORBIDDEN = 403
 HTTP_CONFLICT = 409
@@ -474,9 +539,9 @@ def derive_recovery(status: int, code: str, details: dict[str, Any]) -> Recovery
         return Recovery.USE_NEW_IDEMPOTENCY_KEY
     if code == IDEMPOTENCY_IN_PROGRESS:
         return Recovery.RETRY_WITH_SAME_KEY
-    if code in (RESOLUTION_CAPACITY_BUSY, FEEDBACK_RATE_LIMITED) or status == HTTP_TOO_MANY_REQUESTS:
+    if code == RESOLUTION_CAPACITY_BUSY or code in RETRY_LATER_CODES or status == HTTP_TOO_MANY_REQUESTS:
         return Recovery.RETRY_LATER
-    if status in RETRYABLE_STATUSES:
+    if status in RETRYABLE_STATUSES and code not in NON_TRANSIENT_CODES:
         return Recovery.RETRY
     if status >= HTTP_SERVER_ERROR or status == HTTP_FORBIDDEN:
         return Recovery.CONTACT_OPENSCI

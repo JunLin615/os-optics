@@ -1416,6 +1416,11 @@ def field(results: Any, monitor: str, request: Any = None, *, catalog: Any = Non
                         "map": "block means of the computed grid (each block's power is the grid's)",
                         "field": "U in sqrt(W/mm^2), exp(-i w t); phase relative to the source's stated phase plus the chief ray's optical "
                                  "path (PARAXIAL_TRANSFER) or k z (ANGULAR_SPECTRUM)"}}
+    if route.method == PARAXIAL_TRANSFER and not setup.arrival.ray_opl_defined:
+        arrays["phase_reference"] = "UNDETERMINED_CONSTANT"
+        arrays["conventions"]["field"] = (
+            "U in sqrt(W/mm^2), exp(-i w t). The chief ray has no stated optical path. "
+            "The field omits its constant phase and cannot supply an absolute phase reference.")
     if developed is not None:
         arrays["speckle_fully_developed"] = developed
     withheld = _field_failed(route.checks)
@@ -1450,6 +1455,8 @@ def field_npz(doc: AnalysisResultV1) -> bytes:
     u, v = np.array(arrays["field_u_mm"]), np.array(arrays["field_v_mm"])
     members = dict(field_re=np.array(arrays["field_re"]), field_im=np.array(arrays["field_im"]), u_mm=u, v_mm=v,
                    pitch_mm=np.array([u[1] - u[0] if u.size > 1 else 0.0, v[1] - v[0] if v.size > 1 else 0.0]))
+    if arrays.get("phase_reference"):
+        members["phase_reference"] = np.array([arrays["phase_reference"]])
     if arrays.get("model_scope"):
         members["model_scope_json"] = np.array([json.dumps(arrays["model_scope"], sort_keys=True, allow_nan=False)])
     return npz_bytes(members)

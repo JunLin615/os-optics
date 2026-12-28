@@ -56,7 +56,7 @@ def test_golden_thin_lens_focus_analytic_waist_and_rays():
     assert a.beam.power_W == pytest.approx(2e-3, rel=1e-12)
     # geometric length: source -> focal plane is a straight line through the thin lens, whose model states no optical path
     assert a.beam.geometric_length_mm == pytest.approx(x_lens + f, rel=1e-12)
-    assert a.beam.optical_path_length_mm is None and a.relative_path_mm == pytest.approx(x_lens + f, rel=1e-12)
+    assert a.beam.optical_path_length_mm == a.relative_path_mm == pytest.approx(x_lens + f, rel=1e-12)
 
 
 def test_thin_lens_waist_formula_when_waist_at_lens():

@@ -688,7 +688,7 @@ def _lower_freeform(surf: co.SagSurface, ap: ApertureG, cfg: NumericalConfig, lo
     assert shape is not None
     if surf.cylindrical or surf.linear_sag_coefficient is not None:
         _refuse_shape(f"{SAG_COMBINATION_NOT_SUPPORTED}: a {shape.kind} sag shape does not combine with a cylinder or an axicon term", loc)
-    if shape.kind not in ADDITIVE_KINDS and (surf.curvature_per_mm != 0.0 or surf.conic != 0.0 or surf.aspheric_coefficients):
+    if shape.kind not in ADDITIVE_KINDS and (surf.curvature_per_mm != 0.0 or surf.conic != 0.0 or surf.aspheric_coefficients or surf.odd_aspheric_coefficients):
         _refuse_shape(f"{SAG_COMBINATION_NOT_SUPPORTED}: a {shape.kind} sag shape replaces the vertex curvature, conic and aspheric terms", loc)
     if shape.kind == ZERNIKE:
         problem = zernike_terms_problem(shape.indexing, shape.normalization, [term.index for term in shape.terms])
@@ -757,6 +757,7 @@ def _lower_sag(owner: str, surf: co.SagSurface, pose: Pose, cfg: NumericalConfig
     return SurfaceG(f"{owner}/{surf.surface_id}", owner, "sag", pose.apply_points(np.array(surf.origin_mm)), normal, u_axis, v_axis,
                     zeros, 0.0, normal, ap, surf.mount_margin_mm, surf.medium_positive, surf.medium_negative, inter,
                     curvature=surf.curvature_per_mm, conic=surf.conic, coefficients=tuple(surf.aspheric_coefficients),
+                    odd_coefficients=tuple(surf.odd_aspheric_coefficients or ()),
                     cylindrical=surf.cylindrical, linear=surf.linear_sag_coefficient or 0.0, outline=outline,
                     freeform=None if surf.sag_shape is None else _lower_freeform(surf, ap, cfg, loc))
 
@@ -1128,7 +1129,7 @@ def _gradient_face(surf: SurfaceG, origin: Array, axis: Array, ex: Array, ey: Ar
     along = float(dot(surf.normal, axis))
     off_axis = math.sqrt(vertex[0] * vertex[0] + vertex[1] * vertex[1])
     plain = surf.geometry == "sphere" or (not surf.cylindrical and surf.freeform is None and surf.facet is None
-                                          and surf.linear == 0.0 and not surf.coefficients)
+                                          and surf.linear == 0.0 and not surf.coefficients and not surf.odd_coefficients)
     if not plain or abs(along) < 1.0 - GRADIENT_FACE_TOL or off_axis > GRADIENT_VERTEX_TOL_MM:
         refuse(f"surface {surf.surface_id} bounds the gradient-index medium {material_id} and is not a sphere or conic surface of "
                "revolution about its axis: a curved end face is traced centred on the rod's axis, without aspheric, cylindrical, "

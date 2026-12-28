@@ -108,11 +108,10 @@ ARRIVAL_COLUMNS: tuple[Column, ...] = (
     ("coincidence_event", "", "what that surface does to the arriving beam: REFLECTIVE, TRANSMISSIVE or ABSORBING"),
     ("crossing_power_upper_bound_W", "W", "auxiliary, on an ARRIVING beam at a flat surface tilted to the plane: the most power that crosses the literal plane before the surface; no target reads it"),
     ("geometric_length_mm", "mm", "geometric path length from the source"),
-    ("optical_path_length_mm", "mm", "optical path length from the source (sum of n x length); empty behind an ideal or tabulated thin lens, a Faraday "
-                                     "rotator or a diffraction grating"),
+    ("optical_path_length_mm", "mm", "chief optical path from the source, estimated behind thin elements (value_basis)"),
     ("phase_rad", "rad", "plane-wave phase k0 OPL + arg(Ex), or + arg(Ey) where |Ey|^2 exceeds |Ex|^2 by more than rel 1e-9, "
                        "wrapped, in steps of 1e-6 rad; empty without a "
-                       "phase reference and behind an ideal or tabulated thin lens, a Faraday rotator or a diffraction grating"),
+                       "phase reference, estimated behind thin elements (value_basis)"),
     ("jones_ex_re", "1", "Jones vector Ex (along basis e1), real part (|E|^2 relative to the source's)"),
     ("jones_ex_im", "1", "Jones vector Ex, imaginary part"),
     ("jones_ey_re", "1", "Jones vector Ey (along basis e2), real part"),

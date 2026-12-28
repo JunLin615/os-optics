@@ -63,6 +63,12 @@ def _sag(s: IrSurface, x: float, y: float) -> tuple[float, float, float]:
         height += float(coefficient) * power * square
         per_radius += (4 + 2 * i) * float(coefficient) * power
         power *= square
+    if s.odd_aspheric_mm:
+        power = math.sqrt(square)
+        for i, coefficient in enumerate(s.odd_aspheric_mm):
+            height += float(coefficient) * power * square
+            per_radius += (3 + 2 * i) * float(coefficient) * power
+            power *= square
     if s.linear_sag is not None and square:
         r = math.sqrt(square)
         height += float(s.linear_sag) * r

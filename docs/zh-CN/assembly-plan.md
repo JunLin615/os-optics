@@ -178,6 +178,7 @@ os-optics assembly plan check plan --mechanical mechanical.json --json
 | `adjust` | 在声明的某个范围内移动光学元件（`range_id`、`delta`） |
 | `set_hardware` | 替换镜架、立杆、杆座或压板（`opensci_sku`，OS-MECH 或 USER-MECH） |
 | `set_fixation` | 将一体叉座或独立压板固定到另一个面包板孔（`hole: [i, j]`） |
+| `set_insertion` | 设置条目或组合单元成员的插入路径，或更改成员顺序。 |
 | `set_frame` | 用绝对平移 `translation_mm`、偏航角 `yaw_deg` 重排整板。避开 `occupied` 孔，保持 `keep_fixations` 中固定件的孔位。 |
 | `set_board` | 替换面包板（`opensci_sku` 或 `customer_table`），`recentre` 使布局居中 |
 | `set_supply` | 条目的供应方：`OPENSCI` 或 `CUSTOMER_OWNED` |
@@ -199,6 +200,16 @@ os-optics assembly plan edit plan --op '{"op": "move_optic", "item_id": "opt-2",
 推导得到的发现项（例如 `MOUNT_NOT_FOUND`）会一直保留在其部件上，直到某个操作改变该部件的放置、夹持或供应方式：`set_purchase` 和 `pin` 会保留它们。`revert_to` 会连同目标修订版的决定一起恢复该修订版记录的发现项。`rebind_catalogs` 会按新绑定的目录重新检查 `MOUNT_NOT_FOUND` 和不受支持的朝向：仍然成立的发现项保留；新目录中有能夹持该元件的安装座时则移除该发现项，之后可用 `CHAIN` 执行 `set_mounting` 安装该元件。要清除这类发现项，请安装能夹持该部件的硬件，或用 `--from` 重新推导方案。
 
 移动光学元件会改变 Project，因此绑定到方案的光学结果失效。编辑报告 `project_changed` 和 `run_freshness`，状态显示 `optics_results: STALE`。`os-optics assembly plan run-optics PLAN --out RUN_DIR` 在你的电脑上运行 Project 并绑定新的运行，结果重新变为 `CURRENT`。方案不保存调制器的图案文件（`.npy`）：用 `--pattern-dir DIR` 指定其所在目录。
+
+在 `derive --json` 或已保存的修订版中读取 `placement.insertion`，按 `assembly_order` 执行。每条 `path` 都以放置位姿为终点。终点位置减去单位向量 `direction_lab` 乘以 `travel_mm` 即为起点。平移和旋转同步进行。`rotation_deg` 为绕经过移动原点、沿该方向的轴按右手定则旋转的有符号角度，包含整圈。
+
+默认路径的依据是 `PREVIEW_ASSUMPTION`。面包板保持原位。其他条目向下移动面包板长边的长度，目录光学元件沿自身 +Z 移动。默认不旋转。放置 `COMPOUND` 组合单元后按 `member_steps` 装入成员。默认从最深处开始，沿单元 +Z 移动包络的轴向长度。成员的 `pose_in_unit` 相对于单元。指定 `member_id` 可更改其路径，提供完整的 `member_order` 列表可更改顺序。用户指定的路径在编辑后保留实验室坐标中的方向，移动后请复核。早期方案可能没有路径。检查不验证扫掠间隙、螺纹配合或镜筒可达性。
+
+以下示例沿倾斜轴移动 2 mm 并旋转两圈。请使用实际测得的运动参数。
+
+```bash
+os-optics assembly plan edit plan --op '{"op":"set_insertion","item_id":"mnt-1","path":{"direction_lab":[0.6,0,-0.8],"travel_mm":2,"rotation_deg":720}}'
+```
 
 ## 预览、查看与绘图
 

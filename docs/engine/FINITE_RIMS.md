@@ -5,7 +5,7 @@
 
 ## Three different questions
 
-The ordinary [solid check](../../src/os_optics/optical_solids/checks.py) still compares the untrimmed
+The ordinary [solid check](../../src/os_optics/optical_solids/checks.py) records the untrimmed
 profiles over the clear aperture of **either** surface. The body itself holds each profile at its own
 edge height out to the glass outline. For a round glass gap with different face extents,
 `profile_comparison` preserves the shared profile domain and the finite radial intervals.
@@ -18,7 +18,16 @@ The physical thickness at its location is distinct from the minimum over the who
    applies to each interval. A knife edge keeps its warning.
 3. A positive section says nothing about a particular ray. Only a trace establishes the ray's fate.
    An independent request can trace a selected flat platform at the existing glass radius.
-   The default Project check remains in force for every ordinary Project run.
+   A Project can also declare `rim_finish: "FLAT"` on a rotational surface with its own
+   `edge_radius_mm`. The default check then applies the finite section on this face alone.
+   The same declaration compiles to `profile_edge.explicit_flat`. The Project hash covers
+   the declaration. Other faces retain their own settings.
+
+The native declaration uses the existing glass outline of the face. Each adjacent glass
+interval reaches the larger of its two edges, including at a cemented interface. The opaque
+platform extends to the widest of those intervals. There must be glass beyond the stated
+edge. A shoulder, bevel or change in outline is a separate inspection choice. A sequential
+file cannot state the Project's explicit finish and the exporter refuses the unsupported field.
 
 ## Construction and units
 
@@ -51,9 +60,11 @@ XY terms keep the general two-dimensional checks.
   constant separation, so only their endpoints matter. A cell can contain multiple turns near a
   conic domain limit. On a profile, platform or bevel it also checks
   [stationary points](../../src/os_optics/optical_solids/radial.py) of the signed height difference.
-  In squared radius u, the derivative consists of a polynomial plus inverse square roots of affine
+  In squared radius u, the derivative consists of a polynomial in radius plus inverse square roots of affine
   functions of u. Multiplying by a positive power of one radicand and differentiating eliminates
-  that term. Repeating this step gives polynomial root brackets. Bisection then locates the turns, and the
+  that term. With odd powers, each elimination lowers the exponent of the half-integer part
+  by one. After eliminating the radicals, multiplying through by a power of radius clears any
+  negative exponents for polynomial root isolation in radius. Bisection then locates the turns, and the
   original face heights give the reported thickness. A shoulder uses the sampled arc search.
   These numerical candidates give no certified lower bound.
 * Coaxial bodies split at native edges, finish joins, slab outlines and the rims of stop openings and

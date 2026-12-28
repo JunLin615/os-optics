@@ -210,7 +210,7 @@ def bending(surf: SurfaceG) -> float:
     if surf.freeform is not None or surf.linear != 0.0:
         return math.inf
     rho = min(_reach(surf), domain_radius(surf))
-    if surf.curvature == 0.0 and not surf.coefficients:
+    if surf.curvature == 0.0 and not surf.coefficients and not surf.odd_coefficients:
         return 0.0
     if not math.isfinite(rho):
         return math.inf
@@ -220,6 +220,10 @@ def bending(surf: SurfaceG) -> float:
     terms = [abs(surf.curvature) / (root2 * math.sqrt(root2))]
     power, scale = 4, rho * rho
     for coefficient in surf.coefficients:
+        terms.append(abs(coefficient) * power * (power - 1) * scale)
+        power, scale = power + 2, scale * rho * rho
+    power, scale = 3, rho
+    for coefficient in surf.odd_coefficients:
         terms.append(abs(coefficient) * power * (power - 1) * scale)
         power, scale = power + 2, scale * rho * rho
     return correctly_rounded_sum(terms)

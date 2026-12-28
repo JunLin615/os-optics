@@ -7,7 +7,7 @@ the text (``None`` when the report refuses the artifact) and the report.
 Formats (``WRITE_FORMATS``, one ``Writer`` each in ``WRITERS``): ``zemax-zmx/1`` (``zmx_writer.py``),
 ``surface-table-json/1`` (the table itself, ``opensci.surface_table`` version 1, deterministic JSON), ``codev-seq/1``
 (``seq_writer.py``, a documented CODE V ``.seq`` subset) and ``csv-surface-table/1`` (``csv_writer.py``, the engine's own
-CSV surface table). ``FORMAT_ALIASES`` maps the short names (``zmx``, ``seq``, ``csv``, ...) to them.
+CSV surface table) and ``zemax-agf/1`` (the model glasses). ``FORMAT_ALIASES`` maps the short names (``zmx``, ``seq``, ``csv``, ...) to them.
 
 Read-back: a prescription text is opened again with the engine's own reader of its format (``Writer.read``: ``zmx.py``,
 ``seq.py``, ``csv_table.py``) and import (the same catalog), and the reopened Project's surface table, materials (index at
@@ -35,6 +35,7 @@ from pydantic import ValidationError
 
 from ..catalog_copy import AGF_EDITION_PREFIX
 from .agf import AgfCatalog
+from .agf_writer import check_agf, write_agf
 from .csv_table import FORMAT_ID as CSV_SURFACE_TABLE, read_csv_surface_table
 from .errors import PrescriptionImportError
 from .export_report import DEGRADED, REFUSED, ExportCode as C, ExportEntry, worst
@@ -48,6 +49,7 @@ from .zmx_writer import FORMAT_ID as ZEMAX_ZMX, GLASS_MODES, GlassName, write_zm
 
 SURFACE_TABLE_JSON = "surface-table-json/1"
 CODEV_SEQ = "codev-seq/1"
+AGF = "zemax-agf/1"
 #: Read-back agreement of the field-source poses (mm and quaternion components) and of the system aperture's pupil (mm).
 POSE_TOLERANCE = 1e-12
 PUPIL_TOLERANCE = 1e-9
@@ -288,7 +290,7 @@ def _report(format_id: str, configuration_id: str | None, entries: list[ExportEn
         "entries": [e.as_dict() for e in entries],
         "refused": sorted({e.code.value for e in entries if e.status == REFUSED}),
         "counts": None if table is None else {
-            "surfaces": len(table.surfaces), "elements": len({s.element for s in table.surfaces if s.kind == "REFRACTIVE"}),
+            "surfaces": len(table.surfaces), "elements": len({s.element for s in table.surfaces if s.kind != "APERTURE"}),
             "apertures": sum(s.kind == "APERTURE" for s in table.surfaces), "materials": len(table.materials),
             "fields": len(table.fields), "wavelengths": len(table.wavelengths_vacuum_nm)},
         "surface_table": None if table is None else table.as_dict(),
@@ -342,12 +344,20 @@ def export_prescription(project: Any, *, format: str = ZEMAX_ZMX, configuration_
     if entries:
         return PrescriptionExport(str(format_id), None, _report(str(format_id), None, entries, None, False, None))
     assert writer is not None
-    table, extracted = extract_surface_table(project, configuration_id=configuration_id)
+    table, extracted = extract_surface_table(project, configuration_id=configuration_id, placed=format_id in (SURFACE_TABLE_JSON, AGF))
     entries += [e for e in extracted if e.code not in writer.replaces]
     if table is None:
         return PrescriptionExport(format_id, None, _report(format_id, configuration_id, entries, None, False, None))
     original = load(project)
     identity = _identity(table, original)
+    if format_id == AGF:
+        text, written = writer.write(table, glass, None, original)
+        entries += written
+        summary = check_agf(text, table, original, entries) if text is not None and read_back else None
+        if any(e.status == REFUSED for e in entries):
+            text = None
+        report = _report(format_id, configuration_id, entries, table, text is not None, summary)
+        return PrescriptionExport(format_id, text, {**report, "identity": identity}, table)
     if writer.read is None:  # the surface table itself: no catalog, no reader
         text, written = writer.write(table, glass, None, None)
         report = _report(format_id, configuration_id, entries + written, table, True, None)
@@ -496,6 +506,7 @@ WRITERS: dict[str, Writer] = {w.format_id: w for w in (
            "csv-surface-table/1", system_data=False, not_stated=("wavelengths", "fields", "aperture.kind", "aperture.value",
                                                                  "image.semi_diameter_mm"),
            replaces=frozenset({C.COATING_NOT_EXPORTED, C.FIELD_AIM_NOT_EXPORTED, C.FIELD_ANGLE_ROUNDED, C.PUPIL_CLIPPED})),
+    Writer(AGF, ("agf",), write_agf),
 )}
 #: Prescription formats the export writes.
 WRITE_FORMATS = tuple(WRITERS)

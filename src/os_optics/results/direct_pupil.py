@@ -95,7 +95,8 @@ class Pupil:
             elif face.geometry == "sag":
                 lo, hi = sag_bounds(face, r)
                 # |c| r / S and every absolute polynomial slope term increase towards the edge.
-                bound = replace(face, curvature=abs(face.curvature), coefficients=tuple(map(abs, face.coefficients)), freeform=None)
+                bound = replace(face, curvature=abs(face.curvature), coefficients=tuple(map(abs, face.coefficients)),
+                                odd_coefficients=tuple(map(abs, face.odd_coefficients)), freeform=None)
                 rr = np.array([r * r])
                 slope = float(2 * r * (sag_ds(bound, rr, sqrt_term(bound, rr)[0])[0] + abs(radial_quadratic(face) or 0.0)))
             centre = float(dot(_vertex(face) - self.image.origin, self.axis))
@@ -209,7 +210,7 @@ def with_solver_stats(face: SurfaceG) -> SurfaceG:
 
     if face.freeform is not None:
         return replace(face, freeform=replace(face.freeform, stats=SolverStats()))
-    return replace(face, sag_stats=SolverStats()) if face.coefficients else face
+    return replace(face, sag_stats=SolverStats()) if face.coefficients or face.odd_coefficients else face
 
 
 @dataclass(frozen=True)

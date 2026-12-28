@@ -5,10 +5,10 @@ Local frame of a sag surface: vertex ``origin``, axis ``normal`` (``n``), transv
 point at transverse coordinates ``(a, b)`` lies at ``origin + a u + b v + z n`` with ``z = sag(s)``, where ``s = a^2 + b^2``
 (rotational) or ``s = a^2`` (cylindrical: curved along ``u``, straight along ``v``):
 
-    sag(s) = c s / (1 + S) + sum_j A_(2j+4) s^(j+2),        S = sqrt(1 - (1 + k) c^2 s)
+    sag(s) = c s / (1 + S) + sum_m A_m s^(m/2),        S = sqrt(1 - (1 + k) c^2 s)
 
 ``c`` is the vertex curvature (positive when the centre of curvature lies on the ``+n`` side), ``k`` the conic constant and
-``A_4, A_6, ...`` the even-asphere coefficients. The profile is defined where ``1 - (1 + k) c^2 s >= 0`` (its *domain*).
+``A_4, A_6, ...`` the even terms, with A3, A5, ... the odd terms. The profile is defined where ``1 - (1 + k) c^2 s >= 0`` (its *domain*).
 
 Without polynomial terms the surface is the vertex branch of the quadric ``c (s + (1 + k) z^2) - 2 z = 0``: on that quadric
 ``1 - (1 + k) c z = +-S``, and the sag graph is exactly its part with ``1 - (1 + k) c z >= 0``.
@@ -75,8 +75,21 @@ def transverse_s(surf: SurfaceG, a: Array, b: Array) -> Array:
 
 
 def _poly(surf: SurfaceG, s: Array, order: int) -> Array:
-    """``order``-th derivative with respect to ``s`` of ``sum_j A_(2j+4) s^(j+2)`` (order 0, 1 or 2)."""
+    """``order``-th derivative with respect to ``s`` of ``sum_m A_m s^(m/2)`` (order 0, 1 or 2)."""
     total = np.zeros_like(s)
+    if surf.odd_coefficients:
+        # Only s * P2 enters curvature. At the vertex use zero for the
+        # singular A3 contribution to P2 so that product has its limit.
+        radius = np.sqrt(s)
+        if order == 2:
+            radius = np.divide(1.0, radius, out=np.zeros_like(radius), where=radius > 0.0)
+        elif order == 0:
+            radius = radius * s
+        for j, coefficient in enumerate(surf.odd_coefficients):
+            exponent = j + 1.5
+            scale = 1.0 if order == 0 else exponent if order == 1 else exponent * (exponent - 1)
+            total = total + (coefficient * scale) * radius
+            radius = radius * s
     for j, coefficient in enumerate(surf.coefficients):
         power = j + 2
         factor = 1.0
@@ -97,7 +110,7 @@ def sag(surf: SurfaceG, s: Array) -> tuple[Array, NDArray[np.bool_]]:
     """Sag ``z(s)`` and the domain mask (``z`` is NaN outside the domain)."""
     big_s, ok = sqrt_term(surf, s)
     z = surf.curvature * s / (1.0 + big_s)
-    if surf.coefficients:
+    if surf.coefficients or surf.odd_coefficients:
         z = z + _poly(surf, s, 0)
     if surf.freeform is not None:
         z = z + _radial_a2(surf) * s
@@ -111,7 +124,7 @@ def sag_ds(surf: SurfaceG, s: Array, big_s: Array) -> Array:
     with np.errstate(divide="ignore", invalid="ignore"):
         base = np.where(big_s > 0.0, surf.curvature / (2.0 * np.where(big_s > 0.0, big_s, 1.0)), np.inf)
     base = np.where(surf.curvature == 0.0, 0.0, base)
-    total = base + (_poly(surf, s, 1) if surf.coefficients else 0.0)
+    total = base + (_poly(surf, s, 1) if surf.coefficients or surf.odd_coefficients else 0.0)
     if surf.freeform is not None:
         total = total + _radial_a2(surf)
     if surf.linear != 0.0:  # d(L sqrt(s)) / ds, infinite at the apex
@@ -169,7 +182,7 @@ def _slope_terms(surf: SurfaceG, s: Array) -> tuple[Array, Array, Array]:
     """``(S, hS, WS)`` at ``s`` (see the module docstring)."""
     big_s, _ = sqrt_term(surf, s)
     h_s = np.full_like(s, surf.curvature)
-    if surf.coefficients:
+    if surf.coefficients or surf.odd_coefficients:
         h_s = h_s + 2.0 * big_s * _poly(surf, s, 1)
     w_s = np.sqrt(big_s * big_s + s * h_s * h_s)
     return big_s, h_s, w_s
@@ -232,7 +245,7 @@ def principal_curvatures(surf: SurfaceG, point: Array) -> SagCurvature | None:
     if w_s <= 0.0:
         return None
     c, k1 = surf.curvature, 1.0 + surf.conic
-    p2 = float(_poly(surf, s_arr, 2)[0]) if surf.coefficients else 0.0
+    p2 = float(_poly(surf, s_arr, 2)[0]) if surf.coefficients or surf.odd_coefficients else 0.0
     kappa_1 = (h_s * big_s * big_s + k1 * (c * c * c) * s + 4.0 * s * (big_s * big_s * big_s) * p2) / (w_s * w_s * w_s)
     u, v, n = surf.u_axis, surf.v_axis, surf.normal
     if surf.cylindrical:
@@ -264,6 +277,8 @@ def sag_bounds(surf: SurfaceG, rho_max: float) -> tuple[float, float]:
     big_s, _ = sqrt_term(surf, s)
     base = float(surf.curvature * s[0] / (1.0 + big_s[0]))
     poly = correctly_rounded_sum(abs(coefficient) * rho ** (2 * (j + 2)) for j, coefficient in enumerate(surf.coefficients))
+    if surf.odd_coefficients:
+        poly += correctly_rounded_sum(abs(c) * rho ** (2 * j + 3) for j, c in enumerate(surf.odd_coefficients))
     if surf.linear == 0.0:
         return min(0.0, base) - poly, max(0.0, base) + poly
     cone = surf.linear * rho

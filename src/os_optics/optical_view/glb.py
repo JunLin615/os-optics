@@ -383,7 +383,7 @@ def _surface_extras(element: SceneElementV1, drawing: optic_mesh.SurfaceDrawing,
 
 
 #: The published surface fields a surface node repeats in its extras (when present).
-SURFACE_FACT_FIELDS = ("vertex_z_mm", "origin_mm", "normal", "u_axis", "radius_mm", "conic", "aspheric_coefficients", "linear_sag_coefficient",
+SURFACE_FACT_FIELDS = ("vertex_z_mm", "origin_mm", "normal", "u_axis", "radius_mm", "conic", "aspheric_coefficients", "odd_aspheric_coefficients", "linear_sag_coefficient",
                        "cylinder_axis", "sag",
                        "clear_radius_mm", "clear_half_widths_mm", "aperture_center_mm", "edge_radius_mm", "edge_half_widths_mm",
                        "coating_kind", "obstruction_radius_mm", "focal_length_mm")

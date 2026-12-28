@@ -2093,6 +2093,10 @@ def _pairs(sc: _Scene) -> tuple[float, list[ReturnPair]]:
     reflecting = [i for i, kind in enumerate(sc.kinds) if kind in REFLECTING]
     # (a surface that reflects nothing at any angle on either side pairs with nothing)
     reflects = {i for i in reflecting if sc.coefficients(i, EITHER, 0.0, _HALF_PI)[0] > 0.0}
+    # No partial screen can supply a factor. Every pair below needs at least its base charge,
+    # even when geometry rules it out immediately. Avoid building quadratic cone tables in vain.
+    if counter is not None:
+        counter.require_pairs(len(reflects))
     excess = 0.0
     found: list[ReturnPair] = []
 
@@ -2339,14 +2343,14 @@ def _line_meetings(s: SurfaceG) -> int:
     for j, coefficient in enumerate(s.coefficients):
         if coefficient != 0.0:
             highest = j + 2
-    e = 2 * highest if highest else 1
+    e = max(2 * highest, 2 * len(s.odd_coefficients) + 1)
     if s.curvature != 0.0 and 1.0 + s.conic != 0.0:
         base = 2 * e
     elif s.curvature != 0.0:
         base = max(e, 2)
     else:
         base = e
-    return 2 * base if s.linear != 0.0 else base
+    return 2 * base if s.linear != 0.0 or s.odd_coefficients else base
 
 
 def _sum_squares(values: list[tuple[float, int]]) -> float:

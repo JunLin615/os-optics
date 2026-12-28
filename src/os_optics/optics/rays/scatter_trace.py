@@ -58,7 +58,6 @@ class ScatterTrace:
     not_followed: list[ScatterOrigin] = field(default_factory=list)
     beyond_budget: list[ScatterOrigin] = field(default_factory=list)
     max_origins: int | None = None
-    flows: list = field(default_factory=list)  # the rays' ledger entries (``tracer.PowerFlow``)
     ray_steps: int = 0
     budget_reached: bool = False
 

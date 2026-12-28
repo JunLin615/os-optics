@@ -213,6 +213,8 @@ def _scaled(node: Any, scale: Decimal) -> Any:
     for key, value in node.items():
         if key in NOT_BODY_LENGTHS:
             out[key] = value
+        elif key == "odd_aspheric_coefficients":
+            out[key] = _powers(value, scale, lambda k: -2 - 2 * k)
         elif key == "aspheric_coefficients":  # (on r^4, r^6, ...)
             out[key] = _powers(value, scale, lambda k: -3 - 2 * k)
         elif key == "y_terms":  # (a toroid's section: on y^2, y^4, ...)

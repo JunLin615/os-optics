@@ -5,7 +5,9 @@
         [--json FILE] [--markdown FILE]
     python benchmarks/bench_evaluation.py --compare BASE_PYTHON [--fixtures a,b] [--repeats N] [--json FILE]
 
-Comparison runs three interleaved pairs of fresh processes. Each fixture's complete and readings latencies are gated.
+Comparison runs three interleaved pairs of fresh processes. Each fixture's complete, readings and write_run_files
+latencies are gated. The write uses one prepared run and a fresh destination per sample, as in the ordinary report.
+A median strictly above 1.10 times the base in at least two of the three pairs flags that row.
 Stop exercises use complete local JSON API runs and time caller cancellation from the request to RUN_STOPPED.
 
 Fixtures (``benchmarks/evaluation/``, catalog-free Project documents):
@@ -120,7 +122,7 @@ FIXTURES = ("double_gauss", "double_gauss_field", "branching", "emitter")
 #: Fixtures measured when named (``--fixtures``), not by default: an evaluation of seconds per sample.
 ON_REQUEST_FIXTURES = ("aspheric_lens",)
 STOP_FIXTURES = ("branching", "emitter", "double_gauss_field")
-SCOPES = ("complete", "readings", "run_optical_project")
+SCOPES = ("complete", "readings", "run_optical_project", "write_run_files")
 PAIR_ORDERS = (("base", "head"), ("head", "base"), ("base", "head"))
 REGRESSION_RATIO = 1.10
 WORKER_TIMEOUT_S = 600
@@ -218,6 +220,11 @@ def execution_text(state: dict) -> str:
 
 
 def fixture_samples(project: dict, scope: str, repeats: int):
+    if scope == "write_run_files":
+        run = run_optical_project(project)
+        for seconds in write_seconds(run, repeats):
+            yield seconds, run, {}, {}
+        return
     for _ in range(repeats):
         if scope == "run_optical_project":
             yield (*timed(lambda: run_optical_project(project)), {})
@@ -625,6 +632,27 @@ def parametric_loop(spec: dict) -> tuple[ParametricSession, list[dict]]:
     return ParametricSession(base, {"v": variable}, outputs=("readings",)), values
 
 
+def bench_alternating(repeats: int) -> list[dict]:
+    """Time A,B,A,B with the previous one-entry limit and the default. Verify the result JSON after timing."""
+    spec = json.loads(CANDIDATES.read_text(encoding="utf-8"))["pose"]
+    candidates = candidate_documents(spec)[:2]
+    fresh = [EvaluationSession().evaluate(c).result.model_dump_json() for c in candidates]
+    rows = []
+    for settings in ({"identity_cache_size": 1}, {}):
+        samples = []
+        for _ in range(repeats):
+            session = EvaluationSession(**settings)
+            _ = session.build_id
+            start = time.perf_counter()
+            results = [session.evaluate(c).result for c in candidates * 2]
+            samples.append(time.perf_counter() - start)
+            if [r.model_dump_json() for r in results] != fresh * 2:
+                raise MismatchError("alternating results differ from fresh results")
+        rows.append({"identity_cache_size": session.state.identity_cache_size, "seconds": spread(samples),
+                     "beam_traces": session.state.executions["beam_trace"]})
+    return rows
+
+
 def bench_candidates(name: str, spec: dict, repeats: int) -> dict:
     """The candidate set ``name`` (``spec``: one entry of ``candidates.json``) evaluated with ``readings`` in one session,
     ``repeats`` times, against the same designs through ``run_optical_project`` and through a ``ParametricSession``."""
@@ -848,6 +876,9 @@ def markdown(report: dict) -> str:
               "Every row: the readings equal the complete run's (per plane: frame, arrivals, sampled light, coherent sums, "
               "traced power), readings extended to plane_bounds equals a fresh evaluation, and the extension's complete run "
               "writes the run files run_optical_project writes."]
+    lines += ["", "| Double Gauss A,B,A,B | beam traces | readings loop s |", "|---|---|---|"]
+    for row in report["alternating"]:
+        lines.append(f"| identity_cache_size={row['identity_cache_size']} | {row['beam_traces']} | {fmt(row['seconds'])} |")
     lines += ["", "Candidate loops (readings in one session against run_optical_project per design; each candidate's "
               "readings equal its own run_optical_project run; compiled elements held: by the session after the first "
               "candidate and after the last):", "",
@@ -943,6 +974,7 @@ def main(argv: list[str] | None = None) -> int:
             for name in fixtures:
                 report["fixtures"].append(bench_fixture(name, args.repeats))
                 print(f"{name}: done", file=sys.stderr, flush=True)
+            report["alternating"] = bench_alternating(args.repeats)
             sets = json.loads(Path(args.candidates).read_text(encoding="utf-8"))
             report["candidates"] = {name: bench_candidates(name, spec, args.repeats) for name, spec in sets.items()}
             report["fresh_processes"] = fresh_processes(fixtures[0], args.cold_runs) if args.cold_runs > 0 else []

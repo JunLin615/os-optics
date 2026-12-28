@@ -36,7 +36,7 @@ first out), the Engine build id and one ``EvaluationState`` holding the products
 compiled element is kept by what it compiles from, never its pose: a catalog product by product, catalog release and
 model kind; a declared element, and each member of a ``COMPOUND`` unit apart, by its own model and the materials,
 coatings and member models that model names, never by the rest of the Project. A candidate that differs physically (a
-pose, a source, a plane, a budget, a prescription, a material) invalidates the Engine's products. A moved element, a
+pose, a source, a plane, a budget, a prescription, a material) selects its own set of Engine products. A moved element, a
 changed source, plane or budget reuse the catalog and the compiled elements; a changed prescription, material or coating
 compiles again only the elements and members that use it (a unit holding a changed member is assembled again from its
 members), and a candidate seen before -- the base point of a finite-difference step -- reuses its elements while they
@@ -76,6 +76,7 @@ from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
+from weakref import WeakKeyDictionary
 
 from .._vendor.shared_contracts.optical_design import (
     LocalRuntimeKindV1,
@@ -175,7 +176,7 @@ class EvaluationSession:
 
     ``catalog``: the public catalog every evaluation uses (default: the release each Project pins when this runtime holds
     it, else the active one -- resolved at each evaluation, so a release installed or made active since is used, and
-    loaded once while it stays the one in force). A catalog file (a path) is read on each evaluation and known by its content: the
+    loaded once while held). A catalog file (a path) is read on each evaluation and known by its content: the
     file edited on disk is loaded, and its elements compiled, anew at the next evaluation; an unchanged file is reused.
     Another catalog is read on each evaluation by the identity of the object: assigning another catalog to
     ``session.catalog`` takes effect at the next evaluation (its elements are compiled anew), while a catalog document
@@ -186,12 +187,14 @@ class EvaluationSession:
     the directory of a Project given as a file path. ``compiled_cache_size``: how many compiled elements (components and
     compound members) the session keeps between lowerings, least recently used first out (``CompiledElementCache``):
     ``None``, automatic -- twice the most one lowering used, at least 32; ``0`` keeps none, so every lowering compiles every
-    element (``ValueError`` for a negative or non-integer size).
+    element (``ValueError`` for a negative or non-integer size). ``identity_cache_size``: number of physical identities
+    to retain, including the active one (at least one). ``catalog_cache_size``: number of catalogs to retain (zero
+    disables catalog caching). Both default to two and evict the least recently used entry.
     """
 
     def __init__(self, catalog: Any = None, model_kind: str | None = None, runtime_kind: LocalRuntimeKindV1 | str | None = None,
                  *, pattern_files: Mapping[str, bytes] | None = None, pattern_dir: Path | str | None = None,
-                 compiled_cache_size: int | None = None) -> None:
+                 compiled_cache_size: int | None = None, identity_cache_size: int = 2, catalog_cache_size: int = 2) -> None:
         self._compiled = CompiledElementCache(compiled_cache_size)  # (first: a bad size is refused before anything else)
         self.catalog = catalog
         self.model_kind = model_kind
@@ -199,10 +202,10 @@ class EvaluationSession:
         self.pattern_files = pattern_files
         self.pattern_dir = pattern_dir
         self._origin_dir: Path | None = None
-        self.state = EvaluationState()
-        self._catalogs: dict[Any, Any] = {}
+        self.state = EvaluationState(identity_cache_size=identity_cache_size)
+        self._catalogs = stages.CatalogCache(catalog_cache_size)
         self._recorder: Any = None
-        self._recorded_request: ValidationRequest | None = None
+        self._recorded_requests: WeakKeyDictionary[Any, ValidationRequest] = WeakKeyDictionary()
         self._counts: dict[str, int] = {"evaluations": 0, "prepared": 0}
         self._local_executions: dict[str, int] = {}
         # (#203: what an identical candidate reads again instead of making it: the latest Project document parsed, the
@@ -256,9 +259,16 @@ class EvaluationSession:
 
         executions = {**self.state.executions, **self._local_executions}
         return {**self._counts, **self._compiled.counts(), "catalogs": len(self._catalogs),
+                "catalog_cache_size": self._catalogs.size, "evicted_catalogs": self._catalogs.evicted,
+                "identity_cache_size": self.state.identity_cache_size, "held_identities": self.state.held_identities,
+                "evicted_identities": self.state.evicted_identities,
                 "executions": {c: executions[c] for c in (*CAPABILITY_BY_ID, *EXPORT_BY_ID) if c in executions},
                 "invalidations": dict(sorted(self.state.invalidations.items())), "retained": list(self.state.retained),
                 "engine_build_id": self.state.build_id}
+
+    def cache_evictions(self) -> dict[str, int]:
+        """Cumulative capacity evictions from the product and catalog caches."""
+        return {"identity": self.state.evicted_identities, "catalog": self._catalogs.evicted}
 
     @property
     def build_id(self) -> str:
@@ -409,17 +419,13 @@ class EvaluationSession:
         self._local_executions[capability] = self._local_executions.get(capability, 0) + 1
 
     def _recorder_for(self, request: ValidationRequest) -> Any:
-        """The recorder of the beam trace the next evaluation makes or reads: the one that observed the retained trace when
-        the request traces the same with the same Engine build, else a new one (the Engine then traces again: a state the
-        Engine binds to another identity drops its trace). Every trace of the session is observed, whether or not the
-        evaluation that makes it reads the ray paths, so a later evaluation that reads them does not trace again."""
-
-        state = self.state
-        if (self._recorder is not None and state.has(BEAM_TRACE) and state.recorder is self._recorder
-                and state.identity is not None and state.identity.engine_build_id == state.build_id
-                and _same_physics(self._recorded_request, request)):
-            return self._recorder
-        self._recorder, self._recorded_request = ray_path_recorder(), request
+        """Reuse an observer only for the trace it recorded. The state owns each observer's lifetime."""
+        for recorder in self.state.recorders():
+            if _same_physics(self._recorded_requests.get(recorder), request):
+                self._recorder = recorder
+                return recorder
+        self._recorder = ray_path_recorder()
+        self._recorded_requests[self._recorder] = request
         return self._recorder
 
     def evaluation(self, project: Any, outputs: Iterable[str] | str = (READINGS,), exclude: Iterable[str] | str = (),

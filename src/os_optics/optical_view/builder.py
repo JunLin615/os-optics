@@ -450,6 +450,7 @@ def _profile_fields(surface: Any) -> dict[str, Any]:
         "radius_mm": None if surface.radius_mm is None else float(surface.radius_mm),
         "conic": None if surface.conic is None else float(surface.conic),
         "aspheric_coefficients": None if surface.aspheric_coefficients is None else _floats(surface.aspheric_coefficients),
+        "odd_aspheric_coefficients": _floats(surface.odd_aspheric_coefficients) if surface.odd_aspheric_coefficients else None,
         "linear_sag_coefficient": None if surface.linear_sag_coefficient is None else float(surface.linear_sag_coefficient),
         "cylinder_axis": surface.cylinder_axis,
         "sag": surface.sag,

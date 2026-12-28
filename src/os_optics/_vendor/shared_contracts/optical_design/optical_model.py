@@ -1989,7 +1989,7 @@ def _rod_in_sequence(model: ProjectOpticalModelV1, physics: SurfaceSequenceModel
         if face.is_plane:
             sags.append((Decimal(0), Decimal(0)))
             continue
-        if (face.aspheric_coefficients is not None or face.is_cylindrical or face.is_axicon or face.sag is not None
+        if (face.aspheric_coefficients is not None or face.odd_aspheric_coefficients is not None or face.is_cylindrical or face.is_axicon or face.sag is not None
                 or face.radius_mm is None):
             raise ValueError(f"model {model.model_id}: surface {face.surface_id} bounds the gradient-index medium {material_id} and is "
                              "not a plane, sphere or conic: a curved end face of a gradient-index rod has no aspheric, cylindrical, "
