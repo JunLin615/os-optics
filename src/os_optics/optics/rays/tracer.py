@@ -629,7 +629,7 @@ class Tracer:
             gstate = gstate.invalidated(ErrorCode.GAUSSIAN_POINT_PUPIL, "a point pupil has no paraxial Gaussian envelope")
         if gstate.reason is not None and gstate.status is not Status.PASS:
             self._issue(make_issue(gstate.reason, gstate.status, gstate.reason_text, location=f"source:{src.source_id}",
-                                   wavelength_nm=wavelength_nm))
+                                   wavelength_nm=wavelength_nm, **gstate.issue_facts(src.source_id)))
         origin, direction = src.position, src.direction
         n_pupil = 0
         launch_spread = None
@@ -1432,7 +1432,7 @@ class Tracer:
             reason, Status.OUT_OF_MODEL_SCOPE,
             f"the power of beam {pk.path_id} behind {surf.surface_id} is not computed, at most {power:.4g} W: {why}",
             location=f"surface:{surf.surface_id}", path_id=pk.path_id, power_upper_bound_W=power, untraced_power_W=power,
-            reason_code=reason.value, **pk.gstate.alignment_facts(surf.surface_id), **ctx,
+            reason_code=reason.value, **pk.gstate.issue_facts(surf.surface_id), **ctx,
             suggested_action="Read numerical_context.power_upper_bound_W as a bound. For geometry at monitor crossings, "
                              "use 'os-optics results rays RUN --path PATH_ID' on a saved run with full ray data. "
                              "The transmitted power remains unknown."))
@@ -1456,7 +1456,7 @@ class Tracer:
             key = (pk.path_id, g.reason.value)
             if key not in self.power.gaussian_reported:
                 self.power.gaussian_reported.add(key)
-                details = g.alignment_facts(surf.surface_id)
+                details = g.issue_facts(surf.surface_id)
                 if g.failed_alignment is not None:
                     pk.gstate = g.located(surf.surface_id)
                     details["suggested_action"] = g.failed_alignment.suggested_action

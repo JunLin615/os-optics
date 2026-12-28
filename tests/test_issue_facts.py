@@ -54,6 +54,49 @@ def test_every_listed_key_is_named_with_its_unit():
     assert issue_fact_keys(ErrorCode.TARGET_NOT_MET) == ()
 
 
+@pytest.mark.parametrize(("waist_mm", "code", "setting"), [
+    (0.0003, ErrorCode.GAUSSIAN_HIGH_NA, "gaussian_scope_divergence_rad"),
+    (0.0007, ErrorCode.GAUSSIAN_NEAR_HIGH_NA, "gaussian_warn_divergence_rad"),
+])
+def test_divergence_states_the_far_field_half_angle_and_active_limit(waist_mm, code, setting):
+    source = B.laser("S", wavelength_nm=405, waist_radius_mm=waist_mm, position=(0, 0, 20), direction=(1, 0, 0))
+    result = run(_laser_to_plane().model_copy(update={"components": (source,)}))
+    issue = _issues(result, code)[0]
+    assert issue.location == "source:S"
+    assert set(issue_fact_keys(code)) <= set(issue.numerical_context)
+    assert issue.numerical_context["far_field_half_angle_rad"] == pytest.approx(405e-6 / (math.pi * waist_mm))
+    assert issue.numerical_context[setting] == getattr(CFG, setting)
+
+
+def test_strong_surface_states_the_radii_and_ratio_at_the_mirror():
+    mirror = B.spherical_mirror("M", position=(50, 0, 20), normal=(-1, 0, 0), radius_of_curvature_mm=4, clear_radius_mm=3)
+    code = ErrorCode.GAUSSIAN_SURFACE_TOO_STRONG
+    issue = _issues(run(_laser_to_plane(mirror)), code)[0]
+    assert issue.location == "surface:M/face"
+    ctx = issue.numerical_context
+    assert set(issue_fact_keys(code)) <= set(ctx)
+    radius = math.sqrt(1.0 + (50.0 * 532e-6 / math.pi)**2)
+    assert ctx["beam_radius_mm"] == pytest.approx(radius)
+    assert ctx["focusing_length_mm"] == 4.0
+    assert ctx["beam_radius_over_surface_radius"] == pytest.approx(radius / 4.0)
+    assert ctx["gaussian_max_w_over_radius"] == CFG.gaussian_max_w_over_radius
+
+
+def test_large_aoi_distinguishes_the_incidence_limit_from_a_grazing_exit():
+    a = math.radians(65.0)
+    mirror = B.spherical_mirror("M", position=(50, 0, 20), normal=(-math.cos(a), math.sin(a), 0),
+                                radius_of_curvature_mm=300, clear_radius_mm=10)
+    code = ErrorCode.GAUSSIAN_LARGE_AOI
+    issue = _issues(run(_laser_to_plane(mirror)), code)[0]
+    assert issue.location == "surface:M/face"
+    ctx = issue.numerical_context
+    assert set(issue_fact_keys(code)) <= set(ctx)
+    assert ctx["gaussian_check"] == "INCIDENCE"
+    assert ctx["aoi_deg"] == pytest.approx(65.0)
+    assert ctx["gaussian_max_aoi_deg"] == CFG.gaussian_max_aoi_deg
+    assert ctx["transfer_determinant"] is ctx["determinant_tolerance"] is None
+
+
 @pytest.mark.parametrize(("radius_mm", "code"), [(1.6, ErrorCode.GAUSSIAN_TRUNCATION), (0.6, ErrorCode.GAUSSIAN_SEVERE_TRUNCATION)])
 def test_a_truncating_stop_states_the_share_it_takes(radius_mm: float, code: ErrorCode):
     """A 1 mm (1/e^2) beam 10 mm from its waist (Rayleigh range 5.9 m) through a circular stop of radius r loses
@@ -92,6 +135,21 @@ def test_an_attenuator_whose_density_varies_across_the_beam_states_the_densities
     assert ctx["od_min"] == pytest.approx(0.5, abs=0.01) and ctx["od_max"] == pytest.approx(3.5, abs=0.01)
     assert ctx["od_variation"] == pytest.approx(ctx["od_max"] - ctx["od_min"], abs=1e-12)
     assert ctx["od_variation_tolerance"] == ND_FOOTPRINT_OD_TOLERANCE
+    assert ctx["density_defined"] is True and ctx["footprint_basis"] == "GAUSSIAN"
+    expected = math.expm1((math.log(10) * ctx["od_variation"] / 2)**2 / 8)
+    assert ctx["transmission_error_estimate"] == pytest.approx(expected)
+
+
+def test_a_later_aperture_reuses_the_attenuators_density_facts():
+    req = run_optical_project(_gradient_nd_document(with_axicon=False)).request
+    stop = B.aperture_stop("A", position=(40, 0, 0), axis=(1, 0, 0), radius_mm=0.02)
+    project = req.project.model_copy(update={"components": (*req.project.components, stop)})
+    code = ErrorCode.ND_DENSITY_VARIES_ACROSS_BEAM
+    first, later = _issues(validate(req.model_copy(update={"project": project})), code)
+    assert first.location == "surface:ND/attenuator" and later.location == "surface:A/stop"
+    for key in issue_fact_keys(code):
+        assert later.numerical_context[key] == first.numerical_context[key]
+    assert later.numerical_context["pupil_rays_cut"] > 0
 
 
 def _twist(result, location, path, alignment, command="results imaging"):
