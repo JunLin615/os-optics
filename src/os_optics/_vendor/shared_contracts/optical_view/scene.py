@@ -257,10 +257,10 @@ class OpticSurfaceV1(OmitAbsentFields, StrictContractModel):
     u_axis: Vector3 | None = None
     radius_mm: float | None = None
     conic: float | None = None
-    aspheric_coefficients: tuple[float, ...] | None = Field(None, min_length=1, max_length=8)
+    aspheric_coefficients: tuple[float, ...] | None = Field(None, min_length=1, max_length=9)
     _omit_when_none = ("odd_aspheric_coefficients", "substrate_free")
     substrate_free: Literal[True] | None = None
-    odd_aspheric_coefficients: tuple[float, ...] | None = Field(None, min_length=1, max_length=8)
+    odd_aspheric_coefficients: tuple[float, ...] | None = Field(None, min_length=1, max_length=9)
     linear_sag_coefficient: float | None = None
     cylinder_axis: Literal["X", "Y"] | None = None
     sag: SagShapeV1 | None = None

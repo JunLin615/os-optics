@@ -82,9 +82,9 @@ position `x = y = 0` and the identity rotation (the quaternion `[1, 0, 0, 0]` or
 
 - A `SURFACE_SEQUENCE` model may have transmitting surfaces, glass media, and Project air between elements.
   Spherical, conic and radial aspheric profiles are supported. The surface table adds `odd_aspheric_mm`
-  for A3, A5, ..., A17 only when present. CSV names each column by power. ZMX writes mixed terms as
+  for A3, A5, ..., A19 only when present. CSV names each column by power. ZMX writes mixed terms as
   XOSPHERE with a 1 mm normalization radius. SEQ and ZMX BINARY_2 refuse odd powers.
-  EVENASPH holds A4 to A16. XASPHERE also carries A18.
+  EVENASPH holds A4 to A16. XASPHERE also carries A18 and A20.
   An `r^2` term counts when it is
   written as the rotationally symmetric XY polynomial that an import makes of it.
 - A surface may carry a
@@ -118,7 +118,7 @@ position `x = y = 0` and the identity rotation (the quaternion `[1, 0, 0, 0]` or
 | --- | --- |
 | Surface radius | `CURV`. This is 1 / radius with the fewest digits (at least 28) whose reciprocal is the radius again; every digit is written. |
 | Conic, A4 .. A16 (optional A2) | `CONI` and `TYPE EVENASPH` with `PARM 1..8` |
-| Profile through A18 | `TYPE XASPHERE` with `XDAT 1` = 9 terms, `XDAT 2` = 1 mm normalization, `XDAT 3..11` = A2 through A18 |
+| Even profile through A20 | `TYPE XASPHERE` with `XDAT 1` = up to 10 terms, `XDAT 2` = 1 mm normalization, `XDAT 3..12` = A2 through A20 |
 | Diffractive phase | `TYPE BINARY_2` with `PARM 0` = the order, `PARM 1..8` the profile through A16, `XDAT 1` the number of terms, `XDAT 2` the normalization radius (mm) and `XDAT 3..` the radians |
 | Vertex positions (component pose + `vertex_z_mm`) | `DISZ`: the exact signed difference between consecutive vertices. A pose is read as the shortest decimal of its binary64 value. |
 | Medium after a surface | `GLAS`; see [glass](#glass) |
@@ -267,7 +267,7 @@ through it exactly. The format states the optics only.
 | Units, wavelength convention, environment | `#! units = mm`, `#! wavelengths_in = VACUUM`, `#! temperature_c`, `#! pressure_pa` |
 | The elements' valid band | `#! wavelength_min_nm` / `#! wavelength_max_nm`, when every element states the same band (`VALID_BAND_NOT_EXPORTED` otherwise: the reopened models take the band their materials share) |
 | Object | The `OBJ` row's thickness: the object distance, or `inf` |
-| Surfaces | One row per surface in encounter order: `radius` (blank for a plane), the signed `thickness` to the next vertex, `material`, `semi_diameter` (clear), `mech_semi_diameter` (the surface's edge), `conic`, `a4` .. `a18`, `stop` |
+| Surfaces | One row per surface in encounter order: `radius` (blank for a plane), the signed `thickness` to the next vertex, `material`, `semi_diameter` (clear), `mech_semi_diameter` (the surface's edge), `conic`, `a4` .. `a20`, `stop` |
 | An `r^2` term | `type` `XY_POLY` with `norm_radius` 1 and `sag_terms` `X2Y0=c; X0Y2=c`, the form an import makes of it |
 | A diffractive phase | `type` `DIFFRACTIVE` with `norm_radius`, `phase_terms`, `diffraction_order` and the relief: `relief_design_nm` or `relief_depth_um`, and `relief_levels` |
 | Image plane | The last thickness (`inf` with no image plane, `IMAGE_NOT_STATED`), then the `IMA` row |
@@ -301,7 +301,7 @@ by the element's rim), so no `EDGE_AS_OPAQUE_RIM` entry is needed.
 ### CSV refusals and degradations
 
 Beside the [general refusals](#not-exported), `SPACING_UNREPRESENTABLE` (a spacing or object distance that is not
-positive), `SURFACE_TYPE_UNREPRESENTABLE` (more than A18; a surface with air on both sides that is not the stop),
+positive), `SURFACE_TYPE_UNREPRESENTABLE` (more than A20; a surface with air on both sides that is not the stop),
 `APERTURE_UNREPRESENTABLE` (an aperture plate that is not the stop) and `MATERIAL_UNREPRESENTABLE` are refused. These
 are written with a `DEGRADED` entry: `FIELDS_NOT_EXPORTED`, `WAVELENGTHS_NOT_EXPORTED`, `SYSTEM_APERTURE_NOT_EXPORTED`,
 `IMAGE_DETAIL_NOT_EXPORTED` (the `IMA` row has no aperture), `IMAGE_NOT_STATED`, `VALID_BAND_NOT_EXPORTED`,

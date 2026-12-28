@@ -40,7 +40,7 @@ The format:
   ``STO`` or any other printable-ASCII label), ``radius`` or ``curvature``, ``thickness``, ``material``, ``semi_diameter`` (required),
   and optionally ``mech_semi_diameter`` or ``edge_semi_diameter`` (one column, two names: the radius the surface is edged
   to; the element's outline is the largest one),
-  ``conic``, ``a2`` .. ``a18`` (even powers of r), ``linear_sag`` (the axicon term, dimensionless;
+  ``conic``, ``a2`` .. ``a20`` (even powers of r), ``linear_sag`` (the axicon term, dimensionless;
   also ``a1`` / ``axicon``), ``cylinder_axis``, ``stop``, ``coating``, ``type``, ``glass_manufacturer`` (also
   ``manufacturer``, ``glass_maker``, ``glass_catalog``: the maker or catalogue of the row's glass),
   ``comment``, ``norm_radius``, ``sag_terms``, ``radius_x``, ``conic_x``, ``radius_of_rotation`` (two-variable sag shapes, below),
@@ -114,7 +114,7 @@ from .._vendor.shared_contracts.design_catalog.material_physics import (
     STANDARD_TEMPERATURE_C,
 )
 from .._vendor.shared_contracts.design_catalog.optical_catalog import (
-    DECIMAL_CONTEXT, MAX_DIFFRACTIVE_ORDER, MAX_DIFFRACTIVE_TERMS, MAX_RELIEF_LEVELS,
+    DECIMAL_CONTEXT, MAX_ASPHERIC_TERMS, MAX_DIFFRACTIVE_ORDER, MAX_DIFFRACTIVE_TERMS, MAX_RELIEF_LEVELS,
 )
 from .ir import (
     LAW_AIR,
@@ -168,8 +168,8 @@ CATALOGUE_TAG_MAX = 64
 #: ``report.ignored_columns[].reason``: the caller named the column (option or directive) / every cell of it is blank.
 IGNORED_DECLARED, IGNORED_BLANK = "DECLARED", "BLANK"
 #: Radial coefficient columns by power.
-ODD_COLUMNS = tuple(f"a{n}" for n in range(3, 18, 2))
-ASPHERIC_COLUMNS = ("a4", "a6", "a8", "a10", "a12", "a14", "a16", "a18")
+ODD_COLUMNS = tuple(f"a{n}" for n in range(3, 3 + 2 * MAX_ASPHERIC_TERMS, 2))
+ASPHERIC_COLUMNS = tuple(f"a{n}" for n in range(4, 4 + 2 * MAX_ASPHERIC_TERMS, 2))
 #: Columns of a coordinate break row, which decentres and turns the frame of every row after it.
 BREAK_COLUMNS = ("decenter_x", "decenter_y", "tilt_x", "tilt_y", "tilt_z", "tilts_first")
 BREAK_TYPES = frozenset({"COORDBRK", "COORDINATE_BREAK"})

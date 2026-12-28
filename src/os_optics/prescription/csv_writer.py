@@ -8,7 +8,7 @@ returns opens again with ``read_csv_surface_table`` and the import:
   ``wavelength_max_nm``, vacuum nm);
 * ``[surfaces]``: ``OBJ`` (the object distance, ``inf``, or blank when the table states none), one row per table
   surface in encounter order (``radius`` blank for a plane, the signed ``thickness`` to the next surface, ``material``,
-  ``semi_diameter`` the clear semi-diameter, ``mech_semi_diameter`` the surface's edge, ``conic``, ``a4`` .. ``a18``, an
+  ``semi_diameter`` the clear semi-diameter, ``mech_semi_diameter`` the surface's edge, ``conic``, ``a4`` .. ``a20``, an
   ``r^2`` term as the rotationally symmetric ``XY_POLY`` it was imported as, a diffractive phase as ``DIFFRACTIVE`` with its
   order and relief, ``stop``, ``coating``, and
   ``element/surface`` in ``comment``), then ``IMA``; the last thickness places the image (``inf`` with no image plane);
@@ -39,6 +39,7 @@ from typing import Any
 
 from .._vendor.shared_contracts.design_catalog.material_physics import STANDARD_REFERENCE_AIR
 from .csv_table import (
+    ASPHERIC_COLUMNS,
     FORMAT_ID,
     MATERIAL_COLUMNS,
     SOURCE_COLUMNS,
@@ -57,8 +58,8 @@ from .glass import _inline_material, inline_coating
 from .surface_table import SurfaceTable, TableMaterial, TablePhase
 from .zmx_writer import GLASS_MODES, _w
 
-#: The even-asphere columns: ``a4`` .. ``a18``.
-MAX_ASPHERE_TERMS = 8
+#: The even-asphere columns: ``a4`` .. ``a20``.
+MAX_ASPHERE_TERMS = len(ASPHERIC_COLUMNS)
 NEWLINE = "\n"
 #: Material data the format has no column for.
 _NO_COLUMN = ("bulk_loss", "thermo_optic", "scattering_coefficient_per_mm", "anisotropy_g")
@@ -156,9 +157,12 @@ class _CsvWriter:
                          "surface only as the aperture stop (any other is a dummy surface it drops), so its aperture would be "
                          "lost", s.where, "clear_radius_mm")
             before = s.material
+            if len(s.odd_aspheric_mm) > MAX_ASPHERE_TERMS:
+                self.add(C.SURFACE_TYPE_UNREPRESENTABLE, REFUSED, f"the surface reaches A{1 + 2 * len(s.odd_aspheric_mm)}. "
+                         f"Odd powers end at A{1 + 2 * MAX_ASPHERE_TERMS}.", s.where, "odd_aspheric_coefficients")
             if len(s.aspheric_mm) > MAX_ASPHERE_TERMS:
                 self.add(C.SURFACE_TYPE_UNREPRESENTABLE, REFUSED, f"the surface has {len(s.aspheric_mm)} aspheric terms (A4 .. "
-                         f"A{2 + 2 * len(s.aspheric_mm)}); the format holds A4 .. A18", s.where, "aspheric_coefficients")
+                         f"A{2 + 2 * len(s.aspheric_mm)}); the format holds A4 .. A20", s.where, "aspheric_coefficients")
             phase = s.diffractive
             if phase is not None and s.r2 is not None:
                 self.add(C.SURFACE_TYPE_UNREPRESENTABLE, REFUSED, "the surface has a diffractive phase and an r^2 term in its profile; "

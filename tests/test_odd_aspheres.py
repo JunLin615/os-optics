@@ -79,3 +79,28 @@ def test_extended_odd_slope_curvature_export_and_pupil():
     traces = [trace_system_pupil(p, source_id="SRC1", pupil_coordinates=[(.7, 0)], catalog=catalog) for p in (project, other)]
     a, b = (t["rays"][0]["observations"][0] for t in traces)
     assert a["u_mm"] == pytest.approx(b["u_mm"], abs=1e-12)
+
+
+@pytest.mark.parametrize("mixed", [True, False])
+def test_highest_radial_powers_survive_native_trace_and_export(mixed):
+    catalog = load_public_catalog(Path(__file__).parent / "fixtures" / "zmx" / "microscope-glasses.json")
+    terms = ["0"] * (20 if mixed else 10)
+    if mixed:
+        terms[-2] = "0.002"
+    terms[-1] = "-0.0005"
+    kind = "XOSPHERE" if mixed else "XASPHERE"
+    front = f"TYPE {kind}\nCURV 0\nDIAM 2\nMEMA 2 1\nXDAT 1 {len(terms)}\nXDAT 2 2\n"
+    front += "\n".join(f"XDAT {i} {v}" for i, v in enumerate(terms, 3))
+    rx = read_zmx(_lens(front))
+    project = project_from_prescription(rx, catalog=catalog)
+    u = D(".9")
+    expected = (D(".002") * u**19 if mixed else 0) - D(".0005") * u**20
+    assert abs(_native(rx).sag_at(2 * u) - expected) < D("1e-22")
+    trace = trace_system_pupil(project, source_id="SRC1", pupil_coordinates=[(.7, 0)], catalog=catalog)
+    assert trace["rays"][0]["observations"]
+    for fmt, reader in [("zmx", read_zmx), ("csv", read_csv_surface_table)]:
+        exported = export_prescription(project, format=fmt, catalog=catalog)
+        assert exported.ok, exported.report["entries"]
+        face = reader(exported.text).surfaces[0]
+        assert face.aspheric_mm == rx.surfaces[0].aspheric_mm
+        assert face.odd_aspheric_mm == rx.surfaces[0].odd_aspheric_mm
