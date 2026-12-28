@@ -374,7 +374,8 @@ def law_function(model: MaterialOpticalModel, cfg: NumericalConfig, temperature_
 
         t, p = model.temperature_c, model.pressure_pa
         return lambda wl: air_index(wl, t, p)
-    raise EngineInputError(ErrorCode.INVALID_INPUT, f"unknown material model {type(model).__name__}")  # pragma: no cover
+    raise EngineInputError(ErrorCode.INVALID_INPUT, f"unknown material model {type(model).__name__}",
+                           reason="UNKNOWN_MATERIAL_MODEL", model=type(model).__name__)  # pragma: no cover
 
 
 def _composed(law: Callable[[float], float], reference: IndexReference | None, thermo: SchottThermoOptic | None,

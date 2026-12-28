@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+from collections import Counter
 from dataclasses import replace
 from collections.abc import Mapping
 from typing import Any
@@ -11,7 +12,7 @@ import numpy as np
 from numpy.typing import NDArray
 
 from ..config import NumericalConfig
-from ..source_limits import source_budget_problem
+from ..source_limits import source_budget_excess
 from ..contracts import optics as co
 from ..contracts.optics import JONES_PASSIVITY_TOL
 from ..contracts.components import EngineeringComponentSnapshot, ExtendedEmitter, SourceSpec
@@ -76,7 +77,8 @@ def _unit(v: tuple[float, ...], cfg: NumericalConfig, what: str, location: str) 
     a = np.array(v, dtype=np.float64)
     n = math.sqrt(float(dot(a, a)))
     if n <= cfg.zero_vector_tol:
-        raise EngineInputError(ErrorCode.ZERO_LENGTH_VECTOR, f"{what} is a zero-length vector", location=location)
+        raise EngineInputError(ErrorCode.ZERO_LENGTH_VECTOR, f"{what} is a zero-length vector", location=location,
+                               vector_name=what, vector_norm=n, zero_vector_tol=cfg.zero_vector_tol)
     return a / n
 
 
@@ -90,7 +92,8 @@ def _lower_pose(pose3d: object, cfg: NumericalConfig, location: str) -> Pose:
     try:
         return pose3d.to_pose()  # type: ignore[attr-defined]
     except ValueError as exc:
-        raise EngineInputError(ErrorCode.ZERO_LENGTH_VECTOR, f"the pose's quaternion has no direction ({exc})", location=location) from exc
+        raise EngineInputError(ErrorCode.ZERO_LENGTH_VECTOR, f"the pose's quaternion has no direction ({exc})", location=location,
+                               vector_name="quaternion_wxyz") from exc
 
 
 def _source_jones(jones: object, cfg: NumericalConfig, location: str) -> Array:
@@ -98,8 +101,8 @@ def _source_jones(jones: object, cfg: NumericalConfig, location: str) -> Array:
     used as given; any other non-zero vector is divided by its norm (the source's power is stated separately)."""
     n = jones.norm  # type: ignore[attr-defined]
     if not math.isfinite(n) or n <= cfg.zero_vector_tol:
-        raise EngineInputError(ErrorCode.INVALID_INPUT, "source polarization Jones vector is zero: state the polarization as a "
-                               "non-zero vector (its length does not matter)", location=location)
+        raise EngineInputError(ErrorCode.INVALID_INPUT, "source polarization Jones vector has no usable norm", location=location,
+                               reason="INVALID_JONES_NORM", vector_norm=n, zero_vector_tol=cfg.zero_vector_tol)
     vector = np.array([complex(*jones.ex), complex(*jones.ey)])  # type: ignore[attr-defined]
     return vector if abs(n - 1.0) <= cfg.energy_conservation_tol else vector / n
 
@@ -148,7 +151,8 @@ def _with_holes(ap: ApertureG, outline: ApertureG | None, margin: float, holes: 
         problem = polygon_problem(apertures.offset_polygon(ap.vertices, margin))
         if problem is not None:
             raise EngineInputError(ErrorCode.DEGENERATE_SURFACE, f"the polygon grown by its mount ring ({margin:.6g} mm) is not a "
-                                   f"simple polygon ({problem}): state its mount_outline", location=loc)
+                                   f"simple polygon ({problem})", location=loc,
+                                   reason="MOUNT_POLYGON", mount_margin_mm=margin)
     if not holes:
         return ap, outline
     lowered = tuple(_lower_aperture(hole) for hole in holes)
@@ -157,13 +161,15 @@ def _with_holes(ap: ApertureG, outline: ApertureG | None, margin: float, holes: 
         if room + cfg.aperture_edge_tol_mm < apertures.reach(hole):
             raise EngineInputError(ErrorCode.DEGENERATE_SURFACE, f"hole {i} does not lie inside the clear aperture (it reaches "
                                    f"{apertures.reach(hole):.6g} mm from its centre, {max(room, 0.0):.6g} mm of the aperture lie around it)",
-                                   location=loc)
+                                   location=loc,
+                                   reason="HOLE_OUTSIDE", hole_index=i, hole_reach_mm=apertures.reach(hole), room_mm=max(room, 0.0))
         for j in range(i):
             other = lowered[j]
             du, dv = hole.offset_u - other.offset_u, hole.offset_v - other.offset_v
             if math.sqrt(du * du + dv * dv) < apertures.reach(hole) + apertures.reach(other):
                 raise EngineInputError(ErrorCode.DEGENERATE_SURFACE, f"holes {j} and {i} are not apart (their enclosing circles "
-                                       "about their centres overlap)", location=loc)
+                                       "about their centres overlap)", location=loc,
+                                       reason="HOLES_OVERLAP", hole_indices=[j, i])
     return replace(ap, holes=lowered), (None if outline is None else replace(outline, holes=lowered))
 
 
@@ -184,12 +190,14 @@ def _check_diffractive(surf: SurfaceG, library: MaterialLibrary) -> None:
     where = f"surface:{surf.surface_id}"
     if surf.facet is not None or surf.cylindrical or surf.linear != 0.0 or surf.freeform is not None:
         raise EngineInputError(ErrorCode.INVALID_INPUT, f"surface {surf.surface_id} states a diffractive phase, which is modelled on a plane, "
-                               "a sphere or a rotationally symmetric asphere (no facets, cylinder, axicon or freeform profile)", location=where)
+                               "a sphere or a rotationally symmetric asphere (no facets, cylinder, axicon or freeform profile)", location=where,
+                               reason="DIFFRACTIVE_PROFILE", surface_id=surf.surface_id)
     for medium in (surf.medium_pos, surf.medium_neg):
         if library.uniaxial(medium) is not None or library.gradient(medium) is not None:
             raise EngineInputError(ErrorCode.INVALID_INPUT, f"surface {surf.surface_id} states a diffractive phase and bounds {medium}, a "
                                    "crystal or gradient-index medium: the structure is modelled between homogeneous isotropic media",
-                                   location=where, material=medium)
+                                   location=where, material=medium,
+                                   reason="DIFFRACTIVE_MEDIUM", surface_id=surf.surface_id)
 
 
 def _lower_interaction(inter: co.Interaction, pose: Pose, cfg: NumericalConfig, location: str) -> InteractionG:
@@ -251,7 +259,8 @@ def _lower_interaction(inter: co.Interaction, pose: Pose, cfg: NumericalConfig, 
     if isinstance(inter, co.ModulatorInteraction):
         # (the plane's axes turn the in-plane angles into vectors: _lower_surface completes it, _modulator_on_plane)
         return InteractionG("modulator", modulator=_lower_modulator(inter))
-    raise EngineInputError(ErrorCode.INVALID_INPUT, f"unsupported interaction {type(inter).__name__}", location=location)  # pragma: no cover
+    raise EngineInputError(ErrorCode.INVALID_INPUT, f"unsupported interaction {type(inter).__name__}", location=location,
+                           reason="UNSUPPORTED_INTERACTION", interaction=type(inter).__name__)  # pragma: no cover
 
 
 def _lower_modulator(inter: co.ModulatorInteraction) -> ModulatorG:
@@ -281,11 +290,14 @@ def _with_pattern_values(surface: SurfaceG, patterns: Mapping[str, Array]) -> Su
         values = patterns.get(m.pattern.sha256)
         if values is None:
             raise EngineInputError(ErrorCode.INVALID_INPUT, f"modulator pattern {m.pattern.sha256} is not in the pattern store "
-                                   "passed with the request", location=loc)
+                                   "passed with the request", location=loc,
+                                   reason="MODULATOR_PATTERN_NOT_SUPPLIED", sha256=m.pattern.sha256)
         columns, rows = m.pixel_count
         if tuple(np.shape(values)) != (rows, columns):
             raise EngineInputError(ErrorCode.INVALID_INPUT, f"modulator pattern {m.pattern.sha256} is "
-                                   f"{list(np.shape(values))}, the pixel array is [{rows}, {columns}] (rows, columns)", location=loc)
+                                   f"{list(np.shape(values))}, the pixel array is [{rows}, {columns}] (rows, columns)", location=loc,
+                                   reason="MODULATOR_PATTERN_SHAPE",
+                                   sha256=m.pattern.sha256, shape=list(np.shape(values)), expected_shape=[rows, columns])
         shown = np.asarray(values, dtype=np.float64)
         if shown.flags.writeable:
             shown = shown.copy()
@@ -307,15 +319,18 @@ def _with_subpixel_values(stated: SubpixelFieldG, patterns: Mapping[str, Array],
     values = patterns.get(stated.sha256)
     if values is None:
         raise EngineInputError(ErrorCode.INVALID_INPUT, f"modulator sub-pixel field {stated.sha256} is not in the pattern store "
-                               "passed with the request", location=loc)
+                               "passed with the request", location=loc,
+                               reason="MODULATOR_FIELD_NOT_SUPPLIED", sha256=stated.sha256)
     problem = subpixel_problem(values, stated.oversampling, pixel_count, JONES_PASSIVITY_TOL)
     if problem is not None:
-        raise EngineInputError(ErrorCode.INVALID_INPUT, f"modulator sub-pixel field {stated.sha256}: {problem}", location=loc)
+        raise EngineInputError(ErrorCode.INVALID_INPUT, f"modulator sub-pixel field {stated.sha256}: {problem}", location=loc,
+                               reason="MODULATOR_FIELD_INVALID",
+                               sha256=stated.sha256, shape=list(np.shape(values)), oversampling=list(stated.oversampling))
     response = response_at(responses, stated.wavelength_nm)
     if np.ndim(values) == 2 and response is not None and response.states_jones:
-        raise EngineInputError(ErrorCode.INVALID_INPUT, f"modulator sub-pixel field {stated.sha256} states the a-a element alone, and the "
-                               f"modulator's phase response at {stated.wavelength_nm:g} nm states its reflection matrix: state each "
-                               "sample's whole matrix (shape (rows s_y, columns s_x, 2, 2))", location=loc)
+        raise EngineInputError(ErrorCode.INVALID_INPUT, "the sub-pixel field states only the a-a element of the "
+                               f"reflection matrix at {stated.wavelength_nm:g} nm", location=loc,
+                               reason="MODULATOR_MATRIX_REQUIRED", sha256=stated.sha256, wavelength_nm=stated.wavelength_nm)
     kept = np.array(values, dtype=np.complex128)
     kept.setflags(write=False)
     return replace(stated, values=kept, trace=subpixel_trace(kept, stated.oversampling))
@@ -326,12 +341,14 @@ def _modulator_on_plane(surf: co.PlaneSurface, ap: ApertureG, m: ModulatorG, nor
     """A modulator's active face: its plane states the device's +X (``aperture_u_axis``) and its clear aperture is the pixel
     array (a rectangle centred on the origin); its in-plane angles become global vectors."""
     if surf.aperture_u_axis is None:
-        raise EngineInputError(ErrorCode.INVALID_INPUT, "a modulator's plane states aperture_u_axis (the device's +X)", location=loc)
+        raise EngineInputError(ErrorCode.INVALID_INPUT, "a modulator's plane states aperture_u_axis (the device's +X)", location=loc,
+                               reason="MODULATOR_AXIS_MISSING")
     half_u, half_v = m.pixel_count[0] * m.pitch_mm[0] * 0.5, m.pixel_count[1] * m.pitch_mm[1] * 0.5
     tol = cfg.aperture_edge_tol_mm
     if ap.shape != "rectangle" or abs(ap.offset_u) > tol or abs(ap.offset_v) > tol or abs(ap.p1 - half_u) > tol or abs(ap.p2 - half_v) > tol:
         raise EngineInputError(ErrorCode.INVALID_INPUT, f"a modulator's clear aperture is its pixel array: a rectangle of half widths "
-                               f"{half_u:.6g} x {half_v:.6g} mm centred on the origin", location=loc)
+                               f"{half_u:.6g} x {half_v:.6g} mm centred on the origin", location=loc,
+                               reason="MODULATOR_APERTURE", half_width_mm=half_u, half_height_mm=half_v)
     if m.mechanism == "lcos_phase":
         return replace(m, modulated_axis=in_plane_axis(u_axis, v_axis, m.modulated_polarization_angle_deg))  # type: ignore[arg-type]
     on, off, axis = dmd_normals(normal, u_axis, v_axis, m.tilt_axis_angle_deg, m.on_tilt_deg, m.off_tilt_deg)  # type: ignore[arg-type]
@@ -424,7 +441,8 @@ def _lower_mesh(owner: str, surf: co.MeshSurface, pose: Pose, cfg: NumericalConf
     for patch in patches:
         problem = face_problem(patch.polygon, patch.hole_polygons)
         if problem is not None:  # pragma: no cover - a valid (non-degenerate) facet is a simple triangle
-            raise EngineInputError(ErrorCode.DEGENERATE_SURFACE, f"facet {patch.first} has no simple outline ({problem})", location=loc)
+            raise EngineInputError(ErrorCode.DEGENERATE_SURFACE, f"facet {patch.first} has no simple outline ({problem})", location=loc,
+                                   reason="FACET_OUTLINE", facet_index=patch.first)
         normal = matvec(pose.rotation, np.array(patch.normal, dtype=np.float64))
         u_axis = matvec(pose.rotation, np.array(patch.u_axis, dtype=np.float64))
         v_axis = np.cross(normal, u_axis)
@@ -453,7 +471,8 @@ def facet_patch_ids(owner: str, surf: co.MeshSurface) -> tuple[str, ...]:
 def _check_profile_domain(s: SurfaceG, edge: ApertureG) -> None:
     """An opaque rim still needs a real endpoint on the face. Check walls with implicit edges too."""
     if s.geometry == "sphere" and not conic.cap_contains(s.radius, edge.p1):
-        raise EngineInputError(ErrorCode.DEGENERATE_SURFACE, "wall exceeds the spherical cap domain", location=s.surface_id)
+        raise EngineInputError(ErrorCode.DEGENERATE_SURFACE, "wall exceeds the spherical cap domain", location=s.surface_id,
+                               reason="WALL_CAP_DOMAIN")
     if s.geometry != "sag":
         return
     if s.freeform is not None and not s.freeform.form.additive:
@@ -464,7 +483,8 @@ def _check_profile_domain(s: SurfaceG, edge: ApertureG) -> None:
         return
     reach = _aperture_reach(edge, s.cylindrical)
     if not conic.sqrt_term(s, np.array([reach * reach]))[1][0]:
-        raise EngineInputError(ErrorCode.DEGENERATE_SURFACE, "profile edge exceeds the sag domain", location=s.surface_id)
+        raise EngineInputError(ErrorCode.DEGENERATE_SURFACE, "profile edge exceeds the sag domain", location=s.surface_id,
+                               reason="PROFILE_EDGE_DOMAIN")
 
 
 def _profile_edge(s: SurfaceG, profile: co.ProfileEdge, cfg: NumericalConfig) -> SurfaceG:
@@ -472,25 +492,29 @@ def _profile_edge(s: SurfaceG, profile: co.ProfileEdge, cfg: NumericalConfig) ->
     if profile.edge is None:
         return s
     if profile.explicit_flat and not rim.rotational(s):
-        raise EngineInputError(ErrorCode.DEGENERATE_SURFACE, "an explicitly flat flange needs a rotational profile", location=s.surface_id)
+        raise EngineInputError(ErrorCode.DEGENERATE_SURFACE, "an explicitly flat flange needs a rotational profile", location=s.surface_id,
+                               reason="FLANGE_PROFILE")
     edge = _lower_aperture(profile.edge)
     outer = s.outline or apertures.dilate(s.aperture, s.mount_margin)
     tol = cfg.aperture_edge_tol_mm
     if (not apertures.bounded(s.aperture) or outer.shape != edge.shape or outer.offset_u or outer.offset_v
             or edge.p1 > outer.p1 + tol or edge.p2 > outer.p2 + tol):
         raise EngineInputError(ErrorCode.DEGENERATE_SURFACE, "profile edge needs a matching centred mount containing it",
-                               location=s.surface_id)
+                               location=s.surface_id,
+                               reason="PROFILE_MOUNT")
     if edge.shape == "circle":
         fits = apertures.rho_range(s.aperture)[1] <= edge.p1 + tol
     else:
         x0, x1, y0, y1 = apertures.bounds(s.aperture)
         fits = max(abs(x0), abs(x1)) <= edge.p1 + tol and max(abs(y0), abs(y1)) <= edge.p2 + tol
     if not fits:
-        raise EngineInputError(ErrorCode.DEGENERATE_SURFACE, "clear aperture exceeds the profile edge", location=s.surface_id)
+        raise EngineInputError(ErrorCode.DEGENERATE_SURFACE, "clear aperture exceeds the profile edge", location=s.surface_id,
+                               reason="APERTURE_PROFILE")
     _check_profile_domain(s, edge)
     flange_z = rim.constant_height(s, edge)
     if flange_z is not None and not math.isfinite(flange_z):
-        raise EngineInputError(ErrorCode.DEGENERATE_SURFACE, "non-finite profile height at the edge", location=s.surface_id)
+        raise EngineInputError(ErrorCode.DEGENERATE_SURFACE, "non-finite profile height at the edge", location=s.surface_id,
+                               reason="PROFILE_HEIGHT_NONFINITE")
     return replace(s, profile_edge=edge, flange_z=flange_z)
 
 
@@ -504,7 +528,8 @@ def _connect_walls(surfaces: list[SurfaceG], links: dict[int, tuple[str, ...]], 
         for name in names:
             face = by_id.get(f"{s.owner_id}/{name}")
             if face is None or face is s or face.facet is not None:
-                raise EngineInputError(ErrorCode.UNKNOWN_REFERENCE, f"invalid wall endpoint {name!r}", location=s.surface_id)
+                raise EngineInputError(ErrorCode.UNKNOWN_REFERENCE, f"invalid wall endpoint {name!r}", location=s.surface_id,
+                                       reference_kind="WALL_ENDPOINT", reference=name)
             edge = face.profile_edge or face.outline or apertures.dilate(face.aperture, face.mount_margin)
             own = s.profile_edge or s.outline or apertures.dilate(s.aperture, s.mount_margin)
             delta = (face.center if face.geometry == "sphere" else face.origin) - (s.center if s.geometry == "sphere" else s.origin)
@@ -513,26 +538,31 @@ def _connect_walls(surfaces: list[SurfaceG], links: dict[int, tuple[str, ...]], 
                     or abs(abs(float(dot(s.normal, face.normal))) - 1.0) > cfg.unit_vector_tol
                     or abs(float(dot(delta, s.u_axis))) > cfg.aperture_edge_tol_mm
                     or abs(float(dot(delta, s.v_axis))) > cfg.aperture_edge_tol_mm):
-                raise EngineInputError(ErrorCode.DEGENERATE_SURFACE, "wall endpoints must be coaxial with matching edges", location=s.surface_id)
+                raise EngineInputError(ErrorCode.DEGENERATE_SURFACE, "wall endpoints must be coaxial with matching edges", location=s.surface_id,
+                                       reason="WALL_ENDPOINTS")
             pair = frozenset((s.surface_id, face.surface_id))
             if pair in seen:
-                raise EngineInputError(ErrorCode.INVALID_INPUT, "a wall belongs to one face only", location=s.surface_id)
+                raise EngineInputError(ErrorCode.INVALID_INPUT, "a wall belongs to one face only", location=s.surface_id,
+                                       reason="DUPLICATE_WALL")
             seen.add(pair)
             outer = s.outline or apertures.dilate(s.aperture, s.mount_margin)
             u, v = abs(float(dot(face.u_axis, s.u_axis))), abs(float(dot(face.u_axis, s.v_axis)))
             if edge.shape == "rectangle" and abs(max(u, v) - 1.0) > cfg.unit_vector_tol:
-                raise EngineInputError(ErrorCode.DEGENERATE_SURFACE, "rectangular walls need aligned edges", location=s.surface_id)
+                raise EngineInputError(ErrorCode.DEGENERATE_SURFACE, "rectangular walls need aligned edges", location=s.surface_id,
+                                       reason="WALL_ALIGNMENT")
             width, height = (edge.p2, edge.p1) if edge.shape == "rectangle" and v > u else (edge.p1, edge.p2)
             tol = cfg.aperture_edge_tol_mm
             if (width < own.p1 - tol or height < own.p2 - tol or width > outer.p1 + tol or height > outer.p2 + tol):
-                raise EngineInputError(ErrorCode.DEGENERATE_SURFACE, "wall must lie between the profile and mount", location=s.surface_id)
+                raise EngineInputError(ErrorCode.DEGENERATE_SURFACE, "wall must lie between the profile and mount", location=s.surface_id,
+                                       reason="WALL_OUTSIDE_MOUNT")
             if s.profile_edge is None:
                 _check_profile_domain(s, own)
             if face.profile_edge is None:
                 _check_profile_domain(face, edge)
             wall = rim.wall(s, face, edge)
             if wall.axial_limits is not None and not all(map(math.isfinite, wall.axial_limits)):
-                raise EngineInputError(ErrorCode.DEGENERATE_SURFACE, "non-finite side wall limits", location=s.surface_id)
+                raise EngineInputError(ErrorCode.DEGENERATE_SURFACE, "non-finite side wall limits", location=s.surface_id,
+                                       reason="WALL_LIMITS_NONFINITE")
             walls.append(wall)
         surfaces[index] = replace(s, walls=tuple(walls))
 
@@ -550,7 +580,8 @@ def _lower_surface(owner: str, surf: co.OpticalSurface, pose: Pose, cfg: Numeric
             u_raw = matvec(pose.rotation, np.array(surf.aperture_u_axis, dtype=np.float64))
             u, ok = normalize((u_raw - float(dot(u_raw, normal)) * normal)[None, :], cfg.zero_vector_tol)
             if not bool(ok[0]):
-                raise EngineInputError(ErrorCode.DEGENERATE_SURFACE, "aperture_u_axis is parallel to the normal", location=loc)
+                raise EngineInputError(ErrorCode.DEGENERATE_SURFACE, "aperture_u_axis is parallel to the normal", location=loc,
+                                       reason="APERTURE_AXIS_PARALLEL")
             u_len = math.sqrt(float(dot(u_raw, u_raw)))
             tilt = math.asin(min(1.0, abs(float(dot(u_raw, normal))) / u_len)) if u_len > 0.0 else 0.0
             if tilt > cfg.unit_vector_tol and notices is not None:
@@ -562,12 +593,14 @@ def _lower_surface(owner: str, surf: co.OpticalSurface, pose: Pose, cfg: Numeric
             u_axis, v_axis = e1[0], e2[0]
         ap = _lower_aperture(surf.aperture)
         if ap.shape == "circle" and ap.p1 <= 0:  # pragma: no cover - contract prevents
-            raise EngineInputError(ErrorCode.DEGENERATE_SURFACE, "zero-size aperture", location=loc)
+            raise EngineInputError(ErrorCode.DEGENERATE_SURFACE, "zero-size aperture", location=loc,
+                                   reason="ZERO_APERTURE")
         ap, outline = _with_holes(ap, _lower_outline(surf.mount_outline), surf.mount_margin_mm, surf.holes, cfg, loc)
         if inter.grating is not None:
             k_axis, ok = normalize((inter.grating.k_axis - float(dot(inter.grating.k_axis, normal)) * normal)[None, :], cfg.zero_vector_tol)
             if not bool(ok[0]):
-                raise EngineInputError(ErrorCode.DEGENERATE_SURFACE, "the grating vector is parallel to the normal", location=loc)
+                raise EngineInputError(ErrorCode.DEGENERATE_SURFACE, "the grating vector is parallel to the normal", location=loc,
+                                       reason="GRATING_AXIS_PARALLEL")
             inter = replace(inter, grating=replace(inter.grating, k_axis=k_axis[0], groove_axis=np.cross(normal, k_axis[0])))
         if inter.table is not None:  # a tabulated thin lens judges polarization along the plane's in-plane axes
             inter = replace(inter, table=replace(inter.table, u_axis=u_axis.copy(), v_axis=v_axis.copy()))
@@ -597,7 +630,8 @@ def _attenuator(inter: co.NeutralDensityInteraction, pose: Pose, origin: Array, 
     x_raw = _global_unit(pose, inter.x_axis_local, cfg, "attenuator x axis", location)
     x, ok = normalize((x_raw - float(dot(x_raw, normal)) * normal)[None, :], cfg.zero_vector_tol)
     if not bool(ok[0]):
-        raise EngineInputError(ErrorCode.DEGENERATE_SURFACE, "the attenuator's x axis is parallel to its normal", location=location)
+        raise EngineInputError(ErrorCode.DEGENERATE_SURFACE, "the attenuator's x axis is parallel to its normal", location=location,
+                               reason="ATTENUATOR_AXIS_PARALLEL")
     x_axis = x[0]
     law = inter.law
     params: dict = {}
@@ -619,21 +653,26 @@ def _check_transmission_map(surf: co.PlaneSurface, ap: ApertureG, m: Transmissio
     covers and its Zernike terms' normalization radius holds."""
     if surf.medium_positive != surf.medium_negative:
         raise EngineInputError(ErrorCode.INVALID_INPUT, "a complex-transmission element is thin: it has the same medium on both sides",
-                               location=loc)
+                               location=loc,
+                               reason="TRANSMISSION_MEDIUM")
     if not apertures.bounded(ap):
-        raise EngineInputError(ErrorCode.INVALID_INPUT, "a complex-transmission element states a clear aperture", location=loc)
+        raise EngineInputError(ErrorCode.INVALID_INPUT, "a complex-transmission element states a clear aperture", location=loc,
+                               reason="TRANSMISSION_APERTURE")
     u_min, u_max, v_min, v_max = apertures.bounds(ap)
     if m.grid is not None:
         g_u0, g_u1, g_v0, g_v1 = grid_extent(m.grid)
         tol = cfg.aperture_edge_tol_mm
         if u_min < g_u0 - tol or u_max > g_u1 + tol or v_min < g_v0 - tol or v_max > g_v1 + tol:
             raise EngineInputError(ErrorCode.INVALID_INPUT, f"the sampled map (u {g_u0:.6g} .. {g_u1:.6g}, v {g_v0:.6g} .. {g_v1:.6g} mm) does not "
-                                   f"cover the clear aperture (u {u_min:.6g} .. {u_max:.6g}, v {v_min:.6g} .. {v_max:.6g} mm)", location=loc)
+                                   f"cover the clear aperture (u {u_min:.6g} .. {u_max:.6g}, v {v_min:.6g} .. {v_max:.6g} mm)", location=loc,
+                                   reason="TRANSMISSION_MAP_COVERAGE",
+                                   map_bounds_mm=[g_u0, g_u1, g_v0, g_v1], aperture_bounds_mm=[u_min, u_max, v_min, v_max])
     if m.zernike_radius_mm is not None:
         reach = max(math.sqrt(u * u + v * v) for u in (u_min, u_max) for v in (v_min, v_max))
         if reach > m.zernike_radius_mm + cfg.aperture_edge_tol_mm:
             raise EngineInputError(ErrorCode.INVALID_INPUT, f"the clear aperture reaches {reach:.6g} mm from the origin, beyond the Zernike "
-                                   f"phase's normalization radius {m.zernike_radius_mm:.6g} mm", location=loc)
+                                   f"phase's normalization radius {m.zernike_radius_mm:.6g} mm", location=loc,
+                                   reason="ZERNIKE_RADIUS", aperture_reach_mm=reach, normalization_radius_mm=m.zernike_radius_mm)
 
 
 def _lower_outline(outline) -> ApertureG | None:
@@ -740,7 +779,8 @@ def _lower_sag(owner: str, surf: co.SagSurface, pose: Pose, cfg: NumericalConfig
     u_raw = _global_unit(pose, surf.u_axis, cfg, "u_axis", loc)
     u, ok = normalize((u_raw - float(dot(u_raw, normal)) * normal)[None, :], cfg.zero_vector_tol)
     if not bool(ok[0]):
-        raise EngineInputError(ErrorCode.DEGENERATE_SURFACE, "u_axis is parallel to the normal", location=loc)
+        raise EngineInputError(ErrorCode.DEGENERATE_SURFACE, "u_axis is parallel to the normal", location=loc,
+                               reason="PROFILE_AXIS_PARALLEL")
     tilt = math.asin(min(1.0, abs(float(dot(u_raw, normal)))))
     if tilt > cfg.unit_vector_tol and notices is not None:
         notices.append(_u_axis_notice(surf, tilt, cfg, loc))
@@ -755,7 +795,7 @@ def _lower_sag(owner: str, surf: co.SagSurface, pose: Pose, cfg: NumericalConfig
             raise EngineInputError(
                 ErrorCode.DEGENERATE_SURFACE,
                 f"the clear aperture reaches {reach:.6g} mm from the vertex, beyond the profile's domain ({limit:.6g} mm)",
-                location=loc,
+                location=loc, reason="APERTURE_DOMAIN", aperture_reach_mm=reach, domain_limit_mm=limit,
             )
     zeros = np.zeros(3)
     return SurfaceG(f"{owner}/{surf.surface_id}", owner, "sag", pose.apply_points(np.array(surf.origin_mm)), normal, u_axis, v_axis,
@@ -766,11 +806,17 @@ def _lower_sag(owner: str, surf: co.SagSurface, pose: Pose, cfg: NumericalConfig
                     freeform=None if surf.sag_shape is None else _lower_freeform(surf, ap, cfg, loc))
 
 
+def _check_source_budget(spec: SourceSpec | ExtendedEmitter, cfg: NumericalConfig, loc: str) -> None:
+    excess = source_budget_excess(spec, cfg)
+    if excess is not None:
+        setting, count, limit = excess
+        raise EngineInputError(ErrorCode.INVALID_INPUT, f"source requires {count}, above compute_budget.{setting} = {limit}", location=loc,
+                               reason="SOURCE_BUDGET", setting=setting, required=count, limit=limit)
+
+
 def _lower_source(owner: str, pose: Pose, spec: SourceSpec, cfg: NumericalConfig, library: MaterialLibrary) -> SourceG:
     loc = f"component:{owner}/source:{spec.source_id}"
-    problem = source_budget_problem(spec, cfg)
-    if problem is not None:
-        raise EngineInputError(ErrorCode.INVALID_INPUT, problem, location=loc)
+    _check_source_budget(spec, cfg, loc)
     sp = pose.compose(_lower_pose(spec.local_pose, cfg, loc))
     library.evaluator(spec.medium, location=loc)
     if spec.spectrum:
@@ -835,7 +881,8 @@ def _lower_pattern(spec: ExtendedEmitter, cfg: NumericalConfig, library: Materia
                                correlation_length_mm=sp.correlation_length_mm, seed=sp.seed)
         weights = illumination_weights(params, grid)
         if not float(weights.max()) > 0.0:
-            raise EngineInputError(ErrorCode.INVALID_INPUT, "the speckle illumination does not reach any grid point", location=loc)
+            raise EngineInputError(ErrorCode.INVALID_INPUT, "the speckle illumination does not reach any grid point", location=loc,
+                                   reason="SPECKLE_GRID_MISSED")
         pattern = PatternG(kind="speckle", grid=grid, interpolation="PIECEWISE_CONSTANT", weights=weights, jones=jones,
                            speckle=params, realizations=sp.realizations)
     wavelength = spec.spectrum[0].wavelength_nm
@@ -870,9 +917,7 @@ def _lower_pattern(spec: ExtendedEmitter, cfg: NumericalConfig, library: Materia
 
 def _lower_emitter(owner: str, pose: Pose, spec: ExtendedEmitter, cfg: NumericalConfig, library: MaterialLibrary) -> EmitterG:
     loc = f"component:{owner}/source:{spec.source_id}"
-    problem = source_budget_problem(spec, cfg)
-    if problem is not None:
-        raise EngineInputError(ErrorCode.INVALID_INPUT, problem, location=loc)
+    _check_source_budget(spec, cfg, loc)
     sp = pose.compose(_lower_pose(spec.local_pose, cfg, loc))
     library.evaluator(spec.medium, location=loc)
     total = correctly_rounded_sum(line.weight for line in spec.spectrum)
@@ -896,7 +941,8 @@ def observation_global_pose(obs: Observation, component_poses: dict[str, Pose], 
         return local
     if obs.device_id not in component_poses:
         raise EngineInputError(ErrorCode.UNKNOWN_REFERENCE, f"observation attached to unknown component {obs.device_id!r}",
-                               location=f"observation:{obs.observation_id}")
+                               location=f"observation:{obs.observation_id}",
+                               reference_kind="COMPONENT", reference=obs.device_id)
     return component_poses[obs.device_id].compose(local)
 
 
@@ -965,7 +1011,9 @@ def lower_scene(
             _check_diffractive(s, library)
     scene.surface_index = {s.surface_id: i for i, s in enumerate(scene.surfaces)}
     if len(scene.surface_index) != len(scene.surfaces):
-        raise EngineInputError(ErrorCode.DUPLICATE_ID, "duplicate surface ids in the scene")
+        counts = Counter(s.surface_id for s in scene.surfaces)
+        raise EngineInputError(ErrorCode.DUPLICATE_ID, "duplicate surface ids in the scene",
+                               duplicate_ids=sorted(key for key, count in counts.items() if count > 1))
     scene.optic_axes = _crystals(scene, project, poses, cfg, library)
     scene.nonlinear = _nonlinear_crystals(scene, poses, cfg, library)
     scene.gradients = _gradients(scene, project, poses, cfg, library)
@@ -1014,7 +1062,8 @@ def _nonlinear_crystals(scene: Scene, poses: dict[str, Pose], cfg: NumericalConf
             x = x - float(np.dot(x, axis)) * axis
             unit, ok = normalize(x[None, :], cfg.zero_vector_tol)
             if not bool(ok[0]):  # pragma: no cover - the contract holds a perpendicular unit vector
-                raise EngineInputError(ErrorCode.ZERO_LENGTH_VECTOR, "crystal_x_axis along the optic axis", location=where)
+                raise EngineInputError(ErrorCode.ZERO_LENGTH_VECTOR, "crystal_x_axis along the optic axis", location=where,
+                                       vector_name="crystal_x_axis")
             frame = np.vstack([unit[0], np.cross(axis, unit[0]), axis])
         out[material_id] = NonlinearG(spec, frame, (faces[0], faces[1]), thickness)
     return out
@@ -1065,7 +1114,8 @@ def _gradients(scene: Scene, project: ProjectSnapshot, poses: dict[str, Pose], c
         if frame is not None:
             if frame not in poses:
                 raise EngineInputError(ErrorCode.UNKNOWN_REFERENCE, f"the axis of {material_id} is given in the frame of the "
-                                       f"unknown component {frame!r}", location=f"material:{material_id}")
+                                       f"unknown component {frame!r}", location=f"material:{material_id}",
+                                       reference_kind="COMPONENT", reference=frame)
             origin = poses[frame].apply_points(origin[None, :])[0]
             axis = poses[frame].apply_dirs(axis[None, :])[0]
         unit, _ok = normalize(axis[None, :], cfg.zero_vector_tol)
@@ -1201,11 +1251,13 @@ def _crystals(scene: Scene, project: ProjectSnapshot, poses: dict[str, Pose], cf
         if frame is not None:
             if frame not in poses:
                 raise EngineInputError(ErrorCode.UNKNOWN_REFERENCE, f"the optic axis of {material_id} is given in the frame of the "
-                                       f"unknown component {frame!r}", location=f"material:{material_id}")
+                                       f"unknown component {frame!r}", location=f"material:{material_id}",
+                                       reference_kind="COMPONENT", reference=frame)
             axis = matvec(poses[frame].rotation, axis)
         unit, ok = normalize(axis[None, :], cfg.zero_vector_tol)
         if not bool(ok[0]):  # pragma: no cover - the contract holds a unit vector
-            raise EngineInputError(ErrorCode.ZERO_LENGTH_VECTOR, "zero optic axis", location=f"material:{material_id}")
+            raise EngineInputError(ErrorCode.ZERO_LENGTH_VECTOR, "zero optic axis", location=f"material:{material_id}",
+                                   vector_name="optic_axis")
         axes[material_id] = unit[0]
     return axes
 
@@ -1214,4 +1266,5 @@ def find_component(project: ProjectSnapshot, instance_id: str) -> EngineeringCom
     for comp in project.components:
         if comp.instance_id == instance_id:
             return comp
-    raise EngineInputError(ErrorCode.UNKNOWN_REFERENCE, f"unknown component {instance_id!r}")
+    raise EngineInputError(ErrorCode.UNKNOWN_REFERENCE, f"unknown component {instance_id!r}",
+                           reference_kind="COMPONENT", reference=instance_id)
