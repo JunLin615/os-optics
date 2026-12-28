@@ -298,6 +298,29 @@ JSON 文档，包含各物理量的状态、区间和收敛依据、模型有效
 未声明系统孔径时，`SOURCE_AXIS` 表示相对于本次运行第一束光（`field_reference_source_id`）的夹角，
 该光束本身也可能离轴。夹角均无正负号。
 
+**可选的 MTF 验收条件。** 对于字典形式的项目，从下列三组目标中选择一组。
+请按实际需求填写光源、观测面、波长、方向（子午 `tangential` 或弧矢 `sagittal`）
+和各频率（线对/毫米）对应的 MTF 下限。省略全部三组时不计算 MTF 目标。
+
+```python
+from os_optics.local.mtf import mtf_targets
+
+field = dict(source_id="SRC", observation_id="image", wavelength_nm=587.5618,
+             direction="tangential")
+points = [(10, 0.80), (30, 0.50), (50, 0.20)]
+single = mtf_targets("one", **field, points=[(30, 0.40)])
+independent = mtf_targets("points", **field, points=points)
+sampled = mtf_targets("curve", **field, points=points, curve=True)
+project.setdefault("targets", []).extend(sampled)
+```
+
+`project run` 在最后一次穿过观测面时，取垂直于光束的像面计算衍射 MTF。
+独立点只考核指定频率。曲线模式将分段线性下限展开为节点和每段中点的目标，
+例如此处 40 线对/毫米的下限为 0.35。光学计算直接采样，不外推，也不保证采样点之间的结果。
+`results targets` 的 `mtf` 列出每个样本的条件，`mtf_summary` 给出最小带符号余量及缺失点。
+只要存在已知不合格点就返回 `UNMET`，否则缺失样本返回 `INDETERMINATE`，全部通过才返回 `MET`。
+运行清单的 `mtf_targets` 保存各采样结果。
+
 要查看 50 或 100 线对/毫米处的 MTF，可在 `results imaging` 后加 `--format text`。
 每个通过 `values_ref` 引用数组的物理量占一行，显示状态和采样点数。MTF 和 OTF 曲线还显示频率范围，
 以及可读取的 `@50` 和 `@100` 数值。多色 OTF 在每个频率处算一个点，按 `(实部,虚部)` 显示。

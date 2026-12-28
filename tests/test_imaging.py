@@ -500,3 +500,52 @@ def test_tiny_waist_gaussian_beam_without_pupil_rays_returns_diagnostic():
         q = out.quantity(p + "field")
         assert q.state is QuantityState.OUT_OF_MODEL_SCOPE and q.reason == "PUPIL_RAYS_MISSING"
         assert q.value is None and q.values_ref is None
+
+
+def test_project_mtf_targets(tmp_path, capsys):
+    from os_optics.local.mtf import mtf_targets
+
+    project = _lens_project(_hyperbolic(8.0, 40.0, 587.5618), waist_mm=1.0)
+    params = dict(source_id="SRC", observation_id="image", wavelength_nm=587.5618, direction="tangential")
+    project["targets"] = mtf_targets("a", **params, points=[(30, 0.4), (50, 0.99)])
+    project["targets"] += mtf_targets("b", **{**params, "wavelength_nm": 500}, points=[(40, 0.2)])
+    path = tmp_path / "lens.json"
+    path.write_text(json.dumps(project))
+    out = tmp_path / "run"
+    cli_main(["project", "run", str(path), "--out-dir", str(out)])
+    capsys.readouterr()
+    result = load_run(out, verify=True)
+    assert not result.integrity_problems
+    rows = result.targets()
+    assert [r["assessment"] for r in rows["targets"]] == ["MET", "UNMET", "INDETERMINATE"]
+    summary = rows["mtf_summary"]
+    assert summary["assessment"] == "UNMET" and summary["uncovered_target_ids"] == ["b_0"]
+    assert summary["limiting"]["frequency_lp_per_mm"] == 50
+    one = rows["targets"][0]
+    standalone = result.imaging("image", {"mtf_only": True, "frequencies_cyc_per_mm": [30]})
+    assert one["value"] == standalone.arrays["SRC#0.mtf_tangential"][0]
+    assert one["mtf"]["margin"] == pytest.approx(one["value"] - 0.4)
+    manifest = json.loads((out / "manifest.json").read_text())
+    assert manifest["mtf_targets"][0]["numerical_context"] == one["mtf"]
+    manifest["mtf_targets"][0]["value"] = 0.0
+    (out / "manifest.json").write_text(json.dumps(manifest))
+    assert load_run(out, verify=True).integrity_problems
+
+
+def test_mtf_point_and_sampled_linear_curve():
+    from os_optics.local.mtf import mtf_summary, mtf_targets
+
+    params = dict(source_id="SRC", observation_id="image", wavelength_nm=500, direction="sagittal",
+                  points=[(10, 0.8), (30, 0.5), (50, 0.2)])
+    points = mtf_targets("p", **params)
+    curve = mtf_targets("c", **params, curve=True)
+    assert [p["minimum"] for p in points] == [0.8, 0.5, 0.2]
+    assert [p["minimum"] for p in curve] == pytest.approx([0.8, 0.65, 0.5, 0.35, 0.2])
+    assert curve[3]["parameters"] == [{"key": "frequency_lp_per_mm", "value": 40}]
+    rows = [{**t, "assessment": "MET", "mtf": {"margin": 0.0}} for t in curve]
+    assert mtf_summary(rows)["mtf_summary"]["assessment"] == "MET"
+    rows[3].update(assessment="INDETERMINATE", mtf={"margin": None})
+    assert mtf_summary(rows)["mtf_summary"]["assessment"] == "INDETERMINATE"
+    rows[3].update(assessment="UNMET", mtf={"margin": 0.30 - curve[3]["minimum"]})
+    assert mtf_summary(rows)["mtf_summary"]["limiting"]["margin"] == pytest.approx(-0.05)
+    assert mtf_summary([]) == {}

@@ -1770,6 +1770,23 @@ distortion at stated fields of a lens with tilted or decentred elements, with it
 [Exit pupil and cold stop](COLD_STOP.md) covers the exit pupil of an infrared lens, the warm share of what a cooled detector sees and
 the share of the beam its cold stop cuts, for every configuration of a design.
 
+## Project MTF targets
+
+`mtf_tangential` and `mtf_sagittal` require one source, wavelength, monitor, dimensionless
+minimum and numeric `parameters.frequency_lp_per_mm` (nonnegative).
+`local.mtf.mtf_targets` expands optional piecewise linear limits into scalar requirements
+at knots and midpoints before Project serialization. Each point enters the ordinary Project
+and request hashes. A change to any sample therefore needs a fresh run. No interval between
+samples is certified. `results targets` reports the limiting known sample and uncovered IDs
+across the evaluated MTF targets. The run manifest mirrors those target results and verification
+checks the mirror against the simulation result.
+
+The Project evaluation uses `results imaging` with `mtf_only` and the default beam-normal plane,
+centroid, final crossing and grid refinement. Each frequency runs independently so the convergence
+of a different sample cannot invalidate it. A missing, unsupported or unconverged reading is
+indeterminate. Bare Engine validation lacks the Project model-scope checks and returns unknown.
+The Project stage finalizes the requirements and result hash before recording the run.
+
 ## Imaging analysis
 
 [Imaging](../../src/os_optics/results/imaging.py) gives every line and combined spectrum the same object-side field

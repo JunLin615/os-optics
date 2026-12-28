@@ -316,6 +316,11 @@ def recorded_status(record: Any, model_scope_issues: Any) -> dict[str, Any]:
     }
 
 
+def _mtf_targets(result):
+    return [t.model_dump(mode="json") for t in result.targets
+            if t.numerical_context and "frequency_lp_per_mm" in t.numerical_context]
+
+
 def _manifest(run: LocalOpticalRun, files: Mapping[str, tuple[int, str]]) -> dict[str, Any]:
     """The run directory manifest; ``files``: per file name its size and SHA-256."""
     record, scene, result = run.local_validation, run.optical_view, run.result
@@ -331,6 +336,7 @@ def _manifest(run: LocalOpticalRun, files: Mapping[str, tuple[int, str]]) -> dic
         "notice": RUN_NOTICE,
         "status": recorded_status(record, run.model_scope_issues),
         "status_note": RUN_STATUS_NOTE,
+        **({"mtf_targets": mtf} if (mtf := _mtf_targets(result)) else {}),
         "project": record.project.model_dump(mode="json", by_alias=True, exclude_none=True),
         "catalog_version": run.catalog_version,
         "simulated_parts": [part.model_dump(mode="json", exclude_none=True) for part in run.simulated_parts],
@@ -1445,6 +1451,8 @@ def _verify_run_checked(read: Callable[[str], bytes], problems: list[str],
     record = _parse(LocalValidationRecordV1, _load_json(read, LOCAL_VALIDATION_FILE, problems), LOCAL_VALIDATION_FILE, problems)
     scene = None if SCENE_FILE in absent else _parse(OpticalSimulationSceneV1, _load_json(read, SCENE_FILE, problems), SCENE_FILE,
                                                      problems)
+    if result is not None and manifest.get("mtf_targets", []) != _mtf_targets(result):
+        problems.append(f"{MANIFEST_FILE}: MTF targets differ from the simulation result")
     if project is not None and (project.material_budget_selections or "material_budgets" in manifest):
         budgets = manifest.get("material_budgets")
         choices = project.material_budget_selections or ()

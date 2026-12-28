@@ -102,7 +102,10 @@ def target_row_bases(target, scope_issues=()) -> dict:
                 assumed += [a for a in held_assumptions(row, stated) if a not in assumed]
         if checks:
             entry = merge_bases(entry, ValueBasis(kind=ValueKind.ESTIMATE, validity=tuple(checks), assumed=tuple(assumed)), monotone=None)
-    return {"value_basis": {"value": entry.model_dump(mode="json")}} if entry is not None else {}
+    row = {"value_basis": {"value": entry.model_dump(mode="json")}} if entry is not None else {}
+    if target.numerical_context and "frequency_lp_per_mm" in target.numerical_context:
+        row["mtf"] = target.numerical_context
+    return row
 
 
 def scientific_projection(result: ValidationResult, scope_issues=()) -> SimulationSummaryV1:

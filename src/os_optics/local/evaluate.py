@@ -536,6 +536,10 @@ class EvaluationSession:
                 kept_scope = held.scope  # (findings read before, for an evaluation of the same that asks for them again)
             self._derived = _Derived(recorder, recorder.epoch, lowered.engine_input_hash, lowered.elements, result, ray_paths,
                                      kept_scope)
+        if scope_issues is not None and result.targets:
+            from .mtf import assess_mtf
+
+            result = assess_mtf(document, lowered, request, result, scope_issues, catalog)
         record = None
         if plan.runs(RECORD):
             assert scope_issues is not None

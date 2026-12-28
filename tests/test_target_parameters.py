@@ -23,7 +23,7 @@ from os_optics.cli import main
 from os_optics.contracts.project import Target
 from os_optics.local import EXAMPLE_KINDS, LocalRunError, LocalRunErrorCode, example_project_of_kind, json_api, lower_project, run_optical_project
 from os_optics.validation import validate_json
-from os_optics.validation.descriptors import DESCRIPTORS, DOF_DESCRIPTORS, STAGE_DESCRIPTORS
+from os_optics.validation.descriptors import DESCRIPTORS, DOF_DESCRIPTORS, MTF_METRICS, STAGE_DESCRIPTORS
 from os_optics.validation.mechanical import KIND_PARAMETERS, MECHANICAL_METRICS
 from os_optics.validation.alignment import ALIGNMENT_METRICS
 from os_optics.validation.exposures import ELEMENT_METRICS
@@ -256,7 +256,7 @@ def test_a_metric_that_reads_a_plane_needs_its_observation_id():
     from os_optics.validation.metrics import ALL_SUPPORTED
 
     plane_metrics = {m for m in ALL_SUPPORTED if requires_observation(m)}
-    assert plane_metrics == set(OBSERVATION_METRICS) | set(PAIR_METRICS) | set(ALIGNMENT_METRICS) | set(DETECTION_METRICS)
+    assert plane_metrics == set(MTF_METRICS) | set(OBSERVATION_METRICS) | set(PAIR_METRICS) | set(ALIGNMENT_METRICS) | set(DETECTION_METRICS)
     for metric in sorted(ALL_SUPPORTED):
         parameters = {key: 1.0 for key in REQUIRED_PARAMETERS.get(metric, ())}
         fields = dict(target_id="t", metric=metric, maximum=1.0, parameters=parameters)
@@ -337,10 +337,12 @@ def test_the_accepted_keys_follow_the_metric_descriptors():
     pair = ("crossing_index_a", "crossing_index_b", "path_id_a", "path_id_b")
     for descriptor in DESCRIPTORS:
         expected = single if descriptor.name in OBSERVATION_METRICS else () if descriptor.name in ELEMENT_METRICS else pair
+        if descriptor.name in MTF_METRICS:
+            expected = ("frequency_lp_per_mm",)
         if descriptor.name == "estimated_exposure_time_s":
             expected = tuple(sorted((*pair, "dose_mj_per_cm2")))
         assert accepted_parameters(descriptor.name) == expected, descriptor.name
-        assert any(descriptor.name in registry for registry in (OBSERVATION_METRICS, PAIR_METRICS, ALIGNMENT_METRICS, ELEMENT_METRICS))
+        assert any(descriptor.name in registry for registry in (MTF_METRICS, OBSERVATION_METRICS, PAIR_METRICS, ALIGNMENT_METRICS, ELEMENT_METRICS))
     for descriptor in STAGE_DESCRIPTORS:
         assert accepted_parameters(descriptor.name) == ()
     for metric in OUT_OF_SCOPE_METRICS:
