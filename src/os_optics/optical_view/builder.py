@@ -645,12 +645,12 @@ def _attenuator_body(common: dict[str, Any], model: Any) -> OpticBodyGeometryV1:
 
 
 def _modulator_body(common: dict[str, Any], model: Any) -> OpticBodyGeometryV1:
-    """A ``MODULATOR``: its ``modulator`` plane, the active face at z = 0, the pixel array as clear aperture inside the device
+    """A ``MODULATOR``: its ``modulator`` plane, the active face at plane_z_mm, the pixel array as clear aperture inside the device
     face (``edge_half_widths_mm``; absent, the array)."""
 
     array = tuple(float(pitch) * count / 2.0 for pitch, count in zip(model.pitch_mm, model.pixel_count))
     edge = array if model.edge_half_widths_mm is None else _floats(model.edge_half_widths_mm)
-    plane = OpticSurfaceV1(surface_id=MODULATOR_SURFACE_ID, role=OpticSurfaceRoleV1.MODULATOR, vertex_z_mm=0.0, clear_half_widths_mm=array)
+    plane = OpticSurfaceV1(surface_id=MODULATOR_SURFACE_ID, role=OpticSurfaceRoleV1.MODULATOR, vertex_z_mm=float(model.plane_z_mm), clear_half_widths_mm=array)
     return OpticBodyGeometryV1(**common, edge_half_widths_mm=edge, surfaces=(plane,))
 
 

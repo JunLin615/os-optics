@@ -1606,7 +1606,7 @@ def _check_runs(found: _Collector, scope: SampledScope, key: tuple[str, int], wa
 
 
 def _transmitting_coated_face(element: CompiledElement) -> str | None:
-    """The surface id of a face-normal element's coated face (at the origin, normal local +Z) when it also transmits (a
+    """The surface id of a face-normal element's coated face (normal local +Z) when it also transmits (a
     dichroic, a plate splitter); ``None`` otherwise."""
 
     model = element.model
@@ -1616,7 +1616,8 @@ def _transmitting_coated_face(element: CompiledElement) -> str | None:
     if isinstance(model, SurfaceSequenceModelV1):
         return model.surfaces[-1].surface_id if model.surfaces[-1].traced is split else None
     if isinstance(model, SurfaceSetModelV1):
-        return next((s.surface_id for s in model.surfaces if s.traced is split and all(Decimal(v) == 0 for v in s.origin_mm)
+        own = element.identity.frame.origin.value == "MODEL_ORIGIN"
+        return next((s.surface_id for s in model.surfaces if s.traced is split and (own or all(Decimal(v) == 0 for v in s.origin_mm))
                      and tuple(Decimal(v) for v in s.normal) == (0, 0, 1)), None)
     return None
 

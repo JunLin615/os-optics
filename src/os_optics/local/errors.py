@@ -38,8 +38,8 @@ class LocalRunErrorCode(StrEnum):
 
     Declared optical models (``ProjectDocumentV2.optical_models``): ``OPTICAL_MODEL_INVALID`` (location ``component
     <instance_id>`` or ``... member <member_id>``): a declared model the runtime cannot place truthfully -- its stated
-    frame contradicts the model (other than in its symmetry flag, which the model decides), no frame follows from it, or
-    its stated convex-polyhedron design geometry does not contain it (a cylinder or box is extended to hold it);
+    frame contradicts the model (other than in its symmetry flag, which the model decides), or it lacks the geometry
+    needed to bound a posed set of surfaces without a body;
     ``OPTICAL_MODEL_ROLE_MISMATCH``: the component's ``optical_role`` is not one the model kind can play
     (``lowering.declared_model_roles``). ``CUSTOM_PART_UNSUPPORTED``: a user-defined optical element without an
     ``optical_model_id``. ``BIREFRINGENT_MEDIUM_UNSUPPORTED``: an observation plane whose ``medium`` is a declared crystal
