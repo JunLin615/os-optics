@@ -783,7 +783,7 @@ the gamma difference falling by about four per doubling of the lines.
   spectral phase `φ(k_line) + D (k − k_line) + B (k − k_line)²/2` (`D`, `B` their group-path and group-delay-dispersion differences
   at the line), and a line's pair reports its share of the whole spectrum's interference (`optics/interference/source_coherence.py`):
   the complex degree of coherence `γ = ∫ S e^{i[D (k − k_line) + B (k − k_line)²/2]} dλ / ∫ S dλ` of the declared density (composite
-  Simpson, 64 intervals per cycle of that phase across the band, at least 2048; no value beyond 2²¹ intervals), so the coherence
+  Simpson, 64 intervals per cycle of that phase across the band, at least 2048), so the coherence
   factor and the fringe visibilities are `|γ|` (with the line's beam balance, overlap and polarization), the coherence length is the
   spectrum's, and the combined power and the plane's coherent sum of a line are `P_a + P_b + 2 √(P_a P_b) Re[γ e^{iφ}]`, which sum
   over the lines to the source's where the beams' balance, overlap and polarization do not change across the band (exactly for a
@@ -793,6 +793,14 @@ the gamma difference falling by about four per doubling of the lines.
   coherent with its partners. Reference: `tests/test_source_coherence.py`, an ideal Michelson with Gaussian, Lorentzian and
   top-hat spectra against a dense NumPy integral of `γ` (coherence factor to 2e-7; 0.0446 at 30 µm on a 20 nm Gaussian at
   800 nm, where the line model gave 0.88), unchanged for 15, 31 and 61 lines.
+* `max_coherence_intervals` (default 2²¹) limits each continuous-spectrum pair integral, including pulse revival
+  checks, coherent sums and irradiance maps. The preflight counts an even number of intervals on each smooth
+  piece between spectral knots before allocating the nodes. A grid above the limit leaves the affected
+  coherence unavailable (`COHERENCE_UNDEFINED`). The pair notice gives `setting`, `max_intervals` and `delay_mm`.
+  Changing this budget preserves the integration resolution and the independent source-spectrum summary.
+  Work and temporary memory grow approximately linearly with interval count. For a Gaussian at 800 nm, FWHM
+  20 nm over 770–830 nm, 2048 and 65536 intervals took 0.70 and 22.47 ms of CPU time per integral on one
+  development run (mean of five warm calls), with traced peak allocations of 0.33 and 10.52 MB. Actual memory use depends on the runtime.
 
 ### Applicability / failure modes
 

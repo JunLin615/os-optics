@@ -18,7 +18,7 @@ import math
 import numpy as np
 import pytest
 
-from os_optics import builders as B
+from os_optics import NumericalConfig, builders as B
 from os_optics.contracts import JonesVector, ProjectSnapshot, SpectralDensity, SpectralLine, Target
 from os_optics.contracts.optics import BeamSplitterInteraction, InterfacePhases
 from os_optics.local import run_optical_project
@@ -132,6 +132,50 @@ def test_dispersion_and_coating_bounds_read_the_spectrum() -> None:
     assert S.mean_wavenumber_offset(C_GAUSSIAN, 800.0) == pytest.approx(want, rel=3e-6)  # (raised by OFFSET_MARGIN = 1e-6)
     assert S.mean_wavenumber_offset(C_GAUSSIAN, 800.0) >= want * (1.0 - 1e-9)
     assert S.pair_coherence(C_GAUSSIAN, 800.0, 1e6, 0.0) is None  # (beyond the integral's resolution: no value)
+
+
+def test_pair_interval_budget_applies_before_rounding_or_sampling_can_change_visibility() -> None:
+    """An ideal Michelson at a 30 µm delay needs the 2048-interval floor for each spectral pair."""
+    target = Target(target_id="vis", observation_id="out", metric="fringe_visibility", minimum=0.5, wavelength_nm=800.0)
+    project = michelson(C_GAUSSIAN, 0.015, target)
+    short = run(project, numerical=NumericalConfig(max_coherence_intervals=2047))
+    complete = run(project, numerical=NumericalConfig(max_coherence_intervals=2048))
+    assert short.source_spectra == complete.source_spectra
+    assert len(short.interference) == len(complete.interference) == C_GAUSSIAN.line_count
+    assert all(p.coherence_factor is None and p.fringe_visibility is None for p in short.interference)
+    notices = [i for i in short.issues if i.numerical_context.get("setting") == "max_coherence_intervals"]
+    assert len(notices) == C_GAUSSIAN.line_count
+    for notice in notices:
+        assert notice.code.value == "COHERENCE_UNDEFINED" and notice.location == "observation:out"
+        assert notice.numerical_context["max_intervals"] == 2047
+        assert notice.numerical_context["delay_mm"] == pytest.approx(0.03, abs=1e-12)
+    assert short.targets[0].assessment.value == "INDETERMINATE" and complete.targets[0].assessment.value == "UNMET"
+    assert complete.targets[0].value == pytest.approx(abs(reference_gamma(C_GAUSSIAN, 0.03, 800.0)), abs=1e-4)
+    sums = short.observations[0].superpositions
+    assert len(sums) == C_GAUSSIAN.line_count
+    assert all(s.total_power_W is None and "COHERENCE_UNDEFINED" in s.issue_codes for s in sums)
+    assert all(s.total_power_W is not None for s in complete.observations[0].superpositions)
+
+
+def test_pair_interval_budget_counts_each_even_table_piece_before_allocating_nodes(monkeypatch) -> None:
+    """Widths 1 and 2 nm split 2048 into 682⅔ and 1365⅓, so Simpson uses 684 + 1366 = 2050."""
+    table = SpectralDensity(shape={"kind": "tabulated", "wavelength_nm": (500.0, 501.0, 503.0), "density": (0.0, 1.0, 0.0)},
+                            band_nm=(500.0, 503.0), line_count=8)
+    assert S.pair_coherence(table, 501.0, 0.0, 0.0, cfg=NumericalConfig(max_coherence_intervals=2050)) == 1.0
+    monkeypatch.setattr(S, "_grid", lambda *args: pytest.fail("allocated an over-budget grid"))
+    assert S.pair_coherence(table, 501.0, 0.0, 0.0, cfg=NumericalConfig(max_coherence_intervals=2049)) is None
+
+
+def test_pulse_train_revival_obeys_the_pair_budget() -> None:
+    from os_optics.optics.interference.source_coherence import SpectrumCoherence
+
+    # At zero delay the closest nonzero pulse offset is exactly one period. Use a phase range of
+    # 46.875 cycles across the band, reduced slightly to avoid ambiguity at the ceil boundary.
+    period = (3000 - 0.5) / (64 * 1e6 * (1 / 770 - 1 / 830))
+    small = SpectrumCoherence(C_GAUSSIAN, 800.0, None, NumericalConfig(max_coherence_intervals=2999))
+    large = SpectrumCoherence(C_GAUSSIAN, 800.0, None, NumericalConfig(max_coherence_intervals=3000))
+    assert small.gamma(0.0, 0.0) == 1.0 and small.revival(0.0, 0.0, (period,)) is None
+    assert large.revival(0.0, 0.0, (period,)) == pytest.approx(abs(reference_gamma(C_GAUSSIAN, period, 800.0)), abs=2e-7)
 
 
 # ------------------------------------------------------------------------------------------------ partial polarization

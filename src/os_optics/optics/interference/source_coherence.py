@@ -54,6 +54,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
+from ...config import DEFAULT_NUMERICAL_CONFIG, NumericalConfig
 from .coherence import (coherence_spread, complex_degree_of_coherence, degree_of_coherence, largest_within_length,
                         period_length_mm, revival_coherence, revival_coherence_within, revival_distance)
 from .spectrum import mean_wavenumber_offset, pair_coherence
@@ -122,9 +123,10 @@ class SpectrumCoherence:
     density: SpectralDensity
     reference_nm: float
     length: float | None
+    cfg: NumericalConfig = DEFAULT_NUMERICAL_CONFIG
 
     def gamma(self, delay_mm: float, dispersion_mm2: float) -> complex | None:
-        return pair_coherence(self.density, self.reference_nm, delay_mm, dispersion_mm2)
+        return pair_coherence(self.density, self.reference_nm, delay_mm, dispersion_mm2, cfg=self.cfg)
 
     def spread(self, bound_mm: float) -> float:
         return bound_mm * mean_wavenumber_offset(self.density, self.reference_nm)
@@ -132,7 +134,7 @@ class SpectrumCoherence:
     def revival(self, delay_mm: float, dispersion_mm2: float, periods_mm: tuple[float, ...]) -> float | None:
         best = 0.0
         for period in periods_mm:
-            value = pair_coherence(self.density, self.reference_nm, revival_distance(delay_mm, period), dispersion_mm2)
+            value = self.gamma(revival_distance(delay_mm, period), dispersion_mm2)
             if value is None:
                 return None
             magnitude = abs_complex(value)
@@ -211,7 +213,7 @@ NO_SOURCE_COHERENCE = SourceCoherence()
 
 
 def pair_model(sources: SourceCoherence | None, source_a: str, source_b: str, wavelength_nm: float,
-               lengths: Sequence[float]) -> LineCoherence | SpectrumCoherence | str | None:
+               lengths: Sequence[float], *, cfg: NumericalConfig = DEFAULT_NUMERICAL_CONFIG) -> LineCoherence | SpectrumCoherence | str | None:
     """The coherence model of two beams of one coherence group at the line ``wavelength_nm``: the spectrum's
     (``SpectrumCoherence``) when their source states a continuous spectrum, ``MIXED_SPECTRA`` (module docstring), else the line
     model of the smaller of the lines' stated coherence lengths ``lengths`` (one per line that states one). Where only one
@@ -224,7 +226,7 @@ def pair_model(sources: SourceCoherence | None, source_a: str, source_b: str, wa
     if spectrum == MIXED_SPECTRA:
         return MIXED_SPECTRA
     if spectrum is not None:
-        return SpectrumCoherence(spectrum, wavelength_nm, sources.lengths.get(source_a) if sources is not None else None)
+        return SpectrumCoherence(spectrum, wavelength_nm, sources.lengths.get(source_a) if sources is not None else None, cfg)
     if lengths:
         return LineCoherence(min(lengths), assumed=len(lengths) < 2)
     if sources is not None and sources.trains(source_a, source_b):

@@ -45,6 +45,7 @@ from typing import TYPE_CHECKING
 
 import numpy as np
 
+from ...config import DEFAULT_NUMERICAL_CONFIG, NumericalConfig
 from ...math.exact_erf import erf_interval
 from ...math.exact_trig import atan2, cos_sin, exp
 
@@ -72,8 +73,6 @@ COHERENCE_DIGITS = 9
 GAMMA_DIGITS = 12
 #: 1/e (the correctly rounded double).
 INVERSE_E = 0.36787944117144233
-#: A two-beam pair's degree of coherence (``pair_coherence``) is integrated on at most this many Simpson intervals.
-PAIR_MAX_INTERVALS = 1 << 21
 #: ``mean_wavenumber_offset`` is raised by this (relative) above the quadrature's error (Simpson on smooth pieces with at least
 #: ``SIMPSON_MIN_INTERVALS`` intervals: below 1e-9 relative).
 OFFSET_MARGIN = 1e-6
@@ -167,12 +166,12 @@ def _simpson_grid(density: SpectralDensity, largest_opd_mm: float) -> tuple[np.n
 
     low, high = density.band_nm
     cycles = largest_opd_mm / NM_TO_MM * (1.0 / low - 1.0 / high)
-    return _grid(density, max(SIMPSON_MIN_INTERVALS, int(math.ceil(SIMPSON_INTERVALS_PER_CYCLE * cycles))))
+    intervals = max(SIMPSON_MIN_INTERVALS, math.ceil(SIMPSON_INTERVALS_PER_CYCLE * cycles))
+    return _grid(density, _pieces(density, intervals))
 
 
-def _grid(density: SpectralDensity, intervals: int, extra_breaks: Sequence[float] = ()) -> tuple[np.ndarray, np.ndarray]:
-    """(wavelengths, Simpson weight x S) of composite Simpson with about ``intervals`` intervals over the band (``_simpson_grid``),
-    with ``extra_breaks`` inside the band as further piece ends (where an integrand has a kink)."""
+def _pieces(density: SpectralDensity, intervals: int, extra_breaks: Sequence[float] = ()) -> list[tuple[float, float, int]]:
+    """Endpoints and even interval counts per smooth piece, before allocating the Simpson nodes."""
 
     low, high = density.band_nm
     breaks = [low]
@@ -181,11 +180,19 @@ def _grid(density: SpectralDensity, intervals: int, extra_breaks: Sequence[float
     if extra_breaks:
         breaks = sorted(set(breaks) | {w for w in extra_breaks if low < w < high})
     breaks.append(high)
-    points: list[float] = []
-    weights: list[float] = []
+    pieces = []
     for a, b in zip(breaks, breaks[1:]):
         count = max(2, int(math.ceil(intervals * (b - a) / (high - low))))
-        count += count % 2
+        pieces.append((a, b, count + count % 2))
+    return pieces
+
+
+def _grid(density: SpectralDensity, pieces: Sequence[tuple[float, float, int]]) -> tuple[np.ndarray, np.ndarray]:
+    """Wavelengths and Simpson weights times the density, sharing each piece boundary once."""
+
+    points: list[float] = []
+    weights: list[float] = []
+    for a, b, count in pieces:
         step = (b - a) / count
         third = step / 3.0
         piece = [a + k * step for k in range(count)] + [b]
@@ -278,7 +285,8 @@ def _wavenumber_offset(wavelengths: np.ndarray, reference_nm: float) -> np.ndarr
     return TWO_PI / NM_TO_MM * (1.0 / wavelengths - 1.0 / reference_nm)
 
 
-def pair_coherence(density: SpectralDensity, reference_nm: float, delay_mm: float, dispersion_mm2: float) -> complex | None:
+def pair_coherence(density: SpectralDensity, reference_nm: float, delay_mm: float, dispersion_mm2: float, *,
+                   cfg: NumericalConfig = DEFAULT_NUMERICAL_CONFIG) -> complex | None:
     """The complex degree of coherence of two fields of the continuous spectrum whose relative spectral phase is
     ``phi(k) = phi(k_ref) + D (k - k_ref) + B (k - k_ref)^2 / 2`` (``D = delay_mm`` the difference of their group optical
     paths, ``B = dispersion_mm2`` of their group-delay dispersions, both at the line ``reference_nm``, the expansion of
@@ -287,18 +295,21 @@ def pair_coherence(density: SpectralDensity, reference_nm: float, delay_mm: floa
         gamma = integral S(lambda) exp(i [D (k - k_ref) + B (k - k_ref)^2 / 2]) dlambda / integral S(lambda) dlambda
 
     over the band, by composite Simpson with ``SIMPSON_INTERVALS_PER_CYCLE`` intervals per cycle of that phase across the band
-    (at least ``SIMPSON_MIN_INTERVALS``); ``None`` where that takes more than ``PAIR_MAX_INTERVALS`` intervals (a path difference
-    too large for the integral at that resolution). Two fields of the line ``reference_nm`` then add to the power
+    (at least ``SIMPSON_MIN_INTERVALS``). Return ``None`` if the grid, including rounding each smooth piece to an even
+    interval count, exceeds ``cfg.max_coherence_intervals``. Two fields of the line ``reference_nm`` then add to the power
     ``P_a + P_b + 2 sqrt(P_a P_b) Re[gamma exp(i phi(k_ref))]`` of the whole spectrum, ``|gamma|`` the contrast of their fringes."""
 
     low, high = density.band_nm
     span = TWO_PI / NM_TO_MM * (1.0 / low - 1.0 / high)
     far = TWO_PI / NM_TO_MM * max(abs(1.0 / low - 1.0 / reference_nm), abs(1.0 / high - 1.0 / reference_nm))
     cycles = (abs(delay_mm) * span + abs(dispersion_mm2) * far * far) / TWO_PI
-    intervals = max(SIMPSON_MIN_INTERVALS, int(math.ceil(SIMPSON_INTERVALS_PER_CYCLE * cycles)))
-    if intervals > PAIR_MAX_INTERVALS:
+    needed = max(SIMPSON_INTERVALS_PER_CYCLE * cycles, SIMPSON_MIN_INTERVALS)
+    if not math.isfinite(needed) or needed > cfg.max_coherence_intervals:
         return None
-    wavelengths, weights = _grid(density, intervals)
+    pieces = _pieces(density, math.ceil(needed))
+    if sum(count for _, _, count in pieces) > cfg.max_coherence_intervals:
+        return None
+    wavelengths, weights = _grid(density, pieces)
     x = _wavenumber_offset(wavelengths, reference_nm)
     c, s = cos_sin(delay_mm * x + 0.5 * dispersion_mm2 * (x * x))
     norm = math.fsum(weights.tolist())
@@ -311,7 +322,7 @@ def mean_wavenumber_offset(density: SpectralDensity, reference_nm: float) -> flo
     line as a piece end (the kink of ``|k - k_ref|``) and ``SIMPSON_MIN_INTERVALS`` intervals, raised by
     ``OFFSET_MARGIN`` (relative) above the quadrature's error."""
 
-    wavelengths, weights = _grid(density, SIMPSON_MIN_INTERVALS, (reference_nm,))
+    wavelengths, weights = _grid(density, _pieces(density, SIMPSON_MIN_INTERVALS, (reference_nm,)))
     offset = np.abs(_wavenumber_offset(wavelengths, reference_nm))
     return math.fsum((weights * offset).tolist()) / math.fsum(weights.tolist()) * (1.0 + OFFSET_MARGIN)
 

@@ -67,7 +67,7 @@ import math
 import numpy as np
 from numpy.typing import NDArray
 
-from ..config import NumericalConfig
+from ..config import DEFAULT_NUMERICAL_CONFIG, NumericalConfig
 from ..contracts.basis import Assumed, ValueBasis
 from ..contracts.results import ArrivalResult, CoherentSuperposition, ObservationPlaneFrame
 from ..errors import ErrorCode, Status, worst
@@ -167,11 +167,11 @@ def cross_integral(a: ArrivalResult, b: ArrivalResult, u: Array, v: Array, n_med
     return math.sqrt(aa * ab) * math.pi / math.sqrt(det) * (float(exact_exp(exponent.real)) * cis(exponent.imag))
 
 
-def _model(a: ArrivalResult, b: ArrivalResult, sources: SourceCoherence | None):
+def _model(a: ArrivalResult, b: ArrivalResult, sources: SourceCoherence | None, cfg: NumericalConfig = DEFAULT_NUMERICAL_CONFIG):
     """The coherence model of two arrivals of one group (``optics/interference/source_coherence.py``: ``None`` where a line's
     coherence length is not declared, ``MIXED_SPECTRA`` where the sources do not state their mutual coherence)."""
     lengths = [x for x in (a.coherence_length_mm, b.coherence_length_mm) if x is not None]
-    return pair_model(sources, a.beam.source_id, b.beam.source_id, a.beam.wavelength_nm, lengths)
+    return pair_model(sources, a.beam.source_id, b.beam.source_id, a.beam.wavelength_nm, lengths, cfg=cfg)
 
 
 def _share(a: ArrivalResult, b: ArrivalResult, sources: SourceCoherence | None) -> float:
@@ -198,7 +198,7 @@ def _gamma(a: ArrivalResult, b: ArrivalResult, cfg: NumericalConfig,
     paths' group-delay dispersions do not differ."""
     if a.coherence_group != b.coherence_group:
         return 0.0, None
-    model = _model(a, b, sources)
+    model = _model(a, b, sources, cfg)
     if not isinstance(model, (LineCoherence, SpectrumCoherence)):
         return None, ErrorCode.COHERENCE_UNDEFINED.value
     # (their relative envelope delay is known only along the same passes of undetermined group delay, and only where every
@@ -231,7 +231,7 @@ def _bounded_gamma(a: ArrivalResult, b: ArrivalResult, cfg: NumericalConfig, sou
     bounded delays allow, ``optics/interference/coherence.py``)."""
     if a.coherence_group != b.coherence_group:
         return 0.0, 0.0, False, None, ()
-    model = _model(a, b, sources)
+    model = _model(a, b, sources, cfg)
     if not isinstance(model, (LineCoherence, SpectrumCoherence)):
         return None, 0.0, False, ErrorCode.COHERENCE_UNDEFINED.value, ()
     passes_a, passes_b = a.group_delay_unknown_at, b.group_delay_unknown_at
@@ -361,7 +361,7 @@ def superpose(members: list[ArrivalResult], plane: ObservationPlaneFrame, cfg: N
                 # (every differing pass bounds its delay: the value is at the traced delay there, as the pair states)
                 bounded_at.update(pass_id(x) for x in differing_passes(a.group_delay_unknown_at, b.group_delay_unknown_at)
                                   if delay_bound_fs(x) is not None)
-            model = _model(a, b, sources)
+            model = _model(a, b, sources, cfg)
             full = isinstance(model, LineCoherence) and model.assumed
             top = _stand_in_top(a, b, model, sources, gamma) if full and delta == 0.0 else gamma  # type: ignore[arg-type]
             if gamma == 0.0 and delta == 0.0 and top == 0.0:
