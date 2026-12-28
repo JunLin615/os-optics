@@ -266,6 +266,68 @@ class NumericalConfig(BaseModel):
         4, strict=True, ge=1, le=MAX_EXACT_JSON_INTEGER, description="Extra probe passes to decide a power rating limited by faint light."
     )
 
+    max_scatter_samples: int = Field(
+        65_536, strict=True, ge=1, le=MAX_EXACT_JSON_INTEGER,
+        description="Sampled rays per surface scatter event.",
+    )
+    max_lens_live_rays: int = Field(
+        262_144, strict=True, ge=1, le=MAX_EXACT_JSON_INTEGER,
+        description="Live rays after one step of a lens return batch.",
+    )
+    max_fold_cones: int = Field(
+        192, strict=True, ge=1, le=MAX_EXACT_JSON_INTEGER,
+        description="Direction cones per plane-faced solid.",
+    )
+    max_fold_widenings: int = Field(
+        1_024, strict=True, ge=1, le=MAX_EXACT_JSON_INTEGER,
+        description="Cone widenings per plane-faced solid.",
+    )
+    max_fold_levels: int = Field(
+        6, strict=True, ge=1, le=MAX_EXACT_JSON_INTEGER,
+        description="Refinement levels per fold aperture pair.",
+    )
+    max_fold_child_pairs: int = Field(
+        300_000, strict=True, ge=1, le=MAX_EXACT_JSON_INTEGER,
+        description="Child cell pairs per refinement of a fold step.",
+    )
+    max_fold_rounds: int = Field(
+        2_048, strict=True, ge=1, le=MAX_EXACT_JSON_INTEGER,
+        description="Rounds per cone closure or closed-walk iteration.",
+    )
+
+    max_shg_panels_1d: int = Field(
+        8_192, strict=True, ge=2, le=MAX_EXACT_JSON_INTEGER,
+        description="Panels per one-dimensional second-harmonic overlap integral.",
+    )
+    max_shg_panels_2d: int = Field(
+        256, strict=True, ge=2, le=MAX_EXACT_JSON_INTEGER,
+        description="Panels per axis of a second-harmonic overlap integral with walk-off.",
+    )
+    max_spot_pixels: int = Field(
+        262_144, strict=True, ge=1, le=MAX_EXACT_JSON_INTEGER,
+        description="Pixel sampling target for fitting a modulator phase ramp.",
+    )
+    max_coherence_intervals: int = Field(
+        2_097_152, strict=True, ge=1, le=MAX_EXACT_JSON_INTEGER,
+        description="Simpson intervals for spectral coherence of a beam pair.",
+    )
+    max_gradient_points: int = Field(
+        8_192, strict=True, ge=32, le=MAX_EXACT_JSON_INTEGER,
+        description="Samples along a gradient-index ray for crossing checks.",
+    )
+    max_axial_panels: int = Field(
+        256, strict=True, ge=1, le=MAX_EXACT_JSON_INTEGER,
+        description="Panels in an axial gradient-index path integral.",
+    )
+    max_combined_panels: int = Field(
+        4_096, strict=True, ge=1, le=MAX_EXACT_JSON_INTEGER,
+        description="Panels in a combined radial and axial gradient-index path integral.",
+    )
+    max_gradient_segments: int = Field(
+        256, strict=True, ge=8, le=MAX_EXACT_JSON_INTEGER,
+        description="Line segments representing one gradient-index chief-ray leg.",
+    )
+
     max_emitter_samples: int = Field(
         65_536, strict=True, ge=1, le=MAX_EXACT_JSON_INTEGER, description="Sampled rays per emitter spectral line."
     )

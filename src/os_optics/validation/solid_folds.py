@@ -30,7 +30,7 @@ redirects light, its mirror images or refractions where it is a plane, and of ev
 cone ``asin(n_out / n_in)`` about the inward normal, which every refracted direction lies in). So every direction inside is
 the image of an entering cone under a sequence of face reflections: the cones of a solid are generated from the entering
 cones by the faces' mirror images (a cone keeps its half angle under a plane's reflection), merged where one holds another
-or their axes agree within ``MERGE_RAD`` (the merged cone holds both), at most ``CONE_LIMIT`` of them, widened at most ``WIDEN_LIMIT`` times; a solid whose cones
+or their axes agree within ``MERGE_RAD`` (the merged cone holds both), at most ``max_fold_cones`` of them, widened at most ``max_fold_widenings`` times; a solid whose cones
 do not close within that limit is not bounded here (parallel two-face plates keep their pair treatment).
 
 Steps. A state is (cone, the face the light last left -- reflected by it or entered through it --, the part of that face's
@@ -41,7 +41,7 @@ apertures: light beyond them leaves the model) in a direction of its cone. Both 
 two balls (``resonance._leg``), and a segment reaches ``t``'s plane at an angle whose cosine is at least the near ball's
 least distance from the plane over the balls' farthest points apart. A pair of cells is dropped where that leg cone and the
 state's cone share no direction or no angle is left; a pair whose every direction lies in the cone is reached whole; the
-others are cut again (each cell in 2 x 2), ``LEVELS`` times or until ``PAIR_LIMIT`` pairs. The step exists where a pair is
+others are cut again (each cell in 2 x 2), ``max_fold_levels`` times or until ``max_fold_child_pairs`` pairs. The step exists where a pair is
 left, its angles are the pairs', and the part of ``t`` it reaches (their cells, on ``t``'s grid) is the next state's. Light
 from outside enters a face only where a segment of its cone joins its source's ball and a cell of the face
 (``ENTRY_CELLS`` a side, ``_enters``). Light of a cone meets a face only if the cone holds a direction toward the face's outer
@@ -88,13 +88,13 @@ closed mesh solid of glass (a corner cube, a penta or rhomboid prism, a dove pri
 one part of its face's aperture for every visit, so light that advances along faces met beyond the critical angle or
 silvered closes a lossless walk of states although the light itself moves on and leaves (a zigzag between two parallel faces,
 a penta's two silvered faces and a third met beyond the critical angle), and a corner cube's cones, imaged again by its partly
-reflecting entrance face, do not close within ``CONE_LIMIT``. That is the analysis' limit, not a lossless return of the light:
+reflecting entrance face, do not close within ``max_fold_cones``. That is the analysis' limit, not a lossless return of the light:
 ray trees inside these meshes over the light the model admits find every circulation passing a partial reflection.
 
 Work. The analysis counts its work against the return-light analysis' limit (``validation/return_work.py``, stage
 ``solid_folds``): ``fold_cell_work`` units per batch of aperture cell pairs it tests, a unit per direction cone it compares a
 new cone with, one per state it steps from, and one per ``FOLD_ENTRIES_PER_UNIT`` entries of each iteration of its sums.
-Its cones (``CONE_LIMIT``), cuts (``LEVELS``, ``PAIR_LIMIT``) and rounds (``ROUNDS``) are limited per solid, but their
+Its cones (``max_fold_cones``), cuts (``max_fold_levels``, ``max_fold_child_pairs``) and rounds (``max_fold_rounds``) are limited per solid, but their
 product bounds no time; the count does. An analysis that reaches the limit raises ``OutOfReturnWork``: the closed returns
 of that wavelength are then not known (``INCOMPLETE``), never a solid without a fold.
 
@@ -111,6 +111,7 @@ from typing import TYPE_CHECKING
 
 import numpy as np
 
+from ..config import DEFAULT_NUMERICAL_CONFIG, NumericalConfig
 from ..math.exact_trig import atan2
 from .coating_use import is_air, judge
 from .return_work import FOLD_ENTRIES_PER_UNIT, SOLID_FOLD_STAGE, WorkCounter, fold_cell_work
@@ -118,26 +119,18 @@ from .return_work import FOLD_ENTRIES_PER_UNIT, SOLID_FOLD_STAGE, WorkCounter, f
 if TYPE_CHECKING:
     from .resonance import _Leg, _Scene
 
-#: At most this many direction cones per solid (``CONE_LIMIT``): a solid whose cones do not close within it is not bounded here.
-CONE_LIMIT = 192
 #: Two cones whose axes agree within this angle (rad) are merged into one that holds both.
 MERGE_RAD = 1e-6
-#: At most this many such widenings per solid: faces that are nearly but not exactly at the angles of a finite reflection
-#: group (a mesh's rounded coordinates) widen the merged cones a little at every image, without end; past the limit the
-#: cones do not close (as past ``CONE_LIMIT``).
-WIDEN_LIMIT = 1024
 #: Every cone's half angle is widened by this (rad) for its tests: the rounding of the chains of mirror images that give its
 #: axis stays far inside it (``SLACK_RAD`` of it is kept free).
 PAD_RAD = 1e-9
+#: Extra headroom for rounding a reflected unit vector in binary64.
+IMAGE_ROUNDING_RAD = 16 * math.ulp(1.0)
 SLACK_RAD = 1e-12
 #: Cells per side of an aperture.
 CELLS = 4
-#: Times a pair of cells some segment of a cone may join is cut again (each cell into 2 x 2), and the most pairs a level
-#: may cut into (past it the level's pairs stand as they are: conservative).
-LEVELS = 6
-PAIR_LIMIT = 300000
-#: Rounds of the iterations of the closed-walk sums and their certificate.
-ROUNDS = 2048
+#: Number of binary subdivisions with room to round both endpoints outward.
+DISTINCT_CELL_LEVELS = 53 - CELLS.bit_length() - 2
 #: The relative margin the certificate keeps over its iterate, and the rounding allowance of its row check.
 MARGIN = 1e-9
 ROUNDING = 1e-12
@@ -176,7 +169,7 @@ class SolidFold:
     refused: tuple = ()
     #: Why the solid's returns have no certified sum (``None``: they have one, ``bounded``): ``HELD_LOSSLESS_STATE_WALK`` (its
     #: states close a walk that keeps all the light, beside a fold), ``CONES_NOT_CLOSED`` (its direction cones do not close
-    #: within ``CONE_LIMIT`` / ``WIDEN_LIMIT``), ``ROUNDS_NOT_SETTLED`` (its cones and steps did not settle within ``ROUNDS``)
+    #: within ``max_fold_cones`` / ``max_fold_widenings``), ``ROUNDS_NOT_SETTLED`` (its cones and steps did not settle within ``max_fold_rounds``)
     #: or ``SUM_NOT_CERTIFIED`` (a closed walk's sum has no certificate). It says what this analysis could not certify,
     #: not that the light circulates.
     uncertified: str | None = None
@@ -426,11 +419,12 @@ def _middle(sc: _Scene, i: int) -> tuple[float, float, float]:
 class _Cones:
     """The direction cones of a solid (module docstring): per cone its unit axis, the half angle of the directions it holds
     (``core``, rad) and the half angle every test uses (``half``: ``core + PAD_RAD``). A representative axis is computed
-    once, by a chain of at most ``CONE_LIMIT`` mirror images, within a few units of rounding per image of the exact one:
+    once, by a chain of at most ``max_fold_cones`` mirror images, within a few units of rounding per image of the exact one:
     ``PAD_RAD`` holds that, so an image whose axis agrees with a cone's within ``PAD_RAD - SLACK_RAD`` less the core
     difference is that cone."""
 
-    def __init__(self, spend: Spend = _no_count) -> None:
+    def __init__(self, spend: Spend = _no_count, cfg: NumericalConfig = DEFAULT_NUMERICAL_CONFIG) -> None:
+        self.cfg = cfg
         self.spend = spend
         self.axes: list[tuple[float, float, float]] = []
         self.core: list[float] = []
@@ -440,11 +434,14 @@ class _Cones:
 
     def add(self, u, core: float) -> int | None:
         """The index of a cone that holds the cone (``u``, ``core``): one already held, else one whose axis agrees within
-        ``MERGE_RAD``, widened to hold it, else a new one (``None``: the limit -- ``CONE_LIMIT`` cones, or ``WIDEN_LIMIT``
+        ``MERGE_RAD``, widened to hold it, else a new one (``None``: the limit -- ``max_fold_cones`` cones, or ``max_fold_widenings``
         widenings)."""
         from .resonance import _PI, _angle
 
         self.spend(max(1, len(self.axes)))
+        # Each new image extends its chain by at most one reflection. Preserve the rounding allowance
+        # for chains beyond the default cone count.
+        pad = max(PAD_RAD, IMAGE_ROUNDING_RAD * (len(self.axes) + 1))
         core = min(core, _PI)
         for k, (v, a) in enumerate(zip(self.axes, self.half)):
             between = _angle(u, v)
@@ -453,18 +450,18 @@ class _Cones:
             if between <= MERGE_RAD:
                 if between + core > self.core[k]:
                     self.widened += 1
-                    if self.widened > WIDEN_LIMIT:
+                    if self.widened > self.cfg.max_fold_widenings:
                         self.full = True
                         return None
                 self.core[k] = min(max(self.core[k], between + core), _PI)
-                self.half[k] = min(self.core[k] + PAD_RAD, _PI)
+                self.half[k] = min(self.core[k] + pad, _PI)
                 return k
-        if len(self.axes) >= CONE_LIMIT:
+        if len(self.axes) >= self.cfg.max_fold_cones:
             self.full = True
             return None
         self.axes.append((float(u[0]), float(u[1]), float(u[2])))
         self.core.append(core)
-        self.half.append(min(core + PAD_RAD, _PI))
+        self.half.append(min(core + pad, _PI))
         return len(self.axes) - 1
 
 
@@ -572,10 +569,10 @@ def _within(x: np.ndarray, y: np.ndarray, hx: float, hy: float, box) -> np.ndarr
     return (x + hx >= x0) & (x - hx <= x1) & (y + hy >= y0) & (y - hy <= y1)
 
 
-def _snap(plane: _Plane, x0: float, x1: float, y0: float, y1: float) -> tuple[float, float, float, float]:
-    """The box widened to the face's finest grid (``CELLS * 2 ** LEVELS`` cells a side over the aperture) and clipped to it:
+def _snap(plane: _Plane, levels: int, x0: float, x1: float, y0: float, y1: float) -> tuple[float, float, float, float]:
+    """The box widened to the face's finest grid (``CELLS * 2 ** max_fold_levels`` cells a side over the aperture) and clipped to it:
     the parts of a face reached take finitely many values."""
-    n = CELLS * (1 << LEVELS)
+    n = CELLS * (1 << levels)
     gx, gy = 2.0 * plane.h1 / n, 2.0 * plane.h2 / n
     lo_x = max(0, math.floor((x0 + plane.h1) / gx) - 1)
     hi_x = min(n, math.ceil((x1 + plane.h1) / gx) + 1)
@@ -779,7 +776,9 @@ def _analyse(sc: _Scene, solid: _Solid) -> SolidFold | None:
     wedge = len(members) == 2 and _tilted(sc, members)
     needs_sum = len(members) >= 3 or wedge
     spend = _spender(sc.work)
-    cones = _Cones(spend)
+    cones = _Cones(spend, sc.cfg)
+    # Keep headroom for snapping endpoints to distinct binary64 cells across the aperture.
+    levels = min(sc.cfg.max_fold_levels, DISTINCT_CELL_LEVELS)
     starts: list[tuple[int, int]] = []  # (cone, face)
     for a in solid.inner:
         for leg in _entering(sc, solid, a, spend):
@@ -806,7 +805,7 @@ def _analyse(sc: _Scene, solid: _Solid) -> SolidFold | None:
         """(the angles of incidence at ``t`` of the light of cone ``k`` leaving the part ``box`` of ``s``'s aperture that can
         reach ``t``, the part of ``t``'s aperture it can reach) (``None``: none): pairs of cells of the two apertures (the
         aperture's fixed grid; on ``s`` the cells that meet ``box``); every pair some segment of the cone may join is cut
-        again (each cell in four), ``LEVELS`` times; a pair no such segment joins is dropped; past ``PAIR_LIMIT`` pairs a
+        again (each cell in four), ``max_fold_levels`` times; a pair no such segment joins is dropped; past ``max_fold_child_pairs`` pairs a
         level's pairs stand. The part reached: the box of the surviving cells of ``t``, on its grid."""
         u = cones.axes[k]
         a = cones.half[k]
@@ -830,7 +829,7 @@ def _analyse(sc: _Scene, solid: _Solid) -> SolidFold | None:
         cos_low_all, cos_high_all = -math.inf, math.inf
         x0 = y0 = math.inf
         x1 = y1 = -math.inf
-        for level in range(LEVELS + 1):
+        for level in range(levels + 1):
             rp, rq = math.sqrt(hxs * hxs + hys * hys), math.sqrt(hxt * hxt + hyt * hyt)
             spend(fold_cell_work(int(sx.size)))
             meets, cos_low, cos_high, sure = _pair_angles(_points(ps, sx, sy), rp, _points(pt, tx, ty), rq, pt.normal, pt.base, u, a,
@@ -839,7 +838,7 @@ def _analyse(sc: _Scene, solid: _Solid) -> SolidFold | None:
             ok = meets & (cos_low >= cos_high)
             # (a pair every segment of which lies in the cone is reached whole: it is kept and not cut again; the others
             # that may be reached are cut again, unless this is the last level or their number has reached the limit)
-            last = level == LEVELS or int(np.count_nonzero(ok & ~sure)) * CHILD_PAIRS > PAIR_LIMIT
+            last = level == levels or int(np.count_nonzero(ok & ~sure)) * CHILD_PAIRS > sc.cfg.max_fold_child_pairs
             done = ok if last else ok & sure
             if bool(np.any(done)):
                 cos_low_all = max(cos_low_all, float(np.max(cos_low[done])))
@@ -871,12 +870,12 @@ def _analyse(sc: _Scene, solid: _Solid) -> SolidFold | None:
         # (the angles, each widened by ``ANGLE_PAD_RAD`` over the rounding of their cosines)
         low = max(0.0, _angle_of(cos_low_all) - ANGLE_PAD_RAD)
         high = min(_HALF_PI, _angle_of(cos_high_all) + ANGLE_PAD_RAD)
-        return low, high, _snap(pt, x0, x1, y0, y1)
+        return low, high, _snap(pt, levels, x0, x1, y0, y1)
 
     # the cone set: the entering cones and their mirror images at every face (the closure is over directions only); then
     # the states and their steps from the entering states. A step whose image widens a cone or adds one invalidates the
-    # steps found from the narrower cones: the closure and the steps are found again (at most ``ROUNDS`` times).
-    for _ in range(ROUNDS):
+    # steps found from the narrower cones: the closure and the steps are found again (at most ``max_fold_rounds`` times).
+    for _ in range(sc.cfg.max_fold_rounds):
         queue = list(range(len(cones.axes)))
         seen_half: dict[int, float] = {}
         while queue and not cones.full:
@@ -912,8 +911,8 @@ def _analyse(sc: _Scene, solid: _Solid) -> SolidFold | None:
         return None  # (the pair or the parallel stack)
     # The direction can change on return. A face visited twice need not belong to a cycle of the state graph.
     ids = [sc.surfaces[i].surface_id for i in members]
-    loop = [_loop(out, surface_of, s, 1, spend) for s in members]
-    loop_power = [_loop(out, surface_of, s, 2, spend) for s in members]
+    loop = [_loop(out, surface_of, s, 1, spend, sc.cfg.max_fold_rounds) for s in members]
+    loop_power = [_loop(out, surface_of, s, 2, spend, sc.cfg.max_fold_rounds) for s in members]
     certified = all(math.isfinite(g) for g in loop) and all(math.isfinite(g) for g in loop_power)
     return SolidFold(solid.owner_id, tuple(ids), tuple(step_bound[i] for i in members), tuple(loop), tuple(loop_power), fold,
                      reaches_critical, len(cones.axes), _uses(sc, solid, refusals),
@@ -1114,7 +1113,7 @@ def _closes_through_three(out: list[list[tuple[int, float, float]]], surface_of:
 
 
 def _loop(out: list[list[tuple[int, float, float]]], surface_of: list[int], s: int, power: int,
-          spend: Spend = _no_count) -> float:
+          spend: Spend = _no_count, rounds: int = DEFAULT_NUMERICAL_CONFIG.max_fold_rounds) -> float:
     """Sum of all walks back to face ``s`` including the empty walk (1 for amplitude, 2 for power).
 
     One step either ends at the face or continues on a nonempty walk ending there. A step onto the face may
@@ -1131,13 +1130,14 @@ def _loop(out: list[list[tuple[int, float, float]]], surface_of: list[int], s: i
             if surface_of[y] == s:
                 total += weight
         direct.append(total)
-    walks = _certified(rows, direct, spend)
+    walks = _certified(rows, direct, spend, rounds)
     if walks is None:
         return math.inf
     return (1.0 + max(walks[x] for x in homes)) * (1.0 + ROUNDING)
 
 
-def _certified(rows: list[list[tuple[int, float]]], b: list[float], spend: Spend = _no_count) -> list[float] | None:
+def _certified(rows: list[list[tuple[int, float]]], b: list[float], spend: Spend = _no_count,
+               rounds: int = DEFAULT_NUMERICAL_CONFIG.max_fold_rounds) -> list[float] | None:
     """A vector ``y >= 0`` with ``b + W y <= y`` row by row (``W`` the rows), checked in the computed values with a rounding
     allowance, so ``y`` holds every partial sum of ``sum_k W^k b`` (``None``: none found)."""
     n = len(rows)
@@ -1159,7 +1159,7 @@ def _certified(rows: list[list[tuple[int, float]]], b: list[float], spend: Spend
         return max(abs(a - c) for a, c in zip(nxt, x)) <= CERTIFY_RESOLUTION * max(abs(a) for a in nxt)
 
     u = list(b)
-    for _ in range(ROUNDS):
+    for _ in range(rounds):
         nxt = [a + c for a, c in zip(b, apply(u))]
         if settled(nxt, u):
             u = nxt
@@ -1172,7 +1172,7 @@ def _certified(rows: list[list[tuple[int, float]]], b: list[float], spend: Spend
     # else above the iterate along ``q = sum_k W^k 1`` (iterated), for which ``W q = q - 1``: ``W q <= lam q`` with ``lam =
     # max (W q) / q < 1`` wherever the sum settles (no settled sum: no certificate)
     q = [1.0] * n
-    for _ in range(ROUNDS):
+    for _ in range(rounds):
         nxt = [1.0 + c for c in apply(q)]
         if not all(math.isfinite(c) for c in nxt):
             return None
@@ -1200,4 +1200,4 @@ def _certified(rows: list[list[tuple[int, float]]], b: list[float], spend: Spend
     return y if holds(y) else None
 
 
-__all__ = ["CELLS", "CONE_LIMIT", "SolidFold", "solid_folds"]
+__all__ = ["CELLS", "SolidFold", "solid_folds"]

@@ -185,8 +185,6 @@ class InterfacePhases(StrictModel):
         return self.transmission_s_rad is not None
 
 
-#: The most rays one scattering surface sends out per beam that meets it.
-SCATTER_SAMPLE_COUNT_MAX = 65536
 #: The largest exponent of a COSINE_POWER scatter lobe.
 SCATTER_EXPONENT_MAX = 1000.0
 
@@ -211,8 +209,8 @@ class SurfaceScatter(StrictModel):
     fraction: float = Field(gt=0, le=1, description="Share of the power meeting the surface that is scattered.")
     side: Literal["reflect", "transmit"] = Field(
         "reflect", description="reflect: back into the medium the light arrives from; transmit: into the medium behind the surface.")
-    sample_count: int = Field(1024, ge=2, le=SCATTER_SAMPLE_COUNT_MAX,
-                              description="Rays traced for the scattered light of each beam meeting the surface.")
+    sample_count: int = Field(1024, ge=2, le=2**32,
+                              description="Rays per scatter event. The 32-bit Sobol sequence and max_scatter_samples bound the count.")
     seed: int = Field(0, ge=0, description="Digital shift of the rays' sampling sequence.")
 
     @model_validator(mode="after")

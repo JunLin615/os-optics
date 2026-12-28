@@ -82,7 +82,7 @@ from ..contracts.results import SurfaceProfileEvidence
 from ..units import NM_TO_MM
 from .affected import lit_reach_issues, name_affected_targets
 from .coating_use import coating_uses, declared_air_equivalent
-from .exposures import (POWER_RATING_UTILIZATION, build_exposure_report, closed_return_kinds, closed_return_text, kinds_context,
+from .exposures import (POWER_RATING_UTILIZATION, build_exposure_report, closed_return_kinds, exposure_notice, kinds_context,
                         named_returns, pair_facts, rated_surfaces, spectral_factor, unbounded_pairs, closed_return_facts,
                         SCENE_WIDE)
 from .detection import detect
@@ -589,7 +589,7 @@ def _return_gains(ev: _Evaluation, readers: str) -> ReturnAnalysis | None:
     if found is None:
         found = untraced.gains[readers] = ReturnAnalysis(scene, library, {i.wavelength_nm for i in trace.inputs},
                                                          lambda: _uses(trace, scene, library, cfg, probes),
-                                                         cfg.max_return_analysis_work)
+                                                         cfg.max_return_analysis_work, cfg=cfg)
     if readers == SOLO and ev.project.observations and _rated(ev):
         # (``plane_reach`` reads, for its first plane, every line with left-out light in the order of the inputs; repeated
         # on every read, since a monitor may have stopped the reads of an earlier evaluation over the same state part way:
@@ -1028,29 +1028,23 @@ def plane_bound_notices(gains: Mapping[float, ReturnGains] | None, reach: PlaneR
                         if line in wavelengths and not math.isfinite(kinds.get(FAINT_POWER, 0.0))})
         held = [w for w in found if w in gains and not math.isfinite(gains[w].factor(planes[oid])) and unbounded_pairs(gains[w])]
         if held:
-            pairs, named, counted = named_returns(sorted({pair for w in held for pair in unbounded_pairs(gains[w])}),
-                                                  lambda pair: f"{pair[0]} and {pair[1]}", "pairs of surfaces")
+            pairs, counted = named_returns(sorted({pair for w in held for pair in unbounded_pairs(gains[w])}), pairs=True)
             action, facts = pair_facts(pairs, [record for w in held for record in gains[w].saturated_pairs()])
             out.append(make_issue(
                 ErrorCode.EXPOSURE_BOUND_WITHHELD, Status.NOT_APPLICABLE,
-                f"The power upper bound on the plane {oid} is withheld at {', '.join(f'{w:g}' for w in held)} nm because {named} return left-out "
-                f"light with a round-trip gain bound of 1.",
+                exposure_notice(oid, "a round-trip gain bound of unity prevents an upper bound on plane power."),
                 location=f"observation:{oid}", observation_id=oid, quantity="power_upper_bound", wavelength_nm=held,
                 return_pair_surfaces=[", ".join(pair) for pair in pairs], cause="RETURN_PAIR_GAIN_BOUND_1", suggested_action=action,
                 **counted, **facts))
         closed = [w for w in found if w in gains and gains[w].closed_cycles and gains[w].closed_series is None]
         if closed:
             kinds = closed_return_kinds(gains, closed)
-            cycles, named, counted = named_returns(sorted({cycle for w in closed for cycle in gains[w].closed_cycles}),
-                                                   closed_return_text(kinds, ", "), "closed paths")
+            cycles, counted = named_returns(sorted({cycle for w in closed for cycle in gains[w].closed_cycles}))
             counted = {**counted, **kinds_context(cycles, kinds)}
-            # (the search names the shortest closed return it finds; the groups it screens say where any other can be: a fact of
-            # the message. No step inside the tool obtains this bound, so the notice has no action)
-            where, facts = closed_return_facts(gains, closed)
+            facts = closed_return_facts(gains, closed)
             out.append(make_issue(
                 ErrorCode.EXPOSURE_BOUND_WITHHELD, Status.NOT_APPLICABLE,
-                f"The power upper bound on the plane {oid} is withheld at {', '.join(f'{w:g}' for w in closed)} nm because no series bounds the "
-                f"left-out light's closed return through {named}; {where}.",
+                exposure_notice(oid, "a closed return prevents an upper bound on plane power."),
                 location=f"observation:{oid}", observation_id=oid, quantity="power_upper_bound", wavelength_nm=closed,
                 closed_return_surfaces=[", ".join(cycle) for cycle in cycles], cause="CLOSED_RETURN_NOT_BOUNDED",
                 return_scope=SCENE_WIDE, **counted, **facts))
@@ -1339,7 +1333,7 @@ def _evaluate_request(request: ValidationRequest, plan: EvaluationPlan, state: E
         return _failure_result(None, cfg, issue, input_hash, failure=TerminationReason.NUMERICAL_FAILURE,
                                declared=bool(project.targets), build_id=build_id)
     except (ArithmeticError, ValueError, RecursionError) as exc:  # e.g. a position of 1e300 mm or a waist of 1e-300 mm
-        issue = make_issue(ErrorCode.NUMERICAL_FAILURE, Status.FAIL, NUMERICAL_FAILURE_MESSAGE, error=type(exc).__name__)
+        issue = make_issue(ErrorCode.NUMERICAL_FAILURE, Status.FAIL, NUMERICAL_FAILURE_MESSAGE, stage="evaluation", error=type(exc).__name__)
         return _failure_result(None, cfg, issue, input_hash, failure=TerminationReason.NUMERICAL_FAILURE,
                                declared=bool(project.targets), build_id=build_id)
     finally:

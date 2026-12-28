@@ -315,6 +315,8 @@ def test_total_internal_reflection_and_critical_boundary():
     proj2, _ = _tir_project(-3e-4)
     res2 = run(proj2)
     assert "TIR_BOUNDARY" in issue_codes(res2)
+    boundary = next(i for i in res2.issues if i.code.value == "TIR_BOUNDARY")
+    assert boundary.numerical_context["critical_margin"] == pytest.approx(1 - (1.5 * math.sin(crit - 3e-4)) ** 2)
     arr2 = res2.observations[0].arrivals[0]
     # laser polarization 0 deg = in the plane of incidence (p): independent Fresnel power for glass -> air just below critical
     th_c = math.asin(1.0 / 1.5) - 3e-4

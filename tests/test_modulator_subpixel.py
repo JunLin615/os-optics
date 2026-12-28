@@ -12,6 +12,7 @@ import hashlib
 import io
 import json
 import math
+from dataclasses import replace
 
 import numpy as np
 import pytest
@@ -215,13 +216,12 @@ def _sub(values: np.ndarray, oversampling: tuple[int, int], aperture: tuple[floa
 
 
 @pytest.mark.parametrize("oversampling", [(2, 2), (4, 4), (3, 2)])
-def test_a_piecewise_constant_field_propagates_exactly_as_its_pixels(monkeypatch, oversampling):
+def test_a_piecewise_constant_field_propagates_exactly_as_its_pixels(oversampling):
     """With the same field on every sample of a pixel, the samples' apertures tile the pixel's and their envelopes sum to its
     envelope (``sum_j (a / s) sinc(a alpha / (s lambda)) exp(-i k alpha dx_j) = a sinc(a alpha / lambda)``): the propagating
     integral of the normalization, on the same samples of the lattice period, and the far field equal the per-pixel ones to
     rounding, term by term."""
-    monkeypatch.setattr(kernel, "_zone_samples", lambda evaluations: 64)
-    dev = kernel.device_of(small("LCOS_PHASE", "0.81"))
+    dev = replace(kernel.device_of(small("LCOS_PHASE", "0.81")), limits=kernel.ModulatorFieldLimits(zone_samples=64))
     values = np.random.default_rng(3).normal(size=(12, 16)) + 1j * np.random.default_rng(4).normal(size=(12, 16))
     wavelength, light_dir = 500e-6, (-0.24, 0.24)
     k = math.tau / wavelength

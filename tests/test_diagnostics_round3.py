@@ -232,7 +232,7 @@ def test_the_capture_level_that_decides_an_annulus_is_named_where_it_leaves_ligh
     context = issue.numerical_context
     assert context["setting"] == "capture_min_power_fraction" and context["capture_min_power_fraction"] == 1e-5
     assert 1e-5 < context["annulus_power_beside_bound"] <= 1e-3
-    assert "more than capture_min_power_fraction (1e-05)" in issue.message
+    assert context["pupil_rays_on_area"] == context["pupil_rays_live"] > 0
 
 
 # ------------------------------------------------------------------------------------------------------------------- F4

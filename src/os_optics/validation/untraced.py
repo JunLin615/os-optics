@@ -394,19 +394,14 @@ def probe_budget_issues(probes: Probes, cfg: NumericalConfig,
         # (a notice: an auxiliary analysis ran out of its budget; the planes and surfaces that lost a bound say so)
         paths, steps = probes.own_budget or (cfg.max_paths, cfg.max_trace_steps)
         own: dict[str, int] = {}
-        shown = ""
         if probes.own_budget is not None:
             own = {MAX_PROBE_PATHS: paths, MAX_PROBE_STEPS: steps}
-            shown = (f", the probes' allowance without a power rating or a target that reads their bound; the run's is "
-                     f"{cfg.max_paths} paths and {cfg.max_trace_steps} steps")
         # (the advice of a pass on the run's budget; one that stopped at the allowance's cap says otherwise, decided where
         # the result is assembled: ``probe_budget_advice``)
         issues.append(make_issue(
             ErrorCode.MAX_PATHS, Status.NOT_APPLICABLE,
-            f"the trace budget for following untraced light (ghost reflections, coating transmissions, clipped light, "
-            f"{paths} paths and {steps} steps{shown}) was reached: {skipped} untraced branches and "
-            f"{budget_W:.4g} W were not followed, so a plane no traced beam reaches is not known to be dark where that light "
-            "could arrive", location="untraced_light", phase="untraced_light", budget=list(probes.exhausted), untraced_branches=skipped,
+            f"The probe budget left {budget_W:.4g} W untraced, so a plane that this light could reach may still receive power.",
+            location="untraced_light", phase="untraced_light", budget=list(probes.exhausted), untraced_branches=skipped,
             affected_path_ids=list(probes.affected_path_ids), affected_source_ids=list(probes.affected_source_ids),
             untraced_power_W=budget_W, max_paths=cfg.max_paths, max_trace_steps=cfg.max_trace_steps, **own,
             suggested_action=PROBE_BUDGET_ACTION))
