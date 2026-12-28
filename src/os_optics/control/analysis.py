@@ -87,14 +87,12 @@ def run_control_analysis(project: ProjectSnapshot, cfg: NumericalConfig, request
                                  "known: light toward them was not followed (see the observation planes' untraced causes), so the "
                                  "control analysis is not run",
                                  location="control", detected_fraction=base.detected_fraction, sensor_ids=unknown_ids,
-                                 suggested_action="resolve why the light is not followed (for example an annular beam that a later "
-                                                  "aperture or the sensor's active area cuts), then analyse control"))
+                                 suggested_action="Read the sensor planes' untraced causes in the observation results."))
         return ControlResult(status=Status.UNKNOWN, message=f"sensor readings not known at the nominal state: {named}"), issues
     if spec.compute_sensitivity:
         if base.lost:
             issues.append(make_issue(ErrorCode.BEAM_LOST, Status.FAIL, "the nominal design does not deliver signal to the sensors",
-                                     location="control", detected_fraction=base.detected_fraction,
-                                     suggested_action="fix the nominal optical path before analysing control"))
+                                     location="control", detected_fraction=base.detected_fraction))
         else:
             import numpy as np
 
@@ -102,9 +100,10 @@ def run_control_analysis(project: ProjectSnapshot, cfg: NumericalConfig, request
             weights = np.array([s.weight for s in spec.sensors])
             sensitivity = analyse(weights[:, None] * jr.jacobian, refs, sensor_ids, jr.orders, jr.jacobian, cfg)
             if sensitivity.status is Status.FAIL:
-                issues.append(make_issue(ErrorCode.UNOBSERVABLE_DOF, Status.FAIL, sensitivity.message, location="control",
+                issues.append(make_issue(ErrorCode.UNOBSERVABLE_DOF, Status.FAIL, sensitivity.message,
+                                         location="control", dof_count=len(refs),
                                          unobservable=list(sensitivity.unobservable_actuator_refs), rank=sensitivity.numerical_rank,
-                                         suggested_action="add a sensor that observes the missing DOFs"))
+                                         suggested_action="Inspect numerical_context.unobservable and the sensitivity matrix."))
             elif sensitivity.status is Status.WARNING:
                 issues.append(make_issue(ErrorCode.JACOBIAN_ILL_CONDITIONED, Status.WARNING, sensitivity.message, location="control",
                                          condition_number=sensitivity.condition_number))
@@ -135,8 +134,14 @@ def run_control_analysis(project: ProjectSnapshot, cfg: NumericalConfig, request
             elif label != "RECOVERED":
                 code = {"LOST_UNRECOVERABLE": ErrorCode.CAPTURE_RANGE_INSUFFICIENT, "SATURATED": ErrorCode.DOF_SATURATED,
                         "UNOBSERVABLE": ErrorCode.UNOBSERVABLE_DOF}.get(label, ErrorCode.NOT_RECOVERABLE)
+                facts: dict[str, Any] = {}
+                if code is ErrorCode.UNOBSERVABLE_DOF and sensitivity is not None:
+                    facts.update(dof_count=len(refs), unobservable=list(sensitivity.unobservable_actuator_refs),
+                                 rank=sensitivity.numerical_rank)
+                elif code is ErrorCode.DOF_SATURATED:
+                    facts["saturated_actuators"] = list(out.run.saturated_actuators)
                 issues.append(make_issue(code, Status.FAIL, msg or "disturbance not recovered", location="control",
-                                         outcome=label, disturbance=[f"{k}={v:g}" for k, v in sorted(dist.items())]))
+                                         outcome=label, disturbance=[f"{k}={v:g}" for k, v in sorted(dist.items())], **facts))
     frac = None
     if cases:
         frac = sum(1 for c in cases if c.outcome == "RECOVERED") / len(cases)

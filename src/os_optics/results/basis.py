@@ -81,6 +81,7 @@ from ..contracts.results import (
     TargetResult,
 )
 from ..errors.status import AssumedInput, OmittedPart, QuantityState, ValueKind
+from ..validation.held import GAUSSIAN_KINDS, arrival_field_kinds, value_at as _value_at
 
 _NO_ENTRY = frozenset({QuantityState.KNOWN, QuantityState.KNOWN_ZERO, QuantityState.NOT_APPLICABLE})
 
@@ -99,7 +100,7 @@ def _left_out(value: float, upper_bound: float | None, *, faint_only: bool) -> O
 def _held(scope: Iterable[str], stored: Iterable[ValueBasis]) -> ValueBasis | None:
     """The entry of a plane's power behind the surfaces ``scope`` when beams on it state, in their stored entries, that they
     met the data of some of those surfaces outside its stated range and went on with its values at the nearest stated point
-    (``validation/observations.py`` ``held_basis``): those assumptions and range checks, and ``BEAM_PART_ELSEWHERE`` for the
+    (``validation/held.py`` ``held_basis``): those assumptions and range checks, and ``BEAM_PART_ELSEWHERE`` for the
     other surfaces. ``None`` when no beam states one."""
 
     entries = [entry for entry in stored if any(a.input is AssumedInput.HELD_AT_NEAREST_STATED_POINT for a in entry.assumed)]
@@ -120,7 +121,9 @@ def _plane_power(o: ObservationResult) -> ValueBasis | None:
     scope = sorted({s for a in o.arrivals for s in a.power_out_of_scope_at}
                    | {s for line in o.sampled_light for s in line.power_out_of_scope_at})
     if state is QuantityState.OUT_OF_MODEL_SCOPE or scope:
-        held = _held(scope, (entry for a in o.arrivals if (entry := stored_basis(a, "beam.power_W")) is not None))
+        held = _held(scope, (entry for entry in (
+            *(stored_basis(a, "beam.power_W") for a in o.arrivals),
+            *(stored_basis(line, "power_W") for line in o.sampled_light)) if entry is not None))
         if held is not None:
             return held
         return ValueBasis(kind=ValueKind.ESTIMATE, omitted=(Omitted(part=OmittedPart.BEAM_PART_ELSEWHERE, at=tuple(scope)),))
@@ -372,49 +375,6 @@ def _with_checks(entry: ValueBasis | None, checks: tuple[ValidityCheck, ...]) ->
         return entry
     return merge_bases(entry, ValueBasis(kind=ValueKind.ESTIMATE, validity=tuple(checks), assumed=getattr(checks, "assumed", ())),
                        monotone=None)
-
-
-#: The kinds of quantity a Gaussian beam state's numbers are read as (its radii, waists, Rayleigh ranges, divergences,
-#: curvature radii: ``GEOMETRY_ONLY_METRICS``).
-GAUSSIAN_KINDS = frozenset({"GEOMETRY"})
-_ARRIVAL_PREFIX = "monitor:arrivals[]."
-#: Arrival fields stated in the lab frame that no metric reads by that name: the chief ray's position and direction (the
-#: geometry ``position_u_mm`` / ``direction_cosine_u`` read in the plane's frame).
-_LAB_FRAME_FIELDS = {"beam.position_mm": GAUSSIAN_KINDS, "beam.direction": GAUSSIAN_KINDS}
-def arrival_field_kinds() -> dict[str, frozenset[str]]:
-    """An arrival's numbers beside its power and its Gaussian state, by the path ``monitor()`` gives them (``uv_mm``,
-    ``pupil_rms_radius_mm``, ``polarization_state.s1``, ``beam.optical_path_length_mm`` ...), each with the kinds of
-    quantity the metrics that read it read (``RESULT_FIELDS``, ``metric_quantity_kinds``), and the chief ray's lab-frame
-    position and direction (``GEOMETRY``)."""
-
-    from ..validation.descriptors import RESULT_FIELDS
-    from ..validation.quantity_kinds import metric_quantity_kinds
-
-    kinds: dict[str, set[str]] = {}
-    for metric, paths in RESULT_FIELDS.items():
-        for path in paths:
-            if not path.startswith(_ARRIVAL_PREFIX):
-                continue
-            field = path.removeprefix(_ARRIVAL_PREFIX).split("[", 1)[0]
-            if field.startswith("beam.gaussian.") or field in ("beam.power_W", "detected_power_W"):
-                continue
-            kinds.setdefault(field, set()).update(kind.value for kind in metric_quantity_kinds(metric))
-    return {**{field: frozenset(k) for field, k in sorted(kinds.items()) if k}, **_LAB_FRAME_FIELDS}
-
-
-def _value_at(record: Any, field: str) -> Any:
-    """The number (or vector of numbers) a dotted ``field`` names on ``record``, or ``None``."""
-
-    value = record
-    for name in field.split("."):
-        value = getattr(value, name, None)
-        if value is None:
-            return None
-    if isinstance(value, bool):
-        return None
-    if isinstance(value, (int, float)) or (isinstance(value, tuple) and value and all(isinstance(v, (int, float)) for v in value)):
-        return value
-    return None
 
 
 def scoped_observation(o: ObservationResult, findings: Iterable[Any]) -> ObservationResult:

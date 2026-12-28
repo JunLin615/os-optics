@@ -309,10 +309,20 @@ def test_a_utilization_behind_a_tabulated_lens_not_validated_for_beam_size_is_ou
     util = targets["util"]
     assert (util.status.value, util.value) == ("OUT_OF_MODEL_SCOPE", None)  # rv2 t06b: was PASS 0.0531
     assert "METRIC_NOT_VALIDATED_FOR_ELEMENT" in util.issue_codes and "ML/lens" in util.message
+    assert util.unvalidated_surfaces == ("ML/lens",)
     assert targets["pmin"].status.value == "PASS"  # the power follows its validated transmittance
     (hit,) = _surface(run, "W/S1").hits
     assert hit.status.value == "OUT_OF_MODEL_SCOPE" and hit.reason == "METRIC_NOT_VALIDATED_FOR_ELEMENT"
     assert hit.beam_radius_x_mm is None and hit.peak_irradiance_W_per_cm2 is None and hit.incident_power_W > 0.9
+    assert hit.unvalidated_surfaces == _surface(run, "W/S1").ratings[0].unvalidated_surfaces == ("ML/lens",)
+
+
+def test_unvalidated_power_through_a_tabulated_lens_is_an_estimate():
+    run = run_optical_project(_lens_focus_on_window(["beam_radius_mm"]))
+    (hit,) = _surface(run, "W/S1").hits
+    entry = hit.value_basis["incident_power_W"]
+    assert entry.kind.value == "ESTIMATE" and entry.assumed[0].input.value == "RESPONSE_MODEL_UNVALIDATED"
+    assert entry.assumed[0].at == hit.unvalidated_surfaces == ("ML/lens",)
 
 
 @pytest.mark.parametrize("metrics", [["power_W", "beam_radius_mm"], ["power_W", "beam_radius_x_mm", "beam_radius_y_mm"],
@@ -358,7 +368,7 @@ def test_a_power_target_through_an_attenuator_whose_density_varies_across_the_be
     run = run_optical_project(_gradient_nd_document(with_axicon))
     (issue,) = [i for i in run.result.issues if i.code.value == "ND_DENSITY_VARIES_ACROSS_BEAM"]
     assert issue.status.value == "OUT_OF_MODEL_SCOPE" and issue.numerical_context["od_variation"] > 0.2
-    assert ("pupil rays" in issue.message) == with_axicon
+    assert issue.numerical_context["footprint_basis"] == ("PUPIL_RAYS" if with_axicon else "GAUSSIAN")
     (arrival,) = run.result.observations[0].arrivals
     assert arrival.power_out_of_scope_at == ("ND/attenuator",)
     (target,) = run.result.targets

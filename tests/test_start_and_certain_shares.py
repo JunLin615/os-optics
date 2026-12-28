@@ -393,3 +393,27 @@ def test_a_surface_beside_the_chief_ray_that_pupil_rays_meet_first_bounds_the_pl
     assert arrival.power_out_of_scope_at == () and arrival.power_taken_before_at == ("D/dump",)
     assert truth <= arrival.power_taken_before_upper_W <= 1.5 * truth + 1e-7 * SOURCE_W
     assert result.targets[0].assessment.value == "MET"
+
+
+def test_path_box_limit_leaves_the_unproved_minimum_indeterminate():
+    from os_optics import NumericalConfig
+
+    bowl = _bowl("rotational", 0.36, 0.995e-3)
+    constrained = run(bowl, numerical=NumericalConfig(max_path_boxes=1))
+    assert constrained.targets[0].assessment.value == "INDETERMINATE"
+    assert constrained.manifest.numerical_tolerances["max_path_boxes"] == 1
+    assert run(bowl).targets[0].assessment.value == "UNMET"
+
+
+def test_box_allowance_is_shared_across_visits_and_separate_for_each_path():
+    from types import SimpleNamespace
+
+    from os_optics.optics.rays.operations import TraceAccounting
+
+    paths = {}
+    first, second = SimpleNamespace(path_id="A"), SimpleNamespace(path_id="B")
+    accounting = SimpleNamespace(_boxes=paths)
+    assert TraceAccounting.boxes(accounting, first, 12).take(7)
+    assert not TraceAccounting.boxes(accounting, first, 12).take(6)
+    assert TraceAccounting.boxes(accounting, first, 12).take(5)
+    assert TraceAccounting.boxes(accounting, second, 12).take(12)

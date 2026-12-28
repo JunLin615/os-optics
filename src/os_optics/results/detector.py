@@ -65,7 +65,7 @@ from typing import Any
 import numpy as np
 from pydantic import ValidationError
 
-from .._vendor.shared_contracts.optical_design.detector import MAX_DETECTOR_PIXELS, DetectorModelV1
+from .._vendor.shared_contracts.optical_design.detector import DetectorModelV1
 from ..validation.detection import ELEMENTARY_CHARGE_C, dark_floor, noise_bandwidth_Hz, responsivity_A_per_W
 from .handoff import mark_quantities
 from .quantity import (
@@ -331,8 +331,11 @@ def _pixel_power(map_: np.ndarray, grid: dict[str, Any], model: DetectorModelV1)
     if count is None:
         fitting = [int((min(span[1] - c, c - span[0]) + tolerance) // (0.5 * p)) for span, c, p in zip((u_span, v_span), center, pitch)]
         count = (fitting[0], fitting[1])
-        if not all(1 <= n <= MAX_DETECTOR_PIXELS for n in count):
-            return None, None, f"{count[0]} x {count[1]} pixels of this pitch fit the grid; state pixel_count from 1 to {MAX_DETECTOR_PIXELS}, or read another map"
+        maximum = model.limits.pixel_count
+        if min(count) < 1 or max(count) > maximum:
+            hint = "raise work_limits.pixel_count or " if min(count) >= 1 else ""
+            return None, None, (f"{count[0]} x {count[1]} pixels of this pitch fit the grid. "
+                                f"State pixel_count from 1 to {maximum}, {hint}read another map.")
     active = [p * math.sqrt(model.fill_factor) for p in pitch]  # type: ignore[arg-type]
     u_center = center[0] + (np.arange(count[0]) - 0.5 * (count[0] - 1)) * pitch[0]
     v_center = center[1] + (np.arange(count[1]) - 0.5 * (count[1] - 1)) * pitch[1]
@@ -569,6 +572,7 @@ def detector_response(irradiance: dict[str, Any], detector: Any, composition: st
         "wavelength_nm": wavelength_nm, "composition": chosen, "coherent_reason": irradiance.get("coherent_reason"),
         "irradiance_model": irradiance.get("model"), "observation_id": irradiance.get("observation_id"),
         "irradiance_grid": {key: grid[key] for key in ("u_mm", "v_mm", "shape", "order") if key in grid},
+        **({"work_limits": model.work_limits.model_dump()} if model.work_limits is not None else {}),
         "inputs": inputs, "pixels": pixels, "quantities": quantities, "unavailable_quantities": unavailable_names,
         "bounded_quantities": sorted(name for name, q in quantities.items() if q["status"] == BOUNDED), **omitted,
         "totals": totals,

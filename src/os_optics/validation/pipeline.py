@@ -90,7 +90,7 @@ from .lens_bodies import LensHolds, held_light, lens_bodies
 from .metrics import PAIR_METRICS, UNTRACED_BOUND_METRICS, MetricValue, assess_targets, detection_left_out_W, measure_targets
 from .pair_selection import plane_pairs, same_wavelength_pair_count
 from .outcome import quantity_state_of, result_outcome
-from .power import PARTIAL_CROSSING_PLACEMENT, build_power_budget
+from .power import build_power_budget
 from .observations import (
     attribute_power_floor,
     build_observation_results,
@@ -124,9 +124,6 @@ from .window_bound import surface_room
 from .polarization_mixture import with_polarization_mixtures
 from ..optics.polarization.partial import GROUP_MARK, component_pair
 
-#: The most deeper probe passes a run makes to follow light left out as negligible where it alone keeps a power-rating
-#: comparison from being decided (``validation/exposures.py``: ``ExposureOutcome.deeper_levels``).
-MAX_DEEPER_PASSES = 4
 #: Notices (status NOT_APPLICABLE: no effect on the run's status) the manifest's ``warnings`` list too.
 MANIFEST_NOTICE_CODES = frozenset({ErrorCode.POWER_RATING_EXCEEDED, ErrorCode.EXPOSURE_BOUND_WITHHELD})
 MAX_REPORTED_CONTRACT_ERRORS = 20  # first N pydantic errors are echoed in the INVALID_INPUT issue
@@ -814,7 +811,7 @@ def _exposures(trace, scene, library, cfg, project, watch, surface_hits, power_b
     exposure = build_exposure_report(surface_hits, project, cfg, power_budget, untraced, metric_scope, media, gains,
                                      room, converters, held)
     passes = 0
-    while untraced is not None and exposure.deeper_levels and passes < MAX_DEEPER_PASSES:
+    while untraced is not None and exposure.deeper_levels and passes < cfg.max_deeper_passes:
         # light left out as negligible alone keeps a rating comparison from being decided (its diffraction limit, or its
         # share of the light for a condition): follow those lines' light deeper, down to the level the decision needs,
         # and rebuild the exposures -- unless a pass runs out of its budget, meets light whose fate it cannot follow, or
@@ -1222,10 +1219,10 @@ def _surface_profiles(scene: Scene, solver: dict[str, SolverRecord]) -> tuple[tu
         if non_converged_rays:
             issues.append(make_issue(
                 ErrorCode.SAG_INTERSECTION_NOT_CONVERGED, Status.UNKNOWN,
-                f"the intersection of {non_converged_rays} ray(s) with {surface.surface_id} did not converge within "
-                f"{max_iterations} steps: those rays continued as if they missed the surface",
-                location=f"surface:{surface.surface_id}", non_converged_rays=non_converged_rays,
-                suggested_action="raise sag_max_iterations in the numerical configuration, or reduce the shape's steepest terms"))
+                f"the solver treated {non_converged_rays} unresolved ray-surface intersections as misses "
+                f"after up to {max_iterations} refinement steps",
+                location=f"surface:{surface.surface_id}", non_converged_rays=non_converged_rays, max_iterations=max_iterations,
+                suggested_action="Raise sag_max_iterations in the numerical configuration."))
     return tuple(profiles), issues
 
 
@@ -1496,7 +1493,7 @@ ISSUE_BOUNDS_NOT_COMPUTED = ("whether light the trace does not follow reaches th
                              "run the plane bounds)")
 PARTIAL_BOUNDS_NOT_COMPUTED = ("its power there, and whether light the trace does not follow reaches the plane, were not computed "
                                "(the evaluation did not run the plane bounds)")
-PARTIAL_BOUNDS_ACTION = f"{PARTIAL_CROSSING_PLACEMENT}; evaluate with {PLANE_BOUNDS} for the upper bound of the power there"
+PARTIAL_BOUNDS_ACTION = f"Evaluate with {PLANE_BOUNDS} for the upper bound of the power there"
 
 
 def _partial_crossings(trace: TraceOutput) -> dict[str, tuple[str | None, ...]]:

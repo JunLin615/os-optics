@@ -830,7 +830,7 @@
           mesh.userData.markMaterial = mark;
           self.apertureMeshes.push(mesh);
         }
-        if (m.finish.studio_lit && glass && part.outlines) return;  // this surface's outline is the document's (buildOutlines)
+        if (part.finding_outline || (m.finish.studio_lit && glass && part.outlines)) return;  // this surface's outline is the document's (buildOutlines)
         var shading = self.doc.shading;
         var edgeColor = glass ? srgb(shading.glass_edge) : srgb(m.rgb.map(function (c) { return c * 0.38; }));
         var edges = new T.LineSegments(new T.EdgesGeometry(geometry, EDGE_ANGLE_DEG),
@@ -861,7 +861,7 @@
     });
   };
 
-  // One see-through surface's outline: its real edges always, and per view the edges where it turns away from the eye. That
+  // A highlighted part or see-through surface: its real edges always, and per view the edges where it turns away from the eye. That
   // silhouette is the curved outline of a face against what lies behind it (the rasteriser draws the same one).
   Viewer.prototype.buildOutline = function (entry, o) {
     var s = this.doc.shading;
@@ -871,9 +871,16 @@
     var line = new T.LineSegments(geometry, new T.LineBasicMaterial({
       color: srgb(s.glass_edge), transparent: true, depthWrite: false, opacity: s.glass_edge_alpha * (o.faint ? s.faint_edge_share : 1)
     }));
-    this.glassEdgeMaterials.push({ material: line.material, share: o.faint ? s.faint_edge_share : 1 });
+    if (entry.doc.finding_outline) {
+      line.material.color.copy(srgb(entry.doc.finding_outline));
+      line.material.opacity = 1;
+      line.material.depthTest = false;
+      line.userData.finding = true;
+    } else {
+      this.glassEdgeMaterials.push({ material: line.material, share: o.faint ? s.faint_edge_share : 1 });
+    }
     line.frustumCulled = false;
-    line.renderOrder = 3;
+    line.renderOrder = line.userData.finding ? 6 : 3;
     line.userData.surfaceId = o.surface || null;
     entry.group.add(line);
     entry.edges.push(line);
@@ -1456,7 +1463,7 @@
       var off = self.hiddenSurfaces[p.doc.id] || {};
       p.group.visible = !hidden;
       p.meshes.forEach(function (m) { m.visible = !(m.userData.surfaceId && off[m.userData.surfaceId]); });
-      p.edges.forEach(function (e) { e.visible = self.showEdges && !(e.userData.surfaceId && off[e.userData.surfaceId]); });
+      p.edges.forEach(function (e) { e.visible = (self.showEdges || e.userData.finding === true) && !(e.userData.surfaceId && off[e.userData.surfaceId]); });
       p.ghosts.forEach(function (e) { e.visible = self.showEdges; });
     });
     this.markerObjects.forEach(function (m) { m.mesh.visible = self.mode !== "spaced" && !self.hiddenClasses[m.doc["class"]]; });

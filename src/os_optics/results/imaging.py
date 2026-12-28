@@ -93,7 +93,7 @@ from ..analysis import completed, document
 from ..contracts.analysis import AnalysisResultV1, Convergence, ConvergenceMethod, ModelBasis, Quantity, QuantityScope, ValidityCheck
 from ..contracts.basis import Assumed, ValueBasis, merge_bases
 from ..contracts.geometry import Pose3D
-from ..contracts.imaging import LAUNCH_SEARCH_DEFAULT_RADII, MAX_LAUNCH_GRID, MAX_PSF_SAMPLES, ImagingRequestV1
+from ..contracts.imaging import LAUNCH_SEARCH_DEFAULT_RADII, ImagingRequestV1
 from ..contracts.request import ValidationRequest
 from ..contracts.results import ObservationResult, OutsideCrossing
 from ..diffraction.metrics import maximize, radius_for_fraction
@@ -122,7 +122,7 @@ from .imaging_otf import (
 )
 from .imaging_trace import RIM_SAMPLES, FieldRays, launch_grid, trace_fields
 from .model import ResultsError
-from .own_rays import NOT_CHECKED_KEY, OwnRays, beyond
+from .own_rays import NOT_CHECKED_KEY, OwnRays, beyond, held_marks
 from .pupil_field import SCALAR_SINE_LIMIT
 from .pupil_transfer import _aim
 
@@ -1164,6 +1164,7 @@ class ImagingAnalysis:
         # (the pupil rays of this analysis's own traces, beside the run's beams the findings judge)
         own = self.own_rays.of_scopes(_scopes([rays for rays in read if rays is not None]), source, index, wavelength)
         marks += scope_marks(beyond([{"code": code, "validity": [c.model_dump(mode="json") for c in checks]} for code, _, checks in marks], own))
+        marks += held_marks(h for rays in read if rays is not None for h in rays.held)
         if marks:
             quantities[start:] = [outside_model(q, marks) for q in quantities[start:]]
             # A withheld curve has no number to which a value_basis could attach. Preserve
@@ -1322,7 +1323,7 @@ def _analyse_field(results: Any, monitor: str, request: ImagingRequestV1, plane:
             traced = trace(radius, count)
     # (the doubled grid, traced only for the convergence evidence)
     check = request.convergence
-    finer = trace(radius, min(2 * count, 2 * MAX_LAUNCH_GRID)) if check else traced
+    finer = trace(radius, 2 * count) if check else traced
     if (traced is not None and traced.problem == PUPIL_RAYS_MISSING) or (finer is not None and finer.problem == PUPIL_RAYS_MISSING):
         add("field", "imaging field", None, None, basis=GEOMETRIC_MODEL_ID, state=QuantityState.OUT_OF_MODEL_SCOPE,
             reason=PUPIL_RAYS_MISSING,
@@ -1395,8 +1396,8 @@ def _analyse_field(results: Any, monitor: str, request: ImagingRequestV1, plane:
         max(WINDOW_AIRY_RADII * airy / max(fine_level.incidence_cosine, MIN_IMAGE_SINE), WINDOW_SPOT_FACTOR * fine_level.spot_reach)
     samples = request.psf_samples
     # (doubled until the map resolves the cut-off, the last step to the limit rather than stopping short of it)
-    while samples / (4.0 * half) < cutoff and samples < MAX_PSF_SAMPLES:
-        samples = min(2 * samples, MAX_PSF_SAMPLES)
+    while samples / (4.0 * half) < cutoff and samples < request.limits.psf_samples:
+        samples = min(2 * samples, request.limits.psf_samples)
     nyquist = samples / (4.0 * half)
     frequencies = np.array(request.frequencies_cyc_per_mm, dtype=np.float64) if request.frequencies_cyc_per_mm is not None else \
         np.linspace(0.0, cutoff, MTF_STEPS + 1)
@@ -1635,8 +1636,8 @@ def _combined_image(spectrum: Spectrum, request: ImagingRequestV1, monitor: str,
     half = (request.psf_half_width_um / MM_TO_UM if request.psf_half_width_um is not None else max(spread.half_mm for spread in spreads) + shift)
     cutoff = max(spread.evidence["cutoff_cyc_per_mm"] for spread in spreads)
     samples = request.psf_samples
-    while samples / (4.0 * half) < cutoff and samples < MAX_PSF_SAMPLES:
-        samples = min(2 * samples, MAX_PSF_SAMPLES)
+    while samples / (4.0 * half) < cutoff and samples < request.limits.psf_samples:
+        samples = min(2 * samples, request.limits.psf_samples)
     pitch = 2.0 * half / samples
     a = (np.arange(samples) - samples // 2) * pitch
     refine = f"launch_grid {request.launch_grid} doubled"

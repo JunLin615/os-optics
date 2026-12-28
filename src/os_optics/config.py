@@ -253,6 +253,38 @@ class NumericalConfig(BaseModel):
         "may have; a surface with more is refused."
     )
 
+    max_lower_boxes: int = Field(
+        1_500_000, strict=True, ge=1, le=MAX_EXACT_JSON_INTEGER, description="Boxes across the whole leg for one refinement of a possible surface crossing."
+    )
+    max_region_boxes: int = Field(
+        600_000, strict=True, ge=1, le=MAX_EXACT_JSON_INTEGER, description="Boxes examined in a sag surface region before using a coarser bound."
+    )
+    max_path_boxes: int = Field(
+        96_000_000, strict=True, ge=1, le=MAX_EXACT_JSON_INTEGER, description="Boxes examined over all surface crossing bounds on one beam path."
+    )
+    max_deeper_passes: int = Field(
+        4, strict=True, ge=1, le=MAX_EXACT_JSON_INTEGER, description="Extra probe passes to decide a power rating limited by faint light."
+    )
+
+    max_emitter_samples: int = Field(
+        65_536, strict=True, ge=1, le=MAX_EXACT_JSON_INTEGER, description="Sampled rays per emitter spectral line."
+    )
+    max_density_lines: int = Field(
+        256, strict=True, ge=1, le=MAX_EXACT_JSON_INTEGER, description="Quadrature lines per continuous spectrum."
+    )
+    max_density_rows: int = Field(
+        4096, strict=True, ge=1, le=MAX_EXACT_JSON_INTEGER, description="Input rows per tabulated spectral density."
+    )
+    max_source_grid_samples: int = Field(
+        256, strict=True, ge=1, le=MAX_EXACT_JSON_INTEGER, description="Points per axis of a sampled intensity or field grid."
+    )
+    max_speckle_grid_samples: int = Field(
+        1024, strict=True, ge=1, le=MAX_EXACT_JSON_INTEGER, description="Points per axis of a generated speckle field."
+    )
+    max_speckle_realizations: int = Field(
+        256, strict=True, ge=1, le=MAX_EXACT_JSON_INTEGER, description="Realizations per speckle source."
+    )
+
     # ---- power ratings (caller settings: the windows within which a rating's test condition counts as matched) -------
     rating_wavelength_tol_rel: float = Field(
         0.02, ge=0, le=1, description="Relative distance from a rating's test wavelength within which the light's matches it."

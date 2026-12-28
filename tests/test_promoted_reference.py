@@ -208,8 +208,8 @@ def test_the_pupil_sampling_is_a_project_setting_bound_into_the_engine_input():
     assert arrival.pupil_ray_count == 16 * 24
     fields = json_api.capabilities()["compute_budget"]["fields"]
     # (the budgets' common ceiling, JSON's integer range: the run monitor, not the contract, bounds a run's size)
-    assert fields["pupil_ring_count"] == {"minimum": 1, "maximum": 2**53 - 1, "default": 8}
-    assert fields["pupil_points_per_ring"] == {"minimum": 1, "maximum": 2**53 - 1, "default": 12}
+    assert fields["pupil_ring_count"].items() >= {"minimum": 1, "maximum": 2**53 - 1, "default": 8}.items()
+    assert fields["pupil_points_per_ring"].items() >= {"minimum": 1, "maximum": 2**53 - 1, "default": 12}.items()
     assert ComputeBudgetV1.model_validate({"pupil_ring_count": 65, "pupil_points_per_ring": 257}).overrides() == {
         "pupil_ring_count": 65, "pupil_points_per_ring": 257}
     for name, bad in (("pupil_ring_count", 2**53), ("pupil_points_per_ring", 2**53), ("pupil_ring_count", 0)):

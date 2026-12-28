@@ -27,13 +27,10 @@ from typing import ClassVar, Literal
 from pydantic import Field, model_validator
 
 from ..base import OmitAbsentFields, StrictContractModel
+from ..common.work_limits import WorkLimits, limit
 
-#: How many rows a quantum-efficiency table may hold.
-MAX_QE_ROWS = 4096
 #: The largest ADC a detector may state.
 MAX_BIT_DEPTH = 32
-#: The most pixels per axis of a detector.
-MAX_DETECTOR_PIXELS = 4096
 
 
 class CharacterizationSourceV1(StrictContractModel):
@@ -61,7 +58,7 @@ class QuantumEfficiencyTableV1(OmitAbsentFields, StrictContractModel):
     _omit_when_none: ClassVar[tuple[str, ...]] = ("source",)
 
     rows: tuple[QuantumEfficiencyRowV1, ...] = Field(
-        min_length=1, max_length=MAX_QE_ROWS, description="Rows in strictly increasing wavelength. One row holds at its wavelength only.")
+        min_length=1, description="Rows in strictly increasing wavelength. One row holds at its wavelength only.")
     source: CharacterizationSourceV1 | None = Field(None, description="Where the table comes from. Omitted: not stated.")
 
     @model_validator(mode="after")
@@ -129,11 +126,24 @@ class DetectorElectricalV1(OmitAbsentFields, StrictContractModel):
         return self
 
 
+class DetectorLimits(WorkLimits):
+    pixel_count: int = limit(4096, "Pixels per axis, whether stated or fitted to an irradiance map.",
+                             "Each float64 pixel map uses 8 × U × V bytes. Integration also needs weights per pixel and input sample on each axis.")
+    qe_rows: int = limit(4096, "Rows in the quantum efficiency table.",
+                         "The interpolation arrays require two float64 values per row (16 bytes) in addition to the input records.")
+
+
 class DetectorModelV1(OmitAbsentFields, StrictContractModel):
     """A detector as stated (module docstring): any parameter may be left out."""
 
     # Serialized only when given: a document without it keeps its earlier payload and hash.
-    _omit_when_none: ClassVar[tuple[str, ...]] = ("electrical",)
+    _omit_when_none: ClassVar[tuple[str, ...]] = ("electrical", "work_limits")
+
+    work_limits: DetectorLimits | None = Field(None, description="Override selected detector array and table size limits.")
+
+    @property
+    def limits(self) -> DetectorLimits:
+        return self.work_limits or DetectorLimits()
 
     quantum_efficiency: QuantumEfficiencyTableV1 | None = Field(None, description="Quantum efficiency over wavelength.")
     exposure_s: float | None = Field(None, gt=0, description="Exposure time in s.")
@@ -157,6 +167,10 @@ class DetectorModelV1(OmitAbsentFields, StrictContractModel):
     def _consistent(self) -> DetectorModelV1:
         if self.pixel_pitch_mm is not None and not all(p > 0 for p in self.pixel_pitch_mm):
             raise ValueError("pixel_pitch_mm must be two positive numbers")
-        if self.pixel_count is not None and not all(1 <= n <= MAX_DETECTOR_PIXELS for n in self.pixel_count):
-            raise ValueError(f"pixel_count must be two whole numbers from 1 to {MAX_DETECTOR_PIXELS}")
+        if self.pixel_count is not None:
+            if min(self.pixel_count) < 1:
+                raise ValueError("pixel_count must be two positive whole numbers")
+            self.limits.check(pixel_count=max(self.pixel_count))
+        if self.quantum_efficiency is not None:
+            self.limits.check(qe_rows=len(self.quantum_efficiency.rows))
         return self

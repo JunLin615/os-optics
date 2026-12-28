@@ -14,8 +14,8 @@ emitters in two steps:
    ``ExtendedEmitter`` (none when it emits nothing). The emission is linear in ``P_ex``: between two ends the emitter carries
    the least, and what the rest may add is booked on its lines as power of unknown fate (``SOURCE_NOT_DERIVED``,
    ``validation/sampled_light.py``), so every reading of the emission is a lower bound with a stated part left out. A power
-   without an upper end, or out of model scope, refuses the Project (``SAMPLE_EXCITATION_NOT_KNOWN``): the emission is never
-   guessed. A sample outside its model's validity limit (absorbance
+   without an upper end still gives a lower end. Where the excitation itself is outside the model, that end is
+   zero. The record and its lines say why their upper end is open. A sample outside its model's validity limit (absorbance
    above 0.1; a Raman scattered share above 0.01) is computed by the same formulas and its record carries the exceeded
    condition (``SampleEmission.validity``).
 
@@ -90,12 +90,13 @@ def _match(a: float, b: float) -> bool:
 
 @dataclass(frozen=True)
 class Excitation:
-    """The excitation power on a plane: known (``most_W`` ``None``), or between ``least_W`` and ``most_W``; ``by_source``: the traced
-    power each source delivers."""
+    """The lowest supported excitation and each source's traced share. For uncertain excitation,
+    ``most_W`` bounds it above or ``unbounded_reason`` says why no upper end is available."""
 
     least_W: float
     most_W: float | None
     by_source: dict[str, float]
+    unbounded_reason: str | None = None
 
 
 def _traced_excitation(obs: ObservationResult, wavelength_nm: float) -> tuple[SpectralPower, Excitation] | str:
@@ -137,18 +138,19 @@ def _traced_excitation(obs: ObservationResult, wavelength_nm: float) -> tuple[Sp
 
 
 def excitation_at(obs: ObservationResult, wavelength_nm: float) -> Excitation | str:
-    """The excitation of ``wavelength_nm`` on ``obs``, or why it has no two ends."""
+    """The excitation lower end and, when established, its upper end. A missing wavelength is a bad reference."""
 
     found = _traced_excitation(obs, wavelength_nm)
     if isinstance(found, str):
+        if any(_match(e.wavelength_nm, wavelength_nm) for e in obs.power_by_wavelength):
+            return Excitation(0.0, None, {}, found)
         return found
     entry, traced = found
     if entry.complete and entry.power_W is not None:
         return traced
     if obs.power_upper_bound_W is None:
-        return (f"the power of {wavelength_nm} nm arriving at the plane is not complete: {entry.untraced_power_W:.4g} W of it is not followed, and "
-                "nothing bounds how much crosses the plane, since light may cross a plane that does not absorb again and again; an absorbing "
-                "excitation plane receives it once (behind the sample, where the emission has to come back past the plane)")
+        return replace(traced, most_W=None, unbounded_reason=(
+            f"the power at {wavelength_nm:g} nm is incomplete and the excitation plane has no upper bound"))
     # (the bound is the plane's: what it holds beyond the traced light of every wavelength may all be excitation)
     return replace(traced, most_W=(entry.power_W or 0.0) + max(0.0, obs.power_upper_bound_W - (obs.total_power_W or 0.0)))
 
@@ -208,7 +210,8 @@ def emission_record(model: Any, excitation: Excitation, input_hash: str, resolut
         process=process, model=text, excitation_observation_id=model.excitation.observation_id, excitation_wavelength_nm=wavelength,
         excitation_power_W=excitation_W, excitation_power_resolution_W=resolution_W, excitation_photon_rate_per_s=rate,
         excitation_by_source=tuple(SampleExcitationShare(source_id=s, power_W=p) for s, p in excitation.by_source.items()),
-        excitation_input_hash=input_hash, lines=tuple(lines), emitted_power_W=math.fsum(line.power_W for line in lines),
+        excitation_input_hash=input_hash, excitation_unbounded_reason=excitation.unbounded_reason,
+        lines=tuple(lines), emitted_power_W=math.fsum(line.power_W for line in lines),
         emitted_photon_rate_per_s=math.fsum(line.photon_rate_per_s for line in lines), validity=model_validity(model, instance_id),
         **({} if most_W is None else {"excitation_power_max_W": most_W}), **extra)
 
@@ -244,7 +247,8 @@ def _lock_in_shares(lock_in: Any, records: dict[str, SampleEmission]) -> tuple[M
     sources = [ModulatedSource(source_id=s, fraction=1.0) for s in lock_in.modulation.source_ids]
     for instance_id, record in records.items():
         # (of the traced excitation: with an upper end beside it, the light that may add is not counted in either)
-        excited_W = record.excitation_power_W if record.excitation_power_max_W is None else math.fsum(s.power_W for s in record.excitation_by_source)
+        known = record.excitation_power_max_W is None and not record.excitation_unbounded_reason
+        excited_W = record.excitation_power_W if known else math.fsum(s.power_W for s in record.excitation_by_source)
         if instance_id in named or excited_W <= 0.0:
             continue
         share = math.fsum(s.power_W for s in record.excitation_by_source if s.source_id in named) / excited_W
@@ -338,11 +342,14 @@ def check_excitation(request: ValidationRequest, result: ValidationResult) -> No
         obs = observations.get(record.excitation_observation_id)
         found = "the plane is not in the run" if obs is None else _traced_excitation(obs, record.excitation_wavelength_nm)
         # (the emission's own light opens the plane's bound: what may add to the excitation is read from its own wavelength)
+        if record.excitation_unbounded_reason and record.excitation_power_W == 0.0:
+            continue  # The sample launched nothing, so there is no derived power to verify.
         power = None if isinstance(found, str) else found[1].least_W
         may_add = 0.0 if isinstance(found, str) or found[0].complete else found[0].untraced_power_W or 0.0
         expected, most = record.excitation_power_W, record.excitation_power_max_W
         if (power is None or abs(power - expected) > EXCITATION_REPEAT_RTOL * max(abs(expected), abs(power))
-                or may_add > 0.0 and (most is None or (found[0].power_W or 0.0) + may_add > most * (1.0 + EXCITATION_REPEAT_RTOL))):
+                or may_add > 0.0 and not record.excitation_unbounded_reason
+                and (most is None or (found[0].power_W or 0.0) + may_add > most * (1.0 + EXCITATION_REPEAT_RTOL))):
             problems.append(LocalRunProblem(
                 LocalRunErrorCode.SAMPLE_EXCITATION_NOT_KNOWN,
                 f"the run with the samples' emission delivers {power!r} W ({may_add!r} W more may arrive) of {record.excitation_wavelength_nm} nm to observation "

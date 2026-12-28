@@ -32,6 +32,8 @@ import numpy as np
 import pytest
 from local_helpers import ALONG_X, PCX_F100, catalog_document, element, plane, project, run as _fixture_run, source
 
+from surface_fact_helpers import assert_facts
+
 from os_optics.errors import ErrorCode
 from os_optics.local.errors import LocalRunError
 from os_optics.optics.fields.source_fields import (
@@ -322,12 +324,14 @@ def test_an_undersampled_or_evanescent_field_is_not_traced_and_the_run_completes
     steep = (1.8 * np.add.outer(np.zeros(n), np.arange(n))).tolist()  # 1.8 rad per grid point along x
     flat = np.ones((n, n)).tolist()
     issue = _untraced_field(run(project([_component(_field(flat, steep, pitch))], [plane("P", (5.0, 0.0, 0.0))])), "SOURCE_FIELD_UNDERSAMPLED")
-    assert "1.8 rad" in issue.message and issue.numerical_context["largest_phase_step_rad"] == pytest.approx(1.8, abs=1e-12)
+    assert_facts(issue, pitch_mm=[pitch, pitch], realizations=1, realization=0,
+                 largest_phase_step_rad=pytest.approx(1.8, abs=1e-12), phase_step_limit_rad=math.pi / 2)
     tiny = 0.0002
     diagonal = (1.5 * np.add.outer(np.arange(n), np.arange(n))).tolist()  # |grad| = 1.5 sqrt(2) / 0.2 um > 2 pi / 633 nm
     issue = _untraced_field(run(project([_component(_field(flat, diagonal, tiny))], [plane("P", (5.0, 0.0, 0.0))])), "SOURCE_FIELD_EVANESCENT")
     # 1.5 sqrt 2 rad per 0.2 um against k = 2 pi / 633 nm (in vacuum; air's index differs by 3e-4)
-    assert issue.numerical_context["largest_transverse_sine"] == pytest.approx(1.5 * math.sqrt(2.0) / tiny / (2.0 * math.pi / LAM_MM), rel=1e-3)
+    assert_facts(issue, pitch_mm=[tiny, tiny], realizations=1,
+                 largest_transverse_sine=pytest.approx(1.5 * math.sqrt(2.0) / tiny / (2.0 * math.pi / LAM_MM), rel=1e-3))
     assert ErrorCode.SOURCE_FIELD_UNDERSAMPLED.value == "SOURCE_FIELD_UNDERSAMPLED"
 
 
@@ -891,8 +895,7 @@ def test_rays_never_leave_evanescent_and_unchecked_phases_are_not_traced():
     issue = _untraced_field(run(project([_component(_field(amplitude.tolist(), phase.tolist(), pitch, rays=4096))],
                                         [plane("P", (0.01, 0.0, 0.0))])), "SOURCE_FIELD_EVANESCENT")
     sine = math.sqrt(2.0) * LAM_MM / (2.0 * pitch)  # (in vacuum; air's index differs by 3e-4)
-    reported = float(issue.message.split("phase gradient reaches ")[1].split(" ")[0])
-    assert reported == pytest.approx(sine, rel=1e-3) and issue.numerical_context["largest_transverse_sine"] == pytest.approx(sine, rel=1e-3)
+    assert issue.numerical_context["largest_transverse_sine"] == pytest.approx(sine, rel=1e-3)
     pattern = PatternG(kind="field", grid=SourceGrid(count, count, pitch, pitch), interpolation="PIECEWISE_CONSTANT",
                        weights=amplitude ** 2, phase=phase, jones=np.array([1.0 + 0j, 0j]))
     emitter = EmitterG("E", "E", np.zeros(3), np.array([0.0, 0.0, 1.0]), np.array([1.0, 0.0, 0.0]), np.array([0.0, 1.0, 0.0]),
@@ -975,3 +978,28 @@ def test_a_weak_diffuser_is_not_reported_as_fully_developed_speckle():
         if not developed:
             assert _value(doc, "unscattered_power_share") == pytest.approx(math.exp(-sigma * sigma), abs=0.01)
             assert "fully developed" in _quantity(doc, "contrast").message
+
+
+@pytest.mark.parametrize(("key", "count", "model"), [
+    ("max_emitter_samples", 131072, _intensity([[1.0]], 0.01, rays=131072)),
+    ("max_source_grid_samples", 257, _intensity([[1.0] * 257], 0.01)),
+    ("max_speckle_grid_samples", 1025, {**_speckle(1), "grid": {"column_count": 1025, "row_count": 4, "pitch_mm": [0.01, 0.01]}}),
+    ("max_speckle_realizations", 257, _speckle(257)),
+])
+def test_source_budgets_can_be_raised_before_sampling(key, count, model):
+    from os_optics.local import lower_project
+
+    doc = project([_component(model)], [plane("P", (1.0, 0.0, 0.0))])
+    with pytest.raises(LocalRunError, match=key):
+        lower_project(doc, catalog=None)
+    doc["compute_budget"] = {key: count}
+    request = lower_project(doc, catalog=None).request
+    assert getattr(request.configuration.numerical, key) == count
+
+
+def test_the_last_realization_seed_must_still_be_an_exact_json_integer():
+    from os_optics._vendor.shared_contracts.optical_design.source import SpeckleSourceV1
+
+    SpeckleSourceV1.model_validate(_speckle(2, seed=2**53 - 2))
+    with pytest.raises(ValueError, match="realization seed"):
+        SpeckleSourceV1.model_validate(_speckle(3, seed=2**53 - 2))

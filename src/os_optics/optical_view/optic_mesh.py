@@ -664,7 +664,7 @@ def _sequence(geom: OpticBodyGeometryV1, tolerance: float) -> BodyDrawing:
         if mesh.undefined:
             facts["profile_domain_limit_mm"] = profile.domain_rho
         drawing.surfaces.append(SurfaceDrawing(surface, mesh.meshes, facts))
-    if len(geom.surfaces) == 1:  # one coated surface; its substrate (not modelled) is the rest of the design body
+    if len(geom.surfaces) == 1 and not geom.surfaces[0].substrate_free:
         (surface,), (mesh,) = geom.surfaces, drawn
         z_min, z_max = _design_extent_z(geom)
         vertex = surface.vertex_z_mm or 0.0

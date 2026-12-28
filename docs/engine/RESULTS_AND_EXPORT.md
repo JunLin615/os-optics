@@ -11,6 +11,10 @@ ghost and field analyses trace the run's own request again with their own sampli
 | `ray_data.json` | `opensci.ray_data` 2.1: per beam path, the chief ray and every pupil ray at each step of the trace (source or branch point, every surface reached): point, direction, optical path length, surface id; ring layout, launch offsets, equal power weight, how each ray ended. Bound to the result by `input_hash` / `trace_hash` |
 | `manifest.json` | schema 1.3: status, optional `inputs_not_simulated`, identities (`engine_run.engine_package`: the distribution that produced the run, `os-optics`), every file with its SHA-256, the ray data's trace hash; a 1.1 manifest (os-optics 0.10.0 / 0.11.0, without `engine_package`) still verifies |
 
+The JSON schema summarizes the model for each record. For the return screen's stop conditions and work counters,
+see `help(os_optics.contracts.outcome.ReturnAnalysisRecord)`. For the derivation and validity of a conversion,
+see `help(os_optics.contracts.results.NonlinearConversionResult)`. These docstrings ship with the Engine.
+
 The [run summary](../../src/os_optics/local/run.py) and [manifest](../../src/os_optics/local/artifacts.py) share a
 top-level `status_note`. It explains why a passing target can appear beside a more severe run status. The summary's
 `engine_status` matches `status.simulation_status` in the manifest. The summary's `status` matches
@@ -225,6 +229,107 @@ os-optics export KIND RUN --format csv|jsonl|json|npz [--out FILE] [--monitor ID
 
 Output is JSON. Exit codes: 0 answered, 2 a wavefront / irradiance the run cannot support (JSON with `status`
 `UNAVAILABLE` and a `reason`), 64 usage error, unreadable run directory, unknown monitor or path.
+
+## Exit codes and exceptions
+
+[Exit contract implementation](../../src/os_optics/cli_exit.py) ·
+[CLI contract tests](../../tests/test_exit_contract.py) ·
+[Execution and requirement tests](../../tests/test_result_contract.py)
+
+Exit codes of `project run`, `workspace run`, `validate` and `project evaluate` follow `--status-contract` (default
+`requirements`, for `project evaluate` by its selection as below; the environment variable `OS_OPTICS_STATUS_CONTRACT` sets it for scripts that cannot change their
+command line). The JSON summary of `project run` and `workspace run` and the reply of `project evaluate` name the
+contract used as `exit_contract`; `validate` prints the Engine result itself. Under `requirements` the code reads the
+execution and the lists of the requirement record, nothing else.
+
+| Contract | 0 | 1 | 2 | 3 |
+|---|---|---|---|---|
+| `requirements` (default) | the calculation completed and no assessed target is `UNMET`, `INDETERMINATE` or `NOT_APPLICABLE`: every assessed target is `MET`, or the Project declares no targets | an assessed target is `UNMET` | an assessed target is `INDETERMINATE` or `NOT_APPLICABLE`, none `UNMET` | the calculation did not complete (`PARTIAL` / `FAILED` / `CANCELLED`), a result that states no execution, or a run a memory or run-file limit stopped |
+| `execution` | the calculation completed | anything else, a stopped run included | | |
+| `aggregate` | `PASS` / `WARNING` / `NOT_APPLICABLE` | `FAIL` | `UNKNOWN`; a stopped run | `OUT_OF_MODEL_SCOPE` |
+
+| Command | Targets assessed | Requirement record | Status under `aggregate` |
+|---|---|---|---|
+| `validate` | every declared target of the request | the Engine result's | `ValidationResult.status` |
+| `project run`, `workspace run` | every declared target | the Local Validation record's (a target a model-scope finding affects is `INDETERMINATE`) | the run's validation status |
+| `project run`, Project with configurations | every declared target of each configuration that ran | per configuration; combined 3 before 1 before 2 before 0 | per configuration; `FAIL` before `OUT_OF_MODEL_SCOPE` before `UNKNOWN`; a configuration without a result is not completed |
+| `project evaluate` | the targets named by `--targets`, every declared target when `requirements` is among the outputs, none otherwise (the default `readings`) | the reply's | of what was computed |
+
+`project evaluate` takes, when neither `--status-contract` nor the environment names a contract, `requirements` when it
+assesses targets and `execution` when it assesses none (the default `readings`): its exit 0 then says that the
+calculation completed, nothing about a target. `requirements` named for an evaluation that assesses none of the
+declared targets is refused before anything is computed (64, `REQUIREMENTS_NOT_SELECTED`, naming the targets: add
+`requirements` to `--outputs`, name them with `--targets`, or use `--status-contract execution`); a Project that
+declares no targets exits 0 under it once the calculation completed. The declared targets it did not assess are in
+the reply's `requirements.not_assessed` (and `evaluation.targets_not_evaluated`) and take no part; when it assessed
+none, its `status` is `NOT_APPLICABLE` where it would read `PASS`. A target left undetermined because a capability was
+outside the evaluation (`CAPABILITY_NOT_COMPUTED`) is `INDETERMINATE`: 2.
+
+Under `requirements` a quantity out of the model's scope changes the exit code only through the targets that depend on
+it; `aggregate` (the worst-of diagnostic severity, `ValidationResult.status`) reports any of them. Input that is not a
+valid request keeps its code under every contract: `validate` exits 1 (a structured `FAIL` with `INVALID_INPUT`). A valid
+request that states something outside the traced model (an open facet sheet between two media) is refused with status `OUT_OF_MODEL_SCOPE` and
+termination `OUT_OF_MODEL_SCOPE`: exit 3 under `requirements` and `aggregate`, 1 under `execution`. The execution is
+`PARTIAL` when a budget or arithmetic stops part of the primary trace. An auxiliary analysis that reached its budget -- the probes of
+untraced light (without a power rating or a target that reads their bound, the run's `max_paths` / `max_trace_steps`,
+each at most the Engine default: a stop at that allowance is listed under the run limit it is taken from, and the notice
+states its value), the pair listing, a return-light analysis that reached `max_return_analysis_work`
+(`RETURN_ANALYSIS_BUDGET`) -- reports a notice, is listed in `outcome.execution.budgets.exhausted_by_phase` and leaves
+the execution `COMPLETED`: the exit code is then the targets' under `requirements`, and the quantities that lost a bound
+say so themselves (a plane's `power_upper_bound_W` null, a rating status `UNKNOWN`).
+`assembly validate` exits by its status (0 PASS/WARNING/NOT_APPLICABLE, 1 FAIL, 2 UNKNOWN, 3 OUT_OF_MODEL_SCOPE). Every
+command: 64 usage error (also an `OS_OPTICS_STATUS_CONTRACT` that names no contract; for `project evaluate` also an empty
+`--outputs` / `--targets`, a selection that cannot be planned or a `--scene-out` / `--glb-out` file that cannot be
+written), 65 a Project or catalog that cannot be simulated as
+given (for `project evaluate` also a Project that declares configurations), or an assembly package that does not verify,
+66 `project verify` found an inconsistent run directory / `assembly verify` an invalid package, 70 an internal error of
+os-optics (an exception no command documents, on input that is good: JSON `{"status": "ERROR", "error": {"code":
+"INTERNAL_ERROR", "type", "message"}}` on stdout with the exception's class as `type`, the traceback on stderr), 130
+Ctrl-C. A `results` / `export` command that fails on a run directory that does not verify answers `RUN_NOT_READABLE`
+(64) with the `project verify` command to run; `json_api.run_results` with `verify` true answers `INTERNAL_ERROR` for a
+failure on files that verify, and refuses a query value of the wrong JSON type by name (`RESULTS_QUERY_INVALID`); an
+exception no query documents answers `INTERNAL_ERROR` on files verified or not.
+
+The "never raises" guarantee applies to the `validate()` / `validate_json()` entry points: physical and
+contract-validation outcomes are always represented by the `ValidationResult` model, never raised as exceptions.
+Direct construction of the frozen Pydantic contract models (e.g. `builders.laser(wavelength_nm=float("nan"))` or
+`SourceSpec(...)`) can still raise a Pydantic `ValidationError` *before* those entry points are called, because the
+contract models deliberately set `allow_inf_nan=False`. Pass such input through `validate_json` (or the CLI) to receive
+it as a structured `FAIL` / `INVALID_INPUT` result instead.
+
+For `assembly plan`, exit 0 means `READY` or `READY_WITH_WARNINGS`. Exit 1 means `HAS_ERRORS`,
+and exit 2 means `INCOMPLETE` or a diagnostic drawing. The plan can be written in either case.
+A refusal (65) leaves no new revision or drawing. Opening a plan can restore `plan.json`.
+Exit 66 indicates an inconsistent plan directory. See the [plan CLI](../../src/os_optics/cli_assembly_plan.py).
+
+For commercial commands, exit 0 means success and exit 1 means `order quote` needs changes.
+Local usage or file errors return 64, and unusable local input returns 65 before sending.
+A service refusal returns 67, including retired options. Exit 69 covers unavailable service,
+network failure or rate limiting. For `RETRY_LATER`, wait `retry_after_seconds` before repeating
+the request. A failed review write after sending returns 73. Other cases include a result
+that is not yet available (75), a missing or insufficient token (77) and a missing
+`OPENSCI_API_URL` (78). See the [commercial CLI tests](../../tests/test_commerce_cli.py).
+
+## Review output checks
+
+Before sending a quote, [`order quote`](../../src/os_optics/cli_commerce.py) checks the review file location
+even when no review will be needed. See the [quote tests](../../tests/test_bom_quote_cli.py).
+Choose a separate writable file with `--review-out FILE` to resolve these errors.
+
+- a `--review-out` that is the BOM or the `--confirm` file, under any spelling (relative or absolute, `./`, `..`, case,
+  a symbolic or hard link), or a directory: `REVIEW_OUT_COLLISION`, exit 64. The review file is written to a
+  temporary name beside it first (`.<name>.partial`); an input under that name is refused the same way
+  (`details.staged_path`);
+- a `--review-out` that cannot be written: its directory is missing (`PARENT_MISSING`) or is not a directory
+  (`PARENT_NOT_A_DIRECTORY`); on Windows an existing file there is read-only, so it cannot be replaced (`READ_ONLY`;
+  elsewhere a read-only file is replaced); or the file system cannot create the name there (`NOT_CREATABLE`, with
+  `details.error`). On Windows a name it cannot hold as a file is refused by the name alone, before anything is
+  created: a path in the device namespace (`\\.\NUL`; `DEVICE_NAMESPACE`), an alternate data stream (`bom.json:rev`;
+  `ALTERNATE_DATA_STREAM`) and a reserved name (`os.path.isreserved`: `NUL`, `CON`, `aux.review.json`, `COM1` to `COM9`
+  and `LPT1` to `LPT9` with any extension, a name ending in a dot or space, a character such as `?`;
+  `RESERVED_NAME`). Every other name is checked by creating and removing the temporary name; a temporary file that
+  an earlier attempt left is removed first, and one that cannot be removed is `NOT_CREATABLE` too. All of these are
+  `REVIEW_OUT_UNWRITABLE`, exit 64, and nothing is sent.
 
 ## Export kinds and formats
 
@@ -539,9 +644,8 @@ No exported value is NaN or infinite: a quantity the model does not define is em
   where the geometry does with `final_power_W` null (PHYSICS_SCOPE). Behind an edge where the rays do not follow the
   diffraction, the arrivals' `pupil_rms_radius_mm` is the rays' and carries `value_basis.pupil_rms_radius_mm`: kind
   `ESTIMATE`, the check `diffraction_spread_mm` (the spread beyond the rays, the most they follow there, the surface).
-  The same holds behind a coating met outside its data by the chief ray (`COATING_OUT_OF_RANGE`), and behind a retarder,
-  Faraday rotator or attenuator whose response at the line is not stated (`MODEL_WAVELENGTH_OUTSIDE_BAND`,
-  `ND_UNCOATED_REGION`): each issue carries `power_upper_bound_W`, and a splitter's two branches both go on. On an absorbing
+  Unavailable attenuator data (`ND_UNCOATED_REGION`) leave an upper bound `power_upper_bound_W`.
+  Held optical data instead qualify downstream estimates as described below. On an absorbing
   plane's active area such a beam's `detected_power_W` is the share of its samples on the area, within
   `power_sampling_resolution_W` (the resolution of the received power). The plane states the sum of its arrivals'
   resolutions as `power_sampling_resolution_W`: its `total_power_W` is a `KNOWN` sampled value, and `power_upper_bound_W`
@@ -716,6 +820,15 @@ not cover goes on with the coating's values at the nearest stated point. Its pow
 at, `validity` the data's range, the value asked for and `within` false, both with `code` `COATING_OUT_OF_RANGE`; the
 surface is also in `power_out_of_scope_at`. Positions, directions and beam sizes there are the model's values.
 
+**Material and polarization data.** A held index (`MATERIAL_OUT_OF_RANGE`) applies from the source or interface
+where the trace read it. The arrival's `value_basis` qualifies position, direction, path lengths, polarization and
+powers. The Gaussian state's `*` entry covers all its values. A held tabulated retardance or Faraday response
+(`MODEL_WAVELENGTH_OUTSIDE_BAND`) qualifies the polarization and powers. Affected targets report estimates and
+remain indeterminate. Other paths and upstream crossings keep their own values. A sampled line records holds
+from its contributing rays. A probe that encountered held data keeps its entire branch power as a bound.
+See [the per-arrival basis](../../src/os_optics/validation/held.py) and
+[the out-of-range tests](../../tests/test_out_of_range_data.py).
+
 **A coating met beyond its single design point.** A coating published for one design angle (a metallic, dielectric
 high-reflector, anti-reflection or beamsplitter coating) or for single design wavelengths, met beyond the tolerance in force,
 is a model-scope finding (`COATING_AOI_OUTSIDE_RANGE`, `COATING_WAVELENGTH_OUTSIDE_BANDS`) whose `details.design_point`
@@ -882,35 +995,26 @@ trace to 1e-10 mm and its fitted ρ⁴ term with the Seidel thin-lens `W040` wit
 
 ## Exposures and power ratings
 
-At a glance:
+Start with the [exposure report](../../src/os_optics/contracts/results.py) in the result or read it with
+`os-optics results exposures RUN`. The report compares incident light with declared power ratings.
+It does not predict heating or physical damage. A rating exceedance adds a notice. A declared
+`power_rating_utilization` target can change the run's assessment.
 
-* **What the bounds count.** Every beam the trace follows; beams of one source and line add their fields with open
-  phases, so a surface's exposure is a range. With power ratings also the light the trace does not follow (ghost
-  reflections, a coating's transmission, light passing an aperture or an element), followed to every surface, and the
-  light left out as negligible or of unknown fate whose power is known: at the diffraction limit of its in-phase power,
-  times its open paths' crossings and its returns between surfaces facing each other.
-* **Closed returns.** Left-out light that may circulate through three or more surfaces of separate elements (a ring, a
-  folded or coupled cavity, a periscope's windows through its folds) leaves every surface it may reach without an upper
-  bound: its rating comparison and `power_rating_utilization` target stay undecided, one `EXPOSURE_BOUND_WITHHELD`
-  notice of the run names the return's surfaces (`closed_return_surfaces`) and the surfaces without a bound
-  (`surface_ids`), and the traced hits and incident power are still reported. A stack of parallel planes (windows, plates, flat mirrors on one axis) keeps a bound that counts all its
-  returns where a series of them converges, and is treated like a ring where none does.
-* **A bound withheld.** `EXPOSURE_BOUND_WITHHELD` names what has no upper bound and what obtains one, and moves no bound, comparison, target or status: a rated surface through a pair whose gain bound is 1, a refused coating use or light its lens may hold, and a plane through such a pair or a closed return (`quantity` `power_upper_bound`). A closed return leaves the surfaces of a rated run without a bound under one notice of the run (`cause` `CLOSED_RETURN_NOT_BOUNDED`), and stored light at the interaction limit carries `MAX_INTERACTIONS`.
-* **Internal folds** of a plane-faced solid (a cube's diagonal and faces, a penta prism's mirrors, total internal reflection there) are counted: the closed walks inside it, stepped between its clear apertures in the mirror images of the light's entering directions, add to the open paths' count; a solid whose walks have no certified sum is a closed return. **Light a lens may hold.** Where light left out of the trace meets a face of a curved lens body beyond its critical angle, or passes a face twice before its next reflection, no number of passes bounds it: the faces of that lens have no exposure upper bound, and `EXPOSURE_BOUND_WITHHELD` (`cause` `LIGHT_HELD_IN_LENS`) names the lens, the face and the angle. The `focus` and `folded` reference designs and a three-lens train of 0.25 % faces hold none of it; stronger reflections or longer gaps can send a ghost beyond the critical angle; beams at 75 deg and more to a lens's axis do (`tests/test_exposure_bound_references.py`). There is no thermal or damage model.
-* **Coatings.** A catalog or Project coating keeps its published values beyond its published angles and wavelengths (held flat out to 0 / 90° and 100 / 20000 nm) for traced light, for left-out light met from air, for a record whose angles refer to the incident medium and for a plane's power bound; the Local Validation reports a traced beam that meets it beyond its published data (`OUT_OF_MODEL_SCOPE`). Left-out light that meets an air-equivalent record from a medium denser than air is read at the air-equivalent angles of its bounded extent: a use outside the record's angles or wavelengths, above the critical angle, or whose extent cannot be bounded leaves that face, and a pair the refusal leaves at a gain bound of 1, without an exposure upper bound (`EXPOSURE_BOUND_WITHHELD`).
-* **What decides.** `WITHIN_RATING` when the exposure's upper bound is within a rating that applies as stated, or whose
-  test beam is at least as large as the light, and within every rating that may apply; `EXCEEDS_RATING` when its lower
-  bound is above a rating that applies as stated, or whose test beam is smaller than the light. A smaller-beam rating --
-  and a rating that cannot be checked, whose threshold may be at most its value -- leaves the surface no upper bound
-  unless a rating of the same unit that applies as stated or with a larger test beam has a lowest damage threshold no
-  larger than its highest (`W/cm` values compared as P/d of the 1/e² diameter).
-* **Several elements.** Ghosts whose Gaussian state is not valid and the light left out as negligible count at their
-  diffraction limit, so the exposure's upper bound lies far above the traced beams' and a utilization target there
-  passes only with a large rating margin. An exceedance in W/cm² or J/cm² is decided at a much smaller margin, since that
-  light, of small power, cannot undo a traced beam over the area it covers; in W/cm the margin is larger, since a thin
-  sheet of that light meeting a face at a shallow angle keeps its P/d along a strip of the face. Coatings of low
-  reflectance on the faces (declared or from the catalog) and fewer surfaces that may reflect the light make the bound
-  smaller; where that light alone keeps a rating undecided, the run follows it deeper by itself.
+| Question | Fields to read | Interpretation |
+| --- | --- | --- |
+| How much light did the calculation cover? | `trace_complete`, `unknown_fate_power_W`, `untraced_light_included`, `faint_light` | With ratings, the engine also probes light outside the primary trace and bounds faint light. Without ratings the report covers traced beams. |
+| Which beams reach this face? | `surfaces[].surface_id`, `hits`, `incident_power_W` | Each hit records one pass. Use the per-hit table below for units and beam geometry. A missing row does not imply zero exposure. |
+| What else can affect the face? | `untraced_hits`, `beside_hits`, `turned_light`, `coherent_groups`, `faint_light_return_factor` | Check the other contributions and possible returns before interpreting the sum of the traced powers. Coherent beams can reinforce or cancel. |
+| Does the comparison apply? | `surfaces[].ratings[].applicability`, `conditions`, `mismatches`, `unverified_conditions`, report `tolerances` | Check each stated test condition. A difference may still justify a one-sided comparison. |
+| What did it decide? | Comparison `status`, `exposure_lower_bound`, `exposure_upper_bound`, `rated_threshold_low`, `rated_threshold_high`, `value_basis` | Read the bounds with the applicable threshold. A reported exposure or utilization with an estimate alone cannot decide the comparison. |
+| What limits the element? | `elements[].rating_status`, `rating_status_counts`, `worst_surface_id`, `unrated_surface_ids`, `utilization_open_by` | The status summarizes rated surfaces. Check the individual ratings and which surfaces leave the upper bound open. |
+| Can a utilization target pass? | `utilization_lower_bound`, `utilization_upper_bound`, `max_utilization`, `value_basis` | Compare the full interval with the target. An upper limit needs an upper bound to establish compliance. A lower bound alone can establish an exceedance. |
+
+A missing upper bound can coexist with valid traced hits. Check `complete`, `reason_codes` and the
+`EXPOSURE_BOUND_WITHHELD` notice for affected surfaces and the reason, such as an unresolved return
+or an unsupported coating angle. See the [exposure and target tests](../../tests/test_exposure_bounds.py).
+
+### Per-pass quantities
 
 A beam whose power is not known (a grating's order without a response that gives it) has `beam.power_W` `null` and
 `power_upper_bound_W` on its arrival, `beam.polarization` `null`, and `final_power_W`, `power_start_W`, `power_end_W` `null` on its path: read a
@@ -919,7 +1023,7 @@ A plane where a beam's power is out of model scope (`power_out_of_scope_at`) is 
 in `observed_out_of_scope_at`.
 
 `exposures` lists every physical surface a traced beam meets (an observation plane is not a surface; a surface no beam
-meets is not listed, never reported as 0). Per beam (`hits[]`, one per path and pass) at the point where it arrives,
+meets can still appear through other light in a rated run). Per beam (`hits[]`, one per path and pass) at the point where it arrives,
 before the surface's clear aperture:
 
 | Quantity | Definition |
@@ -942,9 +1046,14 @@ A beam without a valid Gaussian state there (invalidated upstream, behind a cent
 `UNKNOWN` with its reason; a beam that crossed a tabulated thin lens whose `supported_metrics` do not cover the exposure
 behind it (`power_rating_utilization`, or `power_W` with `beam_radius_mm` or both `beam_radius_x_mm` and
 `beam_radius_y_mm`) is `OUT_OF_MODEL_SCOPE` (`METRIC_NOT_VALIDATED_FOR_ELEMENT`): the spot behind the lens is the ideal
-focusing's. Their beam-size quantities are `null`.
+focusing's. Their beam-size quantities are `null`. The hit, rating comparison and utilization target list the
+response surfaces in `unvalidated_surfaces`. The target has no grade or utilization value. When the response also
+lacks power validation, the hit labels its incident power and any pulse energy as estimates with
+`RESPONSE_MODEL_UNVALIDATED` in `value_basis`.
 
-How the light on a surface combines. The exposure is the intensity of the summed fields of the light arriving at the
+### Combining light on a surface
+
+The exposure is the intensity of the summed fields of the light arriving at the
 surface from either side, in irradiance units. Light of different spectral lines or of different coherence groups
 (mutually incoherent sources; one group per source unless the Engine source states `coherence_group`) has no
 interference term in the time average: its values add. Beams of one coherence group and line are mutually coherent and
@@ -1122,10 +1231,18 @@ A pair whose gain bound is 1, or a closed return no series bounds, leaves a plan
 - a pair at gain bound 1, any plane with `power_upper_bound_W` null: `EXPOSURE_BOUND_WITHHELD` at `observation:<id>`, `quantity` `power_upper_bound`, the same `cause`;
 - a refused coating use, rated surface: `EXPOSURE_BOUND_WITHHELD` at `surface:<id>`, `cause` `COATING_USE_REFUSED` with `coating_record`, `incident_medium`, `incident_index`, `valid_aoi_deg`, `extent_in_medium_deg`, `air_equivalent_deg` and `coating_refusal` (`OUTSIDE_DECLARED_VALIDITY`, `OUTSIDE_DECLARED_WAVELENGTH`, `NO_AIR_EQUIVALENT_ANGLE`, `EXTENT_NOT_BOUNDED`); a surface held only through the pair a refusal leaves at gain bound 1: `COATING_USE_REFUSED_ON_FACING_SURFACE`; planes keep their bound and have no notice;
 - light a lens may hold, rated face of the lens: `EXPOSURE_BOUND_WITHHELD` at `surface:<id>`, `cause` `LIGHT_HELD_IN_LENS` with `lens_surfaces`, `held_at_surface` and, where total internal reflection holds it, `held_angle_deg` and `critical_angle_deg` (null where refraction turns the light back onto the face); planes keep their bound and have no notice;
-- a closed return, a rated run: one `EXPOSURE_BOUND_WITHHELD` at `exposures`, `quantity` `exposure_upper_bound`, `cause` `CLOSED_RETURN_NOT_BOUNDED`, with `closed_return_surfaces`, the surfaces and elements it leaves without a bound (`surface_ids`, at most 12, with `surface_count`; `element_ids`), the surfaces of every group the trail search screens (`closed_return_candidates`: closed returns between separate elements run only among the surfaces of one group, so the list says where any other closed return can be), the round gain bound of the trail found (`closed_return_gain`: the product of its surfaces' reflectance bounds) and, for a solid whose folds have no certified sum, why (`solid_fold_reasons`: `HELD_LOSSLESS_STATE_WALK`, `CONES_NOT_CLOSED`, `ROUNDS_NOT_SETTLED`, `WEDGE_CRITICAL_ANGLE` or `SUM_NOT_CERTIFIED` -- what the fold analysis could not certify --, or, for a solid it does not take whose faces may close a fold, `SEVERAL_BODY_MEDIA`, `CRYSTAL_BODY`, `NOT_ONE_CONVEX_BODY`, `BODY_SIDE_UNDETERMINED`, `BODY_INDEX_UNKNOWN`, `SOURCE_INSIDE_BODY`, `UNBOUNDED_APERTURE` or `GRATING_FACE`; not a statement that the light circulates); any plane with `power_upper_bound_W` null: `EXPOSURE_BOUND_WITHHELD` at `observation:<id>`, `quantity` `power_upper_bound`, `cause` `CLOSED_RETURN_NOT_BOUNDED`, with the same facts (a dark plane also `OBSERVATION_NOT_REACHED`, `UNKNOWN`);
+- a closed return, a rated run: one `EXPOSURE_BOUND_WITHHELD` at `exposures`, `quantity` `exposure_upper_bound`, `cause` `CLOSED_RETURN_NOT_BOUNDED`, with `closed_return_surfaces`, the surfaces and elements it leaves without a bound (`surface_ids`, at most 12, with `surface_count`; `element_ids`), the surfaces of every group the trail search screens (`closed_return_candidates`: closed returns between separate elements run only among the surfaces of one group, so the list says where any other closed return can be), the round gain bound of the trail found (`closed_return_gain`: the product of its surfaces' reflectance bounds) and, for a solid whose folds have no certified sum, why (`solid_fold_reasons`: `HELD_LOSSLESS_STATE_WALK`, `CONES_NOT_CLOSED`, `ROUNDS_NOT_SETTLED`, `WEDGE_CRITICAL_ANGLE` or `SUM_NOT_CERTIFIED` -- what the fold analysis could not certify --, or, for a solid it does not take whose faces may close a fold, `SEVERAL_BODY_MEDIA`, `CRYSTAL_BODY`, `NOT_ONE_CONVEX_BODY`, `BODY_SIDE_UNDETERMINED`, `BODY_INDEX_UNKNOWN`, `SOURCE_INSIDE_BODY`, `UNBOUNDED_APERTURE`, `CURVED_FACE` or `GRATING_FACE`; not a statement that the light circulates); any plane with `power_upper_bound_W` null: `EXPOSURE_BOUND_WITHHELD` at `observation:<id>`, `quantity` `power_upper_bound`, `cause` `CLOSED_RETURN_NOT_BOUNDED`, with the same facts (a dark plane also `OBSERVATION_NOT_REACHED`, `UNKNOWN`);
 - light at the interaction limit: `MAX_INTERACTIONS`, status `UNKNOWN`, at `path:<id>` (a dark plane also `OBSERVATION_NOT_REACHED`).
 
+The [issue text contract](../../src/os_optics/errors/issues.py) reserves `suggested_action` for a step
+the caller can take in the tool. The field may be null when the model has no such step. For a saturated
+return pair, read the angle range and saturation cause before interpreting the bound. A missed attached plane
+reports its component in `numerical_context.attached_to` and its frame in `pose_frame` (`COMPONENT_LOCAL`).
+See the [action checks](../../tests/test_issue_text_contract.py).
+
 A surface notice has `element_id`, `surface_id`, `quantity` `exposure_upper_bound`, `wavelength_nm` and `suggested_action`, and names an undecided `power_rating_utilization` target of its element in `affected_targets`. The run's closed-return notice names the undecided `power_rating_utilization` targets of its `element_ids`. A plane notice has `observation_id`, `wavelength_nm` and `suggested_action`, and names no target.
+
+### Coating data and returning light
 
 **Coating angle reference.** Every coating record states the medium its angle range refers to: 629 of 707 records (catalog release 2026-10-28.1) declare an air-equivalent angle, 78 the incident medium. Met from a medium denser than air, an air-equivalent record is evaluated at the bounded angular extent of the light the trace leaves out, converted by `asin(n sin theta)`; a use outside the record's declared angle or wavelength range, a use above the critical angle (no real air-equivalent angle) or a use whose extent cannot be bounded is refused rather than approximated, and that face has no exposure upper bound (`EXPOSURE_BOUND_WITHHELD` names it, with the record, the medium, the extent and the air-equivalent angle). The refusal concerns the exposure upper bound of the refused face and of a pair it leaves at a gain bound of 1; a plane's power bound and every other surface read the record's stated value. The reference-design lens coating `AR_400-1100R0.01T0.99_AOI0-10` is published for 0-10 deg air-equivalent. In `focus` and `folded` the left-out light meets it from the glass within 9.82 and 9.80 deg air-equivalent: the value holds and the bounds stand. In `beam_expander` and `relay_4f` faint ghosts fill the lenses, their extent is not bounded below the record's range, and the four faces of each design have no exposure upper bound; the planes keep their power upper bound. At the 5.715 mm clear radius the face's normal alone gives 19.6 deg air-equivalent on R 25.8 mm and 9.65 deg on R 51.5 mm; the refusal stands on the ghosts' own rays, which reach 22-75 deg air-equivalent on those faces. To obtain a face's bound, use a coating whose record states those angles, or keep the beam well inside the clear aperture. A glass-side reflectance at high angles needs per-side or angle-resolved data. The extent covers left-out light from the reflection that leaves it out up to its next reflection, through refractions, plates and lenses, at the line's own level (`negligible_power_fraction` x its input); each later reflection of that light takes the coating's stated value at a field of at most `sqrt(R)` per reflection. Air-side incidence of an air-equivalent record, `INCIDENT_MEDIUM` records and uncoated surfaces read their stated values. The traced light's power reads the coating's value at the chief ray (a chief ray outside the record is `COATING_AOI_OUTSIDE_RANGE`).
 
@@ -1136,11 +1253,14 @@ returns where one converges (`1/(1 − A)` with `A = Σ m_s r_s < 1`, else the a
 the planes' normal) and is withheld the same way where none does (reference: rings, folded and coupled cavities, plate
 stacks, `tests/test_closed_returns.py`, `tests/test_closed_return_stacks.py`).
 
-**Internal folds inside one plane-faced solid.** A plane-faced solid (beamsplitter cube, polarizing cube, penta prism, right-angle prism) whose left-out light can return to a face through two or more of its other faces has those returns counted. The directions inside are the mirror images of the cones the light enters with (from every surface outside the solid that redirects light and every source's beam, refracted in); a step from one face to the next exists only where a straight segment of that cone joins the two clear apertures, and carries the face's reflectance bound over the step's angles, 1 where they reach the critical angle (total internal reflection); a step that meets an air-equivalent coating record beyond its stated angles reads the record's stated value, and that face has no exposure upper bound (`EXPOSURE_BOUND_WITHHELD` names the record), as for the first run of the left-out light; the closed walks at each face are summed with a certified bound, and the open paths' counts add every walk that closes a loop other than an alternation with a face the pair bounds already count. The closed walks back to an entrance face sum to 0.0076 on the catalog beamsplitter cube, 0.0102 on the polarizing cube and 0.0049 on the penta prism (its fold, 0.005 x 0.99^2); exact ray trees traced inside these solids never exceed them. The faces' exposure upper bounds rise by 0.03-1.2 % on the cubes, whose decisions stay, and by 3.9-10.3 % on the penta prism, whose S4 then reads `CONDITIONS_NOT_VERIFIED`. A solid whose closed walks have no such bound (a lossless return, more than 192 direction cones) is a closed return: no surface the left-out light reaches has an exposure upper bound, and an `OUT_OF_MODEL_SCOPE` issue names its faces. Parallel plates keep the pair calculation. A wedge can return light by total internal reflection even with very weak coatings. A wedge whose direction cones fail to close or whose steps can reach critical incidence (`WEDGE_CRITICAL_ANGLE`) has no certified sum. The power bound of an absorbing plane still counts each watt once. A plane-faced element of two or more media with nonparallel faces outside the fold analysis is also a closed return. The notice names the obstacle in `solid_fold_reasons` (`SEVERAL_BODY_MEDIA`, `CRYSTAL_BODY`, `NOT_ONE_CONVEX_BODY`, `BODY_SIDE_UNDETERMINED`, `BODY_INDEX_UNKNOWN`, `SOURCE_INSIDE_BODY`, `UNBOUNDED_APERTURE` or `GRATING_FACE`). A tilted row of different glasses, a Wollaston or a Rochon prism therefore loses the bound. Even when each reflection stays on one side of a plane, one walk can return via several different planes. In a three-plane row with power reflectances 0.8, 0.5 and 0.8 and a 0.001 degree tilt at the middle plane, the first 18 levels at that plane sum to 114.32 in amplitude magnitudes against the old count of 91.10. This comparison alone establishes no physical peak. Parallel stacks retain the all-orders series where it converges (`tests/test_tilted_returns.py`). An element with a curved face is not a solid here: the closed-return screen searches the trails through its curved faces and the lens screen the light its lens bodies hold, while walks among its plane faces alone are searched by neither (a prism with one curved face). Which solids are analysed: the plane faces of one element with one isotropic body index, convex (every corner of a polygon face, as a mesh solid's planar patches are, and every other face's aperture extent on the body's side of each face's plane) and with no source inside: catalog prisms and cubes, and mesh solids (`FACET_SOLID`) alike, each cell of an arrayed mesh member its own solid. A closed mesh solid of glass (a corner cube, a penta, rhomboid or dove prism, a Fresnel rhomb, a light guide) has no certified sum: the analysis keeps, per direction cone and face, one part of the face's aperture for all the visits there, so light that advances along faces met beyond the critical angle or silvered closes a lossless walk of states although the light itself moves on and leaves (a rhomboid's or a light guide's zigzag between two parallel faces, a dove prism's between its base and top, a penta's two silvered faces and a face met beyond the critical angle), and a corner cube's cones, imaged again by its partly reflecting entrance face, do not close within 192 (nor do those of a mesh whose rounded coordinates leave its faces slightly off right angles); such a solid is a closed return (`POTENTIAL_RETURN`, no exposure upper bound where its left-out light reaches). The analysis does not bound it; it has found no lossless return of the light: ray trees traced inside these meshes over the light the model admits find every circulation passing a partial reflection, and finite per-face sums of a ray's visits in amplitude (a corner cube's back face 1.25 with a bare entrance face, 1.053 with an AR coating of reflectance 0.0025; a penta's 1.25; a rhomboid's 3.75 and a light guide's 8.5 at the faces of their zigzag, a few lossless visits per pass). A mesh cube of index 1.05 lit across a corner (no face near its critical angle) is bounded, and the traced walks stay within its sums. The open paths' counts leave out the walks whose only loops are runs of alternations with one paired face, which the pair factor counts; that factor counts one such run per walk and a run with one partner, so a walk whose loops are alternation runs at two or more faces of one open path, or a run alternating with two partners at one face, is counted by neither. Its share is second order in the runs' sums `A - 1`: at most `prod A - 1 - sum (A - 1)` over a solid's faces, 1.1e-3, 1.5e-3 and 3.7e-3 of the solid's whole closed-walk product on the catalog beamsplitter cube, polarizing cube and penta prism (0 on the right-angle prism, which pairs no face); exact ray trees inside these solids have not exceeded the bounds.
+**Internal folds inside one plane-faced solid.** A plane-faced solid (beamsplitter cube, polarizing cube, penta prism, right-angle prism) whose left-out light can return to a face through two or more of its other faces has those returns counted. The directions inside are the mirror images of the cones the light enters with (from every surface outside the solid that redirects light and every source's beam, refracted in); a step from one face to the next exists only where a straight segment of that cone joins the two clear apertures, and carries the face's reflectance bound over the step's angles, 1 where they reach the critical angle (total internal reflection); a step that meets an air-equivalent coating record beyond its stated angles reads the record's stated value, and that face has no exposure upper bound (`EXPOSURE_BOUND_WITHHELD` names the record), as for the first run of the left-out light; the closed walks at each face are summed with a certified bound, and the open paths' counts add every walk containing a loop, including alternating reflections between two faces. The closed walks back to an entrance face sum to 0.0076 on the catalog beamsplitter cube, 0.0102 on the polarizing cube and 0.0049 on the penta prism (its fold, 0.005 x 0.99^2); exact ray trees traced inside these solids never exceed them. A solid whose closed walks have no such bound (a lossless return, more than 192 direction cones) is a closed return: no surface the left-out light reaches has an exposure upper bound, and an `OUT_OF_MODEL_SCOPE` issue names its faces. Parallel plates keep the pair calculation. A wedge can return light by total internal reflection even with very weak coatings. A wedge whose direction cones fail to close or whose steps can reach critical incidence (`WEDGE_CRITICAL_ANGLE`) has no certified sum. The power bound of an absorbing plane still counts each watt once. A plane-faced element of two or more media with nonparallel faces outside the fold analysis is also a closed return. The notice names the obstacle in `solid_fold_reasons` (`SEVERAL_BODY_MEDIA`, `CRYSTAL_BODY`, `NOT_ONE_CONVEX_BODY`, `BODY_SIDE_UNDETERMINED`, `BODY_INDEX_UNKNOWN`, `SOURCE_INSIDE_BODY`, `UNBOUNDED_APERTURE` or `GRATING_FACE`). A tilted row of different glasses, a Wollaston or a Rochon prism therefore loses the bound. Even when each reflection stays on one side of a plane, one walk can return via several different planes. In a three-plane row with power reflectances 0.8, 0.5 and 0.8 and a 0.001 degree tilt at the middle plane, the first 18 levels at that plane sum to 114.32 in amplitude magnitudes against the old count of 91.10. This comparison alone establishes no physical peak. Parallel stacks retain the all-orders series where it converges (`tests/test_tilted_returns.py`). An element with a curved face is not a solid here: the closed-return screen searches the trails through its curved faces and the lens screen the light its lens bodies hold, while walks among its plane faces alone are searched by neither. An element of two or more media with a curved face and two nonparallel plane faces therefore has no certified sum (`CURVED_FACE`). For homogeneous plane-faced solids with at least three faces and no common normal, even a return to the same face in a different direction counts. The Dove prism has such returns without a cycle of states spanning three faces. Which solids are analysed: the plane faces of one element with one isotropic body index, convex (every corner of a polygon face, as a mesh solid's planar patches are, and every other face's aperture extent on the body's side of each face's plane) and with no source inside: catalog prisms and cubes, and mesh solids (`FACET_SOLID`) alike, each cell of an arrayed mesh member its own solid. A closed mesh solid of glass (a corner cube, a penta, rhomboid or dove prism, a Fresnel rhomb, a light guide) has no certified sum: the analysis keeps, per direction cone and face, one part of the face's aperture for all the visits there, so light that advances along faces met beyond the critical angle or silvered closes a lossless walk of states although the light itself moves on and leaves (a rhomboid's or a light guide's zigzag between two parallel faces, a dove prism's between its base and top, a penta's two silvered faces and a face met beyond the critical angle), and a corner cube's cones, imaged again by its partly reflecting entrance face, do not close within 192 (nor do those of a mesh whose rounded coordinates leave its faces slightly off right angles); such a solid is a closed return (`POTENTIAL_RETURN`, no exposure upper bound where its left-out light reaches). The analysis does not bound it; it has found no lossless return of the light: ray trees traced inside these meshes over the light the model admits find every circulation passing a partial reflection, and finite per-face sums of a ray's visits in amplitude (a corner cube's back face 1.25 with a bare entrance face, 1.053 with an AR coating of reflectance 0.0025; a penta's 1.25; a rhomboid's 3.75 and a light guide's 8.5 at the faces of their zigzag, a few lossless visits per pass). A mesh cube of index 1.05 lit across a corner (no face near its critical angle) is bounded, and the traced walks stay within its sums. For the step matrix `W`, the sum `C` of nonempty walks that end at a face `s` satisfies `C = W 1_s + W C`, where `1_s` selects states at that face. A checked upper solution bounds every partial sum. Split each walk at the last visit to its first face, then at the last visit to the next face, and so on. The remaining path visits distinct faces. Each can carry a walk back to that face, including an empty walk. If `G_s` bounds their sum, the contribution with at least one loop is bounded by the open path weight times `prod G_s - 1`. This includes a return via different partners and loops at several faces on one path. The separate pair factor can count some returns again, widening the bound. See `tests/test_solid_folds.py`.
 
 **Light held by total internal reflection in a lens body.** Light that meets a lens face from the glass beyond the critical angle keeps all its power and may run from face to face many times; each face takes its full field at every bounce, so no series over the lens's reflections bounds it. In a 0.25 %-AR biconvex singlet (R 101.3 mm, 4 mm thick, 12.7 mm clear radius), rays started inside it in random directions meet its faces beyond the critical angle up to 12 245 times in a row. A ray tree in that lens brings its faces at most 1.05 times the field of one piece of left-out light with the beam at 0 or 45 deg to the axis, and 2.05 and 3.05 times at 75 and 85 deg, where the count of its reflections allows 2.005. A run with power ratings therefore follows the light it leaves out inside its lenses: each branch left out of the trace, and a grating's unfollowed orders, as real rays over the edge of the beam and halfway to it, through refractions, plates and lenses and up to two reflections at lens faces (one at a face reflecting at most 1 %), and on from mirrors, splitters and plane faces, a prism's total reflection included, regardless of the fraction turned. Even a mirror reflecting 0.9 % of an omitted branch can feed a lens that holds it through 512 internal visits (`test_weak_turn_can_feed_a_lossless_lens_return`). The walk stops if more than 262144 rays would be live in its next step or if paths remain after six times the number of non-observation surfaces plus six steps. It withholds unresolved lens bounds at that wavelength (`EXPOSURE_BOUND_WITHHELD`, cause `LENS_RETURN_SCREEN_INCOMPLETE`). A lens body in which one of them meets a face beyond its critical angle has no exposure upper bound on its faces. The run names each such rated face with `EXPOSURE_BOUND_WITHHELD`, `cause` `LIGHT_HELD_IN_LENS`; its comparison and target stay undecided, and every other surface and plane keeps its bound, since held light leaves the lens only where it meets a face below the critical angle, and the counts hold what those partial reflections send on. The rays sample the beam's envelope: they find the light's widest angles at a face and do not prove them, and light reflected more often than that is not followed. In the reference designs `focus` and `folded` and in a three-lens train of 0.25 % faces (R 101.3 mm, 40 mm apart) no ray reaches a critical angle and every bound stands; the same train with 1.5 % faces has no bound on its last lens, whose ghosts reach 43.2 deg; in `beam_expander` ghosts reach 41.9 deg in lens L1 against a critical angle of 41.4 deg (N-BK7 at 780 nm).
 
-**Returns among refracting surfaces.** The pair model, the open-path count and the `A < 1` series count a refracting surface at most once between two reflections. Refraction can turn light back onto a face it already passed: of 540 two-singlet configurations of fast lenses (radii 8-20 mm, clear to 0.6 of the radius, beams at 0, 5 and 15 deg), this happens in some. The run finds it with the light held in lenses (above) and gives that lens's faces no exposure upper bound (`LIGHT_HELD_IN_LENS`); `tests/test_exposure_bound_references.py` runs the 540 configurations and checks that each one with such a path is withheld. Closed returns through curved lens faces are searched with the other closed returns: two coated lens faces that face each other through a fold mirror, three strong partial reflectors in a row, parallel mirrors beside a lens. A trail whose surfaces together keep at most `1 - 1/sqrt(2)` of the field per round is within the pair and open-path counts (checked against the field energy conservation allows, with any phases, in rows of up to 40 faces); one face of at most 8.6 % reflectance on the trail is enough for that. A stronger trail has no series and is a closed return, named by its surfaces.
+**Returns among refracting surfaces.** The pair model, the open-path count and the `A < 1` series count a refracting surface at most once between two reflections. Refraction can turn light back onto a face it already passed: of 540 two-singlet configurations of fast lenses (radii 8-20 mm, clear to 0.6 of the radius, beams at 0, 5 and 15 deg), this happens in some. The run finds it with the light held in lenses (above) and gives that lens's faces no exposure upper bound (`LIGHT_HELD_IN_LENS`). The [refracting-return regression](../../tests/test_exposure_bound_references.py)
+(`test_a_lens_whose_face_light_passes_twice_between_reflections_has_no_bound`) checks both faces of the
+affected lens in the 540 configurations. The same file checks common designs separately in
+`test_common_designs_keep_their_bounds_and_decisions`. Closed returns through curved lens faces are searched with the other closed returns: two coated lens faces that face each other through a fold mirror, three strong partial reflectors in a row, parallel mirrors beside a lens. A trail whose surfaces together keep at most `1 - 1/sqrt(2)` of the field per round is within the pair and open-path counts (checked against the field energy conservation allows, with any phases, in rows of up to 40 faces); one face of at most 8.6 % reflectance on the trail is enough for that. A stronger trail has no series and is a closed return, named by its surfaces.
 
 Each class's upper bound grows by `2A Σ√v + A²`,
 its bound at a beam's centre is taken with `A` off the amplitudes (`(√v_k − Σ√v_j − A)²`, cross terms `−2A√v`), the
@@ -1159,6 +1279,29 @@ beam on an uncoated window at normal incidence, whose left-out light has `Σ A²
 rear face: its range is [0.91, 1.49] times the traced value (the lower end from the window bound); a deeper pass narrows
 it when a rating lies there (rated at 1.1 times the traced value: [0.92, 1.09], within the rating). `untraced_light_included` says whether this was done; without ratings the values cover the traced
 beams only.
+
+**Reading a rating bound.** A rating may explicitly cover every beam diameter or every polarization, including
+mixtures. List each such condition in `unrestricted_conditions` as `beam_diameter` or `polarization` and cite the
+statement in `basis`. The comparison records `rated = ANY` and `state = VERIFIED` for that condition. A test
+diameter or polarization conflicts with an unrestricted declaration for the same condition. Silence about the test
+conditions never establishes this scope. A margin applied to the exposure cannot establish it either.
+
+When only light left out as negligible can reach the surface, its size and state are unknown. A rating explicitly
+covering both can still decide `WITHIN_RATING` if the remaining conditions allow a lower threshold and the finite
+exposure upper bound is at most that threshold. A larger upper bound alone leaves the result undecided. It cannot
+establish an exceedance. The normal checks on the source lines, pulse counts, value definition and status still apply.
+A comparison's `utilization_lower_bound` and `utilization_upper_bound` divide each available exposure bound by the
+stated `rating_value` even when the conditions cannot be verified. These ratios describe the range independently of
+the point value. Verdicts use the applicable damage threshold, which can differ from the stated value.
+
+Each condition records `light_state` as `FOLLOWED`, `FOLLOWED_AND_LEFT_OUT`, `LEFT_OUT_ONLY`, or `UNBOUNDED` when
+light of unknown fate keeps the exposure open above. A share test records the unrounded fraction `share` and its
+`quantity` (`power`, `energy`, `peak` irradiance, surface irradiance `surface`, `fluence`, or P/d as `linear` for 1/e²
+and `linear_fwhm` for FWHM). `share_basis` distinguishes the largest fraction carried by off-rating lines (`OFF_LINE`),
+by light of unknown size including minor beams (`UNKNOWN_SIZE`), or outside a polarization (`OUTSIDE_STATE`).
+`CENTRE_MINIMUM` is a lower bound at the named beam centre and `BEAM_MAXIMUM` the largest individual beam or
+coherent group fraction outside the state. `beam_share` records the latter among retained beams. `share_source_ids`
+identifies the sources of the off-rating lines, minor beams, or selected centre or group where known.
 
 Each surface is compared with the power ratings of its element (a catalog product's `specifications.power_ratings`, a
 declared model's `power_ratings`; a compound unit's member ratings apply to that member's surfaces). A comparison records
@@ -1873,6 +2016,15 @@ unlisted-power bound does not apply to these sampled paths.
 detector (`os-optics schema detector-model`). Every parameter is optional; what is not stated leaves the quantities that need it `UNAVAILABLE`, naming them in `missing`, and the others unchanged (`PHYSICS_SCOPE.md`, P10e, has the table).
 State `0` for a dark current or a read noise you take as negligible.
 
+The optional detector `work_limits` object sets `pixel_count` per axis and `qe_rows` for the
+quantum efficiency table, both defaulting to 4096. This applies to detector models inside other
+requests too. A stated count above its limit fails validation. When counts are fitted to the map
+and exceed the limit, pixel quantities stay unavailable and the message names the override.
+An OK response includes the chosen limits when supplied. Each float64 pixel map takes
+8 × U × V bytes, plus separate integration weights and other buffers. In the
+[4098 × 1 detector example](../../tests/test_detector_response.py), one map took 32,784 bytes.
+The wavelength and efficiency arrays for 4097 rows took 65,552 bytes combined.
+
 The reply holds `status`, `inputs` (each parameter as stated, with its source, or `UNAVAILABLE`), `pixels` (the array: `u_mm`, `v_mm`, `shape`, rows are v, `active_width_mm`, `integration`), `quantities` (each with `status`, `unit`, `basis`, and `value` or `values` per pixel),
 `unavailable_quantities` and `totals`. An irradiance document with two different maps needs `composition` (`COHERENT` or `INCOHERENT`). A document without a map gives `status` `UNAVAILABLE`, `IRRADIANCE_UNAVAILABLE` with the `upstream_reason`. A document of status `OK` that lacks a member the response reads (`grid` with `u_mm` and `v_mm`, a map of `len(v_mm)` rows of `len(u_mm)` values) or holds one of the wrong form is refused with `IRRADIANCE_INVALID`, the member named (the command exits 64).
 
@@ -1902,7 +2054,11 @@ quantity's relative standard error from the lines' `collection_fraction_sigma`, 
 (times `|H(f)|`, `detector_response_at_modulation`), in photocurrent units. `os-optics results detection RUN
 [--monitor ID]`, `RunResults.detection(monitor)` and json_api `run_results` kind `detection` print it. `os-optics results
 sample-emission RUN` (kind `sample_emission`) prints how each fluorescence or Raman sample's line powers follow from its
-excitation (`PHYSICS_SCOPE.md` P9c).
+excitation (`PHYSICS_SCOPE.md` P9c). Where `excitation_unbounded_reason` is present, the sample record gives
+the power traced from the least excitation. Each affected power budget line carries `emission_unbounded_reason`.
+The plane's aggregate `untraced_power_W` accounts for launched power only. The emission wavelength's
+`untraced_power_W` is null and `complete` is false. Plane and detection values that read this light name the
+sample in the omission `SOURCE_NOT_DERIVED` without a finite upper end.
 
 What a number leaves out (`PHYSICS_SCOPE.md` P9d derives each case). `value_basis["value"]` gives the kind and the causes:
 
@@ -2154,7 +2310,14 @@ Observers without `step` receive no checkpoint calls. The Engine builds an evalu
 with `finished`. It reuses the recorded Project digest when available, otherwise consulting the session's cache
 (which can require hashing a new Project), and reads assessment counts directly when no model-scope adjustment is needed.
 
-**The run directory rule.** A run that completes replaces the run in its directory; an attempt that fails or stops
+## Run directory replacement and recovery
+
+After an interruption run `os-optics project verify RUN` to check the files and
+`os-optics results freshness RUN --project P` to compare the saved run with the current Project.
+See [the run writer](../../src/os_optics/local/artifacts.py) and the
+[interruption and recovery tests](../../tests/test_run_control.py).
+
+A run that completes replaces the run in its directory; an attempt that fails or stops
 before the run is moved into place leaves the directory as it found it; one that fails while the run is moved into place
 leaves the Engine's records, by which any run then completes there.
 

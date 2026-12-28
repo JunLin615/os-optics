@@ -33,6 +33,7 @@ from ..optics.rays.tracer import (
     TraceOutput,
 )
 from ..scene.model import EmitterG, Scene
+from .held import held_basis
 from .stopped_light import scattering_possible
 from .turned_light import TurnedLight
 from .untraced import SAMPLED_BRANCH, PlaneReach
@@ -67,23 +68,35 @@ def underived_lines(record: SampleEmission) -> list[SampleEmissionLine]:
     """The lines a sample emits or may emit, by source line: its emitter's first, in their order, then those only light that is
     not traced may excite."""
     emitted = [line for line in record.lines if line.power_W > 0.0]
-    return emitted + [line for line in record.lines if line.power_W == 0.0 and (line.power_max_W or 0.0) > 0.0]
+    possible = [line for line in record.lines if line.power_W == 0.0 and line.photons_per_excitation_photon > 0.0
+                and (record.excitation_unbounded_reason or (line.power_max_W or 0.0) > 0.0)]
+    return emitted + possible
 
 
 def book_underived_emission(project: ProjectSnapshot, trace: TraceOutput) -> None:
     """Add to ``trace`` what each sample may emit beyond its traced emission (``SampleEmission.excitation_power_max_W``), as power its
-    lines launch whose fate is not known (``SOURCE_NOT_DERIVED``). A sample whose excitation may be 0 traces no ray and has these lines alone."""
+    lines launch whose fate is not known (``SOURCE_NOT_DERIVED``). Where the upper end is open, mark the lines with the
+    reason instead. A sample whose excitation may be 0 traces no ray and has these lines alone."""
     rows = {(line.source_id, line.spectral_index): k for k, line in enumerate(trace.inputs)}
     for component in project.components:
         record = component.sample_emission
-        if record is None or record.excitation_power_max_W is None:
+        if record is None or (record.excitation_power_max_W is None and not record.excitation_unbounded_reason):
             continue
         for j, line in enumerate(underived_lines(record)):
+            source_id = component.instance_id
+            k = rows.get((source_id, j))
+            if record.excitation_unbounded_reason:
+                # No invented wattage in the ledger. Only the launched lower end enters the energy balance.
+                entry = SourceInput(source_id, source_id, j, line.wavelength_nm, 0.0) if k is None else trace.inputs[k]
+                marked = replace(entry, emission_unbounded_reason=record.excitation_unbounded_reason)
+                if k is None:
+                    trace.inputs.append(marked)
+                else:
+                    trace.inputs[k] = marked
+                continue
             added = (line.power_max_W or 0.0) - line.power_W
             if added <= 0.0:
                 continue
-            source_id = component.instance_id
-            k = rows.get((source_id, j))
             if k is None:
                 trace.inputs.append(SourceInput(source_id, source_id, j, line.wavelength_nm, added))
             else:
@@ -107,7 +120,11 @@ def _plane_line(line, rows: SampledRows | None) -> SampledLightAtPlane:
     traced = max(line.launched, 1)
     contributions = np.bincount(index[counted], weights=power[counted], minlength=traced) / line.weight_W
     sigma = float(contributions.std()) / np.sqrt(traced)
+    basis = held_basis((), rows.held)
     return SampledLightAtPlane(
+        value_basis={"power_W": basis, "collection_fraction": basis, "collection_fraction_half_samples": basis,
+                     "collection_fraction_difference": basis, "collection_fraction_sigma": basis} if basis else None,
+        power_out_of_scope_at=tuple(dict.fromkeys(item.surface_id for item in rows.held)),
         source_id=line.source_id, spectral_index=line.spectral_index, wavelength_nm=line.wavelength_nm, emitted_W=line.emitted_W,
         sample_count=line.sample_count, samples_traced=line.launched, power_W=received, collection_fraction=fraction,
         half_sample_count=half_count, collection_fraction_half_samples=half_fraction,
@@ -211,6 +228,7 @@ def combine_surface_hits(hits: list, sampled: SampledTrace | None) -> list:
     """The trace's surface hits with each sampled line's one hit per surface holding the power of all its rays there."""
     if sampled is None or not sampled.hit_W:
         return hits
-    return [replace(hit, power_W=sampled.hit_W[key]) if (key := (hit.surface_id, hit.source_id, hit.spectral_index)) in sampled.hit_W
+    return [replace(hit, power_W=sampled.hit_W[key],
+                    power_scope=tuple(dict.fromkeys((*hit.power_scope, *sorted(sampled.hit_scope.get(key, ())))))) if (key := (hit.surface_id, hit.source_id, hit.spectral_index)) in sampled.hit_W
             and hit.path_id in sampled.hit_paths else hit for hit in hits]
 

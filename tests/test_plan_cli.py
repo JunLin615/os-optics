@@ -315,16 +315,18 @@ def test_draw_of_an_in_bounds_customer_owned_plan_says_there_is_nothing_to_dimen
     p, inputs = command_path(plan), _inputs()
     ops = [{"op": "set_supply", "item_id": "opt-1", "supply": "OPENSCI"},
            {"op": "set_mounting", "item_id": "opt-1", "mounting": "CHAIN"}]
-    assert doc["next_argv"] == [
+    assert not any(k.startswith("next") for k in doc)
+    details = doc["error"]["details"]
+    assert details["next_argv"] == [
         ["os-optics", "assembly", "plan", "edit", p, *inputs, "--expect-base", revision["content_digest"], "--require-check",
          *[word for op in ops for word in ("--op", json.dumps(op))]],
         ["os-optics", "assembly", "plan", "draw", p, "--out", "DRAWING_DIR", *inputs],
         ["os-optics", "assembly", "plan", "preview", p, "--out", "preview.zip", *inputs],
         ["os-optics", "view", p, *inputs],
         ["os-optics", "assembly", "plan", "bom", p, "--design", *inputs]]
-    assert len(doc["next"]) == 5 and "next_note" not in doc
+    assert len(details["next"]) == 5 and "next_note" not in details
     places = {"DRAWING_DIR": str(tmp_path / "remedy-drawing")}
-    edit, draw, preview, view, bom = (_command(argv, **places) for argv in doc["next_argv"])
+    edit, draw, preview, view, bom = (_command(argv, **places) for argv in details["next_argv"])
     code, doc, _ = run(*edit, mechanical=None)
     assert code == 0 and doc["revision"] == 2 and doc["status"] == "READY" and doc["findings"] == [], doc
     code, items, _ = run("assembly", "plan", "show", plan, "--items")
@@ -371,12 +373,12 @@ def test_draw_of_an_imported_prescription_plan_says_there_is_nothing_to_dimensio
     assert details["mountable"] == []
     p, inputs = command_path(plan), _inputs(catalog_file=catalog_file)
     # no edit or derive: nothing OpenSci can mount; view reads the same --catalog file (#160)
-    assert doc["next_argv"] == [["os-optics", "assembly", "plan", "preview", p, "--out", "preview.zip", *inputs],
+    assert details["next_argv"] == [["os-optics", "assembly", "plan", "preview", p, "--out", "preview.zip", *inputs],
                                 ["os-optics", "view", p, *inputs],
                                 ["os-optics", "assembly", "plan", "bom", p, "--design", *inputs]]
-    assert "next_note" not in doc
+    assert "next_note" not in details
     monkeypatch.chdir(tmp_path)
-    for argv in doc["next_argv"]:
+    for argv in details["next_argv"]:
         # (the viewer opens a browser: its command is checked by writing its page instead)
         extra = ["--write-html", str(tmp_path / "view.html")] if argv[1] == "view" else []
         code, out, err = run(*_command(argv), *extra, mechanical=None)

@@ -88,8 +88,6 @@ class TabulatedSpectralShape(StrictModel):
 
 SpectralShape = Annotated[GaussianSpectralShape | LorentzianSpectralShape | TopHatSpectralShape | TabulatedSpectralShape,
                           Field(discriminator="kind")]
-#: The most quadrature lines of one continuous spectrum.
-MAX_DENSITY_LINES = 256
 
 
 class SpectralDensity(StrictModel):
@@ -99,7 +97,7 @@ class SpectralDensity(StrictModel):
 
     shape: SpectralShape
     band_nm: tuple[float, float] = Field(description="[min, max] vacuum wavelengths the spectrum is traced over (nm).")
-    line_count: int = Field(ge=2, le=MAX_DENSITY_LINES)
+    line_count: int = Field(ge=2, le=2**53 - 1)
     quadrature: Literal["midpoint_bins"] = "midpoint_bins"
 
     @model_validator(mode="after")
@@ -164,7 +162,7 @@ class SourceSpec(OmitAbsentFields, StrictModel):
             from ..optics.interference.spectrum import bin_width_nm, quadrature_lines
 
             lines = tuple((line.wavelength_nm, line.weight) for line in self.spectrum)
-            if lines != quadrature_lines(self.spectral_density):
+            if len(lines) != self.spectral_density.line_count or lines != quadrature_lines(self.spectral_density):
                 raise ValueError("spectrum must be the quadrature lines of spectral_density (their wavelengths and bin weights)")
             if self.linewidth_nm != bin_width_nm(self.spectral_density) or self.coherence_length_mm is not None:
                 raise ValueError("a continuous spectrum's lines have the bin width as linewidth_nm and no coherence_length_mm")
@@ -273,7 +271,7 @@ class ExtendedEmitter(OmitAbsentFields, StrictModel):
     size_x_mm: float = Field(gt=0)
     size_y_mm: float = Field(gt=0)
     angular_law: Literal["LAMBERTIAN", "ISOTROPIC", "COSINE_POWER", "UNIFORM_CONE", "COLLIMATED"]
-    sample_count: int = Field(ge=1)
+    sample_count: int = Field(ge=1, le=2**32)
     seed: int = Field(ge=0)
     medium: Id = "air"
     angular_parameter: float | None = Field(None, gt=0, description="COSINE_POWER: the exponent; UNIFORM_CONE: the half angle, deg.")
@@ -476,7 +474,8 @@ class PowerRating(OmitAbsentFields, StrictModel):
     that part of it as a condition it cannot check. ``surface_ids`` limits it to some of the component's surfaces (a member
     of a compound unit); empty = every surface of the component."""
 
-    absent_omitted: ClassVar[tuple[str, ...]] = ("polarization", "surface_kind", "value_definition", "test_protocol")
+    absent_omitted: ClassVar[tuple[str, ...]] = ("polarization", "surface_kind", "value_definition", "test_protocol",
+                                                 "unrestricted_conditions")
 
     regime: Literal["CW", "PULSED"]
     value: float = Field(gt=0)
@@ -489,6 +488,9 @@ class PowerRating(OmitAbsentFields, StrictModel):
     pulse_count: int | None = Field(None, ge=1)
     test_protocol: Literal["S_ON_1"] | None = None
     value_definition: Literal["PEAK", "TOTAL_PER_1E2_AREA"] | None = None
+    unrestricted_conditions: tuple[Literal["beam_diameter", "polarization"], ...] | None = Field(
+        None, min_length=1, max_length=2, description="Conditions the rating explicitly covers for all values, including "
+        "mixtures. Cite this scope in basis. Omit a condition when the scope is unknown.")
     polarization_condition: str | None = None
     polarization: RatingPolarization | None = Field(
         None, description="The test polarization in machine-readable form (LINEAR, CIRCULAR, S, P, UNPOLARIZED), compared with "
@@ -510,6 +512,13 @@ class PowerRating(OmitAbsentFields, StrictModel):
                 raise ValueError("a PULSED rating is a fluence in J/cm2 and states pulse_duration_s")
         elif self.unit == "J/cm2" or self.pulse_duration_s is not None or self.repetition_rate_hz is not None or self.pulse_count is not None:
             raise ValueError("a CW rating is in W/cm or W/cm2 and has no pulse fields")
+        unrestricted = self.unrestricted_conditions or ()
+        if len(set(unrestricted)) != len(unrestricted):
+            raise ValueError("duplicate unrestricted condition")
+        if "beam_diameter" in unrestricted and self.beam_diameter_mm is not None:
+            raise ValueError("state a test beam diameter or unrestricted beam diameter, not both")
+        if "polarization" in unrestricted and (self.polarization_condition is not None or self.polarization is not None):
+            raise ValueError("state a test polarization or unrestricted polarization, not both")
         if self.value_definition is not None and self.unit == "W/cm":
             raise ValueError("value_definition applies to a J/cm2 or W/cm2 value; a W/cm value is a power per beam diameter")
         if self.test_protocol is not None and self.pulse_count is None:

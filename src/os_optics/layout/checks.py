@@ -20,11 +20,14 @@ from . import geometry as G
 
 def _issue(kind: str, status: Status, ids: tuple[str, ...], message: str, *, clearance: float | None = None,
            required: float | None = None, contact: tuple[tuple[float, float], ...] = (), bounds: dict | None = None,
-           moves: tuple[dict[str, tuple[float, float]], ...] = ()) -> LayoutIssue:
+           moves: tuple[dict[str, tuple[float, float]], ...] = (), overlap_area_mm2: float | None = None,
+           region_id: str | None = None, path_id: str | None = None, beam_envelope_k: float | None = None,
+           height_offset_mm: float | None = None) -> LayoutIssue:
     deficit = None if clearance is None or required is None else max(0.0, required - clearance)
     return LayoutIssue(kind=kind, status=status, device_ids=ids, clearance_mm=clearance, required_clearance_mm=required,
                        deficit_mm=deficit, contact_or_nearest_points=contact, rotated_bounds=bounds or {},
-                       suggested_moves=moves, message=message)
+                       suggested_moves=moves, message=message, overlap_area_mm2=overlap_area_mm2,
+                       region_id=region_id, path_id=path_id, beam_envelope_k=beam_envelope_k, height_offset_mm=height_offset_mm)
 
 
 def _global_actuator_axis(pose: Pose, axis_local: tuple[float, float, float]) -> np.ndarray:
@@ -63,7 +66,7 @@ def _pair_issues(a: G.Placed, b: G.Placed, dist: float, bounds_all: dict, cfg: N
         if overlap > tol * tol:
             found.append(_issue(ErrorCode.PHYSICAL_INTERSECTION.value, Status.FAIL, (a.instance_id, b.instance_id),
                                 f"footprints of {a.instance_id!r} and {b.instance_id!r} overlap (area {overlap:.4g} mm^2)",
-                                clearance=0.0, required=required, bounds=pair_bounds, moves=moves, contact=contact))
+                                overlap_area_mm2=overlap, clearance=0.0, required=required, bounds=pair_bounds, moves=moves, contact=contact))
         else:
             found.append(_issue(ErrorCode.KEEPOUT_VIOLATION.value, Status.FAIL, (a.instance_id, b.instance_id),
                                 f"clearance {dist:.4g} mm between {a.instance_id!r} and {b.instance_id!r} is below the required {required:.4g} mm",
@@ -73,7 +76,7 @@ def _pair_issues(a: G.Placed, b: G.Placed, dist: float, bounds_all: dict, cfg: N
             if G.heights_overlap(z0, z1, other.z_min, other.z_max, cfg.layout_height_tol_mm) and region.intersection(other.footprint).area > tol * tol:
                 found.append(_issue(ErrorCode.KEEPOUT_VIOLATION.value, Status.FAIL, (owner.instance_id, other.instance_id),
                                     f"{other.instance_id!r} intrudes into keepout region {rid!r} of {owner.instance_id!r}",
-                                    clearance=0.0, required=None,
+                                    region_id=rid, clearance=0.0, required=None,
                                     moves=({other.instance_id: G.separation_translation(region, other.footprint, 0.0, tol)},)))
     return found
 
@@ -180,6 +183,7 @@ def run_layout_checks(project: ProjectSnapshot, cfg: NumericalConfig, trace: Tra
                             line_d = G.clearance(pl.footprint, _line(seg))
                             issues.append(_issue(ErrorCode.BEAM_ENVELOPE_BLOCKED.value, Status.FAIL, (i,),
                                                  f"beam envelope of path {path.path_id!r} ({cfg.beam_envelope_k:g} x beam radius) intersects {i!r}",
+                                                 path_id=path.path_id, beam_envelope_k=cfg.beam_envelope_k,
                                                  clearance=line_d, required=radius, bounds={i: bounds_all[i]}))
                 prev_owner = end_owner
                 # optical height at the element hit
@@ -193,6 +197,7 @@ def run_layout_checks(project: ProjectSnapshot, cfg: NumericalConfig, trace: Tra
                             seen.add((path.path_id, "h" + end_owner))
                             issues.append(_issue(ErrorCode.OPTICAL_HEIGHT_MISMATCH.value, Status.FAIL, (end_owner,),
                                                  f"beam of path {path.path_id!r} meets {end_owner!r} {dz:+.4g} mm from its nominal optical height",
+                                                 path_id=path.path_id, height_offset_mm=dz,
                                                  clearance=abs(dz), required=env_snap.optical_height_tolerance_mm))
 
     # ---- moving envelopes -------------------------------------------------------------------------------------
@@ -228,7 +233,7 @@ def run_layout_checks(project: ProjectSnapshot, cfg: NumericalConfig, trace: Tra
                     other = placed[j]
                     if G.heights_overlap(z0, z1, other.z_min, other.z_max, cfg.layout_height_tol_mm) and region.intersection(other.footprint).area > tol * tol:
                         issues.append(_issue(code.value, Status.FAIL, (i, j), f"{label} region {rid!r} of {i!r} is obstructed by {j!r}",
-                                             clearance=0.0, bounds={i: bounds_all[i], j: bounds_all[j]}))
+                                             region_id=rid, clearance=0.0, bounds={i: bounds_all[i], j: bounds_all[j]}))
 
     status = worst([x.status for x in issues], empty=Status.PASS) if ids else Status.NOT_APPLICABLE
     return LayoutResult(status=status, issues=tuple(issues), checks_run=tuple(checks), rotated_bounds=bounds_all,

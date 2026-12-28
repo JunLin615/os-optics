@@ -202,16 +202,25 @@ def test_an_anchor_optic_the_derivation_could_not_mount_is_not_mountable():
 # ------------------------------------------------------------------------------------------------ drawing
 
 
-def test_the_detailed_drawing_of_your_design(reference, tmp_path):
+def test_the_detailed_drawing_of_your_design(reference, tmp_path, capsys):
+    import json
+
+    from os_optics.cli import main
+
     rev, ctx, _ = reference
     outcome = plan_drawing(rev, tmp_path / "out", context=ctx)
     assert outcome.exit_code == EXIT_DRAWING and outcome.drawing.delivery_ready
     assert sorted(p.name for p in outcome.written) == sorted(outcome.files())
     assert {p.name for p in (tmp_path / "out").iterdir()} == {"assembly-detail.json", "assembly_drawing.pdf", "assembly_drawing.svg",
                                                              "drawing_manifest.json", "drawing_result.json", PREVIEW_ARCHIVE_NAME}
-    # the package and the detail lie beside the drawing files (``assembly verify-drawing`` reports them as not drawing files)
+    # the package and the detail lie beside the drawing files
     assert verify_assembly_drawing(drawing_output_files(tmp_path / "out", known_only=True)) == ()
     assert unrelated_output_entries(tmp_path / "out") == ["assembly-detail.json", PREVIEW_ARCHIVE_NAME]
+    assert main(["assembly", "verify-drawing", str(tmp_path / "out")]) == 0
+    assert json.loads(capsys.readouterr().out)["warnings"] == []
+    (tmp_path / "out" / "extra.txt").write_text("extra")
+    assert main(["assembly", "verify-drawing", str(tmp_path / "out")]) == 0
+    assert json.loads(capsys.readouterr().out)["warnings"] == ["extra.txt: not a drawing file, ignored"]
     svg = outcome.drawing.files["assembly_drawing.svg"]
     root = svg_tree(svg)
     meta = metadata(root)

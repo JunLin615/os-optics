@@ -399,7 +399,7 @@
     "untraced_source_lines": 0
    },
    "status": "WARNING",
-   "suggested_action": "reduce what multiplies the beam paths: partially reflecting surfaces facing each other (each reflection back and forth doubles them), spectral lines per source, or sources"
+   "suggested_action": "Raise the limits listed in numerical_context.budget and run the trace again."
   },
   {
    "affected_targets": [],
@@ -417,7 +417,7 @@
  "layout": null,
  "manifest": {
   "design_projection_hash": "18092c3f3980f2514ef9da0e7eeaf5fba2add283eaa74b7e3d5f0d7ee9f7ea60",
-  "input_hash_identity_masked": "4ad3508bfa3feeb530669d3407e643f46e9fcc2dda1bbc87060b7809c41a03c9",
+  "input_hash_identity_masked": "630ff5a45a163bf1def7b652437b044b2da966653a9486036eada1fd855d8a8d",
   "manifest_version": "1.0.0",
   "model_scope": [
    "geometric_optics_3d: plane, sphere and sag surfaces (conic, even asphere, cylinder, off-axis sections), reflection, Snell refraction, TIR, ideal thin lens, apertures, grating order directions (vector grating equation)",
@@ -473,7 +473,7 @@
    "ray_geometry": "1.3",
    "surface_scatter": "1.0"
   },
-  "numerical_config_version": "1.7.0",
+  "numerical_config_version": "1.8.0",
   "numerical_tolerances": {
    "antiparallel_tol": 1e-12,
    "aperture_edge_tol_mm": 1e-09,
@@ -540,12 +540,22 @@
    "lm_residual_tol": 1e-06,
    "lm_scaling_floor": 1e-12,
    "lm_step_tol": 1e-12,
+   "max_deeper_passes": 4.0,
+   "max_density_lines": 256.0,
+   "max_density_rows": 4096.0,
+   "max_emitter_samples": 65536.0,
    "max_interactions_per_path": 64.0,
    "max_interference_pairs": 256.0,
+   "max_lower_boxes": 1500000.0,
    "max_mesh_patches": 1024.0,
+   "max_path_boxes": 96000000.0,
    "max_paths": 3.0,
+   "max_region_boxes": 600000.0,
    "max_return_analysis_work": 4000000.0,
    "max_scatter_origins": 64.0,
+   "max_source_grid_samples": 256.0,
+   "max_speckle_grid_samples": 1024.0,
+   "max_speckle_realizations": 256.0,
    "max_trace_steps": 2048.0,
    "moving_envelope_rotation_samples": 9.0,
    "negligible_power_fraction": 1e-09,
@@ -583,7 +593,7 @@
   "prng_id": null,
   "project_hash_identity_masked": "f0447b02624914800950a9ab90c7f1710d14849619cf96f4bdb30ffdf12110ca",
   "random_seed": null,
-  "result_hash": "b7e1d4ce07a044fdf32207d60394238574cb31135eb73579575f03ad517e8f47",
+  "result_hash": "4c1342a37f1dfc75d6a8ca53ddf01024e377a62d440401fa6c1cbf8691d3b889",
   "trace_hash": "b3a96910872aaa8cf0ff5c6df4bf968ece249b269d5259b55b9b4934bef54171",
   "warnings": [
    "MAX_PATHS: the run's trace budget was reached (3 beam paths): 3 beam branches not traced; they carry 0.0002708 W (27.08 % of the launched power), which the results do not include"

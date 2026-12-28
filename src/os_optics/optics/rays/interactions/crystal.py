@@ -23,6 +23,7 @@ from ...polarization import crystal_interface, field_3d, fresnel, s_axis, uniaxi
 from ...polarization.phases import PhaseValues, coated_interface
 from ...polarization.uniaxial import Crystal, Waves
 from ...surfaces import Hits
+from ..held import index_point
 from ..operations import PacketOperations, TraceAccounting
 from ..packet import _CrystalLeg, _Packet, _Twin
 from ..records import (
@@ -107,7 +108,7 @@ def crystal_meets(paths: PacketOperations, accounting: TraceAccounting, pk: _Pac
                            f"light travelling in the uniaxial crystal {pk.medium} meets {surf.surface_id} ({inter.kind}) inside "
                            "it: only the crystal's own refracting faces are traced in a crystal, so the light stops there",
                            location=f"surface:{surf.surface_id}", path_id=pk.path_id, material=pk.medium,
-                           interaction=inter.kind, suggested_action="place elements outside the crystal's volume"))
+                           interaction=inter.kind))
     paths.end_event(pk, "birefringent_unsupported")
     pk.alive[:] = False
     return ErrorCode.BIREFRINGENT_MEDIUM_UNSUPPORTED.value
@@ -175,9 +176,7 @@ def twins_mixed(accounting: TraceAccounting, pk: _Packet, surf: SurfaceG, what: 
         f"beam {pk.path_id} is one of the two crystal waves an earlier face split the light into, and {mixing}: the light "
         "leaving is the two fields added with a relative phase the trace does not follow, so its power behind this surface "
         "is not computed",
-        location=f"surface:{surf.surface_id}", path_id=pk.path_id, surface_ids=[surf.surface_id],
-        suggested_action="align the crystals' optic axes with the plane of incidence (or across it) at this face, so that each "
-                         "wave passes into one wave of the next crystal"))
+        location=f"surface:{surf.surface_id}", path_id=pk.path_id, surface_ids=[surf.surface_id]))
 
 
 def overlap_bound(offset: float, radius_a: float, radius_b: float) -> float:
@@ -483,8 +482,7 @@ class CrystalInteractions:
                 "with fields that are not orthogonal: where they overlap, the light's power differs from the sum of the two beams' "
                 f"powers by up to {cross_term.share:.3g} of it",
                 location=f"surface:{surface_id}", aoi_deg=cross_term.aoi_deg, warn_deg=self.cfg.birefringent_interface_warn_aoi_deg,
-                cross_term_share_max=cross_term.share,
-                suggested_action="turn the optic axis into the plane of incidence, or across it"))
+                cross_term_share_max=cross_term.share))
         for (surface_id, _source, _beam), layer in self.layer_ranges.items():
             first, last = min(layer.wavelengths_nm), max(layer.wavelengths_nm)
             lines = "" if first == last else f" at each of its {len(layer.wavelengths_nm)} wavelengths ({first:.6g}-{last:.6g} nm)"
@@ -518,10 +516,11 @@ class CrystalInteractions:
             return crystal_meets(self.paths, self.accounting, pk, surf, inter)  # (light in a crystal without its wave: not one of the model's beams)
         after: Crystal | None = None
         n_after: float | None = None
+        wave = index_point(pk, self.library.evaluator(med_to), surf.surface_id, self.accounting.issue)
         if med_to in self.scene.optic_axes:
-            after, issue = crystal_at(self.scene, self.library, self.crystals, med_to, pk.wavelength_nm, location)
+            after, issue = crystal_at(self.scene, self.library, self.crystals, med_to, wave, location)
         else:
-            n_after, issue = self.library.evaluator(med_to).index(pk.wavelength_nm, location=location)
+            n_after, issue = self.library.evaluator(med_to).index(wave, location=location)
         if issue is not None or (after is None and n_after is None):
             if issue is not None:
                 self.accounting.issue(issue)
@@ -563,8 +562,7 @@ class CrystalInteractions:
                                        f"light meets the crystal face {surf.surface_id} at {float(aoi_deg[0]):.3g} deg: its split between the "
                                        "ordinary and extraordinary waves uses its coating's s and p powers for each wave (exact at normal "
                                        "incidence), so the powers of the waves leaving the face are approximate",
-                                       location=location, aoi_deg=float(aoi_deg[0]), warn_deg=cfg.birefringent_interface_warn_aoi_deg,
-                                       suggested_action="meet the crystal faces near normal incidence where the wave powers matter"))
+                                       location=location, aoi_deg=float(aoi_deg[0]), warn_deg=cfg.birefringent_interface_warn_aoi_deg))
         else:
             transmitted, reflected, balance = self._bare_waves(pk, before, after, n_after, normal, k_in, kt, s, k_hat)
             solved = np.abs(balance) <= FACE_BALANCE_TOL
@@ -572,8 +570,7 @@ class CrystalInteractions:
                 self.accounting.issue(make_issue(
                     ErrorCode.OUT_OF_MODEL_SCOPE, Status.OUT_OF_MODEL_SCOPE,
                     f"the boundary conditions at the crystal face {surf.surface_id} have no accurate solution for this wave: its two "
-                    "evanescent crystal waves coincide there", location=location, path_id=pk.path_id, surface_ids=[surf.surface_id],
-                    suggested_action="turn the crystal or the light slightly"))
+                    "evanescent crystal waves coincide there", location=location, path_id=pk.path_id, surface_ids=[surf.surface_id]))
                 self.paths.end_event(pk, "birefringent_unsupported")
                 pk.alive[:] = False
                 return ErrorCode.OUT_OF_MODEL_SCOPE.value
