@@ -421,10 +421,12 @@ def test_the_exceedance_notice_names_the_damage_threshold_a_total_per_area_value
     context = notice.numerical_context
     assert context["utilization"] == pytest.approx(2.5, rel=1e-9) and context["threshold_ratio"] == pytest.approx(1.25, rel=1e-9)
     assert context["damage_threshold"] == pytest.approx(0.8 * peak, rel=1e-9) and context["utilization_target"] is False
-    assert result.status.value != "FAIL"
+    assert context["unit"] == "W/cm2" and context["exposure_value"] == pytest.approx(peak, rel=1e-9)
+    assert notice.status.value == "NOT_APPLICABLE" and result.status.value != "FAIL"
     notice, result = _notice((total,), target=True)
     assert result.targets[0].status.value == "FAIL" and result.targets[0].value == pytest.approx(1.25, rel=1e-9)
     assert notice.numerical_context["utilization_target"] is True
+    assert result.targets[0].metric == "power_rating_utilization"
     # (a PEAK value is its own threshold: the notice reads in units of the rating)
     notice, _ = _notice((_cw(0.5 * peak),), target=False)
     assert notice.numerical_context["threshold_ratio"] == pytest.approx(2.0)

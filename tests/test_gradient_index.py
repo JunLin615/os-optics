@@ -465,6 +465,7 @@ def test_light_leaving_the_rod_through_its_side_puts_the_power_behind_it_out_of_
     run = run_optical_project(_tilted(0.49, 0.02), catalog=None)
     (side,) = [i for i in run.result.issues if i.code.value == "GRADIENT_INDEX_UNSUPPORTED"]
     assert side.numerical_context["pupil_rays_left"] == 0 and side.numerical_context["envelope_sigmas"] > 3.0
+    assert side.numerical_context["pupil_rays_at_side"] == 0
     assert side.numerical_context["grin_limit"] == "ENVELOPE_AT_SIDE" and run.status == "OUT_OF_MODEL_SCOPE"
     assert run.result.targets[0].assessment.value == "INDETERMINATE"
     # (a beam the rod holds whole: 0.45 rad, the reference finds no ray at the side; nothing is flagged)

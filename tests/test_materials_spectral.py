@@ -40,7 +40,7 @@ def test_material_out_of_range_is_out_of_model_scope_not_extrapolation():
     assert n is None and issue.code.value == "MATERIAL_OUT_OF_RANGE" and issue.status.value == "OUT_OF_MODEL_SCOPE"
     assert issue.numerical_context["valid_min_nm"] == 300.0 and issue.numerical_context["valid_max_nm"] == 2500.0
     # the material's name is a fact of the issue (the Designer words it in Chinese from numerical_context, not the sentence)
-    assert issue.numerical_context["material"] == "N-BK7"
+    assert issue.numerical_context["material"] == "N-BK7" and issue.numerical_context["wavelength_nm"] == 250.0
     n_edge, issue_edge = lib.evaluator("N-BK7").index(300.0)  # inclusive band
     assert issue_edge is None and n_edge > 1.5
 

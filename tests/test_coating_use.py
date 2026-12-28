@@ -623,7 +623,8 @@ def test_a_face_a_refusal_holds_through_its_pair_has_its_own_notice():
     (notice,) = _withheld_notices("M/face", "M", withheld)
     assert notice.numerical_context["cause"] == "COATING_USE_REFUSED_ON_FACING_SURFACE"
     assert notice.numerical_context["return_pair_surfaces"] == ["L/front, M/face"]
-    assert notice.numerical_context["wavelength_nm"] == [LAM] and notice.numerical_context["surface_id"] == "M/face"
+    assert notice.numerical_context["surface_id"] == "M/face"
+    assert notice.numerical_context["quantity"] == "exposure_upper_bound" and notice.numerical_context["wavelength_nm"] == [LAM]
 
 
 # ------------------------------------------------------------------------------------------------ the catalog's reference designs
