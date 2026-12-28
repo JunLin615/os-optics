@@ -416,7 +416,7 @@ def test_a_pair_refusal_names_each_surface_at_run_level():
         assert ctx["element_id"] == "L1" and ctx["surface_id"] == sid and ctx["quantity"] == "exposure_upper_bound"
         assert ctx["wavelength_nm"] == [LAM] and ctx["cause"] == "RETURN_PAIR_GAIN_BOUND_1"
         assert ctx["return_pair_surfaces"] == ["L1/front, L1/back"]
-        assert "state a coating" in notice.suggested_action and "to obtain a bound" not in notice.message
+        assert "return_pair_saturation" in notice.suggested_action and ctx["return_pair_saturation"]
         for hedge in ("may be", "caution", "cannot guarantee", "unreliable"):
             assert hedge not in notice.message
     face = next(s for s in result.exposures.surfaces if s.surface_id == "L1/front")

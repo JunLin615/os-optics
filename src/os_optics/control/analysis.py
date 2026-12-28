@@ -87,14 +87,12 @@ def run_control_analysis(project: ProjectSnapshot, cfg: NumericalConfig, request
                                  "known: light toward them was not followed (see the observation planes' untraced causes), so the "
                                  "control analysis is not run",
                                  location="control", detected_fraction=base.detected_fraction, sensor_ids=unknown_ids,
-                                 suggested_action="resolve why the light is not followed (for example an annular beam that a later "
-                                                  "aperture or the sensor's active area cuts), then analyse control"))
+                                 suggested_action="Read the sensor planes' untraced causes in the observation results."))
         return ControlResult(status=Status.UNKNOWN, message=f"sensor readings not known at the nominal state: {named}"), issues
     if spec.compute_sensitivity:
         if base.lost:
             issues.append(make_issue(ErrorCode.BEAM_LOST, Status.FAIL, "the nominal design does not deliver signal to the sensors",
-                                     location="control", detected_fraction=base.detected_fraction,
-                                     suggested_action="fix the nominal optical path before analysing control"))
+                                     location="control", detected_fraction=base.detected_fraction))
         else:
             import numpy as np
 
@@ -104,7 +102,7 @@ def run_control_analysis(project: ProjectSnapshot, cfg: NumericalConfig, request
             if sensitivity.status is Status.FAIL:
                 issues.append(make_issue(ErrorCode.UNOBSERVABLE_DOF, Status.FAIL, sensitivity.message, location="control",
                                          unobservable=list(sensitivity.unobservable_actuator_refs), rank=sensitivity.numerical_rank,
-                                         suggested_action="add a sensor that observes the missing DOFs"))
+                                         suggested_action="Inspect numerical_context.unobservable and the sensitivity matrix."))
             elif sensitivity.status is Status.WARNING:
                 issues.append(make_issue(ErrorCode.JACOBIAN_ILL_CONDITIONED, Status.WARNING, sensitivity.message, location="control",
                                          condition_number=sensitivity.condition_number))

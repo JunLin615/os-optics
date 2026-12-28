@@ -159,8 +159,7 @@ class ModulatorInteractions:
         from_pos, same_side = interfaces.side(pk, surf, h)
         if not from_pos:
             self.accounting.issue(make_issue(ErrorCode.BLOCKED_BY_BACK_SIDE, Status.WARNING, "the beam hits the back of a modulator and is blocked",
-                                   location=f"surface:{surf.surface_id}",
-                                   suggested_action="turn the modulator's active face (local +Z) toward the beam"))
+                                   location=f"surface:{surf.surface_id}"))
             self.paths.end_event(pk, "blocked_back_side")
             pk.alive[:] = False
             return BLOCKED_BACK
@@ -334,7 +333,7 @@ class ModulatorInteractions:
         if not float(sin2[0]) < 1.0:
             self._report_issue(pk, surf, MODULATOR_BEAM_NOT_FOLLOWED, "evanescent",
                                   f"the modulated light leaving {surf.surface_id} is not traced: the pattern's phase ramp turns it beyond grazing "
-                                  "(evanescent)", "reduce the phase ramp across the beam below 2 pi n / lambda", reason="EVANESCENT",
+                                  "(evanescent)", "Inspect the phase gradient in the modulator analysis.", reason="EVANESCENT",
                                   tangential_direction=math.sqrt(float(sin2[0])))
             return beams
         d_steer = tangential + np.sqrt(np.maximum(1.0 - sin2, 0.0))[:, None] * surf.normal[None, :]

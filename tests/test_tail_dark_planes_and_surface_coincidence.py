@@ -987,7 +987,7 @@ def test_a_diffracted_plane_is_told_what_makes_it_readable():
     side = B.observation_plane("T", position=(150.0, 5.0, 0.0), normal=Y, radius_mm=20.0)
     result = run(_pinhole(0.1, side))
     (issue,) = [i for i in result.issues if i.code.value == "OBSERVATION_NOT_REACHED"]
-    assert "open the aperture" in issue.suggested_action and "max_paths" not in issue.suggested_action
+    assert "power_upper_bound_W" in issue.suggested_action and "max_paths" not in issue.suggested_action
 
 
 # -------------------------------------------------------------------------------- a plane's issues and the threshold

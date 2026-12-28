@@ -67,23 +67,35 @@ def underived_lines(record: SampleEmission) -> list[SampleEmissionLine]:
     """The lines a sample emits or may emit, by source line: its emitter's first, in their order, then those only light that is
     not traced may excite."""
     emitted = [line for line in record.lines if line.power_W > 0.0]
-    return emitted + [line for line in record.lines if line.power_W == 0.0 and (line.power_max_W or 0.0) > 0.0]
+    possible = [line for line in record.lines if line.power_W == 0.0 and line.photons_per_excitation_photon > 0.0
+                and (record.excitation_unbounded_reason or (line.power_max_W or 0.0) > 0.0)]
+    return emitted + possible
 
 
 def book_underived_emission(project: ProjectSnapshot, trace: TraceOutput) -> None:
     """Add to ``trace`` what each sample may emit beyond its traced emission (``SampleEmission.excitation_power_max_W``), as power its
-    lines launch whose fate is not known (``SOURCE_NOT_DERIVED``). A sample whose excitation may be 0 traces no ray and has these lines alone."""
+    lines launch whose fate is not known (``SOURCE_NOT_DERIVED``). Where the upper end is open, mark the lines with the
+    reason instead. A sample whose excitation may be 0 traces no ray and has these lines alone."""
     rows = {(line.source_id, line.spectral_index): k for k, line in enumerate(trace.inputs)}
     for component in project.components:
         record = component.sample_emission
-        if record is None or record.excitation_power_max_W is None:
+        if record is None or (record.excitation_power_max_W is None and not record.excitation_unbounded_reason):
             continue
         for j, line in enumerate(underived_lines(record)):
+            source_id = component.instance_id
+            k = rows.get((source_id, j))
+            if record.excitation_unbounded_reason:
+                # No invented wattage in the ledger. Only the launched lower end enters the energy balance.
+                entry = SourceInput(source_id, source_id, j, line.wavelength_nm, 0.0) if k is None else trace.inputs[k]
+                marked = replace(entry, emission_unbounded_reason=record.excitation_unbounded_reason)
+                if k is None:
+                    trace.inputs.append(marked)
+                else:
+                    trace.inputs[k] = marked
+                continue
             added = (line.power_max_W or 0.0) - line.power_W
             if added <= 0.0:
                 continue
-            source_id = component.instance_id
-            k = rows.get((source_id, j))
             if k is None:
                 trace.inputs.append(SourceInput(source_id, source_id, j, line.wavelength_nm, added))
             else:

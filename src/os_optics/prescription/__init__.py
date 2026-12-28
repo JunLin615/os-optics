@@ -156,7 +156,7 @@ def _assumptions(rx: Prescription, unit_assumptions: tuple[str, ...], band_basis
                      "not geometry; place a source there).")
     else:
         items.append("The object distance is not stated (the object surface is not geometry).")
-    for space, ref in (("object", rx.object_medium), ("image", rx.surfaces[-1].material)):
+    for space, ref in (("object", rx.object_medium), ("image", rx.image_medium)):
         if ref is not None:
             items.append(f"The {space} space is {ref.written}, not air: the element next to it goes on in that medium past the {space} plane to "
                          f"a closing plane face. A source or plane placed there states the medium ({space}_space_medium).")
@@ -327,7 +327,7 @@ def _import_models(rx: Prescription, *, model_id: str = DEFAULT_MODEL_ID,
         **({} if lowered.image is None or not rx.has_breaks else {"image_plane_pose": {
             "position_mm": list(lowered.image.vertex_mm), "quaternion_wxyz": list(lowered.image.frame.turned((1.0, 0.0, 0.0, 0.0)))}}),
         **{f"{space}_space_medium": resolved.material_ids[ref.key]  # (stated only when it is not air)
-           for space, ref in (("object", rx.object_medium), ("image", rx.surfaces[-1].material)) if ref is not None},
+           for space, ref in (("object", rx.object_medium), ("image", rx.image_medium)) if ref is not None},
         "members": list(lowered.members),
         "assumptions": _assumptions(rx, lowered.assumptions, resolved.band_basis, counts["cemented_elements"], lowered.image_plane_z_mm),
         "warnings": [w.as_dict() for w in warnings],

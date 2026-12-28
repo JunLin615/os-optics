@@ -46,7 +46,8 @@ mechanical outline or chip zone uses the two stated annular radii and reports an
 
 ## Check the stop and side walls
 
-An air plane with a resolved coating keeps its coating and adds no substrate. Only the transmitted
+A curved stop in air keeps its sag. The rim clips rays where they meet that surface. A resolved
+coating on a plane or curved face in air adds no substrate. Only the transmitted
 branch is traced. If it is the stop, the opening also sets the pupil. Check the reported outline
 for `STOP_PLATE_SIZED` when the file gives no wider plate.
 
@@ -137,3 +138,9 @@ to keep the poses of displaced elements and single-face mirrors. Folded systems 
 that traverse all faces in the same order. Use `--format agf --out glasses.agf` for the table's glasses
 in AGF formulas 1 to 3, relative to air at 20 °C and 101325 Pa. See the
 [export limits](../engine/PRESCRIPTION_EXPORT.md#what-is-exported).
+
+## Read a wedged plate
+
+A coordinate break between circular plane faces sets the rear face of a round wedge.
+For a silvered plate, write the rear face as a mirror and repeat the entrance window
+on the return leg with matching geometry and coating. See [placement](../engine/PRESCRIPTION_IMPORT.md#reading-zmx).

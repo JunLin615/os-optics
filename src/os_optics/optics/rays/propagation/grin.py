@@ -219,8 +219,7 @@ def gradient_side(bounding: bool, accounting: TraceAccounting, pk: _Packet, reti
                 location=f"material:{pk.medium}", path_id=pk.path_id, material=pk.medium, surface_ids=[face.surface_id],
                 next_surface_id=face.surface_id, pupil_rays_left=0, pupil_rays_at_side=0, pupil_rays_live=n_live,
                 envelope_sigmas=envelope, radius_mm=radius_mm,
-                suggested_action="aim the beam closer to the rod's axis, narrow it, or use a rod of larger radius so the beam "
-                                 "stays inside the rod; or read the power at a plane before the rod"))
+                suggested_action="Read the incident power at a monitor before the rod."))
         return
     n_side = int((gone & side).sum())
     p_in = pk.chief_power()
@@ -252,8 +251,7 @@ def gradient_side(bounding: bool, accounting: TraceAccounting, pk: _Packet, reti
         location=f"material:{pk.medium}", path_id=pk.path_id, material=pk.medium, surface_ids=[face.surface_id],
         next_surface_id=face.surface_id, pupil_rays_left=n_gone, pupil_rays_at_side=n_side, pupil_rays_live=n_live,
         left_fraction=n_gone / n_live, radius_mm=radius_mm, **moved,
-        suggested_action="aim the beam closer to the rod's axis, narrow it, or use a rod of larger radius so the beam "
-                         "stays inside the rod; or read the power at a plane before the rod"))
+        suggested_action="Read the incident power at a monitor before the rod."))
 
 
 def gradient_segments(pk: _Packet, leg: gradient.Legs | gradient.AxialLegs | gradient.CombinedLegs, profile: RodProfile,
@@ -490,8 +488,7 @@ class GradientPropagation:
         if 0 in met:
             return gradient_refusal(self.paths, self.accounting,
                 pk, f"light travelling in the gradient-index medium {pk.medium} meets {met[0]} inside it: only the rod's end faces "
-                "are traced in a gradient-index medium, so the light stops there", f"surface:{met[0]}", surface_id=met[0],
-                suggested_action="place elements and observation planes outside the rod's volume")
+                "are traced in a gradient-index medium, so the light stops there", f"surface:{met[0]}", surface_id=met[0])
         for ray in met:
             retired[ray] = True
         if self.paths.recorder is not None and bool(retired.any()):

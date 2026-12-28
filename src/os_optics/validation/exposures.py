@@ -313,7 +313,7 @@ from dataclasses import dataclass, field, replace
 import numpy as np
 
 from ..config import NumericalConfig
-from ..contracts.basis import Assumed, Omitted, ValidityCheck, ValueBasis
+from ..contracts.basis import Assumed, Omitted, ValidityCheck, ValueBasis, merge_bases
 from ..contracts.components import PowerRating, PulseTrain, rating_polarization
 from ..contracts.project import ProjectSnapshot, Target
 from ..contracts.results import (
@@ -624,6 +624,7 @@ def _hit_values_of(h: SurfaceHit, pass_index: int, pulse: PulseTrain | None, cfg
                    metric_scope: dict[str, frozenset[str]], kind: str | None, light: str,
                    converters: frozenset[str] = frozenset()) -> _HitValues:
     base = dict(path_id=h.path_id, source_id=h.source_id, spectral_index=h.spectral_index, wavelength_nm=h.wavelength_nm,
+                unvalidated_surfaces=_unvalidated(h, metric_scope),
                 pass_index=pass_index, incident_power_W=h.power_W, aoi_deg=h.aoi_deg,
                 pulse_energy_J=None if pulse is None or h.power_scope else h.power_W / pulse.repetition_rate_hz)
     if h.power_taken_upper_W is not None:
@@ -631,12 +632,20 @@ def _hit_values_of(h: SurfaceHit, pass_index: int, pulse: PulseTrain | None, cfg
         base["value_basis"] = {"incident_power_W": ValueBasis(kind=ValueKind.UPPER_BOUND, omitted=(Omitted(
             part=OmittedPart.BEAM_PART_ELSEWHERE, at=tuple(h.power_taken_at), upper=h.power_taken_upper_W,
             code=ErrorCode.POWER_TAKEN_BEFORE_PLANE.value),))}
+    power_unverified = tuple(s for s in base["unvalidated_surfaces"] if POWER_METRIC not in metric_scope[s])
+    if power_unverified:
+        entry = ValueBasis(kind=ValueKind.ESTIMATE, assumed=(Assumed(input=AssumedInput.RESPONSE_MODEL_UNVALIDATED,
+                           at=power_unverified, code=ErrorCode.METRIC_NOT_VALIDATED_FOR_ELEMENT.value),))
+        bases = base.setdefault("value_basis", {})
+        bases["incident_power_W"] = merge_bases(bases.get("incident_power_W"), entry)
+        if base["pulse_energy_J"] is not None:
+            bases["pulse_energy_J"] = entry
     g = h.gstate
     reason: str | None = None
     status = Status.UNKNOWN
     if h.miss_distance_mm is not None:
-        return _beside_values(h, base, pulse, metric_scope, kind, converters)
-    if _unvalidated(h, metric_scope):
+        return _beside_values(h, base, pulse, kind, converters)
+    if base["unvalidated_surfaces"]:
         reason, status = ErrorCode.METRIC_NOT_VALIDATED_FOR_ELEMENT.value, Status.OUT_OF_MODEL_SCOPE
     elif h.power_scope:  # (the beam's power is not the light's: no exposure, no bound of it)
         reason, status = _power_scope_reason(h, converters), Status.OUT_OF_MODEL_SCOPE
@@ -697,7 +706,8 @@ def _turned_values(arrivals: Iterable[TurnedArrival], pulses: Mapping[str, Pulse
             opl_defined=False, coherence_group=strongest.coherence_group, coherence_length_mm=strongest.coherence_length_mm,
             envelope_spread=None)
         hit = ExposureHit(path_id=strongest.path_id, source_id=strongest.source_id, spectral_index=strongest.spectral_index,
-                          wavelength_nm=wavelength, pass_index=len(out), incident_power_W=power, aoi_deg=0.0, status=status, reason=reason,
+                          wavelength_nm=wavelength, pass_index=len(out), unvalidated_surfaces=crossed,
+                          incident_power_W=power, aoi_deg=0.0, status=status, reason=reason,
                           pulse_energy_J=None if pulse is None or not bounded else power / pulse.repetition_rate_hz)
         value = _HitValues(hit, pulse is not None, pulse, None, kind if bounded else TURNED_LIGHT_RETURNING, raw, TURNED,
                            limited=bounded, n_max=n_of(wavelength), focus=min(spot * spot / (root * root), 1.0) if bounded else 1.0)
@@ -710,7 +720,7 @@ def _turned_values(arrivals: Iterable[TurnedArrival], pulses: Mapping[str, Pulse
     return out
 
 
-def _beside_values(h: SurfaceHit, base: dict, pulse: PulseTrain | None, metric_scope: dict[str, frozenset[str]],
+def _beside_values(h: SurfaceHit, base: dict, pulse: PulseTrain | None,
                    kind: str | None, converters: frozenset[str] = frozenset()) -> _HitValues:
     """A beam whose chief ray misses the surface while its footprint reaches it (``SurfaceHit.miss_distance_mm``): the
     Gaussian profile at the support's nearest point, ``exp(-2 d^2 / w_max^2)`` of the peak values, bounds what reaches the
@@ -719,7 +729,7 @@ def _beside_values(h: SurfaceHit, base: dict, pulse: PulseTrain | None, metric_s
     g, d = h.gstate, h.miss_distance_mm
     assert d is not None
     base = {**base, "miss_distance_mm": d if d != math.inf else None}
-    if _unvalidated(h, metric_scope):
+    if base["unvalidated_surfaces"]:
         return _HitValues(ExposureHit(**base, status=Status.OUT_OF_MODEL_SCOPE, reason=ErrorCode.METRIC_NOT_VALIDATED_FOR_ELEMENT.value),
                           pulse is not None, pulse, None, kind, h, BESIDE)
     if h.power_scope:
@@ -1642,8 +1652,15 @@ def _off_share(contribs: list[_HitValues], classes: list[_Class], off: set[LineK
     return mismatched / most, scale
 
 
+def _share_fields(share: float, q: _Quantity, basis: str, sources: Iterable[str] = ()) -> dict[str, object]:
+    """Unrounded fraction and the quantity attaining it, including the diameter convention for P / d."""
+    quantity = "linear_fwhm" if q.kind == "linear" and q.definition == "FWHM" else q.kind
+    return dict(share=share, quantity=quantity, share_basis=basis, share_source_ids=tuple(sorted(set(sources))))
+
+
 def _faint_mismatch(rating: PowerRating, contribs: list[_HitValues], classes: list[_Class],
-                    surface_id: str, followed: frozenset[int] = frozenset(), tol: RatingTolerances = DEFAULT_TOLERANCES) -> tuple[dict[str, str], float | None]:
+                    surface_id: str, followed: frozenset[int] = frozenset(),
+                    tol: RatingTolerances = DEFAULT_TOLERANCES) -> tuple[dict[str, str], float | None, dict[str, object]]:
     """Left-out light of lines whose regime, wavelength, pulse duration or repetition rate ``rating`` is not for (module
     docstring), with the followed light of such lines that the share rule leaves out of the conditions (``followed``,
     ``_minor_lines``): when its share of the most light the surface can receive -- in peak irradiance or in the rating's
@@ -1659,22 +1676,24 @@ def _faint_mismatch(rating: PowerRating, contribs: list[_HitValues], classes: li
             if _name_differences(rating, key[0], wavelength, pulse, names, tol=tol):
                 off.add(key)
     if not off:
-        return {}, None
+        return {}, None, {}
     quantities = _line_share_quantities(rating) if followed else (_peak, *_share_quantities(rating))
-    found = [x for x in (_off_share(contribs, classes, off, q, followed, tol=tol) for q in quantities) if x is not None]
+    found = [(x[0], x[1], q) for q in quantities
+             if (x := _off_share(contribs, classes, off, q, followed, tol=tol)) is not None]
     over = [x for x in found if x[0] > tol.unlocated_light_share]
     if not over:
-        return {}, None
+        return {}, None, {}
     for i in sorted(followed):
         v = contribs[i]
         _name_differences(rating, v.hit.source_id, v.hit.wavelength_nm, v.pulse, names, tol=tol)
-    share = max(x[0] for x in over)
+    share, _, quantity = max(over, key=lambda x: x[0])
     scale = None if any(x[1] is None for x in over) else min(x[1] for x in over if x[1] is not None)
     wanted = _wanted(rating)
     texts = {kind: f"{kind.replace('_', ' ')}: light of {', '.join(sorted(set(names[kind])))} that the trace leaves out as "
                    f"negligible may reach {surface_id} (light the rating is not for carries up to {PERCENT * share:.3g} % of "
                    f"the most light there; {wanted[kind]})" for kind in sorted(names)}
-    return texts, scale
+    sources = {key[0] for key in off} | {contribs[i].hit.source_id for i in followed}
+    return texts, scale, _share_fields(share, quantity, "OFF_LINE", sources)
 
 
 def _name_differences(rating: PowerRating, source_id: str, wavelength_nm: float, pulse: PulseTrain | None,
@@ -2122,15 +2141,17 @@ def _faint_share(contribs: list[_HitValues], classes: list[_Class], shares: dict
     return share, (scale if scale is not None and scale > 0.0 else math.nan)
 
 
-def _largest_share(found: list[tuple[float, float] | None], tol: RatingTolerances = DEFAULT_TOLERANCES) -> tuple[float, float] | None:
+def _largest_share(found: list[tuple[_Quantity, tuple[float, float] | None]],
+                   tol: RatingTolerances = DEFAULT_TOLERANCES) -> tuple[float, float, _Quantity] | None:
     """The largest of ``_faint_share``'s shares in several quantities, with the factor that brings every one above the
     tolerance within it (NaN when one of them cannot be)."""
-    known = [x for x in found if x is not None]
+    known = [(x[0], x[1], q) for q, x in found if x is not None]
     if not known:
         return None
-    over = [scale for share, scale in known if share > tol.unlocated_light_share]
+    over = [scale for share, scale, _ in known if share > tol.unlocated_light_share]
     scale = math.nan if not over or any(math.isnan(s) for s in over) else min(over)
-    return max(share for share, _ in known), scale
+    largest, _, q = max(known, key=lambda x: x[0])
+    return largest, scale, q
 
 
 def _s_unit(h: SurfaceHit) -> tuple[float, float, float] | None:
@@ -2265,6 +2286,7 @@ class _Checked:
     faint: tuple[str, ...] = ()
     scale: float | None = None
     reasons: tuple[str, ...] = ()
+    details: dict[str, object] = field(default_factory=dict)
 
 
 def _polarization(rating: PowerRating, contribs: list[_HitValues], classes: list[_Class], surface_id: str,
@@ -2311,10 +2333,13 @@ def _polarization(rating: PowerRating, contribs: list[_HitValues], classes: list
     # neither decides it nor is enough)
     bounds: list[tuple[tuple[int, ...], float]] = []
     spread: set[tuple[int, ...]] = set()  # (groups of beams of different profiles: their combined state varies on the surface)
+    group_quantities: dict[int, _Quantity] = {}
     if shares and mixed:
         shares = dict(shares)
         for group in mixed:
-            bound = max(_coherent_bound(condition, group, contribs, states, shares, q) for q in _field_quantities(rating))
+            bound, quantity = max(((_coherent_bound(condition, group, contribs, states, shares, q), q)
+                                   for q in _field_quantities(rating)), key=lambda item: item[0])
+            group_quantities.update(dict.fromkeys(group, quantity))
             # (a bound above zero holds at every point only for beams of one amplitude profile: otherwise their amplitude
             # ratio, and with it their combined state, varies across the surface -- not verified; zero, no beam with a part
             # outside the state beyond rounding, holds wherever they overlap)
@@ -2361,6 +2386,7 @@ def _polarization(rating: PowerRating, contribs: list[_HitValues], classes: list
     # deeper pass may decide it); otherwise the light is judged with them)
     others: frozenset[int] = frozenset()
     apart_share = 0.0
+    outside: dict[str, object] = {}
     scale: float | None = None
     faint_text: str | None = None
     if not held and shares and condition != "UNPOLARIZED":
@@ -2368,10 +2394,11 @@ def _polarization(rating: PowerRating, contribs: list[_HitValues], classes: list
         if 0 < len(apart) < len(shares):
             quantities = _line_share_quantities(rating)
             alone = _followed_share(contribs, classes, set(apart), quantities)
-            combined = (_largest_share([_faint_share(contribs, classes, shares, q, apart, tol=tol) for q in quantities], tol=tol)
+            combined = (_largest_share([(q, _faint_share(contribs, classes, shares, q, apart, tol=tol)) for q in quantities], tol=tol)
                         if alone is not None and alone <= tol.unlocated_light_share else None)
             if combined is not None and (combined[0] <= tol.unlocated_light_share or not math.isnan(combined[1])):
                 others, held, apart_share = apart, True, combined[0]
+                outside = _share_fields(apart_share, combined[2], "OUTSIDE_STATE", (contribs[i].hit.source_id for i in others))
                 worst = max(f for i, f in shares.items() if i not in others)
                 if combined[0] > tol.unlocated_light_share:
                     held, scale = False, combined[1]
@@ -2387,7 +2414,10 @@ def _polarization(rating: PowerRating, contribs: list[_HitValues], classes: list
         # (in peak irradiance and in the rating's own quantity: the larger share -- mutually coherent beams of different
         # states with the most their sum may have outside the state; with beams of another state the share was checked
         # above, in every quantity that gives the comparison its direction)
-        faint = _largest_share([_faint_share(contribs, classes, shares, q, tol=tol) for q in (_peak, *_share_quantities(rating))], tol=tol)
+        faint = _largest_share([(q, _faint_share(contribs, classes, shares, q, tol=tol))
+                                for q in (_peak, *_share_quantities(rating))], tol=tol)
+        if faint is not None:
+            outside = _share_fields(faint[0], faint[2], "OUTSIDE_STATE")
         if faint is not None and faint[0] > tol.unlocated_light_share:
             held = False
             scale = None if math.isnan(faint[1]) else faint[1]
@@ -2397,11 +2427,17 @@ def _polarization(rating: PowerRating, contribs: list[_HitValues], classes: list
     if held and not unverified and unknown_light is None and _violated(condition, contribs, classes, states,
                                                                        undetermined, tol=tol) is not None:
         held = False  # (light that violates the condition for certain somewhere: the mismatch below)
+    if shares and worst_index is not None:
+        if not outside:
+            indices = next((group for group, _ in bounds if worst_index in group), (worst_index,))
+            outside = _share_fields(worst, group_quantities.get(worst_index, _power), "BEAM_MAXIMUM",
+                                    (contribs[i].hit.source_id for i in indices))
+        outside["beam_share"] = worst
     if held and not unverified:
         common = " along one common axis" if condition == "LINEAR" else ""
         if others:
             names = sorted({_beam(contribs[i]) for i in others})
-            return _Checked(notes=(f"polarization: {wanted}{common} at every beam here but the beam of "
+            return _Checked(details=outside, notes=(f"polarization: {wanted}{common} at every beam here but the beam of "
                                    f"{', '.join(names[:3])}{', ...' if len(names) > 3 else ''} (largest share outside it "
                                    f"{PERCENT * worst:.3g} %); the light outside it carries at most {PERCENT * apart_share:.3g} "
                                    f"% of the most light there (tolerance {PERCENT * tol.unlocated_light_share:g} %): it "
@@ -2409,10 +2445,10 @@ def _polarization(rating: PowerRating, contribs: list[_HitValues], classes: list
         if bounds:
             names = ", ".join(sorted({contribs[i].hit.source_id for group, _ in bounds for i in group}))
             rest = f"; every other beam at most {PERCENT * max(single.values()):.3g} % outside it" if single else ""
-            return _Checked(notes=(f"polarization: {wanted}{common} here: the mutually coherent beams of {names}, in "
+            return _Checked(details=outside, notes=(f"polarization: {wanted}{common} here: the mutually coherent beams of {names}, in "
                                    f"different states, have at most {PERCENT * max(b for _, b in bounds):.3g} % of their light "
                                    f"outside it whatever their relative phase{rest}",))
-        return _Checked(notes=(f"polarization: {wanted}{common} at every beam here (largest share outside it "
+        return _Checked(details=outside, notes=(f"polarization: {wanted}{common} at every beam here (largest share outside it "
                                f"{PERCENT * worst:.3g} %)",))
     if unknown_light is None:
         found = _violated(condition, contribs, classes, states, undetermined, tol=tol)
@@ -2426,9 +2462,10 @@ def _polarization(rating: PowerRating, contribs: list[_HitValues], classes: list
                 text = (f"polarization: at the centre of the beam of {_beam(contribs[centre])} at least {PERCENT * share:.3g} % "
                         f"of the light's power is in the state orthogonal to the rating's {wanted} polarization (tolerance "
                         f"{PERCENT * tol.polarization_fraction:g} %)")
-            return _Checked(mismatches=(text,), unverified=tuple(unverified), reasons=tuple(reasons))
+            details = _share_fields(share, _peak, "CENTRE_MINIMUM", (contribs[centre].hit.source_id,))
+            return _Checked(mismatches=(text,), unverified=tuple(unverified), reasons=tuple(reasons), details=details)
     if faint_text is not None:
-        return _Checked(unverified=tuple(unverified), faint=(faint_text,), scale=scale, reasons=tuple(reasons))
+        return _Checked(details=outside, unverified=tuple(unverified), faint=(faint_text,), scale=scale, reasons=tuple(reasons))
     if condition == "UNPOLARIZED":
         unverified.append("polarization: rated for unpolarized light; the beams here are polarized, and the degree of "
                           "polarization of their mixture where they overlap is not determined")
@@ -2442,7 +2479,7 @@ def _polarization(rating: PowerRating, contribs: list[_HitValues], classes: list
                           f"{_beam(contribs[worst_index])}), and the state of their mixture where they overlap is not "
                           "determined")
         reasons.append(LIGHT_STATE_UNKNOWN)
-    return _Checked(unverified=tuple(unverified), reasons=tuple(reasons))
+    return _Checked(details=outside, unverified=tuple(unverified), reasons=tuple(reasons))
 
 
 def _beam_sizes(contribs: list[_HitValues], cfg: NumericalConfig) -> tuple[dict[int, BeamSize], list[str]]:
@@ -2615,6 +2652,9 @@ def _beam_condition(rating: PowerRating, contribs: list[_HitValues], classes: li
     known size that carry it (``_minor_beams`` left out) and the light of unknown size beyond the tolerance; the factor the
     left-out light's amplitudes must shrink by when they alone keep it from being decided, and whether a deeper pass can
     decide it at all. ``design_pulses``: the most pulses a site receives (``PulsesPerSite.high``; ``None``: not stated)."""
+    if "beam_diameter" in (rating.unrestricted_conditions or ()):
+        return RatingCondition(condition="beam_diameter", state=VERIFIED, rated="ANY",
+                               message="The rating explicitly covers all beam diameters."), None, False
     if rating.beam_diameter_mm is None:
         return beam_diameter_decision(rating, [], tolerances=tol)[0], None, False
     sizes, unknown = _beam_sizes(contribs, cfg)
@@ -2635,6 +2675,9 @@ def _beam_condition(rating: PowerRating, contribs: list[_HitValues], classes: li
     carrying = [size for i, size in sorted(sizes.items()) if i not in minor]
     record, decisive = beam_diameter_decision(rating, carrying, unknown_size=unknown_text, unsized=unsized_text,
                                               design_pulses=design_pulses, tolerances=tol)
+    if found is not None:
+        record = record.model_copy(update=_share_fields(found[0], found[2], "UNKNOWN_SIZE",
+                                                        (contribs[i].hit.source_id for i in minor)))
     return record, scale if decisive else None, decisive
 
 
@@ -2719,6 +2762,9 @@ def _pulses_per_site(rating: PowerRating, contribs: list[_HitValues], classes: l
 def _polarization_condition(rating: PowerRating, checked: _Checked, tol: RatingTolerances = DEFAULT_TOLERANCES) -> tuple[RatingCondition, bool]:
     """The ``polarization`` record of ``_polarization``'s result, and whether only the light left out as negligible leaves
     it not verifiable (a deeper pass may decide it)."""
+    if "polarization" in (rating.unrestricted_conditions or ()):
+        return RatingCondition(condition="polarization", state=VERIFIED, rated="ANY",
+                               message="The rating explicitly covers all polarization states."), False
     rated = rating.polarization or rating.polarization_condition
     if rated is None:
         return RatingCondition(condition="polarization", state=NOT_VERIFIABLE, reason=RATING_INFORMATION_MISSING,
@@ -2954,8 +3000,9 @@ def _compare(index: int, rating: PowerRating, contribs: list[_HitValues], classe
     # (followed light of lines the rating is not for that carries at most the tolerance of the most light: in the exposure,
     # not in the conditions -- where nothing bounds the light that may be stored, its share is not bounded either)
     minor, minor_share = _minor_lines(rating, contribs, classes, tol=tol) if not open_above else (frozenset(), 0.0)
+    line_details: dict[str, object] = {}
     if not open_above:
-        faint_unverified, faint_scale = _faint_mismatch(rating, contribs, classes, surface_id, minor, tol=tol)
+        faint_unverified, faint_scale, line_details = _faint_mismatch(rating, contribs, classes, surface_id, minor, tol=tol)
     elif not contribs:
         # (only the left-out light reaches the surface and nothing bounds its share there: a line the rating is not for
         # leaves each condition it differs in not verifiable)
@@ -2965,15 +3012,27 @@ def _compare(index: int, rating: PowerRating, contribs: list[_HitValues], classe
     lights = ([Light(v.hit.source_id, v.hit.wavelength_nm, v.pulse) for i, v in enumerate(contribs) if i not in minor]
               or list(left_out))
     scalar = scalar_conditions(rating, lights, faint_unverified, tolerances=tol)
+    line_kinds = set(faint_unverified)
+    if minor and not line_details:
+        q = max(_line_share_quantities(rating), key=lambda q: _followed_share(contribs, classes, set(minor), (q,)) or 0.0)
+        line_details = _share_fields(minor_share, q, "OFF_LINE", (contribs[i].hit.source_id for i in minor))
+    for i in minor:
+        v = contribs[i]
+        line_kinds.update(line_differences(rating, v.hit.wavelength_nm, v.pulse, tol))
+    scalar = tuple(c.model_copy(update=line_details) if c.condition in line_kinds else c for c in scalar)
     pulses = _pulses_per_site(rating, contribs, classes, minor, left_out, open_above, tol=tol)
     design_pulses = None if pulses is None or pulses.missing else pulses.high  # (continuous light: 0 pulses per site)
     beam, beam_scale, beam_deeper = _beam_condition(rating, contribs, classes, surface_id, cfg, design_pulses, tol=tol)
     count = pulse_count_condition(rating, pulses)
     polar, polar_deeper = _polarization_condition(rating, polarization, tol=tol)
+    polar = polar.model_copy(update=polarization.details)
     reading = value_definition_condition(rating)
-    conditions = (*scalar, beam, count, polar, reading)
+    light_state = ("UNBOUNDED" if open_above else "LEFT_OUT_ONLY" if not contribs else
+                   "FOLLOWED_AND_LEFT_OUT" if any(cls.faint is not None for cls in classes) else "FOLLOWED")
+    conditions = tuple(c.model_copy(update={"light_state": light_state}) for c in (*scalar, beam, count, polar, reading))
     applicability = rating_applicability(conditions)
-    base = dict(rating_index=index, regime=rating.regime, unit=rating.unit, rating_value=rating.value,
+    base = dict(unvalidated_surfaces=tuple(sorted({s for v in contribs for s in v.hit.unvalidated_surfaces})),
+                rating_index=index, regime=rating.regime, unit=rating.unit, rating_value=rating.value,
                 rating_wavelength_nm=rating.wavelength_nm, rating_status=rating.status, basis=rating.basis, origin=rating.origin,
                 notes=tuple(_notes(rating) + list(polarization.notes)
                             + _minor_note(rating, contribs, minor, minor_share, surface_id, tol=tol)),
@@ -2996,7 +3055,9 @@ def _compare(index: int, rating: PowerRating, contribs: list[_HitValues], classe
     bases: dict[str, ValueBasis] = {} if value_basis is None else {"exposure_value": value_basis}
     reported = upper if exact else traced if value_basis is not None else None
     exposure = dict(exposure_value=reported, exposure_lower_bound=None if exact or lower <= 0.0 else lower,
-                    exposure_upper_bound=None if exact else upper)
+                    exposure_upper_bound=None if exact else upper,
+                    utilization_lower_bound=None if exact or lower <= 0.0 else lower / rating.value,
+                    utilization_upper_bound=None if exact or upper is None else upper / rating.value)
     # (exposure / rated value: decided, only for a comparison that applies and a value that establishes a threshold)
     utilization = None if lowest is None or applicability not in APPLYING else (
         upper / rating.value if exact else lower / rating.value if lower > rating.value else None)  # type: ignore[operator]
@@ -3196,8 +3257,8 @@ def _coherence_length(project: ProjectSnapshot, source_id: str, wavelength_nm: f
 
 def _unfinished(power_budget: PowerBudget | None, unfollowed: dict[LineKey, dict[str, float]],
                 unfollowed_root: dict[LineKey, dict[str, float]] | None = None) -> tuple[set[LineKey], dict[LineKey, float], dict[LineKey, float]]:
-    """The source lines part of whose light met the per-path interaction limit (the ledger's or a probe's: it may be stored
-    in a cavity), and per line the power of unknown fate of every other cause (the trace's or the probes' budget, a path
+    """The lines of unbounded power (open sample emission or light stopped at the per-path interaction limit
+    that may be stored in a cavity), and per line the power of unknown fate of every other cause (the trace's or the probes' budget, a path
     ended out of model scope, a line not launched, the light a tabulated thin lens does not deliver): known power -- with
     the sum of the square roots of its pieces' powers (each ledger entry, each probe flow)."""
     stored: set[LineKey] = set()
@@ -3205,6 +3266,8 @@ def _unfinished(power_budget: PowerBudget | None, unfollowed: dict[LineKey, dict
     roots: dict[LineKey, float] = {}
     for line in (power_budget.lines if power_budget is not None else ()):
         key = (line.source_id, line.spectral_index)
+        if line.emission_unbounded_reason:
+            stored.add(key)  # unbounded incident power, as for light stored in a cavity
         for kind in UNKNOWN_FATE_SINKS:
             power = line.sinks.get(kind, 0.0)
             if power <= 0.0:
@@ -3547,8 +3610,7 @@ def build_exposure_report(hits: list[SurfaceHit], project: ProjectSnapshot, cfg:
                 exposure_value=value, exposure_is_lower_bound=exact_value is None, utilization=worst.utilization,
                 damage_threshold=threshold, threshold_ratio=ratio, utilization_target=assessed,
                 rating_status=worst.rating_status, rating_basis=worst.basis, rating_origin=worst.origin,
-                exceeded_ratings=len(exceeded),
-                suggested_action="reduce the power or enlarge the beam at this element, or choose an element rated for this exposure"))
+                exceeded_ratings=len(exceeded)))
     if closed_surfaces:
         issues.append(_closed_return_notice(gains, closed_at, closed_surfaces))
     elements = _elements(project, surfaces, ratings, open_run, (incomplete_codes if not trace_complete else ()) + unfollowed_codes)
@@ -3717,16 +3779,16 @@ def _refusal_text(use: CoatingUse) -> tuple[str, str]:
     """(how the left-out light meets a refused coating, what obtains a bound)."""
     if use.refused == NOT_BOUNDED:
         met = "the incidence angles of the omitted light are unknown"
-        action = "keep the beam at this element a Gaussian beam inside the clear aperture, or use a coating whose record states this side's angles"
+        action = "Supply coating data covering this side and its full angular range."
     elif use.refused == OUTSIDE_WAVELENGTH:
         met = f"the coating record does not cover {use.wavelength_nm:g} nm"
-        action = "use a coating whose record states this wavelength"
+        action = "Supply coating data at this wavelength."
     elif use.refused == NO_AIR_EQUIVALENT:
         met = "some incidence angles exceed the critical angle and have no air equivalent"
-        action = "use a coating with data for this side above the critical angle, or reduce the beam at this surface"
+        action = "Supply coating data for this side above the critical angle."
     else:
         met = "the coating record does not cover the air-equivalent incidence angles"
-        action = "use a coating whose record states these angles, or reduce the beam at this surface"
+        action = "Supply coating data for the incident angles."
     return met, action
 
 
@@ -3736,12 +3798,12 @@ SCENE_WIDE = "SCENE_WIDE_NOT_LOCALIZED"
 
 #: What obtains a bound from a pair at a gain bound of 1, by why a surface's reflectance bound is 1 (``ReturnPair.saturation``;
 #: a cause absent here: a coating whose reflectance bound is below 1).
-_PAIR_ACTION = "state a coating on these surfaces whose reflectance bound is below 1"
+_PAIR_ACTION = "Inspect return_pair_saturation and return_pair_angles_deg in numerical_context."
 _SATURATION_ACTION = {
     COATING_DATA_RANGE: "state the coating's reflectance over the angles the pair's light meets it at (return_pair_angles_deg)",
     COATING_EVALUATION_ISSUE: "correct the coating record the pair's surfaces name",
     INDEX_UNKNOWN: "state the refractive index of the media at these surfaces for this wavelength",
-    REFUSED_COATING_USE: "use coatings whose records state the angles of the refused uses",
+    REFUSED_COATING_USE: "Supply coating data covering the angles of the refused uses",
 }
 
 
@@ -3803,7 +3865,7 @@ def _withheld_notices(surface_id: str, element_id: str, withheld: _Withheld) -> 
         if wavelength in refused_here:
             continue
         shown, counted = named_returns(found, "return_pair_count")
-        action = "use coatings whose records state the angles of the refused uses named on the facing surface"
+        action = "Supply coating data covering the angles of the refused uses named on the facing surface"
         out.append(make_issue(
             ErrorCode.EXPOSURE_BOUND_WITHHELD, Status.NOT_APPLICABLE,
             "The exposure upper bound is unavailable because missing coating coverage on the facing surface leaves the return gain unresolved.",
@@ -3831,8 +3893,7 @@ def _withheld_notices(surface_id: str, element_id: str, withheld: _Withheld) -> 
             f"The exposure upper bound is unavailable because {path}.",
             location=f"surface:{surface_id}", element_id=element_id, surface_id=surface_id, quantity="exposure_upper_bound",
             wavelength_nm=wavelengths, cause="LIGHT_HELD_IN_LENS", lens_surfaces=list(first.surfaces), held_at_surface=first.at,
-            held_angle_deg=first.angle_deg, critical_angle_deg=first.critical_deg,
-            suggested_action="reduce the beam or its angle at this lens so the light in the glass stays below the critical angle"))
+            held_angle_deg=first.angle_deg, critical_angle_deg=first.critical_deg))
     return out
 
 

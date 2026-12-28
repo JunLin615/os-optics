@@ -1227,7 +1227,7 @@
     "wavelength_nm": 633.0
    },
    "status": "UNKNOWN",
-   "suggested_action": "send purely TE or purely TM light to the grating to keep the order's polarization known"
+   "suggested_action": null
   }
  ],
  "layout": null,
@@ -1409,7 +1409,7 @@
   "prng_id": null,
   "project_hash_identity_masked": "7ea36b0810f801eed0070ea5cb44125bb823835e3e8748510eb52784057f32ed",
   "random_seed": null,
-  "result_hash": "4ef861ebcae529bc93af38a04bec91065bfa16f99452b2d6d7adafb20e6a1be6",
+  "result_hash": "e7c8d2c172b08ab4788996de22512a6f65c66e064d79a7f370d3f282a0e271b6",
   "trace_hash": "b0292a3ff16c1fc795bfd73fd8bba1c477cf3b3e0629ca514470f3e4796622b4",
   "warnings": []
  },

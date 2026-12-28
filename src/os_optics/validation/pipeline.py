@@ -90,7 +90,7 @@ from .lens_bodies import LensHolds, held_light, lens_bodies
 from .metrics import PAIR_METRICS, UNTRACED_BOUND_METRICS, MetricValue, assess_targets, detection_left_out_W, measure_targets
 from .pair_selection import plane_pairs, same_wavelength_pair_count
 from .outcome import quantity_state_of, result_outcome
-from .power import PARTIAL_CROSSING_PLACEMENT, build_power_budget
+from .power import build_power_budget
 from .observations import (
     attribute_power_floor,
     build_observation_results,
@@ -1204,7 +1204,7 @@ def _surface_profiles(scene: Scene, solver: dict[str, SolverRecord]) -> tuple[tu
                 ErrorCode.SAG_INTERSECTION_NOT_CONVERGED, Status.UNKNOWN,
                 f"The solver treated {non_converged_rays} unresolved ray intersections as misses after up to {max_iterations} steps.",
                 location=f"surface:{surface.surface_id}", non_converged_rays=non_converged_rays, max_iterations=max_iterations,
-                suggested_action="raise sag_max_iterations in the numerical configuration, or reduce the shape's steepest terms"))
+                suggested_action="Raise sag_max_iterations in the numerical configuration."))
     return tuple(profiles), issues
 
 
@@ -1475,7 +1475,7 @@ ISSUE_BOUNDS_NOT_COMPUTED = ("whether light the trace does not follow reaches th
                              "run the plane bounds)")
 PARTIAL_BOUNDS_NOT_COMPUTED = ("its power there, and whether light the trace does not follow reaches the plane, were not computed "
                                "(the evaluation did not run the plane bounds)")
-PARTIAL_BOUNDS_ACTION = f"{PARTIAL_CROSSING_PLACEMENT}; evaluate with {PLANE_BOUNDS} for the upper bound of the power there"
+PARTIAL_BOUNDS_ACTION = f"Evaluate with {PLANE_BOUNDS} for the upper bound of the power there"
 
 
 def _partial_crossings(trace: TraceOutput) -> dict[str, tuple[str | None, ...]]:

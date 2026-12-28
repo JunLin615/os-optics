@@ -140,8 +140,7 @@ class ThinElements:
             return
         self.table_reported.add(key)
         self.accounting.issue(make_issue(code, Status.OUT_OF_MODEL_SCOPE, message, location=f"surface:{surf.surface_id}", path_id=pk.path_id,
-                               suggested_action="keep the light inside the response model's validated domain, or use a response "
-                                                "model validated for these conditions", **context))
+                               suggested_action="Supply response data validated for the incident conditions.", **context))
 
     def check_table_domain(self, pk: _Packet, surf: SurfaceG, table: ThinLensTable, field_angle_deg: float) -> None:
         """The validity domain of a tabulated thin lens at the chief ray's arrival: field angle, beam size, polarization."""
@@ -227,7 +226,7 @@ class ThinElements:
                                        f"computed, at most {bound:.4g} W",
                                        location=f"surface:{surf.surface_id}", path_id=pk.path_id, wavelength_nm=pk.wavelength_nm,
                                        power_upper_bound_W=bound,
-                                       suggested_action="use a source wavelength inside that domain, or state the retardance at this wavelength"))
+                                       suggested_action="State the measured retardance at this wavelength."))
                 if self.bounding:
                     self.paths.end_event(pk, "retarder", aoi)
                     pk.alive[:] = False
@@ -264,7 +263,7 @@ class ThinElements:
                                    f"most {bound:.4g} W",
                                    location=f"surface:{surf.surface_id}", path_id=pk.path_id, wavelength_nm=pk.wavelength_nm,
                                    power_upper_bound_W=bound,
-                                   suggested_action="use a source wavelength inside that domain, or state the response at this wavelength"))
+                                   suggested_action="Supply the response at this wavelength."))
             if self.bounding:
                 self.paths.end_event(pk, "faraday_rotator", aoi)
                 pk.alive[:] = False
