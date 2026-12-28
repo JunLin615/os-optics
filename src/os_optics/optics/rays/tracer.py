@@ -118,7 +118,7 @@ from .path_ids import child_path_id, root_path_id
 from .propagation import straight
 from .propagation.grin import GradientPropagation
 from .propagation.straight import StraightPropagation
-from .pupil import pupil_offsets
+from .pupil import point_pupil, pupil_offsets
 from .records import (
     BLOCKED_BACK as BLOCKED_BACK,
 )
@@ -625,13 +625,23 @@ class Tracer:
             wavelength_nm=wavelength_nm, n=n_src, w0x=src.w0x, w0y=src.w0y, z_waist=src.z_waist,
             m2x=src.m2x, m2y=src.m2y, bx=src.e1, by=src.e2, cfg=cfg,
         ).located(src.source_id)
+        if src.point_pupil_sine is not None and gstate.valid:
+            gstate = gstate.invalidated(ErrorCode.GAUSSIAN_POINT_PUPIL, "a point pupil has no paraxial Gaussian envelope")
         if gstate.reason is not None and gstate.status is not Status.PASS:
             self._issue(make_issue(gstate.reason, gstate.status, gstate.reason_text, location=f"source:{src.source_id}",
                                    wavelength_nm=wavelength_nm))
         origin, direction = src.position, src.direction
         n_pupil = 0
         launch_spread = None
-        if self.include_pupil and gstate.valid:
+        if self.include_pupil and src.point_pupil_sine is not None:
+            offsets = point_pupil(src.ring_count, src.points_per_ring) if src.pupil_layout is None else src.pupil_layout
+            # Uniform in projected solid angle. The origin and local axes come from the composed source pose.
+            xy = offsets * src.point_pupil_sine
+            z = np.sqrt(np.maximum(0., 1. - (xy * xy).sum(axis=1, keepdims=True)))
+            n_pupil = len(xy)
+            o = np.repeat(origin[None, :], 1 + n_pupil, axis=0)
+            d = np.vstack([direction, z * direction + xy[:, :1] * src.e1 + xy[:, 1:] * src.e2])
+        elif self.include_pupil and gstate.valid:
             offs = (pupil_offsets(src.w0x, src.w0y, src.ring_count, src.points_per_ring) if src.pupil_layout is None
                     else src.pupil_layout * np.array([src.w0x, src.w0y]))  # an analysis-only layout (SourceG.pupil_layout)
             # actual beam radius at the source plane (waist may not sit at the origin)

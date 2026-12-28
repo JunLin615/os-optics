@@ -183,7 +183,7 @@ MODELS = (
     ModelBasis(model_id=BOUND_MODEL_ID, name="power bound on the ghosts not listed", version=GHOST_ANALYSIS_VERSION, assumptions=(
         "a passive system never raises a beam's power: the power of every piece of light not followed, where it leaves the traced "
         "beams, bounds what it and its own ghosts bring to any plane",
-        "each beam's light is its paraxial Gaussian beam's distribution of rays at the source, cut into cells by position and "
+        "a point pupil is counted whole. A Gaussian beam is cut into cells at the source by position and "
         "direction to 4 whitened radii (the 2 exp(-32) beyond counted whole); each cell's centre ray is traced through the actual "
         "surfaces with a radius and an angle that hold every ray of the cell, and light diffracted at an aperture's edge is not part of it",
         "at each transmitting interface whose reflection is a ghost bounce, a cell takes the largest power reflectance and "

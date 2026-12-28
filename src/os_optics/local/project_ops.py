@@ -97,7 +97,7 @@ PROJECT_OPS: dict[str, dict[str, Any]] = {
     },
     "set_source_model": {
         "summary": "Change fields of a source's source_model. A GAUSSIAN_BEAM source: wavelength_nm, power_w, waist_radius_mm, waist_position_mm, m2, "
-                   "polarization, waist_radius_y_mm, m2_y, and its coherence: linewidth_nm or coherence_length_mm, at most one -- set the "
+                   "polarization, waist_radius_y_mm, m2_y, point_pupil_sine, and its coherence: linewidth_nm or coherence_length_mm, at most one -- set the "
                    "other to null. An EXTENDED_EMITTER: wavelength_nm, power_w, emitting_surface, angular_law, sampling. Several spectral "
                    "lines: spectral_lines [{wavelength_nm, power_w}, ...] (two or more, distinct "
                    "wavelengths) with wavelength_nm and power_w set to null; back to one line: wavelength_nm + power_w with "

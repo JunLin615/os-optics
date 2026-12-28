@@ -195,7 +195,7 @@ def _field_source(source: SourceG, pivot: Array, setback_mm: float, x_deg: float
     transport = (source.direction + direction) / (1.0 + dot(source.direction, direction))
     e1 = source.e1 - dot(source.e1, direction) * transport
     e2 = source.e2 - dot(source.e2, direction) * transport
-    return replace(source, position=pivot - setback_mm * direction, direction=direction, e1=e1, e2=e2, z_waist=0.0)
+    return replace(source, position=pivot - setback_mm * direction, direction=direction, e1=e1, e2=e2, z_waist=0.0, point_pupil_sine=None)
 
 
 def _scope_scene(scene: Scene, library: MaterialLibrary, weighting: Weighting) -> None:

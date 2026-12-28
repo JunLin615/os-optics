@@ -16,7 +16,7 @@ from ....scene.model import ApertureG, SurfaceG
 from ... import apertures
 from ...surfaces import Hits
 from ..packet import _Packet, _Passed
-from ..pupil import pupil_offsets
+from ..pupil import point_pupil, pupil_offsets
 from ..records import TRANSFER_AXICON, TRANSFER_FACETS, TRANSFER_LOST, TRANSFER_NOT_SAMPLED, TRANSFER_PROMOTED
 
 # States of a pupil sample's cell at a cut (``pupil_cells.cell_grid``): retired earlier, passing, cut; no neighbour there.
@@ -253,6 +253,8 @@ class PupilCells:
     def pupil_launch(self, pk: _Packet, rays: NDArray[np.intp]) -> Array:
         """Launch offsets (units of the source radii) of the packet's pupil rays ``rays``."""
         unit = getattr(pk.src, "pupil_layout", None)  # an emitter's packet (sampled.py) has none
+        if unit is None and getattr(pk.src, "point_pupil_sine", None) is not None:
+            unit = point_pupil(pk.src.ring_count, pk.src.points_per_ring)
         if unit is None:
             layout = (pk.src.ring_count, pk.src.points_per_ring)
             if layout not in self.unit_offsets:

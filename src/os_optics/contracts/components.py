@@ -117,7 +117,7 @@ class SourceSpec(OmitAbsentFields, StrictModel):
     with ``(1 + P) / 2`` of the line's power and the orthogonal state ``(-conj(E_y), conj(E_x))`` with ``(1 - P) / 2``
     (``optics/polarization/partial.py``). Omitted (or 1): fully polarized."""
 
-    absent_omitted: ClassVar[tuple[str, ...]] = ("pulse", "degree_of_polarization", "spectral_density")
+    absent_omitted: ClassVar[tuple[str, ...]] = ("pulse", "degree_of_polarization", "spectral_density", "point_pupil_sine")
 
     source_id: Id
     local_pose: Pose3D = Pose3D()
@@ -141,6 +141,9 @@ class SourceSpec(OmitAbsentFields, StrictModel):
     coherence_group: str | None = Field(
         None, description="Sources sharing a group id are mutually coherent; default: each source is its own group."
     )
+    point_pupil_sine: float | None = Field(None, gt=0, lt=1, description=(
+        "Sine of the half-angle of a geometric cone from the source origin about its local +Z. "
+        "Replaces Gaussian pupil sampling and takes Gaussian quantities out of scope."))
     pupil_ring_count: int | None = Field(None, ge=1)
     pupil_points_per_ring: int | None = Field(None, ge=1)
     pulse: PulseTrain | None = Field(None, description="Pulse train of a pulsed source (power_W is then the average power).")

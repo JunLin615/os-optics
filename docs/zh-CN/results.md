@@ -352,6 +352,13 @@ JSON 文档，包含各物理量的状态、区间和收敛依据、模型有效
 可用 `results rays` 查看投影后的光线。梯度折射率棒内的两轴发生耦合时，
 高斯模型没有可替代的算法。仍可查看已记录的观测面交点处的主光线和光瞳采样光线。
 
+对于有限距离的点物，在 `GAUSSIAN_BEAM` 光源模型中加入 `"point_pupil_sine": 0.4`。
+该值为物方 NA 除以物方介质折射率，须大于零且小于一。光线从光源原点沿局部 +Z 轴周围的锥内发出，
+包括边缘光线。Project 保留高斯束腰参数，但它们不决定光锥，高斯状态也不再有效。
+用 `results rays` 查看到达的光线。`launch_offset_x` 和 `launch_offset_y` 分别为横向方向余弦除以所声明的正弦值。
+光线在此坐标系下按等面积环带采样，每环取外缘。增加环数和方位采样数可检查截光结果。
+成像分析默认重新追迹整个光锥。要缩小光锥，可用 `launch_radius_beam_radii` 指定正弦半径的比例，上限为一。
+
 ```bash
 os-optics results geometric-psf run-focus --monitor focal_plane --source-id SRC \
   --wavelength-nm 780 --shape 400 600 --pixel-pitch-mm 0.015 --launch-grid 128 \

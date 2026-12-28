@@ -43,7 +43,8 @@ class ImagingRequestV1(StrictModel):
         None, gt=0, description="Radius of the launch disc in the source's beam radii: the pupil, when stated. Omitted: grown from 2 beam radii "
         "until the outermost grid pitch has no arrivals, then fitted to the light that passes. A partially vignetted pupil still touching "
         "the rim at max_launch_radius_beam_radii or after fitting gives PUPIL_UNDERSAMPLED. With no clipping, the analysis uses a disc "
-        "of 2 beam radii, stated as a stand-in pupil on every quantity.")
+        "of 2 beam radii, stated as a stand-in pupil on every quantity. For a point pupil the radius is a fraction "
+        "of the declared direction-cosine radius, up to one. The default covers the full cone.")
     max_launch_radius_beam_radii: float = Field(
         LAUNCH_SEARCH_DEFAULT_RADII, ge=LAUNCH_SEARCH_MIN_RADII, le=LAUNCH_SEARCH_MAX_RADII,
         description="How far the search for the system's aperture grows the launch disc, in the source's beam radii (not read when launch_radius_beam_radii is stated).")
