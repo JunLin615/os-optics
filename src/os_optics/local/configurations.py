@@ -353,19 +353,39 @@ def run_configured_project(
                                                     pattern_dir=pattern_dir))
 
 
+def checked_configuration_run(project: ProjectDocumentV2, session: EvaluationSession,
+                              lowerings: tuple[ConfigurationLowering, ...] | None, configuration_ids: Any,
+                              settings: Any, ray_data: str) -> ConfiguredProjectRun:
+    """JSON run after matching a checked Project and binding its current catalog."""
+    with providing(RUN, session.pattern_dir) as feed:
+        return feed.outcome(_run_configured_project(project, catalog=session.catalog, model_kind=session.model_kind,
+                                                    runtime_kind=session.runtime_kind, output_dir=None, view_settings=settings,
+                                                    ray_data=ray_data, configuration_ids=configuration_ids,
+                                                    pattern_files=session.pattern_files, pattern_dir=session.pattern_dir,
+                                                    session=session, lowerings=lowerings))
+
+
 def _run_configured_project(project: Any, *, catalog: Any, model_kind: str | None, runtime_kind: Any, output_dir: Any,
                             view_settings: Any, ray_data: str, configuration_ids: Sequence[str] | None,
-                            pattern_files: Mapping[str, bytes] | None, pattern_dir: Any) -> ConfiguredProjectRun:
+                            pattern_files: Mapping[str, bytes] | None, pattern_dir: Any,
+                            session: EvaluationSession | None = None,
+                            lowerings: tuple[ConfigurationLowering, ...] | None = None) -> ConfiguredProjectRun:
     document = load_project(project)
     held: dict[str, Any] = {}  # (the run being written: what a stop after its move into place answers with)
     attempt = begin_attempt()
     try:
         # (one session for every configuration: the catalog, the compiled elements and the Engine build id are shared, and
         # each configuration's run uses the lowering made here, before anything is traced)
-        session = EvaluationSession(catalog=catalog, model_kind=model_kind, runtime_kind=runtime_kind, pattern_files=pattern_files,
-                                    pattern_dir=pattern_dir)
-        lowerings = lower_configurations(document, catalog, model_kind=model_kind, configuration_ids=configuration_ids,
-                                         session=session)
+        if session is None:
+            session = EvaluationSession(catalog=catalog, model_kind=model_kind, runtime_kind=runtime_kind, pattern_files=pattern_files,
+                                        pattern_dir=pattern_dir)
+        if lowerings is None:
+            lowerings = lower_configurations(document, configuration_ids=configuration_ids, session=session)
+        else:
+            selected = select_configurations(document, configuration_ids)
+            lowerings = tuple(item for item in lowerings if item.configuration_id in selected)
+            if all(item.lowered is None for item in lowerings):
+                raise LocalRunError([problem for item in lowerings for problem in item.problems])
         run = _run_configured(document, session, lowerings, view_settings=view_settings, ray_data=ray_data)
         if output_dir is not None:
             held["run"] = run
