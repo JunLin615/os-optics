@@ -1338,7 +1338,7 @@ def _evaluate_request(request: ValidationRequest, plan: EvaluationPlan, state: E
         return _failure_result(None, cfg, issue, input_hash, failure=TerminationReason.NUMERICAL_FAILURE,
                                declared=bool(project.targets), build_id=build_id)
     except (ArithmeticError, ValueError, RecursionError) as exc:  # e.g. a position of 1e300 mm or a waist of 1e-300 mm
-        issue = make_issue(ErrorCode.NUMERICAL_FAILURE, Status.FAIL, NUMERICAL_FAILURE_MESSAGE, error=type(exc).__name__)
+        issue = make_issue(ErrorCode.NUMERICAL_FAILURE, Status.FAIL, NUMERICAL_FAILURE_MESSAGE, stage="evaluation", error=type(exc).__name__)
         return _failure_result(None, cfg, issue, input_hash, failure=TerminationReason.NUMERICAL_FAILURE,
                                declared=bool(project.targets), build_id=build_id)
     finally:

@@ -215,6 +215,7 @@ def test_unsupported_schema_version():
     major = int(SCHEMA_VERSION.split(".")[0])
     res = validate(ValidationRequest(project=ProjectSnapshot(project_schema_version=f"{major + 1}.0.0")))
     assert res.status.value == "FAIL" and res.issues[0].code.value == "UNSUPPORTED_SCHEMA_VERSION"
+    assert res.issues[0].numerical_context == {"supported": SCHEMA_VERSION, "received": f"{major + 1}.0.0"}
     ok = validate(ValidationRequest(project=ProjectSnapshot(project_schema_version=f"{major}.0.3")))  # same major: accepted
     assert ok.issues == ()
 
@@ -281,6 +282,8 @@ def test_back_side_of_a_mirror_blocks_and_is_reported():
     )
     res = run(proj)
     assert "BLOCKED_BY_BACK_SIDE" in issue_codes(res) and res.paths[0].termination == "BLOCKED_BY_BACK_SIDE"
+    back = next(i for i in res.issues if i.code.value == "BLOCKED_BY_BACK_SIDE")
+    assert back.numerical_context["path_id"] == res.paths[0].path_id
 
 
 def test_cavity_loop_is_bounded_by_interaction_limit():

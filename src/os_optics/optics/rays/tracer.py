@@ -485,9 +485,9 @@ class Tracer:
             error = self.omitted_lines.get((src.source_id, j))
             if error is not None:
                 self._issue(make_issue(ErrorCode.NUMERICAL_FAILURE, Status.UNKNOWN,
-                                       f"source line {src.source_id}#{j} could not be traced ({error}). Its power is untraced.",
+                                       "A numerical error left the source line untraced.",
                                        location=f"source:{src.source_id}", spectral_index=j, wavelength_nm=wl,
-                                       error=error, discarded_line=True))
+                                       stage="source_line", error=error, discarded_line=True))
                 self.out.power_flows.append(PowerFlow(SINK_SOURCE_NOT_TRACED, src.power_W * weight, src.source_id,
                                                       j, wl, None, None, src.owner_id, ErrorCode.NUMERICAL_FAILURE.value))
         if self.omitted_lines:

@@ -55,6 +55,7 @@ def test_grazing_incidence_beyond_the_model_is_out_of_model_scope():
     assert _status(result, "GRAZING_INCIDENCE") == {"OUT_OF_MODEL_SCOPE"}
     (issue,) = [i for i in result.issues if i.code.value == "GRAZING_INCIDENCE"]
     assert issue.numerical_context["aoi_deg"] > issue.numerical_context["limit_deg"] and issue.numerical_context["path_id"]
+    assert math.isclose(issue.numerical_context["aoi_deg"], 89.95)
 
 
 def test_data_outside_a_coating_or_a_material_is_out_of_model_scope():
@@ -79,8 +80,25 @@ def test_a_pair_in_different_media_or_parallel_to_the_plane_is_out_of_model_scop
     pair, issues = analyse_pair(a, b, CFG)
     assert pair.status.value == "OUT_OF_MODEL_SCOPE" and {i.status.value for i in issues if i.code.value == "MEDIUM_MISMATCH"} == {
         "OUT_OF_MODEL_SCOPE"}
+    assert next(i for i in issues if i.code.value == "MEDIUM_MISMATCH").numerical_context["path_ids"] == ["a", "b"]
     b = _record("b", 1e-3, (0.0, 0.0), 1.0, 0.0, (), 100.0, 100.0)
     b.direction = np.array([1.0, 0.0, 0.0])  # (along the plane)
     pair, issues = analyse_pair(a, b, CFG)
     assert pair.status.value == "OUT_OF_MODEL_SCOPE"
     assert {i.status.value for i in issues if i.code.value == "GRAZING_INCIDENCE"} == {"OUT_OF_MODEL_SCOPE"}
+    assert next(i for i in issues if i.code.value == "GRAZING_INCIDENCE").numerical_context["aoi_deg"] == 90.0
+
+
+def test_parallel_lens_guard_names_the_stopped_path(monkeypatch):
+    from os_optics.optics.rays.interactions import thin_elements  # noqa: PLC0415
+
+    # The intersection test normally excludes parallel rays before the direction solver runs.
+    def parallel(point, origin, axis, directions, focal_length, tolerance):
+        return directions, np.zeros(len(directions), dtype=bool)
+
+    monkeypatch.setattr(thin_elements, "thin_lens_dir", parallel)
+    src = B.laser("src", wavelength_nm=532.0, waist_radius_mm=0.3, position=(0, 0, 0), direction=X)
+    lens = B.thin_lens("lens", focal_length_mm=100.0, clear_radius_mm=10.0, position=(20, 0, 0))
+    result = run(ProjectSnapshot(components=(src, lens)))
+    issue = next(i for i in result.issues if i.code.value == "PARALLEL_RAY")
+    assert issue.numerical_context["path_id"] == result.paths[0].path_id

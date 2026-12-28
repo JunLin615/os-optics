@@ -62,6 +62,49 @@ class GaussianAlignment(StrEnum):
 _TRUNCATION = (IssueFact("loss_fraction", None, "share of the beam's power the aperture takes"),)
 
 ISSUE_FACTS: Mapping[ErrorCode, tuple[IssueFact, ...]] = {
+    ErrorCode.UNSUPPORTED_SCHEMA_VERSION: (
+        IssueFact("supported", None, "engine Project schema version"),
+        IssueFact("received", None, "requested Project schema version"),
+    ),
+    ErrorCode.GRAZING_INCIDENCE: (IssueFact("aoi_deg", "deg", "incidence angle from the normal, larger angle for a pair"),),
+    ErrorCode.PARALLEL_RAY: (IssueFact("path_id", None, "path parallel to the lens plane"),),
+    ErrorCode.TIR_BOUNDARY: (IssueFact("critical_margin", None, "one minus the squared Snell sine of transmission"),),
+    ErrorCode.MAX_INTERACTIONS: (
+        IssueFact("phase", None, "trace phase that reached the limit"),
+        IssueFact("budget", None, "exhausted work settings"),
+        IssueFact("limit", None, "per-path surface interaction limit"),
+        IssueFact("affected_path_ids", None, "identified paths stopped at the limit"),
+        IssueFact("affected_source_ids", None, "sources of the stopped light"),
+    ),
+    ErrorCode.MAX_PATHS: (
+        IssueFact("phase", None, "trace phase that reached the limit"),
+        IssueFact("budget", None, "exhausted work settings"),
+        IssueFact("affected_source_ids", None, "sources affected by the trace cutoff"),
+    ),
+    ErrorCode.MAX_BEAM_PAIRS: (
+        IssueFact("pair_count", None, "eligible beam pairs at the plane"),
+        IssueFact("limit", None, "maximum analysed pairs at the plane"),
+    ),
+    ErrorCode.RETURN_ANALYSIS_BUDGET: (
+        IssueFact("phase", None, "analysis phase that reached the limit"),
+        IssueFact("budget", None, "exhausted work settings"),
+        IssueFact("limit", None, "run-wide return analysis work limit"),
+        IssueFact("wavelength_nm", "nm", "wavelengths with withheld bounds"),
+        IssueFact("work_done", None, "work units spent at each listed wavelength"),
+        IssueFact("stage", None, "stage interrupted at each listed wavelength"),
+        IssueFact("skipped_pair_work_min", None, "lower bound on skipped pair work at each listed wavelength"),
+        IssueFact("affected_observation_ids", None, "planes whose bounds read the interrupted analysis"),
+        IssueFact("power_bound_observation_ids", None, "planes whose power bounds were withheld"),
+        IssueFact("affected_surface_ids", None, "surfaces whose exposure bounds were withheld"),
+    ),
+    ErrorCode.MEDIUM_MISMATCH: (IssueFact("path_ids", None, "incident path or the pair of paths in different media"),),
+    ErrorCode.BLOCKED_BY_BACK_SIDE: (IssueFact("path_id", None, "path stopped on the back of the element"),),
+    ErrorCode.ZERO_POWER: (
+        IssueFact("power_floor_W", "W", "power at or below which the trace stops"),
+        IssueFact("source_power_W", "W", "highest source power"),
+        IssueFact("setting", None, "numerical setting for the power floor"),
+    ),
+    ErrorCode.NUMERICAL_FAILURE: (IssueFact("stage", None, "operation that could not return a valid number"),),
     ErrorCode.GAUSSIAN_HIGH_NA: (
         IssueFact("far_field_half_angle_rad", "rad", "larger far-field half angle of the two beam axes"),
         IssueFact("gaussian_scope_divergence_rad", "rad", "paraxial divergence limit in force"),
