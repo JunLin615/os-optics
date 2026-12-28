@@ -13,21 +13,14 @@ of its area: the far field gains the pixel envelope and the higher diffraction o
 from __future__ import annotations
 
 import math
-from typing import Annotated, Literal
+from typing import ClassVar, Annotated, Literal
 
 from pydantic import Field, model_validator
 
-from ..base import StrictContractModel
+from ..base import OmitAbsentFields, StrictContractModel
+from ..common.work_limits import WorkLimits, limit
 from .detector import CharacterizationSourceV1
 
-#: The most pixels per axis of a pupil grid and points per axis of its transform.
-MAX_PUPIL_SAMPLES = 2048
-MAX_FFT_SAMPLES = 4096
-#: The most values per axis of a mask written in the request itself; a larger one is a FILE mask.
-MAX_INLINE_MASK_SAMPLES = 256
-MAX_SPOTS = 1024
-MAX_BEAMS = 1024
-MAX_MASK_ITERATIONS = 500
 DEFAULT_MASK_ITERATIONS = 30
 SHA256_PATTERN = r"^[0-9a-f]{64}$"
 FILE_NAME_PATTERN = r"^[^/\\:]{1,200}$"
@@ -46,12 +39,12 @@ class PupilSamplingV1(StrictContractModel):
 
     @model_validator(mode="after")
     def _within_limits(self) -> PupilSamplingV1:
-        if not all(1 <= n <= MAX_PUPIL_SAMPLES for n in self.pixel_count):
-            raise ValueError(f"pixel_count must be two whole numbers from 1 to {MAX_PUPIL_SAMPLES}")
+        if min(self.pixel_count) < 1:
+            raise ValueError("pixel_count must be two positive integers")
         if not all(p > 0 for p in self.pitch_mm):
             raise ValueError("pitch_mm must be two positive numbers")
-        if self.fft_size is not None and not all(n <= m <= MAX_FFT_SAMPLES for n, m in zip(self.pixel_count, self.fft_size)):
-            raise ValueError(f"fft_size must be at least pixel_count and at most {MAX_FFT_SAMPLES} on each axis")
+        if self.fft_size is not None and not all(n <= m for n, m in zip(self.pixel_count, self.fft_size)):
+            raise ValueError("fft_size must be at least pixel_count on each axis")
         return self
 
 
@@ -118,7 +111,7 @@ class BeamsIlluminationV1(StrictContractModel):
     """Several tilted beams on the pupil plane."""
 
     kind: Literal["BEAMS"]
-    beams: tuple[PupilBeamV1, ...] = Field(min_length=1, max_length=MAX_BEAMS, description="The beams.")
+    beams: tuple[PupilBeamV1, ...] = Field(min_length=1, description="The beams.")
     composition: Literal["INCOHERENT", "COHERENT"] = Field(
         description="INCOHERENT: irradiances add, as for beams of different optical frequencies seen over an exposure much longer "
         "than the inverse of their frequency difference (the tones of an acousto-optic deflector). COHERENT: fields add with their stated phases.")
@@ -175,12 +168,6 @@ class SampledMaskV1(StrictContractModel):
     amplitude: tuple[tuple[float, ...], ...] | None = Field(None, description="Amplitude transmission per grid point, 0 to 1. Omitted: 1 everywhere.")
     source: CharacterizationSourceV1 = Field(description="Where the mask comes from.")
 
-    @model_validator(mode="after")
-    def _small(self) -> SampledMaskV1:
-        if len(self.phase_rad) > MAX_INLINE_MASK_SAMPLES or any(len(row) > MAX_INLINE_MASK_SAMPLES for row in self.phase_rad):
-            raise ValueError(f"a mask written in the request holds at most {MAX_INLINE_MASK_SAMPLES} values per axis; a larger one is a FILE mask")
-        return self
-
 
 class FileMaskV1(StrictContractModel):
     """A mask in a file given with the request: an ``.npy`` array of the phase in rad, or an ``.npz`` archive of ``phase_rad`` and optionally ``amplitude``."""
@@ -203,8 +190,8 @@ class SpotArrayMaskV1(StrictContractModel):
     """A phase mask generated for an array of spots by weighted Gerchberg-Saxton iterations (deterministic: the same request gives the same mask)."""
 
     kind: Literal["SPOT_ARRAY"]
-    spots: tuple[TargetSpotV1, ...] = Field(min_length=1, max_length=MAX_SPOTS, description="The spots.")
-    iterations: int = Field(DEFAULT_MASK_ITERATIONS, strict=True, ge=1, le=MAX_MASK_ITERATIONS, description="Weighted Gerchberg-Saxton iterations.")
+    spots: tuple[TargetSpotV1, ...] = Field(min_length=1, description="The spots.")
+    iterations: int = Field(DEFAULT_MASK_ITERATIONS, strict=True, ge=1, description="Weighted Gerchberg-Saxton iterations.")
 
 
 PupilMaskV1 = Annotated[BlazedRampMaskV1 | BinaryGratingMaskV1 | SampledMaskV1 | FileMaskV1 | SpotArrayMaskV1, Field(discriminator="kind")]
@@ -227,8 +214,26 @@ class PupilFieldOutputV1(StrictContractModel):
     include_mask: bool = Field(False, description="Also return the mask's phase per grid point.")
 
 
-class PupilFieldRequestV1(StrictContractModel):
+class PupilFieldLimits(WorkLimits):
+    pixel_count: int = limit(2048, "Samples per pupil axis.", "X × Y cells per pupil array.")
+    fft_size: int = limit(4096, "Transform points per axis including automatic padding.", "16 X Y bytes per complex128 FFT plane.")
+    inline_mask_samples: int = limit(256, "Inline mask samples per axis.", "X × Y phase values and optionally X × Y amplitudes.")
+    spots: int = limit(1024, "Target spots.", "One pupil sum per spot and iteration.")
+    iterations: int = limit(500, "Mask optimization iterations.", "Each pass visits every target spot.")
+    beams: int = limit(1024, "Explicit pupil beams.", "One pupil evaluation per beam.")
+    output_points: int = limit(1001 * 1001, "Total returned focal points.", "One irradiance value per point plus optional real and imaginary parts.")
+    auto_output_points: int = limit(251001, "Automatic window target without spots.", "One irradiance value per point before optional complex output.")
+
+
+class PupilFieldRequestV1(OmitAbsentFields, StrictContractModel):
     """A pupil-plane field and its mask (module docstring); the pupil lies in the front focal plane of an ideal lens of ``focal_length_mm``."""
+
+    _omit_when_none: ClassVar[tuple[str, ...]] = ("work_limits",)
+    work_limits: PupilFieldLimits | None = Field(None, description="Override the default input size limits for this analysis.")
+
+    @property
+    def limits(self) -> PupilFieldLimits:
+        return self.work_limits or PupilFieldLimits()
 
     wavelength_nm: float = Field(gt=0, description="Vacuum wavelength in nm.")
     focal_length_mm: float = Field(gt=0, description="Focal length of the ideal lens forming the focal plane, in mm.")
@@ -241,6 +246,12 @@ class PupilFieldRequestV1(StrictContractModel):
 
     @model_validator(mode="after")
     def _mask_fits(self) -> PupilFieldRequestV1:
+        self.limits.check(pixel_count=max(self.sampling.pixel_count), fft_size=max(self.sampling.fft_size or (0,)),
+                          beams=len(self.illumination.beams) if isinstance(self.illumination, BeamsIlluminationV1) else 0)
+        if isinstance(self.mask, SpotArrayMaskV1):
+            self.limits.check(spots=len(self.mask.spots), iterations=self.mask.iterations)
+        if isinstance(self.mask, SampledMaskV1):
+            self.limits.check(inline_mask_samples=max(self.sampling.pixel_count))
         nx, ny = self.sampling.pixel_count
         if isinstance(self.mask, SampledMaskV1):
             for name, rows in (("phase_rad", self.mask.phase_rad), ("amplitude", self.mask.amplitude)):

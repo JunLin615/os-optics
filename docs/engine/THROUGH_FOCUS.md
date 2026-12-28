@@ -17,7 +17,7 @@ See the [user guide](../en/through-focus.md) for a first request.
 The request is [`ThroughFocusImagingRequestV1`](../../src/os_optics/contracts/through_focus.py)
 (`os-optics schema through-focus-imaging-request`):
 
-- `focus_offsets_mm`: 1 to 101 different offsets of up to 1 km, each negative, zero or positive, in any order.
+- `focus_offsets_mm`: 1 to 101 different offsets by default (`work_limits.focus_offsets_mm`) of up to 1 km, each negative, zero or positive, in any order.
 - `reuse_rays`: `true` by default. `false` evaluates and traces every offset other than 0 on its own, for example to check the shared rays.
 - `imaging`: an ordinary imaging request, applied unchanged at every position. `convergence: false` in it measures at the stated `launch_grid` alone.
 
@@ -87,10 +87,10 @@ Two analyses give an MTF through focus. Choose by the lens and the sampling.
 
 | | `through_focus_imaging` | [`sensor_imaging`](SENSOR_IMAGING.md) |
 | --- | --- | --- |
-| Fields | beam sources of the run. `fields` names at most 32 per request. Without it every source that reaches the plane is analysed | up to 512 directions per request |
-| Pupil samples | `launch_grid` from 16 to 256, and its double unless `convergence` is `false` | one to six exact densities, each from 16 to 1025 |
-| One exact density above 256, such as 300 or 1025 | no. A `launch_grid` of 150 is compared with 300, and 256 with 512 | yes, as stated |
-| Positions | 101, along the plane's normal | 101, along `optical_axis` |
+| Fields | beam sources of the run. `fields` names up to `imaging.work_limits.fields` (default 32) per request. Without it every source that reaches the plane is analysed | up to `work_limits.fields` (default 512) directions per request |
+| Pupil samples | `launch_grid` from 16 to 256 by default, and its double unless `convergence` is `false` | one to six exact densities, each from 16 to 1025 by default |
+| One exact density above 256, such as 300 or 1025 | raise `imaging.work_limits.launch_grid`, set `launch_grid` and turn off convergence | yes, as stated |
+| Positions | 101 by default, along the plane's normal | 101 by default, along `optical_axis` |
 | Result | spot, wavefront, PSF, Strehl ratio, MTF, encircled energy | MTF, relative illumination, distortion |
 | Optics | whatever the run traces | light from infinity through refracting faces |
 
