@@ -15,6 +15,7 @@ from derive_helpers import (ROTATION_MOUNT, chain_of, content_model, item, optic
 
 from os_optics.assembly_plan.contract import AssemblyPlanError, ChainLinkV1, PlanItemV1, normalize_numbers, plan_content_digest
 from os_optics.assembly_plan.derive import ChainBuilder, derive_plan_content
+from os_optics.assembly_plan.insertion import add_insertions
 from os_optics.assembly_plan.interfaces import chain_items
 from os_optics.assembly_plan.kernel import KernelCatalog
 from os_optics.assembly_plan.request import classify
@@ -101,7 +102,12 @@ def test_rebuilding_a_placed_or_unresolved_chain_matches_derivation(height):
     for payload in builder.items:
         if "placement" in payload:
             payload["placement"]["assembly_order"] -= offset
-    assert [PlanItemV1.model_validate(normalize_numbers(part)) for part in builder.items] == [optic, *hardware.values()]
+    # Insertion paths belong to the complete plan, after chain construction and any stage binding.
+    assert all("insertion" not in part.get("placement", {}) for part in builder.items)
+    add_insertions(builder.items, outcome.project, board, {})
+    rebuilt = [PlanItemV1.model_validate(normalize_numbers(part)) for part in builder.items]
+    assert rebuilt == [optic, *hardware.values()]
+    assert optic.placement.insertion.path.basis == "PREVIEW_ASSUMPTION"
     links = sorted(builder.links, key=lambda link: link["link_id"])
     assert tuple(ChainLinkV1.model_validate(normalize_numbers(link)) for link in links) == plan.links
     assert builder.findings == [finding for finding in outcome.derive_findings if optic.item_id in finding.item_ids]
