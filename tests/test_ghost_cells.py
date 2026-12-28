@@ -356,6 +356,23 @@ def _glass(**kwargs):
                                  **{"absorption_coefficient_per_mm": 0.0, **kwargs})
 
 
+def test_joint_bound_counts_overlapping_mirror_shadows_once():
+    """Two mirrors beside the axis, with a wide stop between them to separate the two legs.
+    One shadow lies entirely in the same cells as the other. Moving it across the axis
+    puts it in disjoint cells, so both mirrors must contribute their full bounds."""
+    first = B.mirror("M", position=(-5.0, 7.0, 0.0), normal=(-1.0, 0.0, 0.0), clear_radius_mm=4.0)
+    stop = B.aperture_stop("S", position=(0.0, 0.0, 0.0), axis=(1.0, 0.0, 0.0), radius_mm=30.0)
+    detector = B.observation_plane("image", position=(20.0, 0.0, 0.0), normal=(1.0, 0.0, 0.0), absorbing=True)
+    beam = [_laser(power_W=1.0), first, stop]
+    single, _ = _light_not_followed(beam, detector)
+    assert 0.05 < single < 0.1
+    for side in (1, -1):
+        second = B.mirror("N", position=(5.0, side * 7.0, 0.0), normal=(-1.0, 0.0, 0.0), clear_radius_mm=4.0)
+        joint, tracer = _light_not_followed([*beam, second], detector)
+        assert [piece.power_upper_W for piece in tracer.unfollowed] == pytest.approx([single, single])
+        assert joint == pytest.approx(single if side == 1 else 2.0 * single)
+
+
 @pytest.mark.parametrize("end", ("stop", "detector"))
 def test_light_a_mirror_takes_before_the_surface_the_path_ends_at_is_counted(end):
     """A mirror beside the chief ray sends part of the beam elsewhere: without it that light would meet the plate of a stop, or

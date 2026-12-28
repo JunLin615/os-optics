@@ -3442,7 +3442,15 @@ whose hits may lie below the equator has rays that may miss the cap and go on, s
 `h |cos γ| + r sin γ` about that cylinder's centre (`h` half the extent, `r` the reach, `γ` the angle between the axes); and a straight way never leaves the range its two ends span
 along an axis. So a cell does not meet a surface whose clear aperture lies, along that surface's own axis, wholly beyond the spans of both the surface its light starts on and the
 surface it ends on, or wholly beyond the first where every ray goes on away from it. Light inside a lens thus is not said to meet the faces of the lenses close before and behind it,
-however wide its cells are. A branch adds at most the power it was born with, so a
+however wide its cells are.
+
+The [ghost tracer](../../src/os_optics/results/ghost_trace.py) keeps a separate bound for each possible departure.
+For the combined bound, it counts a cell that could leave its path before a surface at its full power before that leg.
+It can also continue to the surface. If so, passivity limits the sum of the powers of its reflected and transmitted
+descendants to the same amount. Later possible departures of those cells need no further allowance in the combined
+bound. Cells that first leave on different legs still contribute separately. Cutting fresh cells from a new Gaussian
+state resets this accounting. See the [overlapping and disjoint mirror tests](../../tests/test_ghost_cells.py)
+and the [double-Gauss regression](../../tests/test_ghosts.py). A branch adds at most the power it was born with, so a
 wider enumeration never raises the bound. Behind an element that has no such bound (a grating or other diffractive face, a modulator, a gradient-index medium, a crystal, a tabulated
 thin lens) the cells are cut anew from the beam's Gaussian state there; without a valid state its light is entered whole. A two-variable (freeform) shape and an axicon have no `K`:
 their light is entered whole too.
