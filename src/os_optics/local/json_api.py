@@ -1872,6 +1872,7 @@ def _evaluate_prepared(handle: Any, outputs: Any, exclude: Any, targets: Any, vi
     if isinstance(entry, dict):
         return entry
     project, facts, evaluated = entry.project, {}, False
+    before = entry.session.cache_evictions()
     try:
         # (after the handle: an unknown one is refused as such whatever the selection; a malformed selection is refused
         # with the handle, which stays usable)
@@ -1906,7 +1907,12 @@ def _evaluate_prepared(handle: Any, outputs: Any, exclude: Any, targets: Any, vi
                 reply = stopped_reply(stop_run(monitor.stopped_by_interrupt(), project, monitor,
                                                engine_input_hash=facts.get("engine_input_hash")))
     finally:
+        after = entry.session.cache_evictions()
         notices = PREPARED_EVALUATIONS.finish(entry, evaluated=evaluated)
+    for cache, count in after.items():
+        if count > before[cache]:
+            notices.append({"code": "EVALUATION_CACHE_EVICTED", "handle": entry.handle,
+                            "cache": cache, "count": count - before[cache]})
     if evaluated:
         reply = {**reply, "reuse": {"executed": list(evaluation.executed), "reused": list(evaluation.reused)},
                  **({"progress": host.summary()} if host is not None and hasattr(host, "summary") else {})}

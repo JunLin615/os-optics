@@ -452,7 +452,7 @@ run is the same composition one level up: `run_optical_project(project)` is
 `run_view`, `bound_run`) composed by `local/evaluate.py`; a `readings` evaluation runs
 the stages its plan names and enters no other phase. An `EvaluationState` binds its
 products to the physical identity (build, the design's physical inputs, numerical
-configuration, schema version): another identity drops them, a changed target threshold
+configuration, schema version). It keeps the two most recently used identities by default. A changed target threshold
 reuses them, and an evaluation over a state equals a fresh one of the same scope. A session
 reads the ray paths and model-scope findings of an identical evaluation again (the same
 recorder unchanged since, Engine input hash, compiled element objects and result) instead

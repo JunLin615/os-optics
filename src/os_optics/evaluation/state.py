@@ -4,19 +4,20 @@ An evaluation runs its capabilities over a state. A caller that holds the state 
 (``os_optics.evaluate(request, state=state)``) reuses every product that is still valid: the products belong to one
 physical identity -- the Engine build, the design's physical inputs (baseplate, components, observation planes,
 materials), the numerical configuration and the schema version -- and to the parameters of the capability that made each
-one. An evaluation of another identity drops them first; a changed target threshold is not part of the identity, so it
+one. Each identity has its own set of products; a changed target threshold is not part of the identity, so it
 reuses every physical product. The state is an explicit object: the Engine keeps none of its own, and two evaluations
 share products only through a state the caller passes to both, one evaluation at a time.
 """
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from collections import OrderedDict
+from dataclasses import dataclass, field
 from typing import Any
 
 from .capabilities import CAPABILITIES
 
-#: Why a state dropped products (``EvaluationState.invalidations``): another Engine build, other physical inputs, another
+#: Why products were unavailable for an evaluation (``EvaluationState.invalidations``): another Engine build, other physical inputs, another
 #: numerical configuration, another schema version, a capability run with other parameters, another observer of the trace.
 BUILD_CHANGED = "engine_build"
 INPUTS_CHANGED = "inputs"
@@ -63,35 +64,74 @@ def _dependents() -> dict[str, tuple[str, ...]]:
 DEPENDENTS: dict[str, tuple[str, ...]] = _dependents()
 
 
+@dataclass
+class _Products:
+    values: dict[str, Any] = field(default_factory=dict)
+    parameters: dict[str, Any] = field(default_factory=dict)
+    recorder: Any = None
+
+
 class EvaluationState:
     """The products of the capabilities an evaluation executed, kept for the next evaluation of the same physical identity.
 
     ``executions``: how often each capability ran over this state's lifetime (a capability whose product was reused did
-    not run). ``invalidations``: how often products were dropped, by reason. ``last_executed`` / ``last_reused``: the
+    not run). ``invalidations``: why a different product set was needed, by reason. ``last_executed`` / ``last_reused``: the
     capabilities the latest evaluation ran and those whose retained product it read. ``build_id``: the Engine build id
     the state's products belong to, computed once by the first evaluation (a caller may state it instead). ``retained``:
     the capabilities with a product. A capability stores its product only when it finished: an evaluation stopped part
     way leaves the products of the capabilities completed before, and the next evaluation continues from them.
     """
 
-    def __init__(self, build_id: str | None = None) -> None:
+    def __init__(self, build_id: str | None = None, *, identity_cache_size: int = 2) -> None:
+        if type(identity_cache_size) is not int or identity_cache_size < 1:
+            raise ValueError("identity_cache_size must be a positive integer (including the active identity)")
+        self.identity_cache_size = identity_cache_size
+        self.evicted_identities = 0
+        self._held: OrderedDict[PhysicalIdentity, _Products] = OrderedDict()
+        self._current = _Products()
         self.build_id = build_id
         self.identity: PhysicalIdentity | None = None
         self.executions: dict[str, int] = {}
         self.invalidations: dict[str, int] = {}
         self.last_executed: tuple[str, ...] = ()
         self.last_reused: tuple[str, ...] = ()
-        self.recorder: Any = None
-        self._products: dict[str, Any] = {}
-        self._parameters: dict[str, Any] = {}
+
+    @property
+    def held_identities(self) -> int:
+        return len(self._held)
+
+    @property
+    def recorder(self) -> Any:
+        return self._current.recorder
+
+    def start_recording(self, recorder: Any) -> None:
+        """A recorder about to be overwritten no longer observes any retained trace, even if the new trace stops."""
+        if recorder is not None:
+            for products in self._held.values():
+                if products.recorder is recorder:
+                    products.recorder = None
+
+    @recorder.setter
+    def recorder(self, value: Any) -> None:
+        self._current.recorder = value
+
+    def recorders(self) -> tuple[Any, ...]:
+        """Observers of retained traces for the current build, most recent first."""
+        return tuple(products.recorder for key, products in reversed(self._held.items())
+                     if key.engine_build_id == self.build_id and products.recorder is not None)
 
     @property
     def retained(self) -> tuple[str, ...]:
-        return tuple(row.id for row in CAPABILITIES if row.id in self._products)
+        return tuple(row.id for row in CAPABILITIES if row.id in self._current.values)
 
     def bind(self, identity: PhysicalIdentity) -> None:
-        """Make ``identity`` the state's: the products of another identity are dropped first, counted by what differs."""
+        """Select one set of products, evicting the least recently used set on overflow."""
         held = self.identity
+        if identity in self._held:
+            self._held.move_to_end(identity)
+            self._current = self._held[identity]
+            self.identity = identity
+            return
         if held is not None and held != identity:
             for reason, same in ((BUILD_CHANGED, held.engine_build_id == identity.engine_build_id),
                                  (INPUTS_CHANGED, held.inputs_hash == identity.inputs_hash),
@@ -99,30 +139,33 @@ class EvaluationState:
                                  (SCHEMA_CHANGED, held.schema_version == identity.schema_version)):
                 if not same:
                     self._count(reason)
-            self.clear()
+        self._current = self._held[identity] = _Products()
+        if len(self._held) > self.identity_cache_size:
+            self._held.popitem(last=False)
+            self.evicted_identities += 1
         self.identity = identity
 
     def clear(self) -> None:
         """Drop every product (the counters stay)."""
-        self._products.clear()
-        self._parameters.clear()
-        self.recorder = None
+        self._held.clear()
+        self.identity = None
+        self._current = _Products()
 
     def holds(self, capability: str, parameters: Any = ()) -> bool:
         """Whether the capability's product is retained and was made with these parameters."""
-        return capability in self._products and self._parameters[capability] == parameters
+        return capability in self._current.values and self._current.parameters[capability] == parameters
 
     def has(self, capability: str) -> bool:
-        return capability in self._products
+        return capability in self._current.values
 
     def product(self, capability: str) -> Any:
         """The capability's retained product (``KeyError`` when it holds none)."""
-        return self._products[capability]
+        return self._current.values[capability]
 
     def store(self, capability: str, parameters: Any, product: Any) -> None:
         """Keep the product of a capability that finished, and count its execution."""
-        self._products[capability] = product
-        self._parameters[capability] = parameters
+        self._current.values[capability] = product
+        self._current.parameters[capability] = parameters
         self.executions[capability] = self.executions.get(capability, 0) + 1
 
     def count(self, capability: str) -> None:
@@ -134,9 +177,9 @@ class EvaluationState:
         """Drop the capability's product and the product of everything that read it (counted once when anything was held)."""
         dropped = False
         for name in (capability, *DEPENDENTS[capability]):
-            if name in self._products:
-                del self._products[name]
-                del self._parameters[name]
+            if name in self._current.values:
+                del self._current.values[name]
+                del self._current.parameters[name]
                 dropped = True
         if dropped:
             self._count(reason)
