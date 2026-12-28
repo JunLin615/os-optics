@@ -357,7 +357,8 @@ class ModulatorInteractions:
                 steered = steered.invalidated(ErrorCode.TRANSMISSION_MAP_PHASE_STRUCTURE, (
                     f"the modulator's pattern, less its best-fitting phase ramp, varies by {ramp.residual:.4g} rad RMS across the beam's "
                     f"spot (tolerance {PHASE_RESIDUAL_TOL_RAD:g} rad): the modulated light is not a Gaussian beam and its optical path is not "
-                    "defined; its direction is the mean ramp's"))
+                    "defined; its direction is the mean ramp's"),
+                    phase_residual_rad=ramp.residual, tolerance_rad=PHASE_RESIDUAL_TOL_RAD)
         why_a = open_split if pk.polarization_open else PATTERN_DIFFRACTION_WHY if trace is None else SUBPIXEL_WHY
         coupled_a = (shown_jones is not None and bool(np.any(shown_jones.ab != 0.0))) or (trace is not None and trace.ab_max > 0.0)
         if coupled_a:
@@ -488,7 +489,7 @@ class ModulatorInteractions:
                 gstate = gstate.invalidated(ErrorCode.TRANSMISSION_MAP_VARIES_ACROSS_BEAM, (
                     f"the modulator's mirrors show both states across the beam's spot ({state} share "
                     f"{'not known' if share is None else format(share, '.6g')}): the light each state reflects is not a Gaussian beam "
-                    "and its optical path is not defined"))
+                    "and its optical path is not defined"), variation_basis="MIRROR_STATES", mirror_state=state, state_share=share)
             beams.append(_DeviceBeam(state, d_out, e1, e2, jones, pk.alive & leaves, gstate, False, fraction,
                                      None if patterned else np.zeros_like(pk.opl), why, float(incidence_deg(float(cos_m[0]), d_in[0], normals[0])), True))
         return beams

@@ -3595,11 +3595,15 @@ Gauss-Legendre rule in the radius (3 panels to `aperture_quad_extent_sigmas` bea
 along the chief ray onto the plane; the same mean from half the nodes per axis must agree within 1e-9, else the power behind is out of
 model scope (`TRANSMISSION_MAP_VARIES_ACROSS_BEAM`). Without a Gaussian footprint the chief ray's `A²` is used and the power is out of
 scope where `A²` varies across the live pupil rays. Pupil rays carry their own `A`.
+The issue's `variation_basis` identifies the comparison. `QUADRATURE` gives the full and coarse estimates in
+`power_factor` and `coarse_power_factor`. `PUPIL_RAYS` gives the range of sampled values in `power_spread`.
+A patterned mirror array uses `MIRROR_STATES`, with `mirror_state` and its `state_share` (null when unknown).
 
 **Gaussian beam.** A phase that is a plane across the footprint (uniform phase, linear ramp) steers the beam (`apply_grating`: the
 anamorphic map of a constant tangential wavevector) and keeps it Gaussian. When the phase less its best-fitting plane varies by more
 than 0.01 rad RMS over the footprint, the beam behind the element is not a Gaussian beam: its Gaussian quantities are unavailable
-(`TRANSMISSION_MAP_PHASE_STRUCTURE`) and it goes on as rays with its power.
+(`TRANSMISSION_MAP_PHASE_STRUCTURE`) and it goes on as rays with its power. The notice carries
+`phase_residual_rad` and `tolerance_rad` through any later report of that Gaussian failure.
 
 **Diffraction.** The element turns rays by the local phase gradient; diffraction by structure finer than the beam is not computed in the
 run. The imaging analysis (P10h) and the wavefront read the rays' optical paths, which carry `φ`; its sampling checks (`PUPIL_UNDERSAMPLED`)
@@ -3666,6 +3670,9 @@ flat facets, not the curved surface, which lies within `max_chord_deviation_mm` 
 and the direction error this makes is not bounded by the chord deviation alone. Flat facets carry none of the surface's curvature, so a
 beam's Gaussian state ends at the first one (`GAUSSIAN_UNDEFINED_AFTER_FACETS`, with the chord deviation) and the first-order ray-transfer
 matrix is not reported behind it; rays, powers and polarization are traced on.
+
+Mesh refusals identify the cause in `refusal` (`OPEN_REFRACTING_SHEET`, `CRYSTAL`, `PATCH_BUDGET` or `TOPOLOGY`).
+They include `triangle_count`, `approximation` and `max_chord_deviation_mm` (null for exact facets).
 
 Domain. Refused as out of the model's scope (status `OUT_OF_MODEL_SCOPE`, termination `OUT_OF_MODEL_SCOPE`, issue
 `FACET_SURFACE_NOT_TRACED` naming the surface, its approximation and the reason): an open sheet (`closed` false) that refracts between two

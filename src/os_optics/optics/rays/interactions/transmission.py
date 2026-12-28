@@ -152,6 +152,7 @@ class Transmission:
         p_in = pk.chief_power()
         factor = m.amplitude * m.amplitude
         varies = ""
+        variation: dict[str, float | str] = {}
         valid = pk.gstate.valid and not pk.chief_obstructed
         fine = None
         footprint_turned = 0
@@ -177,6 +178,7 @@ class Transmission:
                 half = gauss_legendre_rule(max(self.quad_rule[0].size // 2, 2))
                 coarse = beam_power_fraction(m, transmission_footprint(half, half[0].size, cfg.aperture_quad_extent_sigmas, *frame))
                 if abs(factor - coarse) > POWER_FACTOR_TOL:
+                    variation = {"variation_basis": "QUADRATURE", "coarse_power_factor": coarse}
                     varies = (f"the mean of A^2 over the beam's footprint is not resolved by the quadrature ({factor:.9g} with the full "
                               f"rule, {coarse:.9g} with half its nodes)")
         elif m.grid is not None and m.grid.amplitude is not None:
@@ -185,11 +187,12 @@ class Transmission:
             if live.size:
                 spread = float(np.max(amp[live] * amp[live])) - float(np.min(amp[live] * amp[live]))
                 if spread > RAY_POWER_SPREAD_TOL * max(factor, cfg.power_epsilon_W):
+                    variation = {"variation_basis": "PUPIL_RAYS", "power_spread": spread}
                     varies = f"A^2 varies by {spread:.4g} across the beam's live pupil rays (it has no valid Gaussian state)"
         if varies:
             self.accounting.issue(make_issue(ErrorCode.TRANSMISSION_MAP_VARIES_ACROSS_BEAM, Status.OUT_OF_MODEL_SCOPE,
                                    f"{varies}: the beam's power behind the element is out of model scope", location=f"surface:{surf.surface_id}",
-                                   path_id=pk.path_id, power_factor=factor,
+                                   path_id=pk.path_id, power_factor=factor, **variation,
                                    suggested_action="use a smaller beam at the element, or a map whose amplitude changes more slowly across it"))
             if surf.surface_id not in pk.power_scope:
                 pk.power_scope = (*pk.power_scope, surf.surface_id)
@@ -199,7 +202,8 @@ class Transmission:
                 text = (f"the element's phase, less its best-fitting plane, varies by {residual:.4g} rad RMS across the beam's footprint "
                         f"(tolerance {PHASE_RESIDUAL_TOL_RAD:g} rad): the transmitted light is not a Gaussian beam; its rays and power "
                         "go on")
-                pk.gstate = pk.gstate.invalidated(ErrorCode.TRANSMISSION_MAP_PHASE_STRUCTURE, text)
+                pk.gstate = pk.gstate.invalidated(ErrorCode.TRANSMISSION_MAP_PHASE_STRUCTURE, text,
+                                                phase_residual_rad=residual, tolerance_rad=PHASE_RESIDUAL_TOL_RAD)
         if pk.gstate.valid:
             pk.gstate = apply_grating(pk.gstate, d_in[0], d_out[0], normal, pk.n, pk.n, cfg, diffraction_order=False)
         self.accounting.report_gaussian_state(pk, surf)
@@ -258,7 +262,7 @@ class Transmission:
                 self.accounting.issue(make_issue(ErrorCode.TRANSMISSION_MAP_VARIES_ACROSS_BEAM, Status.OUT_OF_MODEL_SCOPE,
                                        f"A^2 varies by {spread:.4g} across the beam's live pupil rays where part of the beam is turned beyond "
                                        "grazing: the beam's power behind the element is out of model scope", location=location,
-                                       path_id=pk.path_id, power_factor=kept_share,
+                                       path_id=pk.path_id, power_factor=kept_share, variation_basis="PUPIL_RAYS", power_spread=spread,
                                        suggested_action="use a smaller beam at the element, or a map whose amplitude changes more slowly across it"))
                 if surf.surface_id not in pk.power_scope:
                     pk.power_scope = (*pk.power_scope, surf.surface_id)
@@ -276,7 +280,7 @@ class Transmission:
                                footprint_nodes_turned=footprint_turned, evanescent_power_W=evanescent_W, transmitted_power_W=kept_W,
                                sampling_resolution_W=pk.sampling * kept_W, suggested_action=action))
         if pk.gstate.valid:
-            pk.gstate = pk.gstate.invalidated(ErrorCode.TRANSMISSION_MAP_EVANESCENT, text)
+            pk.gstate = pk.gstate.invalidated(ErrorCode.TRANSMISSION_MAP_EVANESCENT, text, wavelength_nm=pk.wavelength_nm)
         self.accounting.report_gaussian_state(pk, surf)
         scale = amp.astype(np.complex128)
         scale[0] = math.sqrt(kept_share)

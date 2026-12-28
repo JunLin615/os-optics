@@ -16,6 +16,8 @@ import time
 import numpy as np
 import pytest
 
+from surface_fact_helpers import assert_facts
+
 from os_optics import validate
 from os_optics import builders as B
 from os_optics.contracts import FacetApproximation, MeshFacetGroup
@@ -158,7 +160,10 @@ def test_a_face_fitted_farther_than_its_stated_fraction_of_the_size_is_stated_in
     assert notice.status.value == "NOT_APPLICABLE" and notice.location == "component:P/surface:body"
     assert notice.numerical_context["faces"] == [f"P/body.t{bent.first}"] and notice.numerical_context["face_count"] == 1
     assert notice.numerical_context["max_face_deviation_mm"] == worst == bent.deviation_mm
-    assert notice.numerical_context["part_size_mm"] == extent
+    diagonal = np.linalg.norm(np.ptp(vertices, axis=0))
+    assert_facts(notice, faces=["P/body.t2"], face_count=1, max_face_deviation_mm=worst,
+                 part_size_mm=pytest.approx(diagonal), notice_fraction=1e-5,
+                 coplanar_tolerance_mm=pytest.approx(min(4 * math.sqrt(3.0) * 0.001, 1e-4 * diagonal)))
     # the stated deviation is the farthest corner of the face from its traced plane (computed here), and the four corners do
     # not lie in one plane (the bend is in the data: the lifted corner is off the plane of the other three)
     n, o = np.array(bent.normal), np.array(bent.origin)
@@ -356,7 +361,7 @@ def test_a_beam_without_a_gaussian_state_on_a_ridge_books_the_pupil_share_beyond
         ctx = issue.numerical_context
         cut, live = ctx["pupil_rays_cut"], ctx["pupil_rays_live"]
         assert 0 < cut < live and ctx["loss_fraction"] == pytest.approx(cut / live, rel=1e-15)
-        assert issue.status.value == "OUT_OF_MODEL_SCOPE" and "no valid Gaussian state" in issue.message
+        assert issue.status.value == "OUT_OF_MODEL_SCOPE" and ctx["facet_surface"] == "P/prism"
         entries = result.power_budget.entries
         # (the light through the pinhole 10 mm behind the 0.3 mm waist; the light beside it goes on as a branch of its own)
         radius2 = 0.3 ** 2 * (1.0 + (10.0 * WL * 1e-6 / (math.pi * 0.3 ** 2)) ** 2)

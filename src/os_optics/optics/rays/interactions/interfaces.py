@@ -85,7 +85,8 @@ def local_curvature(surf: SurfaceG, h: Hits, d_in: Array, convention: str) -> Lo
             ErrorCode.GAUSSIAN_UNDEFINED_AFTER_FACETS,
             f"the beam meets {surf.surface_id}, a flat facet of {surf.facet.mesh_id}, whose facets approximate a curved surface "
             f"(TESSELLATED_FROM_CAD, chord deviation {chord:g} mm): flat facets carry none of its curvature, so behind them the "
-            "Gaussian beam metrics are out of model scope (rays and powers are traced on the facets)"))
+            "Gaussian beam metrics are out of model scope (rays and powers are traced on the facets)"),
+            undefined_facts=(("facet_surface", surf.facet.mesh_id), ("max_chord_deviation_mm", chord)))
     if surf.geometry != "sag":
         return None
     if surf.linear != 0.0:  # a cone has no curvature the Gaussian model can use (its apex is a point, its sides a cone)
