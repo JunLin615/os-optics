@@ -215,3 +215,22 @@ def test_a_beam_source_is_named_by_its_source_id_not_its_instance_id():
         assert any(state == "KNOWN" for _, state, _ in shown)
     (refused,) = renamed.imaging("image", {**GRID, "fields": ["SRC"]}).quantities
     assert (refused.quantity_id, refused.state.value, refused.reason) == ("SRC.field", "NOT_APPLICABLE", "FIELD_NOT_A_BEAM_SOURCE")
+
+
+@pytest.mark.parametrize("conjugate", ["FINITE", "INFINITE"])
+def test_declared_pupil_sets_the_field_reference_for_line_and_combined_curves(conjugate):
+    import math
+
+    from test_system_aperture import aperture, project as pupil_project
+
+    doc = pupil_project(aperture(conjugate=conjugate))
+    half = math.radians(4) / 2
+    doc["components"][0]["nominal_pose"] = {"position_mm": [-.6, .8, -10], "quaternion_wxyz": [math.cos(half), 0, math.sin(half), 0]}
+    analysis = load_run(run(doc)).imaging("image", {"launch_grid": 16, "convergence": False, "polychromatic": True})
+    for line in ("SRC#0", "SRC#1", "SRC#poly"):
+        scope = analysis.quantity(line + ".mtf_tangential").scope
+        assert scope.field_reference == "DESIGN_Z" and scope.field_reference_source_id is None
+        if conjugate == "FINITE":
+            assert scope.object_height_mm == pytest.approx(1.) and scope.field_angle_deg is None
+        else:
+            assert scope.field_angle_deg == pytest.approx(4.) and scope.object_height_mm is None

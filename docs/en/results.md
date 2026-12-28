@@ -284,6 +284,11 @@ emitter named in `fields` gets a `NOT_APPLICABLE` quantity with reason `FIELD_NO
 `opensci.analysis_result` JSON document with each quantity's state, interval and convergence
 evidence, model validity checks and a completeness statement.
 
+Each imaging curve’s JSON `scope` identifies the field. With a system aperture, `field_reference` is
+`DESIGN_Z`. Read `field_angle_deg` from +Z for an infinite object or radial `object_height_mm` from Z for a
+finite object. Without a system aperture, `SOURCE_AXIS` gives the angle relative to the first beam in the run
+(`field_reference_source_id`), which may itself be off axis. Angles are unsigned.
+
 To read the MTF at 50 or 100 cycles/mm, use `results imaging` with `--format text`.
 Each quantity with a `values_ref` gets one line with its state and point count. MTF and OTF
 lines show the frequency range and `@50` and `@100` values where available. Each polychromatic
