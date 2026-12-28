@@ -182,7 +182,8 @@ def test_wavelength_outside_the_rows_span_is_out_of_model_scope() -> None:
     run = run_optical_project(ttl_project(((450.0, 0.001), (500.0, 0.001))))
     assert run.status.value == "OUT_OF_MODEL_SCOPE"
     (issue,) = [i for i in run.result.issues if i.code.value == "MODEL_WAVELENGTH_OUTSIDE_BAND"]
-    assert issue.location == "surface:ML/lens" and "450.0 nm" in issue.message and "490.0-580.0 nm" in issue.message
+    assert issue.location == "surface:ML/lens" and issue.numerical_context["wavelength_nm"] == 450.0
+    assert "490.0-580.0 nm" in issue.message
 
 
 def test_points_only_rows_and_a_single_row_match_within_half_a_percent() -> None:
