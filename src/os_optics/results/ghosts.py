@@ -117,7 +117,7 @@ from .quantity import BEAM_POWER_UNKNOWN, POWER_OUT_OF_MODEL_SCOPE, power_scope_
 from .rays import _ray_focus
 
 GHOST_ANALYSIS = "GHOST_PATHS"
-GHOST_ANALYSIS_VERSION = "1.4"
+GHOST_ANALYSIS_VERSION = "1.5"
 GHOSTS_INVALID = "GHOSTS_INVALID"
 FORWARD = "FORWARD"
 BACKWARD = "BACKWARD"
@@ -395,6 +395,8 @@ def ghosts(results: Any, monitor: str, request: Any, *, catalog: Any = None) -> 
         return sampled_ghosts(results, monitor, parsed)
     beam_sources = _beam_sources(results)
     wanted = list(parsed.fields) if parsed.fields is not None else sorted(beam_sources)
+    if not wanted:
+        raise GhostError(GHOSTS_INVALID, "default ghost fields require a beam source in the run. Extended emitters have no beam paths.")
     refused = [source for source in wanted if source not in beam_sources]
     traced = {source for source in wanted if source in beam_sources}
     settings = {"request": settings_request(parsed, SELECTION_DEFAULTS), "monitor": monitor, "random_seed": None,
@@ -442,15 +444,7 @@ def ghosts(results: Any, monitor: str, request: Any, *, catalog: Any = None) -> 
             enumerated += line.enumerated
             upper_total.append(line.upper_W)
             proven = proven and line.proven
-    statement = (f"Every ghost path with up to {parsed.max_bounce_order} interface reflections whose reflection carries more than "
-                 f"{parsed.relative_power_floor:g} of its line's input is enumerated; the strongest {parsed.max_listed} per line are listed. "
-                 "Every ghost not listed, and every other piece of light not followed, carries in total at most unenumerated_power_upper_W "
-                 "to any plane (a bound on power, not on irradiance)" + ("." if proven else
-                 "; it is not proven: it does not cover the light whose power the trace does not know (POWER_NOT_KNOWN) or whose power is "
-                 "out of model scope (POWER_OUT_OF_MODEL_SCOPE), or it rests on the chief ray's coefficients at the face of a crystal or of "
-                 "a gradient-index medium (see each line's bound)."))
-    completeness = Completeness(statement=statement, enumerated=enumerated, not_followed=tuple(not_followed),
-                                unenumerated_power_upper_W=_sig(correctly_rounded_sum(upper_total)) if upper_total else 0.0, proven=proven)
+    completeness = _completeness(parsed, upper_total, enumerated, not_followed, proven)
     # (the execution says whether the enumeration ran to its end: only its budget stops it early. Light that is not followed
     # -- scattered, ended outside the model, of unknown power -- is in not_followed and the bound; a power that is out of
     # model scope, a missing primary and a field that is not a beam source are their quantities' own states)
@@ -467,6 +461,23 @@ def ghosts(results: Any, monitor: str, request: Any, *, catalog: Any = None) -> 
     return document(GHOST_ANALYSIS, GHOST_ANALYSIS_VERSION, settings, execution, engine_input_hash=identity.get("engine_input_hash"),
                     run_result_hash=identity.get("result_hash"), models=MODELS, quantities=quantities, arrays=arrays, completeness=completeness,
                     engine_build_id=results.engine_build_id, configuration_id=identity.get("configuration_id"))
+
+
+def _completeness(parsed: GhostRequestV1, upper_total: list[float], enumerated: int, not_followed: list[NotFollowed], proven: bool) -> Completeness:
+    # A selected line can have a proven bound even when there are no ghost paths.
+    if not upper_total:
+        return Completeness(statement="No beam source line matched the field and wavelength selection. No power bound is available.",
+                            enumerated=0)
+    statement = ("This enumeration covers only the selected beam source lines and excludes extended emitters, including sample emission. "
+                 f"Every ghost path with up to {parsed.max_bounce_order} interface reflections whose reflection carries more than "
+                 f"{parsed.relative_power_floor:g} of its line's input is enumerated; the strongest {parsed.max_listed} per line are listed. "
+                 "For these lines, all unlisted ghosts and other light left unfollowed carry at most unenumerated_power_upper_W in total "
+                 "to any plane (a bound on power, not on irradiance)" + ("." if proven else
+                 "; it is not proven: it does not cover the light whose power the trace does not know (POWER_NOT_KNOWN) or whose power is "
+                 "out of model scope (POWER_OUT_OF_MODEL_SCOPE), or it rests on the chief ray's coefficients at the face of a crystal or of "
+                 "a gradient-index medium (see each line's bound)."))
+    return Completeness(statement=statement, enumerated=enumerated, not_followed=tuple(not_followed),
+                        unenumerated_power_upper_W=_sig(correctly_rounded_sum(upper_total)), proven=proven)
 
 
 def _line_pattern(key: tuple[str, int]) -> re.Pattern[str]:

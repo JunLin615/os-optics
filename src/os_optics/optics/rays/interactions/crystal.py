@@ -405,6 +405,9 @@ class CrystalInteractions:
         reach = float(dot(point - twin.point, n_hat)) / toward if toward > 0.0 else -1.0
         if reach < 0.0:  # (the other wave runs away from this face: it does not meet it)
             return True
+        if pk.gstate.truncated or twin.gstate.truncated:
+            # A hard edge invalidates both Gaussian overlap bounds, even when q is still in scope.
+            return False
         # (each width widened by the stated error of one Gaussian index in a crystal, birefringent_gaussian_rel_tol)
         margin = 1.0 + self.cfg.birefringent_gaussian_rel_tol
         bound = 1.0

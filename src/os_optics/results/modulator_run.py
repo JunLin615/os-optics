@@ -385,8 +385,8 @@ def _scope_message(check: ValidityCheck) -> str:
                 "Treat the reported value as an estimate. See arrays.summary.validity.normalization_unresolved.")
     if check.code == kernel.APERTURE_MOMENTS_UNRESOLVED:
         return (f"a beam's wavefront is too strongly curved for the aperture moments: they omit {check.observed} of its power on the "
-                f"pixel apertures, above the model's {check.maximum}, and a relative power may move by more than "
-                f"{kernel.APERTURE_MOMENT_MAX_ERROR:g} through it; the value is the scalar model's estimate (see "
+                f"pixel apertures, above the model's {check.maximum}, and the absolute error may exceed "
+                f"{kernel.APERTURE_MOMENT_MAX_ERROR:g} of incident power. The value is the scalar model's estimate (see "
                 "arrays.summary.validity.aperture_moments_unresolved)")
     if check.code == kernel.BEAM_BELOW_PIXEL_SCALE:
         return (f"a beam's radius along a pixel axis is {check.observed} pitches, below the model's {check.minimum}: the field varies "

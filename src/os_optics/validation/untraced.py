@@ -173,8 +173,11 @@ RETURN_CAUSE = "_return_cause:"
 #: ``INTERACTION_LIMIT``), the value the power of that kind still charged to the plane, in place of the ledger's whole
 #: (``stop_charges``).
 STOP_CHARGED = "_stop_charged:"
+#: Pump power (W) of turned shares that may convert. Already charged at the pump, also relevant when
+#: selecting the harmonic wavelength alone. No generated power is booked in the ledger.
+TURNED_PUMP = "_turned_pump"
 #: The ``PlaneReach`` entries that are no hazard kind (and every key that starts with ``RETURN_CAUSE`` or ``STOP_CHARGED``).
-_NOT_KINDS = frozenset({ROOT_SUM, FAINT_ROOT, FAINT_POWER, FAINT_ONCE, IRRADIANCE_ROOT, WITHHELD_BY_WORK})
+_NOT_KINDS = frozenset({TURNED_PUMP, ROOT_SUM, FAINT_ROOT, FAINT_POWER, FAINT_ONCE, IRRADIANCE_ROOT, WITHHELD_BY_WORK})
 
 #: Probe power that leaves the model's knowledge: it may reach any plane.
 _PROBE_UNFOLLOWED = frozenset(UNKNOWN_FATE_SINKS) | {SINK_BELOW_POWER_FLOOR}
@@ -548,6 +551,7 @@ def plane_reach(trace: TraceOutput, scene: Scene, library: MaterialLibrary, coun
     for part in trace.partial_crossings if turned_light is not None else ():
         powers = direct.setdefault((part.path_id, (part.source_id, part.spectral_index), part.ends_at), {})
         powers[part.observation_id] = max(part.power_W, powers.get(part.observation_id, 0.0))
+    turned_pump: dict[LineKey, float] = {}
     brought: dict[tuple[str, str, LineKey], float] = {}  # (what a path's turned light already counts for on such a plane)
     for share, branch in turned if turned_light is not None else ():  # what surfaces beside the chief rays turn out of the traced beams
         line = (share.source_id, share.spectral_index)
@@ -557,7 +561,10 @@ def plane_reach(trace: TraceOutput, scene: Scene, library: MaterialLibrary, coun
         kind = branch.kind if branch is not None else PAST_ACTIVE_AREA if share.surface_id in past else TURNED_LIGHT
         whole = frozenset(oid for oid, power in direct.get((share.path_id, line, share.surface_id), {}).items()
                           if kind == PAST_ACTIVE_AREA and power >= share.beam_power_W)
-        for oid, crossing in turned_light.crossings(share, negligible / share.power_W, whole).items():  # type: ignore[union-attr]
+        reached = turned_light.crossings(share, negligible / share.power_W, whole)  # type: ignore[union-attr]
+        if any(crossing.may_convert for crossing in reached.values()):
+            turned_pump[line] = turned_pump.get(line, 0.0) + share.power_W
+        for oid, crossing in reached.items():
             key = (oid, line)
             if not math.isfinite(crossing.power):
                 _add(arriving.setdefault(key, {}), TURNED_LIGHT_RETURNING, share.power_W)
@@ -646,6 +653,8 @@ def plane_reach(trace: TraceOutput, scene: Scene, library: MaterialLibrary, coun
                                   **({IRRADIANCE_ROOT: irradiance} if irradiance > 0.0 else {}),
                                   **({WITHHELD_BY_WORK: 1.0} if by_work else {}),
                                   **{RETURN_CAUSE + cause: 1.0 for cause in causes}}
+        for line, pump in turned_pump.items():
+            per_line.setdefault(line, {})[TURNED_PUMP] = pump
         if per_line:
             reach[oid] = per_line
     # (the light a budget stopped, charged only to the planes it may reach: validation/stopped_light.py)

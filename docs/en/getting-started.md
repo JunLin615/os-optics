@@ -92,6 +92,9 @@ To point the first lens's local +Z axis 0.02° below design +X, save this operat
 Give either `rotation` with a nonzero axis and an angle in degrees, or `quaternion_wxyz`.
 Use the design frame for components and free planes, and the device's local frame for attached planes.
 Add `position_mm` to move the origin as well. To turn an object relative to its current pose, use `transform`.
+To move a centered +Z design along Z, select every component and every unattached observation plane.
+With all nominal field sources pointing towards +Z, this also moves configured component poses and the Project
+and configuration entrance pupils. A partial selection, lateral shift or tilt leaves those coordinates unchanged.
 
 A source or an observation plane inside an element, such as an emitter in a cover glass or a detector in immersion oil,
 states that element's material as `"medium": "N-BK7"`. Without it, the light starts and ends in air. Model a liquid as an

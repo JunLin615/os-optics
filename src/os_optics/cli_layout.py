@@ -1,9 +1,7 @@
 """``os-optics layout draw``: the Optical Layout Drawing of an optics-only purchase, rendered on this device.
 
 ``layout draw PACKAGE_JSON --out DIR [--locale zh-CN|en]`` renders an Optical Layout Package file
-(``os_optics.optical_layout``) offline. ``order layout ORDER_ID`` / ``resolution layout RESOLUTION_ID``
-(``cli_commerce``) fetch the package from the OpenSci service first, save it as ``optical-layout.json`` in --out (the
-file ``layout draw`` takes) and render it the same way (``write_layout``).
+(``os_optics.optical_layout``) offline. Hosted delivery is retired.
 """
 
 from __future__ import annotations
@@ -26,25 +24,10 @@ LAYOUT_DESCRIPTION = (
     "datum element, its orientation, the nominal beam paths and the spacings along them -- for building your own "
     "mounting around the optics. No height above a table or breadboard is implied. 'draw PACKAGE_JSON' renders an "
     "Optical Layout Package file on this device (no network) into optical_layout.svg, optical_layout.pdf and "
-    "optical_layout_manifest.json in --out; for an Order use 'os-optics order layout ORDER_ID --out DIR' (after "
-    "an optics-only resolution, 'os-optics resolution layout RESOLUTION_ID --out DIR'), which fetch the package "
-    "with your Account token. An optics-only Order has no Detailed Assembly Drawing: this drawing is its layout "
-    "deliverable. A run directory has no package: its 2D layout is 'os-optics view RUN_DIR --section ALL --snapshot DIR', a "
+    "optical_layout_manifest.json in --out. Use a saved package. 'order layout' and 'resolution layout' are retired. "
+    "For a run directory, 'os-optics view RUN_DIR --section ALL --snapshot DIR' draws a "
     "true-scale section with the stop, the image plane and the traced rays. An earlier layout's files in --out are replaced. "
     "Exit codes: 0 = written, 64 = usage error / unwritable --out, 65 = no package was given (OPTICAL_LAYOUT_PACKAGE_REQUIRED) or the package "
-    "is not usable (JSON error on stdout)."
-)
-FETCH_DESCRIPTION = (
-    "The Optical Layout Drawing of an optics-only purchase: the relative optical layout of the validated design -- each "
-    "optical element's identity (OpenSci product and BOM line, or your own component), its position relative to the "
-    "datum element, its orientation, the nominal beam paths and the spacings along them -- for building your own "
-    "mounting around the optics. No height above a table or breadboard is implied. Fetches the Optical Layout Package "
-    "with your Account token, saves it as optical-layout.json in --out (render it again offline with 'os-optics "
-    "layout draw DIR/optical-layout.json --out DIR2 --locale en|zh-CN') and renders optical_layout.svg, optical_layout.pdf "
-    "and optical_layout_manifest.json next to it. An optics-only Order has no Detailed Assembly Drawing: this drawing is "
-    "its layout deliverable ('order layout' once ordered; 'resolution layout' for an optics-only resolution before "
-    "ordering). An earlier layout's files in --out are replaced. Exit codes: 0 = written, 64 = usage error / unwritable "
-    "--out, 65 = the package "
     "is not usable (JSON error on stdout)."
 )
 
@@ -117,4 +100,4 @@ def register(sub: Any) -> None:
     draw.set_defaults(handler=_draw)
 
 
-__all__ = ["FETCH_DESCRIPTION", "LAYOUT_DESCRIPTION", "PACKAGE_FILE", "add_output_options", "register", "summary", "write_layout"]
+__all__ = ["LAYOUT_DESCRIPTION", "PACKAGE_FILE", "add_output_options", "register", "summary", "write_layout"]

@@ -162,6 +162,13 @@ def test_checked_version_includes_unselected_records_and_precedes_decoding(tmp_p
     assert not revised["record_equal"] and Decimal(revised["max_abs_delta_n"]) > 0
 
 
+@pytest.mark.parametrize("td,expected", [("TD 1e-5 0 0 0 0 0 25", "25"), ("", "20")])
+def test_reference_air_follows_td_or_defaults_to_standard(td, expected):
+    material = _catalog(_text().replace("TD 1e-5 0 0 0 0 0 20", td)).material("TEST-A")
+    air = material.index_reference.reference_air
+    assert (air.temperature_c, air.pressure_pa) == (expected, "101325")
+
+
 def test_named_glass_uses_the_agf_reference_temperature_for_its_saved_constants(tmp_path):
     catalog = _catalog(_text().replace("TD 1e-5 0 0 0 0 0 20", "TD 3e-5 0 0 0 0 0 25"))
     project = _project(tmp_path, LENS, catalog)

@@ -74,7 +74,7 @@ The format:
   exact designation (``S-FPL53``, ``D-K9-25``) or a documented alias; ``MAKER:DESIGNATION`` (``SCHOTT:F5``, the same as
   ``F5`` with ``glass_manufacturer`` ``SCHOTT``) names that maker's (or catalogue's) record; ``ID:<material id>``
   (``ID:F2``) names a stable id only -- no designation lookup and no catalogue order;
-* materials table: ``name``, ``kind`` (``SELLMEIER`` or ``CONSTANT_INDEX``), ``b1`` .. ``b3`` and ``c1`` .. ``c3``
+* materials table: ``name``, ``kind`` (``SELLMEIER``, ``CONSTANT_INDEX``, ``TABULATED`` or ``CAUCHY_ND_VD``), ``b1`` .. ``b3`` and ``c1`` .. ``c3``
   (um^2) or ``index``, ``min_nm``, ``max_nm``, and optionally ``absorption_per_mm``, ``display_name``, ``basis`` and
   ``index_reference``: blank or ``VACUUM`` (the law takes vacuum wavelengths and gives the absolute index; ``min_nm`` /
   ``max_nm`` are vacuum wavelengths) or ``AIR`` (the glass catalogues' convention: the law takes air wavelengths and
@@ -103,6 +103,9 @@ import re
 from dataclasses import replace
 from decimal import Decimal, InvalidOperation
 
+from pydantic import ValidationError
+
+from .._vendor.shared_contracts.optical_design.optical_model import CauchyGlassV1, MaterialSourceV1
 from .._vendor.shared_contracts.common.sag_shapes import FRINGE, NOLL, PEAK_UNIT, RMS_ORTHONORMAL, SAG_COMBINATION_NOT_SUPPORTED
 from .errors import ImportWarning, PrescriptionErrorCode as E, ProblemList, SourceLocation, refuse
 from .._vendor.shared_contracts.design_catalog.material_physics import (
@@ -137,6 +140,7 @@ from .ir import (
     ObjectSpace,
     Prescription,
     SellmeierDefinition,
+    TabulatedIndexDefinition,
     power_to_mm,
     reciprocal,
     rounded_vacuum_nm,
@@ -191,8 +195,10 @@ SURFACE_ALIASES = {
     "glass_catalog": "glass_manufacturer",
 }
 SURFACE_REQUIRED = ("surface", "thickness", "material", "semi_diameter")
+SOURCE_COLUMNS = ("source", "data_version", "attribution", "license", "wavelength_unit", "measurement_temperature_c",
+                  "measurement_pressure_pa", "conditions")
 MATERIAL_COLUMNS = ("name", "kind", "b1", "b2", "b3", "c1", "c2", "c3", "index", "min_nm", "max_nm", "absorption_per_mm",
-                    "display_name", "basis", "index_reference")
+                    "display_name", "basis", "wavelengths_nm", "indices", "nd", "vd", *SOURCE_COLUMNS, "index_reference")
 MATERIAL_ALIASES = {"material": "name", "glass": "name", "n": "index", "refractive_index": "index"}
 MATERIAL_REQUIRED = ("name", "min_nm", "max_nm")
 SELLMEIER_COLUMNS = ("b1", "b2", "b3", "c1", "c2", "c3")
@@ -1078,6 +1084,18 @@ class _SurfaceReader:
         return space
 
 
+def _samples(row: _Row, column: str) -> tuple[Decimal, ...]:
+    values = []
+    for raw in row.raw(column).split(";"):
+        value = _decimal(raw.strip())
+        if value is None or not NUMBER_MIN <= value <= NUMBER_MAX:
+            row.problems.add(E.MATERIAL_INVALID, f"{column} needs semicolon-separated positive numbers, got {raw!r}",
+                             row.at(column))
+            return ()
+        values.append(value)
+    return tuple(values)
+
+
 def _materials(reader: _Reader, wavelengths_in: str = WAVELENGTHS_VACUUM) -> tuple[MaterialDefinition, ...]:
     definitions: list[MaterialDefinition] = []
     seen: dict[str, int] = {}
@@ -1103,7 +1121,20 @@ def _materials(reader: _Reader, wavelengths_in: str = WAVELENGTHS_VACUUM) -> tup
             kind = "CONSTANT_INDEX" if has_index and not has_sellmeier else "SELLMEIER" if has_sellmeier and not has_index else ""
         elif kind == "CONSTANT":
             kind = "CONSTANT_INDEX"
-        dispersion: SellmeierDefinition | ConstantIndexDefinition | None = None
+        source_fields = {column: row.raw(column) for column in SOURCE_COLUMNS if row.raw(column)}
+        try:
+            source = MaterialSourceV1.model_validate(source_fields) if source_fields else None
+        except ValidationError as exc:
+            for error in exc.errors():
+                column = str(error["loc"][0]) if error["loc"] else "name"
+                row.problems.add(E.MATERIAL_INVALID, f"{column}: {error['msg']}", row.at(column))
+            continue
+        dispersion: SellmeierDefinition | ConstantIndexDefinition | TabulatedIndexDefinition | CauchyGlassV1 | None = None
+        for required_kind, columns in (("TABULATED", ("wavelengths_nm", "indices")), ("CAUCHY_ND_VD", ("nd", "vd"))):
+            if kind != required_kind and any(row.raw(c) for c in columns):
+                row.problems.add(E.MATERIAL_INVALID, f"{', '.join(columns)} require kind {required_kind}", row.at("kind"))
+        if kind in ("TABULATED", "CAUCHY_ND_VD") and (has_index or has_sellmeier):
+            row.problems.add(E.MATERIAL_INVALID, f"{kind} cannot also state index or Sellmeier coefficients", row.at("kind"))
         if kind == "SELLMEIER":
             if has_index:
                 row.problems.add(E.MATERIAL_INVALID, "a SELLMEIER material has b1..b3 and c1..c3, not index", row.at("index"))
@@ -1116,8 +1147,20 @@ def _materials(reader: _Reader, wavelengths_in: str = WAVELENGTHS_VACUUM) -> tup
             index = row.positive("index", required=True, what="the refractive index")
             if index is not None:
                 dispersion = ConstantIndexDefinition(index)
+        elif kind == "TABULATED":
+            dispersion = TabulatedIndexDefinition(_samples(row, "wavelengths_nm"), _samples(row, "indices"))
+        elif kind == "CAUCHY_ND_VD":
+            nd = row.positive("nd", required=True)
+            vd = row.positive("vd", required=True)
+            if nd is not None and vd is not None:
+                try:
+                    dispersion = CauchyGlassV1(nd=nd, vd=vd)
+                except ValidationError as exc:
+                    row.problems.add(E.MATERIAL_INVALID, exc.errors()[0]["msg"], row.at("nd"))
+            if row.raw("index_reference").upper() != LAW_AIR:
+                row.problems.add(E.MATERIAL_INVALID, "CAUCHY_ND_VD requires index_reference AIR", row.at("index_reference"))
         else:
-            row.problems.add(E.MATERIAL_INVALID, f"kind {row.raw('kind')!r} is not SELLMEIER or CONSTANT_INDEX" if row.raw("kind")
+            row.problems.add(E.MATERIAL_INVALID, f"kind {row.raw('kind')!r} must be SELLMEIER, CONSTANT_INDEX, TABULATED or CAUCHY_ND_VD" if row.raw("kind")
                              else "give kind SELLMEIER (b1..b3, c1..c3) or CONSTANT_INDEX (index)", row.at("kind"))
         low = row.positive("min_nm", required=True, what="the shortest valid wavelength in nm")
         high = row.positive("max_nm", required=True, what="the longest valid wavelength in nm")
@@ -1150,7 +1193,7 @@ def _materials(reader: _Reader, wavelengths_in: str = WAVELENGTHS_VACUUM) -> tup
         if dispersion is not None and low is not None and high is not None:
             definitions.append(MaterialDefinition(
                 name=name, dispersion=dispersion, min_nm=low, max_nm=high, location=row.at("name"), absorption_per_mm=absorption,
-                display_name=texts["display_name"], basis=texts["basis"], index_reference=law))
+                display_name=texts["display_name"], basis=texts["basis"], index_reference=law, material_source=source))
     return tuple(definitions)
 
 

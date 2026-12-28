@@ -251,7 +251,7 @@ class SimulationApproximation(StrEnum):
 
     ``NOMINAL_PRESCRIPTION``: nominal radii, thicknesses and materials; manufacturing tolerances are not modelled.
     ``IDEAL_SURFACE_FIGURE``: surfaces have exactly their published profile (plane, sphere, conic, even asphere,
-    cylinder); figure error, scatter and roughness are not modelled.
+    cylinder or explicit sag terms). There is no additional implicit figure error, scatter or roughness.
     ``CATALOG_MATERIAL_DISPERSION``: the material's refractive index is the dispersion formula of its glass catalogue
     (for a product specified as "or equivalent", that of the named reference glass).
     ``COATING_AT_SPECIFIED_BOUND``: a coating's power reflectance / transmittance is its specified bound or nominal value

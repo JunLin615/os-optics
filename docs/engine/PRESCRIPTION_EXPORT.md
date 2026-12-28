@@ -263,11 +263,12 @@ by the element's rim), so no `EDGE_AS_OPAQUE_RIM` entry is needed.
   the reader copies again from the catalog by that id alone. The catalog in use must publish it with the Project's
   physics.
 - **Every other material, and every material under `--glass model`,** is a `[materials]` row
-  (`MATERIAL_DEFINED_IN_FILE`, EXACT): a three-term Sellmeier law or a constant index, with `index_reference` `VACUUM`
+  (`MATERIAL_DEFINED_IN_FILE`, EXACT): a three-term Sellmeier law, a constant index, a source table
+  or an explicit [Cauchy model glass](PRESCRIPTION_IMPORT.md#materials-table), with `index_reference` `VACUUM`
   or `AIR` (the glass catalogues' standard air), its band and bulk absorption. The writer reads its own row back with
-  the format's reader and requires the same law, band, absorption and index convention. A catalog copy defined this way
+  the format's reader and requires the same law, band, absorption, index convention, source terms and model assumptions. A catalog copy defined this way
   loses its provenance (`copied_from`), which the read-back lists.
-- Any other law (power series, tabulated, Herzberger, temperature-dependent, a Sellmeier law of another number of
+- Any other law (general power series, tables with separate error or measurement metadata, Herzberger, temperature-dependent, a Sellmeier law of another number of
   terms), another index convention, or a material id the reader takes as a mirror or a vacuum gap is refused:
   `MATERIAL_UNREPRESENTABLE`. Spectral loss, thermo-optic data and scattering have no column:
   `MATERIAL_DETAIL_NOT_EXPORTED`.
@@ -453,8 +454,8 @@ requires the following:
 - export(P1) is Z byte for byte.
 
 `.seq` is exact for `5000548a`, the zoom states and `asphere.seq`; `kingslake.len` and the CSV fixtures are written with
-sampled private glasses. The CSV round trip is exact for every case it writes; `asphere.seq` is refused there (a
-tabulated glass has no `[materials]` form). `US04384765-1.zmx` is refused by both (`SPACING_UNREPRESENTABLE`) and
+sampled private glasses. The CSV round trip is exact for every case it writes, including the private table
+in `asphere.seq`. `US04384765-1.zmx` is refused by both (`SPACING_UNREPRESENTABLE`) and
 `Keck_f13.zmx` by both (`REFLECTION_UNSUPPORTED`). Each new code has a negative case: `SPACING_UNREPRESENTABLE`,
 `ENVIRONMENT_UNREPRESENTABLE`, `WAVELENGTH_UNREPRESENTABLE`, `IMAGE_NOT_STATED` (refused by `.seq`),
 `MATERIAL_UNREPRESENTABLE` (a reserved private glass name; a power series in a CSV), `PRIVATE_GLASS` (EXACT and

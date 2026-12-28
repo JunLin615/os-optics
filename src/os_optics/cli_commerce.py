@@ -1,74 +1,6 @@
-"""Commercial commands of ``os-optics``: the OpenSci service from the command line (``os_optics.client``).
+"""OpenSci Account, purchase BOM, Order and feedback commands.
 
-Configuration: ``OPENSCI_API_URL`` (or ``--api-url``) is the OpenSci service; the Account token comes from
-``--token-file PATH``, else ``OPENSCI_TOKEN``, else ``OPENSCI_TOKEN_FILE``, else ``~/.opensci/token``. A token is never
-a command-line value. Every command prints one JSON document on stdout; a refusal prints
-``{"status": "ERROR", "error": {"code", "family", "message", "details", "recovery", "hint", "http_status",
-"request_id"}}``.
-
-* ``account status``: the token in use (organization, lifecycle/spend, scopes, optional expiry and permissions);
-* ``account token create [--profile agent|review | --scopes S ...] [--lifecycle single-use|time-limited|permanent]
-  [--lifetime-hours N] [--label L] [--save [PATH]]``:
-  issue a token (needs a token carrying ``account:token:manage``). With ``--save`` the new token is written to PATH
-  (default ``~/.opensci/token``) readable only by you and is not printed; without ``--save`` it is printed once, in
-  ``credential``;
-* ``account token list`` / ``account token revoke TOKEN_ID``;
-* ``account token rotate --issuer-token-file PATH``: replace the token in use by a new one with the same scopes (issued
-  with the token in PATH), store it where the old one was read from, then revoke the old one;
-* ``account logout``: revoke the token in use and delete the token file it was read from;
-* ``account address list`` / ``account address add --recipient NAME --phone MOBILE --province P --city C --district D
-  --street S [--postal-code CODE] [--label L] [--default]``: the organization's shipping addresses (mainland China);
-* ``resolve RUN_DIR [--mechanics none|derived] [--platform none|breadboard] [--assembly customer|opensci] [--mounting
-  FILE] [--customer-supplied INSTANCE_ID ...] [--spare SKU=N ...]``: submit a verified run directory (``project run
-  --out-dir``) for commercial resolution with the chosen order options (``--optics-only`` / ``--no-breadboard`` /
-  ``--assembly-service`` are the same options as presets); components OpenSci does not supply (and the ones marked
-  ``--customer-supplied``) are listed apart from the Customer Purchase BOM (``customer_supplied_components``);
-* ``order quote BOM.json [--confirm REVIEW.json] [--review-out FILE] [--schema-version 2|1] [--json]``: quote a
-  purchase BOM (OpenSci part numbers and quantities, e.g. from ``assembly plan bom PLAN --purchase``) with OpenSci's line
-  review; changed lines are confirmed with ``--confirm`` before ordering (``os_optics.client.bom_review``). Exit 0 =
-  every line orderable (next: ``order create RESOLUTION_ID``, with the same ``--api-url`` and ``--token-file`` when they
-  were given), 1 =
-  changes to confirm (the review file is written), 64 = an unreadable input file or a review output that is an input
-  or cannot be created (nothing sent), 65 = a BOM or
-  confirmation refused locally, a review of another BOM included (nothing sent), 67 = refused by the service, 73 = sent
-  and answered, but the review file could not be written (the output names the quote), 77 = no token (the BOM stays in
-  its file; the output says how to register or sign in and the exact command to resume with, quoted for the shells it
-  names, and as an argument list);
-* ``resolve-parts PARTS.json [--mechanics none|derived]``: price a part list (the version-1 body; ``order quote`` is its
-  successor, and the BOM-only service refuses derived mechanics with ``ORDER_OPTION_RETIRED``);
-* ``products mechanical [--kind MOUNT|POST|POST_HOLDER|BREADBOARD] [--json]``: OpenSci's mechanical part numbers and
-  their facts;
-* ``resolution show ID [--locale zh-CN|en]``;
-* ``resolution mounting-sheet ID`` / ``order mounting-sheet ORDER_ID`` ``[--locale en|zh-CN] [--out FILE]``: the
-  mounting sheet of OpenSci mounts chosen per optic without a layout (JSON; with ``--locale`` as text);
-* ``assembly preview ID [--out validation.json] [--view] [--snapshot DIR] [--tolerance NAME=VALUE ...]``: the
-  Experimental Lab Assembly, opened in memory, checked on this device (thresholds of your own with ``--tolerance``);
-* ``order layout ORDER_ID --out DIR [--locale zh-CN|en]`` / ``resolution layout RESOLUTION_ID --out DIR``:
-  the Optical Layout Drawing of a design bought without OpenSci mechanics, its package fetched from the service,
-  saved as
-  ``optical-layout.json`` and rendered here (``os_optics.optical_layout``);
-* ``order create ID [--address ADDRESS_ID] [--additional-order]`` / ``order show ORDER_ID [--locale L] [--document order|quotation|contract]``
-  / ``order list`` / ``order report-transfer ORDER_ID`` / ``order withdraw ORDER_ID`` (only while unpaid and no transfer
-  was reported; the Order and its data are deleted);
-* ``assembly drawing ID --out DIR [--locale en|zh-CN]``: the Detailed Assembly Drawing of a resolution on this device
-  (in English or Simplified Chinese); nothing is uploaded (``--no-upload`` is accepted and has no effect);
-* ``artifacts list ID`` / ``artifacts show SET_ID`` / ``artifacts download SET_ID ROLE --out FILE`` (ROLE as the
-  manifest names it: DRAWING_SVG, DRAWING_PDF, DRAWING_RESULT, DRAWING_MANIFEST, VALIDATION_RESULT; the drawing schema
-  3.0 names ASSEMBLY_DRAWING_SVG / ASSEMBLY_DRAWING_PDF are accepted too);
-* ``feedback submit --category PROBLEM|FEATURE_REQUEST|DOCUMENTATION --summary TEXT (--details TEXT | --details-file
-  FILE) [--error-code CODE] [--request-id ID ...] [--resolution-id ID] [--order-id ID] [--command TEXT] [--agent NAME]
-  [--locale zh-CN|en]``: send feedback to OpenSci (any Account token); the engine version, the Python runtime and the
-  active local catalog release are added. Prints the receipt ``{"feedback_id", "received_at", "status", "replayed"}``.
-
-Retired by the BOM-only OpenSci service (they stay here for an earlier service, which still answers them): ``resolve``,
-derived mechanics in ``resolve-parts``, ``assembly preview`` / ``drawing``, ``view --resolution``, ``resolution|order
-layout``, ``resolution|order mounting-sheet``, ``artifacts``, and ``order create`` of a design resolution. Their refusal
-(``ORDERING_BASIS_RETIRED`` / ``ROUTE_RETIRED`` with 410, ``ORDER_OPTION_RETIRED`` with 422) has the recovery
-``USE_LOCAL_PLAN`` and a hint naming the local command that replaces the command (exit 67); without a token these commands
-are sent anonymously, as the service answers a retired route before it authenticates (``resolve`` then sends an empty
-probe, never the design). Without a token any other command
-prints its refusal ``TOKEN_MISSING`` with ``details.handoff`` (the Account registration / sign-in URLs, the token file, the
-command to resume with) and the same as text on stderr.
+Legacy hosted design commands report USE_LOCAL_PLAN locally, without reading credentials or sending requests.
 """
 
 from __future__ import annotations
@@ -142,8 +74,7 @@ RETIRED_HINTS = {
                     "bom PLAN --purchase --out BOM.json; os-optics order quote BOM.json.",
 }
 #: The help sentence of a command the BOM-only service retired.
-RETIRED_NOTE = ("Retired by the BOM-only OpenSci service (answered with the hint of the local command that replaces it); "
-                "an earlier service still answers it. ")
+RETIRED_NOTE = "Retired. This command exits 67 without contacting OpenSci. "
 QUOTE_REPEAT_NOTE = "Sending the same BOM again gives the same request, so a repeated command never creates a second quote."
 
 #: Anything shaped like an Account token (usage errors echo the command line; a token typed there is not repeated).
@@ -157,14 +88,6 @@ COMMERCE_EXIT_HELP = (
     "token that is expired, revoked or lacks the needed scope, 78 = OPENSCI_API_URL is not set or not usable; every "
     "error is printed as JSON with its 'recovery'"
 )
-#: ``assembly drawing`` has one outcome code more, the rule of ``assembly draw``.
-DRAWING_EXIT_HELP = COMMERCE_EXIT_HELP.replace(
-    "exit codes: 0 = done, ",
-    "exit codes: 0 = Detailed Assembly Drawing written, 2 = diagnostic sheet written (--diagnostic: local assembly check "
-    "FAILED or incomplete; status and delivery_ready say which sheet), ", 1).replace(
-    "65 = a local input or a delivery that is not usable ",
-    "65 = a local input or a delivery that is not usable, or a local assembly check that did not pass without "
-    "--diagnostic (nothing written or uploaded) ", 1)
 CONNECTION_HELP = (
     "The OpenSci service is OPENSCI_API_URL (or --api-url). The Account token comes from --token-file, else "
     "OPENSCI_TOKEN, else OPENSCI_TOKEN_FILE, else ~/.opensci/token."
@@ -173,7 +96,7 @@ ACCOUNT_DESCRIPTION = (
     "Your OpenSci Account token on this device. 'status' shows the token in use; 'token create' issues a token for "
     "your Agent with the Account owner credential (a token that carries account:token:manage), for example 'token "
     "create --profile agent --save --token-file OWNER_CREDENTIAL_FILE': '--profile agent' carries every customer "
-    "commercial scope, '--profile review' resolves, opens the assembly preview and reads Orders and artifacts. "
+    "commercial scope, '--profile review' quotes parts and reads Orders. "
     "Choose --lifecycle single-use (one successful new Order; the token can still read and track afterwards), "
     "time-limited (default, up to 30 days) or permanent (no expiry, revocable; needs a permanent issuer). "
     "'--save' writes the new token to ~/.opensci/token (or PATH), readable only by you, and does not print it; without "
@@ -181,86 +104,11 @@ ACCOUNT_DESCRIPTION = (
     "with a new one issued by the owner credential; 'logout' revokes the token in use and deletes its token file. "
     + CONNECTION_HELP
 )
-RESOLVE_DESCRIPTION = (
-    RETIRED_NOTE + "Locally: 'os-optics assembly plan derive PROJECT.json --out PLAN', 'os-optics assembly plan bom PLAN "
-    "--purchase --out BOM.json', 'os-optics order quote BOM.json'. "
-    "Submit a locally validated run for commercial resolution: RUN_DIR is the directory written by 'os-optics "
-    "project run --out-dir' (verified first). Prints the resolution: resolution_id, order_options, the Customer "
-    "Purchase BOM with prices (with the Shipping line and, when chosen, the OpenSci assembly and alignment service line) "
-    "and the delivery terms. The order options are independent: --mechanics derived (default) has OpenSci select the "
-    "mount, post and post holder for each optic it supplies, --mechanics none buys only the optical elements the design "
-    "selected; --platform breadboard (default) adds the OpenSci breadboard, --platform none uses your own optical table "
-    "(M6 holes on a 25 mm grid); --assembly customer (default) means you assemble, --assembly opensci has OpenSci "
-    "assemble and align the system on the OpenSci breadboard (it needs --mechanics derived and --platform breadboard). "
-    "The presets are the same options: --optics-only is --mechanics none (no mounts, posts, holders or breadboard, no "
-    "assembly service: use it when the person mounts the optics in their own mechanics -- the deliverable is the "
-    "relative Optical Layout Drawing, 'resolution layout' / 'order layout'), --no-breadboard is --platform none, "
-    "--assembly-service is --assembly opensci; a combination that cannot be supplied is refused before anything is sent "
-    "(PURCHASE_OPTIONS_CONFLICT, ASSEMBLY_SERVICE_REQUIRES_BREADBOARD). A Project designed as an optical system "
-    "(design_intent OPTICAL_SYSTEM, no laboratory layout) takes no platform and no assembly service (otherwise "
-    "DESIGN_INTENT_HAS_NO_LAB_ASSEMBLY): buy it with --optics-only, or with OpenSci mounts per optic: --mechanics derived "
-    "--platform none --mounting FILE, where FILE is a JSON object {INSTANCE_ID: {\"beam_height_mm\": H, "
-    "\"incidence_deg\": A}} giving the beam height above the surface the holders stand on for every OpenSci optic "
-    "(without it: MOUNTING_INPUT_REQUIRED); its deliverable is the mounting sheet ('resolution mounting-sheet'). "
-    "--spare SKU=N adds N spare units of an "
-    "OpenSci optic of the design (separate lines, not part of the assembly). Before ordering, show the person "
-    "design_deviations (retained adjustments the hardware provides otherwise than the design asks, with the reason), "
-    "agreement (the clauses the Order will be written under; 'resolution show ID --locale zh-CN|en' renders them), "
-    "deliverables and design_orders (Orders of this design the organization already has). With a laboratory layout the "
-    "beam height is derived from the design, not chosen; the resolution reports it: frame.optic_axis_heights gives each "
-    "OpenSci optic's axis_height_mm above the breadboard top (above your own table top with --no-breadboard), and "
-    "customer_supplied_components[].axis_height_mm the height of each of your own components' design position (for "
-    "your light source, where its beam starts) -- the height to set up your own equipment at. 'resolution show ID "
-    "--locale zh-CN|en' and 'order show ORDER_ID --locale zh-CN|en' state it for people; the Order keeps it as "
-    "assembly.optic_axis_heights. Components OpenSci does not supply -- your light source, a component that "
-    "is not an OpenSci catalog product (such as an optic whose model the Project declares: optical_models, "
-    "optical_model_id), a simulation-only or currently unavailable product, and every component you mark "
-    "with --customer-supplied INSTANCE_ID (one you already own) -- stay in the design but are not on the BOM: "
-    "customer_supplied_components lists each with its reason_code; they are outside OpenSci's delivery and warranty. "
-    "The assembly keeps the space and beam path of a catalog product or a declared model free; a declared model must "
-    "say where the beam leaves it (its frame, or a unit's ports), else a complete system is refused with "
-    "DECLARED_OPTIC_BEAM_PATH_UNDEFINED. "
-    "A design whose source is an extended emitter, an emitting sample or a sampled source (SAMPLED_INTENSITY, "
-    "SAMPLED_FIELD, SPECKLE, FLUORESCENCE, RAMAN) is bought with --optics-only: its Optical Layout Drawing gives every "
-    "element and draws beam paths for Gaussian sources only; a laboratory layout of it is refused with "
-    "EXTENDED_EMITTER_NOT_RESOLVABLE (its light is not one beam to keep clear). "
-    "A customer-supplied component of the inline optical train (a lens, mirror, splitter, filter, window, polarizer, "
-    "waveplate, prism, or an aperture the beam continues through to OpenSci optics) makes the design self-assembly only "
-    "(assembly_service.available is false and names it; --assembly-service is refused with ASSEMBLY_SERVICE_UNAVAILABLE); "
-    "your light source, detectors and beam dumps do not. An ORDERABLE optic OpenSci has no mount for (catalog "
-    "opensci_mounting NOT_AVAILABLE) is supplied unmounted with OpenSci mechanics: its BOM line carries the notice "
-    "SUPPLIED_UNMOUNTED, you mount it at its design position, and the assembly service is not offered for that design. "
-    "Submitting the same run with the same options "
-    "again returns the same resolution; after OpenSci changed its catalog, prices or supply, it returns a new resolution "
-    "on the current basis (also the step after RESOLUTION_NO_LONGER_AVAILABLE). To buy listed parts without a design, "
-    "use 'resolve-parts'. " + CONNECTION_HELP
-)
 PARTS_DESCRIPTION = (
-    "Price a part list for an Order, without a design: PARTS.json is {\"lines\": [{\"line_id\": \"L1\", "
-    "\"opensci_sku\": \"OS-OPT-...\", \"quantity\": 2}, ...], \"mechanical_supply\": \"NONE\" | \"DERIVED\", "
-    "\"mounting\": {\"L1\": {\"beam_height_mm\": 125, \"retained_dofs\": [...], \"incidence_deg\": 0}}}. Lines are "
-    "OpenSci part numbers: optics (OS-OPT-*, 'os-optics catalog list'), mounts, posts, post holders and "
-    "breadboards (OS-MECH-*, 'os-optics products mechanical'); the most lines and units a list may have are the "
-    "service's purchase limits (GET /api/v1, commercial_rules.purchase_limits). Mechanical "
-    "supply NONE (default) supplies exactly the listed parts; DERIVED has OpenSci select a mount, post and post holder "
-    "for each optic unit at the beam height its mounting entry states (measured from the surface the holders stand on; "
-    "every optic line needs one, else MOUNTING_INPUT_REQUIRED), keeping the adjustment axes listed in retained_dofs "
-    "(default: none) at the angle of incidence (default 0 degrees, 45 for mirrors and plate splitters); when the "
-    "first mount cannot reach the height the other compatible mounts are tried, else the line is refused with "
-    "MOUNTING_NOT_AVAILABLE (details: line_id, reason, the reachable range when known). --mechanics none|derived "
-    "replaces the file's choice (none leaves the mounting entries out). The file may also state the other order "
-    "options, \"optics_source\": \"CATALOG\", \"platform\": \"NONE\" and \"assembly\": \"CUSTOMER\" (a part list takes "
-    "these; a listed breadboard is an ordinary line; other values are refused with ORDER_OPTION_ON_HOLD or "
-    "PURCHASE_OPTIONS_CONFLICT). A part number OpenSci does not supply is "
-    "refused with PART_NOT_ORDERABLE (details.line_ids). Prints the resolution: resolution_id, order_options (basis "
-    "PART_LIST), the Customer Purchase BOM with per-part prices and the Shipping line, the delivery terms (parts "
-    "shipped unassembled) and the agreement: OpenSci supplies the listed products and has not checked that they work "
-    "together as an optical system; with DERIVED mechanics it checked that each optic's mount, post and holder fit "
-    "together at the stated beam height, and the deliverable is the mounting sheet ('resolution mounting-sheet'). "
-    "Order it with 'order create RESOLUTION_ID'. Submitting the same list again returns the same resolution. "
-    "The BOM-only OpenSci service refuses mechanical supply DERIVED and mounting entries (ORDER_OPTION_RETIRED): use "
-    "'os-optics order quote BOM.json', which quotes a purchase BOM with its line review. "
-    + CONNECTION_HELP
+    "Price the listed parts in PARTS.json with the version-1 request body. Each line has line_id, opensci_sku and "
+    "quantity. The default mechanical_supply is NONE. The BOM-only service refuses DERIVED and mounting entries "
+    "(ORDER_OPTION_RETIRED). Use --mechanics none to omit mounting entries. For a purchase BOM with line review, "
+    "use 'os-optics order quote BOM.json'. " + CONNECTION_HELP
 )
 PRODUCTS_DESCRIPTION = (
     "OpenSci's mechanical products, the part numbers a part list ('resolve-parts') may name besides catalog optics: "
@@ -268,17 +116,6 @@ PRODUCTS_DESCRIPTION = (
     "facts -- a mount's centre height, the optic it holds, its adjustment axes and post thread; a post's length, "
     "diameter and thread; a breadboard's size, hole pitch and thread. --kind lists one kind; --json prints the "
     "service's document (default: one line per product). Prices come with a resolution. " + CONNECTION_HELP
-)
-MOUNTING_SHEET_DESCRIPTION = (
-    RETIRED_NOTE + "Locally: 'os-optics assembly plan show PLAN' lists every support chain. "
-    "The mounting sheet of OpenSci mounts chosen per optic without a laboratory layout (a part list with mechanical "
-    "supply DERIVED, or an optical-system design bought with --mechanics derived --platform none): for each optic unit "
-    "the number of sets, the angle of incidence and where it comes from, its mount, post and post holder, the assembly "
-    "steps (optic into mount, mount onto post, post into holder, holder to the table), the beam-height arithmetic, the "
-    "adjustments the hardware provides, the checks made, the checks not made with their reason, the assumed values and "
-    "the conditions of use (a check is made only when its status is PASS). Prints the "
-    "JSON document (English and Simplified Chinese text); --locale en|zh-CN prints it as text in that language; --out "
-    "FILE writes it there instead (the text with --locale, else the JSON) and prints a summary. " + CONNECTION_HELP
 )
 RESOLUTION_DESCRIPTION = (
     "Read a commercial resolution: 'show RESOLUTION_ID' prints the order options (order_options), the Customer Purchase "
@@ -356,7 +193,6 @@ ORDER_DESCRIPTION = (
     "The address and feedback commands keep --api-url and --token-file. For BOM_CHANGES_UNCONFIRMED, replace "
     "BOM.json and REVIEW.json in error.details.next_argv with the original files. Confirmation carries --address "
     "to the printed 'order create' command. "
-    "The Order of a design and of a part list is created the same way. "
     "When the organization already has an Order of the same design or part list (the resolution's design_orders), "
     "'create' is "
     "refused with DESIGN_ALREADY_ORDERED (recovery CONFIRM_ADDITIONAL_ORDER): show the person those Orders and only if "
@@ -367,8 +203,7 @@ ORDER_DESCRIPTION = (
     "The Order fixes the lines, prices and total and returns its Order Number, quotation, agreement and corporate "
     "bank-transfer instructions; present them to the customer. Its output also names the 'feedback submit' command "
     "for sending OpenSci feedback about ordering (optional). 'report-transfer' reports that the customer made the "
-    "bank transfer: run it only after the person who paid says it was made. OpenSci then confirms receipt; the "
-    "Assembly Detail is available after that confirmation. When OpenSci could not match the transfer and reopened the "
+    "bank transfer: run it only after the person who paid says it was made. OpenSci then confirms receipt. When OpenSci could not match the transfer and reopened the "
     "payment (state AWAITING_TRANSFER again), run it again after the next transfer: it is recorded as a new report. "
     "'withdraw' withdraws an Order while it is unpaid and no "
     "transfer was reported, only when the person asks (to change a design after ordering: withdraw, run the design "
@@ -377,30 +212,6 @@ ORDER_DESCRIPTION = (
     "lines is refused until they are confirmed (BOM_CHANGES_UNCONFIRMED: 'order quote BOM.json --confirm REVIEW.json'; "
     "its hint names the command with the same --api-url and --token-file when they were given); "
     "a design resolution can no longer be ordered from the BOM-only service (ORDERING_BASIS_RETIRED). " + CONNECTION_HELP
-)
-PREVIEW_DESCRIPTION = (
-    RETIRED_NOTE + "Locally: 'os-optics assembly plan preview PLAN --out preview.zip' and 'os-optics view PLAN'. "
-    "Fetch the Experimental Lab Assembly of a resolution, open it in memory and run the local layout / collision check "
-    "on this device. Prints a summary; --out writes the assembly check result (JSON); --view opens it in the local "
-    "viewer; --snapshot writes PNG views. No decrypted package is written. " + CONNECTION_HELP
-)
-DRAWING_COMMAND_DESCRIPTION = (
-    RETIRED_NOTE + "Locally: 'os-optics assembly plan draw PLAN --out DIR'. "
-    "The Detailed Assembly Drawing of a resolution, generated on this device: opens the Assembly Preview and the "
-    "Assembly Detail in memory, runs the local assembly validation and writes assembly_drawing.svg, assembly_drawing.pdf, "
-    "drawing_result.json and drawing_manifest.json into --out; nothing is uploaded (drawings stay on this device; "
-    "--no-upload is accepted and has no effect). When the local assembly check passed, the Detailed Assembly Drawing is "
-    "written, ready for delivery (exit 0). When it FAILED or could not be completed the drawing is refused, nothing is "
-    "written (exit 65, the JSON error lists the issues); with --diagnostic a diagnostic sheet with the issues "
-    "behind the status is written instead, not ready for delivery (exit 2). The summary names the sheet "
-    "(status, delivery_ready). --locale zh-CN writes the sheet in "
-    "Simplified Chinese (default en). The "
-    "Assembly Detail is available once OpenSci has confirmed the payment of an Order of this resolution (exit 75 until "
-    "then). An Order without OpenSci mechanics has no assembly drawing: use 'order layout ORDER_ID' for its Optical "
-    "Layout Drawing; OpenSci mounts chosen per optic without a layout come with the mounting sheet ('order "
-    "mounting-sheet ORDER_ID'). "
-    "The summary states the drawing (status, delivery_ready, validation, files, out). "
-    + CONNECTION_HELP
 )
 FEEDBACK_CATEGORY_CHOICES = ("PROBLEM", "FEATURE_REQUEST", "DOCUMENTATION")
 FEEDBACK_DESCRIPTION = (
@@ -418,14 +229,6 @@ FEEDBACK_DESCRIPTION = (
     + CONNECTION_HELP
 )
 ARTIFACT_ROLES = ("DRAWING_PDF", "DRAWING_SVG", "DRAWING_RESULT", "DRAWING_MANIFEST", "VALIDATION_RESULT")
-ARTIFACTS_DESCRIPTION = (
-    RETIRED_NOTE + "Drawings stay on your machine. "
-    "Artifacts stored for a resolution (local assembly validations and drawings uploaded from this device). 'show' lists "
-    "a set's files with their role, file name, size and SHA-256 (roles: DRAWING_PDF assembly_drawing.pdf, DRAWING_SVG "
-    "assembly_drawing.svg, DRAWING_RESULT drawing_result.json, DRAWING_MANIFEST drawing_manifest.json, VALIDATION_RESULT "
-    "assembly_local_validation.json); 'download SET_ID ROLE --out FILE' writes one of them, checked against its recorded "
-    "size and SHA-256. " + CONNECTION_HELP
-)
 
 
 class ArgumentParser(argparse.ArgumentParser):
@@ -483,38 +286,24 @@ def _error(error: Any, *, kept: str | None = None, repeat_note: str | None = Non
     return exit_code_for(error)
 
 
-def _client(args: argparse.Namespace, token_file: str | None = None, *, anonymous: bool = False) -> Any:
-    """The client of the command; ``anonymous``: a command the BOM-only service retired, sent without a token when
-    there is none (``OpenSciClient`` ``anonymous``); the client is kept on ``args`` for ``_retired``."""
-
+def _client(args: argparse.Namespace, token_file: str | None = None) -> Any:
     from .client import OpenSciClient
 
     path = token_file if token_file is not None else getattr(args, "token_file", None)
-    client = OpenSciClient.from_environment(Path(path) if path else None, api_url=getattr(args, "api_url", None),
-                                            anonymous=anonymous)
-    if anonymous:
-        args.anonymous_client = client
-    return client
+    return OpenSciClient.from_environment(Path(path) if path else None, api_url=getattr(args, "api_url", None))
 
 
-def _retired(work: Any, hint: str) -> Any:
-    """A command the BOM-only service retired: its retirement refusal carries ``RETIRED_HINTS[hint]`` (the local command
-    that replaces it), and a ``401`` of an earlier service to an anonymous request is ``TOKEN_MISSING``."""
+def _retired(hint: str) -> Any:
+    """Keep older command lines useful without opening the design or contacting a service."""
 
     def run(args: argparse.Namespace) -> int:
-        from .client import OpenSciApiError
-        from .client.errors import RETIREMENT_CODES
+        from .client import OpenSciApiError, Recovery
 
-        try:
-            return work(args)
-        except OpenSciApiError as exc:
-            client = getattr(args, "anonymous_client", None)
-            error = client.anonymous_refusal(exc) if client is not None else exc
-            if error.code in RETIREMENT_CODES:
-                error.local_hint = RETIRED_HINTS[hint]
-            if error is exc:
-                raise
-            raise error from None
+        code = "ORDERING_BASIS_RETIRED" if hint == "resolve" else "ROUTE_RETIRED"
+        error = OpenSciApiError(code, "Hosted design operations are retired.", family="GONE",
+                                recovery=Recovery.USE_LOCAL_PLAN)
+        error.local_hint = RETIRED_HINTS[hint]
+        return _error(error)
 
     return run
 
@@ -689,110 +478,18 @@ def _read_json_file(path: str, what: str) -> Any:
         raise ValueError(f"{what} {path} is not JSON: {exc.msg} (line {exc.lineno})") from None
 
 
-def _mounting(path: str) -> dict[str, Any]:
-    """The ``--mounting FILE`` of an optical-system design: ``{instance_id: {"beam_height_mm", "incidence_deg"?}}``."""
-
-    document = _read_json_file(path, "--mounting")
-    if not isinstance(document, dict) or not document or not all(
-            isinstance(key, str) and isinstance(entry, dict) for key, entry in document.items()):
-        raise ValueError(f"--mounting {path} must be a JSON object {{INSTANCE_ID: {{\"beam_height_mm\": H, ...}}}} with "
-                         "an entry for each OpenSci optic")
-    return document
-
-
-def _design_options(args: argparse.Namespace) -> tuple[dict[str, str | None], dict[str, list[str]]]:
-    """``(options, flags)``: the order options of ``resolve`` (``--mechanics`` / ``--platform`` / ``--assembly``), with the
-    presets ``--optics-only`` / ``--no-breadboard`` / ``--assembly-service`` as the same options, and the flags that gave
-    each. A preset and an option that disagree raise ``LocalInputError`` ``PURCHASE_OPTIONS_CONFLICT``; ``--mounting``
-    means mechanics without a platform. Which options go together is the rule of ``client.design_order_constraints``
-    (``_resolve`` names its refusal by the flags given)."""
-
-    from .client import LocalInputError, Recovery
-
-    chosen: dict[str, str | None] = {"mechanics": None, "platform": None, "assembly": None}
-    flags: dict[str, list[str]] = {name: [] for name in chosen}
-    for name, value, flag in (("mechanics", "NONE" if args.optics_only else None, "--optics-only"),
-                              ("platform", "NONE" if args.no_breadboard else None, "--no-breadboard"),
-                              ("assembly", "OPENSCI" if args.assembly_service else None, "--assembly-service"),
-                              ("mechanics", args.mechanics and args.mechanics.upper(), f"--mechanics {args.mechanics}"),
-                              ("platform", args.platform and args.platform.upper(), f"--platform {args.platform}"),
-                              ("assembly", args.assembly and args.assembly.upper(), f"--assembly {args.assembly}")):
-        if value is None:
-            continue
-        if chosen[name] not in (None, value):
-            raise LocalInputError("PURCHASE_OPTIONS_CONFLICT", f"{' and '.join([*flags[name], flag])} choose different "
-                                  f"{name} options: give one", details={"conflicting_options": [*flags[name], flag]},
-                                  recovery=Recovery.FIX_REQUEST)
-        chosen[name] = value
-        flags[name].append(flag)
-    without_platform = {"mechanics": "NONE", "platform": "BREADBOARD", "assembly": "OPENSCI"}
-    if args.mounting:
-        clashing = [flag for name, value in without_platform.items() if chosen[name] == value for flag in flags[name]]
-        if clashing:
-            raise LocalInputError("PURCHASE_OPTIONS_CONFLICT", "--mounting gives the beam heights of OpenSci mounts per "
-                                  "optic without a platform (an optical-system design): it goes with --mechanics derived "
-                                  f"and --platform none, not with {', '.join(clashing)}",
-                                  details={"conflicting_options": ["--mounting", *clashing]}, recovery=Recovery.FIX_REQUEST)
-        chosen["platform"] = "NONE"
-    # without OpenSci mechanics a board-size limit and the retained-DOF requirement do not apply: the service leaves them
-    # out and lists them in the answer (options_not_applied)
-    return chosen, flags
-
-
-#: The option each field of ``client.design_order_constraints`` is on the command line (``details.conflicting_options``).
-_OPTION_OF_FIELD = {"mechanical_supply": "mechanics", "platform": "platform", "assembly": "assembly"}
-
-
-def _named_by_flags(error: Any, flags: dict[str, list[str]]) -> Any:
-    """The refusal of ``client.design_order_constraints`` with its conflicting fields named by the flags given: the same
-    code, recovery and family; ``details.conflicting_options`` the flags, in the client's order; the message led by them."""
-
-    from .client import LocalInputError
-
-    given = [flag for name in error.details.get("conflicting_options", ()) for flag in flags.get(_OPTION_OF_FIELD.get(name, ""), ())]
-    if not given:
-        return error
-    return LocalInputError(error.code, f"{', '.join(given)} cannot be combined: {error.message}",
-                           details={**error.details, "conflicting_options": given}, recovery=error.recovery)
-
-
-def _resolve(args: argparse.Namespace) -> int:
-    from .client import LocalInputError, design_order_constraints
-
-    try:
-        options, flags = _design_options(args)
-        try:
-            option_keys = design_order_constraints(mechanical_supply=options["mechanics"], platform=options["platform"],
-                                                   assembly=options["assembly"])
-        except LocalInputError as exc:
-            raise _named_by_flags(exc, flags) from None
-    except LocalInputError as exc:
-        return _local_refusal(exc)
-    constraints: dict[str, Any] = {}
-    if "include_breadboard" in option_keys:
-        constraints["include_breadboard"] = False
-    if "assembly_service" in option_keys:
-        constraints["assembly_service"] = True
-    if args.max_board_size_mm is not None:
-        constraints["max_board_size_mm"] = list(args.max_board_size_mm)
-    if args.require_all_retained_dofs:
-        constraints["require_all_retained_dofs"] = True
-    if args.customer_supplied:
-        constraints["customer_supplied_components"] = sorted(set(args.customer_supplied))
-    if "purchase_scope" in option_keys:
-        constraints["purchase_scope"] = option_keys["purchase_scope"]
-    if args.spare:
-        constraints["spare_units"] = dict(sorted(dict(args.spare).items()))
-    if args.mounting:
-        constraints["mounting"] = _mounting(args.mounting)
-    _out(_client(args, anonymous=True).submit(args.run_dir, customer_constraints=constraints or None))
-    return 0
-
-
 def _resolve_parts(args: argparse.Namespace) -> int:
     document = _read_json_file(args.parts, "the part list")
     mechanics = args.mechanics.upper() if args.mechanics else None
-    _out(_client(args).submit_part_list(document, mechanical_supply=mechanics))
+    from .client import OpenSciApiError
+    from .client.errors import RETIREMENT_CODES
+
+    try:
+        _out(_client(args).submit_part_list(document, mechanical_supply=mechanics))
+    except OpenSciApiError as exc:
+        if exc.code in RETIREMENT_CODES:
+            exc.local_hint = RETIRED_HINTS["mechanics"]
+        raise
     return 0
 
 
@@ -823,31 +520,6 @@ def _products(args: argparse.Namespace) -> int:
     return 0
 
 
-def _mounting_sheet(args: argparse.Namespace) -> int:
-    from .mounting_sheet import render_mounting_sheet
-
-    client = _client(args, anonymous=True)
-    order_id = getattr(args, "order_id", None)
-    document = client.order_mounting_sheet(order_id) if order_id else client.resolution_mounting_sheet(args.resolution_id)
-    text = render_mounting_sheet(document, args.locale) if args.locale else None
-    if not args.out:
-        if text is None:
-            _out(document)
-        else:
-            sys.stdout.write(text)
-        return 0
-    from .output_files import replace_files
-
-    target = Path(args.out)
-    data = text if text is not None else json.dumps(document, indent=2, ensure_ascii=False) + "\n"
-    replace_files(target.parent, {target.name: data.encode("utf-8")})  # a regenerable sheet: an earlier one is replaced
-    units = next((document.get(k) for k in ("units", "optics") if isinstance(document, dict) and k in document), None)
-    _out({"out": str(target), "format": "text" if text is not None else "json", "locale": args.locale,
-          "units": len(units) if isinstance(units, list) else None,
-          **({"order_id": order_id} if order_id else {"resolution_id": args.resolution_id})})
-    return 0
-
-
 def _spare(value: str) -> tuple[str, int]:
     """One ``--spare SKU=N`` argument."""
 
@@ -868,20 +540,6 @@ def _resolution_show(args: argparse.Namespace) -> int:
     else:
         _out(client.resolution(args.resolution_id))
     return 0
-
-
-def _resolution_layout(args: argparse.Namespace) -> int:
-    from .cli_layout import write_layout
-
-    package = _client(args, anonymous=True).resolution_optical_layout(args.resolution_id)
-    return write_layout(package, args.out, locale=args.locale, extra={"resolution_id": args.resolution_id}, save_package=True)
-
-
-def _order_layout(args: argparse.Namespace) -> int:
-    from .cli_layout import write_layout
-
-    package = _client(args, anonymous=True).order_optical_layout(args.order_id)
-    return write_layout(package, args.out, locale=args.locale, extra={"order_id": args.order_id}, save_package=True)
 
 
 def _with_feedback_hint(document: dict[str, Any], args: argparse.Namespace) -> dict[str, Any]:
@@ -1299,124 +957,26 @@ def _order(args: argparse.Namespace) -> int:
 # ------------------------------------------------------------------------------------------ assembly
 
 
-def _validation_summary(result: Any) -> dict[str, Any]:
-    payload = result.payload()
-    return {"status": result.status.value, "result_hash": result.result_hash,
-            "package_content_hash": result.package.package_content_hash,
-            "checks": {c.check.value: c.status.value for c in result.checks}, "issues": payload.get("issues", [])}
-
-
-def _assembly_preview(args: argparse.Namespace) -> int:
-    from .assembly import result_file_bytes, tolerances_with
-
-    try:
-        tolerances = tolerances_with(dict(args.tolerance or ()))
-    except ValueError as exc:
-        print(f"error: --tolerance: {exc}", file=sys.stderr)
-        return USAGE_ERROR
-    client = _client(args, anonymous=True)
-    preview = client.assembly_preview(args.resolution_id)
-    validation = client.validate_assembly(preview, tolerances=tolerances)
-    doc: dict[str, Any] = {"resolution_id": args.resolution_id, "validation": _validation_summary(validation)}
-    if args.out:
-        Path(args.out).write_bytes(result_file_bytes(validation))
-        doc["out"] = args.out
-    if args.snapshot or args.view:
-        try:
-            from . import viewer  # the first-party local viewer
-        except ImportError:
-            print("error: the local viewer is not available in this installation", file=sys.stderr)
-            return USAGE_ERROR
-        if args.snapshot:
-            written = viewer.render_snapshots(preview, args.snapshot)
-            doc["snapshots"] = {name: Path(path).as_posix() for name, path in written.items()}
-        if args.view:  # the page is served from memory until Ctrl+C
-            server = viewer.view_assembly(preview)
-            doc["viewer"] = {"url": server.url, "stop": "press Ctrl+C to stop the local page"}
-            _out(doc)
-            sys.stdout.flush()
-            server.wait()
-            return 0
-    _out(doc)
-    return 0
-
-
 def _view_resolution(args: argparse.Namespace) -> int:
     from . import cli_view
-    from .viewer import assembly_view_scene
 
     if not args.resolution:
         return cli_view.command(args)
     if args.run_dir:
         print("error: give either a run directory or --resolution, not both", file=sys.stderr)
         return USAGE_ERROR
-    preview = _client(args, anonymous=True).assembly_preview(args.resolution)
-    return cli_view.present(assembly_view_scene(preview), args, allow_html=False)
+    return _retired("preview")(args)
 
 
 def register_view(parser: argparse.ArgumentParser) -> argparse.ArgumentParser:
-    """Extend the ``view`` command: ``view --resolution ID`` shows a resolution's Experimental Lab Assembly (opened in
-    memory with the Account token); ``view RUN_DIR`` stays the Optical Simulation View of a local run."""
+    """Keep the retired --resolution form available to suggest a local plan."""
 
-    parser.add_argument("--resolution", metavar="RESOLUTION_ID",
-                        help="show the Experimental Lab Assembly of this resolution (uses your Account token; nothing "
-                             "is written to disk except --snapshot images); retired by the BOM-only service: "
-                             "'os-optics view PLAN' shows a local assembly plan")
+    parser.add_argument("--resolution", metavar="RESOLUTION_ID", help=RETIRED_NOTE + "Use 'os-optics view PLAN'.")
     for action in _connection_options()._actions:
         if action.option_strings and action.dest != "help":
             parser.add_argument(*action.option_strings, dest=action.dest, help=action.help)
-    parser.set_defaults(handler=_guarded(_retired(_view_resolution, "preview")))
+    parser.set_defaults(handler=_guarded(_view_resolution))
     return parser
-
-
-def _assembly_drawing(args: argparse.Namespace) -> int:
-    client = _client(args, anonymous=True)
-    preview = client.assembly_preview(args.resolution_id)
-    drawing = client.assembly_drawing(args.resolution_id, args.out, preview=preview, locale=args.locale,
-                                      diagnostic=args.diagnostic)
-    result = drawing.result
-    doc: dict[str, Any] = {
-        "resolution_id": args.resolution_id,
-        "status": result.drawing_status.value,
-        "delivery_ready": result.delivery_ready,
-        "locale": result.locale,
-        "validation": _validation_summary(drawing.validation),
-        "result_hash": result.result_hash,
-        "files": {f.path: f.sha256 for f in drawing.manifest.files},
-        "out": args.out,
-    }
-    # (nothing is uploaded: the drawing stays on this device; status and delivery_ready say which sheet it is)
-    _out(doc)
-    from .cli_exit import DIAGNOSTIC_SHEET_WRITTEN
-
-    return 0 if result.delivery_ready else DIAGNOSTIC_SHEET_WRITTEN
-
-
-# ------------------------------------------------------------------------------------------ artifacts
-
-
-def _artifacts(args: argparse.Namespace) -> int:
-    client = _client(args, anonymous=True)
-    if args.artifacts_command == "list":
-        _out(client.artifact_sets(args.resolution_id, artifact_kind=args.kind))
-        return 0
-    if args.artifacts_command == "show":
-        record = client.artifact_set(args.artifact_set_id)
-        files = record.get("files", ()) if isinstance(record, dict) else ()
-        _out({**record, "roles": [f.get("role") for f in files if isinstance(f, dict)]} if isinstance(record, dict) else record)
-        return 0
-    from .client.api import artifact_role
-    from .output_files import replace_files
-
-    target = Path(args.out)
-    role = artifact_role(args.role)
-    data = client.artifact_file(args.artifact_set_id, role)
-    replace_files(target.parent, {target.name: data})  # the stored file again: an earlier download is replaced
-    _out({"artifact_set_id": args.artifact_set_id, "role": role, "out": str(target), "size_bytes": len(data)})
-    return 0
-
-
-# ------------------------------------------------------------------------------------------ feedback
 
 
 def _read_details(source: str) -> str:
@@ -1475,11 +1035,11 @@ def register(sub: Any, *, assembly: Any) -> None:
 
     common = _connection_options()
 
-    def leaf(parent: Any, name: str, work: Any, help_text: str, description: str, *,
-             retired: str | None = None) -> argparse.ArgumentParser:
+    def leaf(parent: Any, name: str, work: Any, help_text: str, description: str) -> argparse.ArgumentParser:
         parser = parent.add_parser(name, parents=[common], help=help_text, description=description,
-                                   epilog=COMMERCE_EXIT_HELP, allow_abbrev=False)
-        parser.set_defaults(handler=_guarded(_retired(work, retired) if retired else work))
+                                   epilog=None if description.startswith(RETIRED_NOTE) else COMMERCE_EXIT_HELP,
+                                   allow_abbrev=False)
+        parser.set_defaults(handler=_guarded(work))
         return parser
 
     p_account = sub.add_parser("account", help="your OpenSci Account on this device: token status, create, rotate, logout; shipping addresses",
@@ -1492,7 +1052,7 @@ def register(sub: Any, *, assembly: Any) -> None:
     create = leaf(token_sub, "create", _token_create, "issue a token (needs account:token:manage)", ACCOUNT_DESCRIPTION)
     what = create.add_mutually_exclusive_group()
     what.add_argument("--profile", choices=PROFILE_CHOICES, help="agent (default): every customer commercial scope; "
-                                                                 "review: resolve, preview, read Orders and artifacts")
+                                                                 "review: quote parts and read Orders")
     what.add_argument("--scopes", nargs="+", metavar="SCOPE", help="explicit scopes instead of a profile")
     create.add_argument("--lifecycle", choices=TOKEN_LIFECYCLES, default="time-limited",
                         help="single-use spends after the first new Order (reads remain); time-limited expires; "
@@ -1528,47 +1088,27 @@ def register(sub: Any, *, assembly: Any) -> None:
     rotate.add_argument("--lifetime-hours", type=int, default=DEFAULT_LIFETIME_HOURS, help="lifetime of the new token, 1 to 720 (default 168)")
     leaf(account_sub, "logout", _logout, "revoke the token in use and delete its token file", ACCOUNT_DESCRIPTION)
 
-    p_resolve = leaf(sub, "resolve", _resolve, "submit a run directory for commercial resolution (retired by the service; "
-                     "use assembly plan + order quote)", RESOLVE_DESCRIPTION, retired="resolve")
+    p_resolve = leaf(sub, "resolve", _retired("resolve"), "retired, use assembly plan and order quote",
+                     RETIRED_NOTE + RETIRED_HINTS["resolve"])
     p_resolve.add_argument("run_dir", help="a directory written by 'os-optics project run --out-dir'")
     options = p_resolve.add_mutually_exclusive_group()
-    options.add_argument("--optics-only", action="store_true",
-                         help="buy only the optical elements of the design: no mounts, posts or breadboard; you mount "
-                              "them yourself, guided by the relative Optical Layout Drawing")
-    options.add_argument("--no-breadboard", action="store_true",
-                         help="use your own optical table (M6 holes on a 25 mm grid) instead of the OpenSci breadboard")
-    options.add_argument("--assembly-service", action="store_true",
-                         help="OpenSci assembles and aligns the system on the OpenSci breadboard and delivers it assembled")
-    p_resolve.add_argument("--max-board-size-mm", type=float, nargs=2, metavar=("X", "Y"),
-                           help="largest acceptable board (with --no-breadboard: the free area on your table)")
-    p_resolve.add_argument("--require-all-retained-dofs", action="store_true",
-                           help="refuse a resolution that cannot provide every retained adjustment")
-    p_resolve.add_argument("--customer-supplied", action="append", default=[], metavar="INSTANCE_ID",
-                           help="a design component you supply yourself (e.g. an optic you already own); repeat for "
-                                "several: it stays in the design but is not on the Customer Purchase BOM")
-    p_resolve.add_argument("--spare", action="append", default=[], metavar="SKU=N", type=_spare,
-                           help="also buy N spare units of an OpenSci optical product of the design; repeat for several")
-    p_resolve.add_argument("--mechanics", choices=MECHANICS_CHOICES,
-                           help="derived (default): OpenSci selects mount, post and post holder for each optic it "
-                                "supplies; none: the optical elements only (as --optics-only)")
-    p_resolve.add_argument("--platform", choices=PLATFORM_CHOICES,
-                           help="breadboard (default): the OpenSci breadboard; none: your own optical table (as "
-                                "--no-breadboard), or no layout at all for an optical-system design")
-    p_resolve.add_argument("--assembly", choices=ASSEMBLY_CHOICES,
-                           help="customer (default): you assemble; opensci: OpenSci assembles and aligns the system on "
-                                "the OpenSci breadboard (as --assembly-service)")
-    p_resolve.add_argument("--mounting", metavar="FILE",
-                           help="an optical-system design bought with OpenSci mounts per optic and no platform: a JSON "
-                                "file {INSTANCE_ID: {\"beam_height_mm\": H, \"incidence_deg\": A}} for every OpenSci "
-                                "optic (implies --platform none)")
+    options.add_argument("--optics-only", action="store_true")
+    options.add_argument("--no-breadboard", action="store_true")
+    options.add_argument("--assembly-service", action="store_true")
+    p_resolve.add_argument("--max-board-size-mm", type=float, nargs=2, metavar=("X", "Y"))
+    p_resolve.add_argument("--require-all-retained-dofs", action="store_true")
+    p_resolve.add_argument("--customer-supplied", action="append", metavar="INSTANCE_ID")
+    p_resolve.add_argument("--spare", action="append", metavar="SKU=N", type=_spare)
+    p_resolve.add_argument("--mechanics", choices=MECHANICS_CHOICES)
+    p_resolve.add_argument("--platform", choices=PLATFORM_CHOICES)
+    p_resolve.add_argument("--assembly", choices=ASSEMBLY_CHOICES)
+    p_resolve.add_argument("--mounting", metavar="FILE")
 
     p_parts = leaf(sub, "resolve-parts", _resolve_parts,
-                   "price a part list (version-1 body; 'order quote' quotes a purchase BOM)", PARTS_DESCRIPTION,
-                   retired="mechanics")
+                   "price a part list (version-1 body, 'order quote' quotes a purchase BOM)", PARTS_DESCRIPTION)
     p_parts.add_argument("parts", metavar="PARTS.json", help="the part list: lines, mechanical_supply, mounting")
     p_parts.add_argument("--mechanics", choices=MECHANICS_CHOICES,
-                         help="replace the file's mechanical_supply: none (the listed parts only) or derived (OpenSci "
-                              "selects mount, post and post holder for each optic at its stated beam height)")
+                         help="none supplies the listed parts only. The service refuses derived (ORDER_OPTION_RETIRED).")
 
     p_products = sub.add_parser("products", help="OpenSci's mechanical part numbers for a part list",
                                 description=PRODUCTS_DESCRIPTION, epilog=COMMERCE_EXIT_HELP)
@@ -1586,16 +1126,16 @@ def register(sub: Any, *, assembly: Any) -> None:
                 RESOLUTION_DESCRIPTION)
     show.add_argument("resolution_id")
     show.add_argument("--locale", choices=LOCALE_CHOICES, help="the resolution presented for people in this language")
-    from .cli_layout import FETCH_DESCRIPTION, add_output_options
+    from .cli_layout import add_output_options
 
-    resolution_layout = leaf(resolution_sub, "layout", _resolution_layout,
+    resolution_layout = leaf(resolution_sub, "layout", _retired("layout"),
                              "the Optical Layout Drawing of a resolution without OpenSci mechanics (retired by the service)",
-                             RETIRED_NOTE + FETCH_DESCRIPTION + " " + CONNECTION_HELP, retired="layout")
+                             RETIRED_NOTE + RETIRED_HINTS["layout"])
     resolution_layout.add_argument("resolution_id")
     add_output_options(resolution_layout)
-    resolution_sheet = leaf(resolution_sub, "mounting-sheet", _mounting_sheet,
+    resolution_sheet = leaf(resolution_sub, "mounting-sheet", _retired("mounting-sheet"),
                             "the mounting sheet of OpenSci mounts chosen per optic (retired by the service)",
-                            MOUNTING_SHEET_DESCRIPTION, retired="mounting-sheet")
+                            RETIRED_NOTE + RETIRED_HINTS["mounting-sheet"])
     resolution_sheet.add_argument("resolution_id")
     _mounting_sheet_options(resolution_sheet)
 
@@ -1639,19 +1179,19 @@ def register(sub: Any, *, assembly: Any) -> None:
     leaf(order_sub, "withdraw", _order,
          "withdraw an unpaid Order before any transfer is reported (only when the person asks); its data is deleted",
          ORDER_DESCRIPTION).add_argument("order_id")
-    order_layout = leaf(order_sub, "layout", _order_layout,
+    order_layout = leaf(order_sub, "layout", _retired("layout"),
                         "the Optical Layout Drawing of an Order without OpenSci mechanics (retired by the service)",
-                        RETIRED_NOTE + FETCH_DESCRIPTION + " " + CONNECTION_HELP, retired="layout")
+                        RETIRED_NOTE + RETIRED_HINTS["layout"])
     order_layout.add_argument("order_id")
     add_output_options(order_layout)
-    order_sheet = leaf(order_sub, "mounting-sheet", _mounting_sheet,
+    order_sheet = leaf(order_sub, "mounting-sheet", _retired("mounting-sheet"),
                        "the mounting sheet of an Order with OpenSci mounts chosen per optic (retired by the service)",
-                       MOUNTING_SHEET_DESCRIPTION, retired="mounting-sheet")
+                       RETIRED_NOTE + RETIRED_HINTS["mounting-sheet"])
     order_sheet.add_argument("order_id")
     _mounting_sheet_options(order_sheet)
 
-    preview = leaf(assembly, "preview", _assembly_preview, "open a resolution's Experimental Lab Assembly (retired by the "
-                   "service; use assembly plan preview)", PREVIEW_DESCRIPTION, retired="preview")
+    preview = leaf(assembly, "preview", _retired("preview"), "open a resolution's Experimental Lab Assembly (retired by the "
+                   "service; use assembly plan preview)", RETIRED_NOTE + RETIRED_HINTS["preview"])
     preview.add_argument("resolution_id")
     preview.add_argument("--out", help="write the assembly check result (JSON) here")
     preview.add_argument("--view", action="store_true", help="open it in the local viewer")
@@ -1659,9 +1199,8 @@ def register(sub: Any, *, assembly: Any) -> None:
     from .cli import add_tolerance_argument
 
     add_tolerance_argument(preview)
-    drawing = leaf(assembly, "drawing", _assembly_drawing, "the Detailed Assembly Drawing of a resolution (retired by the "
-                   "service; use assembly plan draw)", DRAWING_COMMAND_DESCRIPTION, retired="drawing")
-    drawing.epilog = DRAWING_EXIT_HELP
+    drawing = leaf(assembly, "drawing", _retired("drawing"), "the Detailed Assembly Drawing of a resolution (retired by the "
+                   "service; use assembly plan draw)", RETIRED_NOTE + RETIRED_HINTS["drawing"])
     drawing.add_argument("resolution_id")
     drawing.add_argument("--out", required=True, help="output directory for the four drawing files")
     drawing.add_argument("--no-upload", action="store_true", help=argparse.SUPPRESS)  # deprecated: nothing is uploaded
@@ -1673,17 +1212,13 @@ def register(sub: Any, *, assembly: Any) -> None:
                          help="the language of the sheet: en (default) or zh-CN (Simplified Chinese)")
 
     p_artifacts = sub.add_parser("artifacts", help="artifacts stored for a resolution (retired by the service)",
-                                 description=ARTIFACTS_DESCRIPTION,
-                                 epilog=COMMERCE_EXIT_HELP)
+                                 description=RETIRED_NOTE + RETIRED_HINTS["artifacts"])
     artifacts_sub = p_artifacts.add_subparsers(dest="artifacts_command", required=True)
-    listing = leaf(artifacts_sub, "list", _artifacts, "a resolution's artifact sets", ARTIFACTS_DESCRIPTION,
-                   retired="artifacts")
+    listing = leaf(artifacts_sub, "list", _retired("artifacts"), "a resolution's artifact sets", RETIRED_NOTE + RETIRED_HINTS["artifacts"])
     listing.add_argument("resolution_id")
     listing.add_argument("--kind", help="only this artifact kind (e.g. ASSEMBLY_DRAWING)")
-    leaf(artifacts_sub, "show", _artifacts, "one artifact set", ARTIFACTS_DESCRIPTION,
-         retired="artifacts").add_argument("artifact_set_id")
-    download = leaf(artifacts_sub, "download", _artifacts, "download one file of an artifact set", ARTIFACTS_DESCRIPTION,
-                    retired="artifacts")
+    leaf(artifacts_sub, "show", _retired("artifacts"), "one artifact set", RETIRED_NOTE + RETIRED_HINTS["artifacts"]).add_argument("artifact_set_id")
+    download = leaf(artifacts_sub, "download", _retired("artifacts"), "download one file of an artifact set", RETIRED_NOTE + RETIRED_HINTS["artifacts"])
     download.add_argument("artifact_set_id")
     download.add_argument("role", metavar="ROLE", help="the file's role, as 'artifacts show' lists it: " + ", ".join(ARTIFACT_ROLES)
                           + " (ASSEMBLY_DRAWING_PDF / ASSEMBLY_DRAWING_SVG are accepted for DRAWING_PDF / DRAWING_SVG)")

@@ -478,7 +478,7 @@ def test_the_bound_of_a_path_ending_on_the_mirror_is_its_own_not_one_raised_for_
         bound = float(own.numerical_context["power_upper_bound_W"])
 
         def branch(location, share):
-            return own.model_copy(update={"location": location, "numerical_context": {**own.numerical_context, "power_upper_bound_W": share * bound}})
+            return own.model_copy(update={"location": location, "numerical_context": {**own.numerical_context, "branched": True, "power_upper_bound_W": share * bound}})
 
         issues = list(result.issues)
         at = issues.index(own)
@@ -622,8 +622,7 @@ def test_the_bound_of_a_source_with_m2_above_one_holds_for_a_pure_higher_order_m
 
 def test_a_path_crossing_the_surface_where_its_power_stops_twice_does_not_take_a_first_pass_bound_as_its_own(monkeypatch):
     """#406: where a path crosses the surface at which the trace stops computing its power twice (a modulator crossed on the way out
-    and back), a bound raised there under the path's id may be one a beam branched off on the first pass, and the modulator raises a
-    bound once per surface, wavelength, cause and reason, so the path's own may not be raised again. The bound the path carries is then
+    and back), a bound raised there under the path's id may come from an earlier pass. The bound the path carries is then
     the power arriving there on its last pass, never the smaller first-pass one: the injected power's upper end is not understated."""
 
     from os_optics.validation import ray_paths

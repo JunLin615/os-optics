@@ -12,6 +12,7 @@ from __future__ import annotations
 import io
 import json
 from contextlib import redirect_stderr, redirect_stdout
+from dataclasses import replace
 
 import derive_helpers as h
 import pytest
@@ -19,9 +20,12 @@ from declared_helpers import declared_component, nbk7, with_models
 from plan_helpers import MECHANICAL
 
 from os_optics import assembly_plan as ap
+from os_optics._vendor.shared_contracts.optical_design import ProjectDocumentV2
 from os_optics.assembly_plan.contract import (AssemblyPlanRevisionV1, DofNotDeliveredReasonV1, FindingCheckV1,
                                               FindingSeverityV1, PlanFindingCodeV1, PlanStateV1)
 from os_optics.assembly_plan.findings import FINDING_RULES
+from os_optics.assembly_plan.kernel import trace_beam_paths
+from os_optics.assembly_plan.request import classify, kernel_request
 from os_optics.cli import main
 from os_optics.local import update_project
 
@@ -128,6 +132,9 @@ def with_mirror(model: dict, materials=()) -> dict:
 ])
 def test_a_declared_optic_without_a_beam_exit_is_reported_on_derive_reopen_and_check(tmp_path, model, reason, field):
     result, plan = derive(with_mirror(model, [nbk7()]), tmp_path / "plan")
+    (axis,) = plan.context().beam_axes
+    assert axis.through == ("SRC", "M")
+    assert axis.points_design_mm[-1] == pytest.approx((-20, 0, 0))
     mirror = h.item(plan.head, instance="M")
     assert mirror.role.value == "COMPONENT"
     outcomes = (result.revision, plan.head, ap.check_plan(plan))
@@ -139,6 +146,23 @@ def test_a_declared_optic_without_a_beam_exit_is_reported_on_derive_reopen_and_c
     assert finding.details == {"instance_id": "M", "reason": reason, "fields": [field]}
     assert finding.message == FINDING_RULES[PlanFindingCodeV1(UNDEFINED)].message
     assert all(o.status.state is PlanStateV1.INCOMPLETE for o in outcomes)
+
+
+def test_undefined_exit_stops_the_kernel_even_without_a_downstream_target():
+    project, catalog = ProjectDocumentV2.model_validate(with_mirror(mirror_face())), h.optical_catalog()
+    req = kernel_request(project, catalog, classify(project, catalog))
+    source, mirror = req.externals
+    for optics, observations in ((req.optics, req.observations), ((), ())):
+        (path,) = trace_beam_paths(req.externals, optics, observations)
+        assert path.through == ("SRC", "M") and path.steps[-1] == "STOP"
+    # A miss leaves the rest of the path intact.
+    off_axis = replace(mirror, position_design=(-20., 30., 0.))
+    (path,) = trace_beam_paths((source, off_axis), req.optics, req.observations)
+    assert path.through == ("SRC", "L1", "focal_plane")
+    # Entering from the side stops at the near rim, even for a single plane.
+    edge_on = replace(mirror, rotation_design=(1., 0., 0., 0.))
+    (path,) = trace_beam_paths((source, edge_on), req.optics, req.observations)
+    assert path.points_design[-1] == pytest.approx((-30., 0., 0.))
 
 
 def test_a_declared_optic_that_states_its_frame_gets_no_finding(tmp_path):

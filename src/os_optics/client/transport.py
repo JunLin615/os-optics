@@ -35,7 +35,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Mapping
 from typing import Any
 
 from .._version import DISTRIBUTION_NAME, __version__
@@ -320,18 +320,5 @@ def _condition(error: OpenSciApiError) -> str:
     return error.code if error.http_status is None else f"{error.http_status} {error.code}"
 
 
-def encode_multipart(fields: Sequence[tuple[str, tuple[str, bytes, str]]], boundary: str) -> tuple[bytes, str]:
-    """``multipart/form-data`` of ``(name, (filename, bytes, media_type))`` parts, and its ``Content-Type``."""
-
-    chunks: list[bytes] = []
-    for name, (filename, content, media_type) in fields:
-        chunks.append((f"--{boundary}\r\nContent-Disposition: form-data; name=\"{name}\"; filename=\"{filename}\"\r\n"
-                       f"Content-Type: {media_type}\r\n\r\n").encode("utf-8"))
-        chunks.append(content)
-        chunks.append(b"\r\n")
-    chunks.append(f"--{boundary}--\r\n".encode("ascii"))
-    return b"".join(chunks), f"multipart/form-data; boundary={boundary}"
-
-
-__all__ = ["API_PREFIX", "ENV_API_URL", "IDEMPOTENCY_HEADER", "HttpResponse", "Transport", "encode_multipart",
+__all__ = ["API_PREFIX", "ENV_API_URL", "IDEMPOTENCY_HEADER", "HttpResponse", "Transport",
            "normalize_api_url", "parse_retry_after"]

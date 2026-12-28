@@ -239,3 +239,51 @@ def test_both_guides_increase_the_stated_gaps_by_twenty_micrometres():
     assert trial["observations"] == nominal["observations"]
     objective = json_api.update_project(_objective(), gap, {"require_check": True})["project"]
     assert [s["vertex_z_mm"] for s in objective["optical_models"][0]["model"]["surfaces"]] == ["0", "6", "8.5", "20.52", "25.02"]
+
+
+def test_a_draw_on_a_nominal_sphere_adds_the_requested_pv_and_changes_the_trace():
+    from os_optics._vendor.shared_contracts.design_catalog import PrescriptionSurfaceV1
+
+    doc = _objective()
+
+    def ops(signed_pv_nm):
+        sag = {"kind": "ZERNIKE", "indexing": "FRINGE", "normalization": "PEAK_UNIT", "normalization_radius_mm": "9",
+               "terms": [{"index": 4, "value_mm": str(Decimal(signed_pv_nm) / 2_000_000)}]}
+        return [{"op": "set_value", "address": f"{SURFACES}/S4/sag", "value": sag}]
+
+    trial = _perturb(doc, ops, 200)
+    nominal, perturbed = [PrescriptionSurfaceV1.model_validate(d["optical_models"][0]["model"]["surfaces"][3])
+                          for d in (doc, trial)]
+    assert nominal.sag is None and nominal.radius_mm == perturbed.radius_mm == "52"
+    assert nominal.clear_radius_mm == perturbed.clear_radius_mm == "9"
+    for r, expected in [(0, "-0.0001"), (9, "0.0001")]:
+        assert perturbed.sag_at(Decimal(r)) - nominal.sag_at(Decimal(r)) == Decimal(expected)
+
+
+def test_surface_quality_follows_the_part_without_changing_the_trace(empty_catalog_store):
+    from local_helpers import PCX_F100, catalog_document
+    from os_optics._vendor.shared_contracts.design_catalog import PublicOpticalCatalogV2, required_catalog_schema_version
+
+    quality = {"scratch_dig": "40-20", "iso_10110_5": "5/3x0.1", "roughness_ra_nm": "1",
+               "roughness_rq_nm": "1.3", "basis": "Drawing A, polished surface limits"}
+    catalog = catalog_document()
+    lens = next(p for p in catalog["products"] if p["optical_sku"] == PCX_F100)
+    lens["simulation_models"][0]["surfaces"][0]["surface_quality"] = quality
+    catalog["schema_version"] = "3.7"
+    with pytest.raises(ValueError, match="surface_quality requires"):
+        PublicOpticalCatalogV2.model_validate(catalog)
+    catalog["schema_version"] = "3.8"
+    parsed = PublicOpticalCatalogV2.model_validate(catalog)
+    assert required_catalog_schema_version(parsed.coatings, parsed.products, parsed.materials) == "3.8"
+    assert json_api.install_catalog(json.dumps(catalog).encode())["ok"]
+    part = json_api.catalog_product(PCX_F100)["product"]
+    assert part["simulation_models"][0]["surfaces"][0]["surface_quality"] == quality
+    assert json_api.catalog_model(PCX_F100)["optical_model"]["model"]["surfaces"][0]["surface_quality"] == quality
+
+    doc = _objective()
+    address = f"{SURFACES}/S4/surface_quality"
+    edited = json_api.update_project(doc, [{"op": "set_value", "address": address, "value": quality}])["project"]
+    assert json_api.read_project_value(edited, "components/OBJ/model/surfaces/S4/surface_quality")["value"] == quality
+    assert json_api.evaluate_project(doc)["targets"] == json_api.evaluate_project(edited)["targets"]
+    for invalid in ({}, {"basis": "unspecified"}, {"roughness_rq_nm": "-1"}, {"scratch_dig": " "}):
+        assert not json_api.update_project(doc, [{"op": "set_value", "address": address, "value": invalid}])["ok"]

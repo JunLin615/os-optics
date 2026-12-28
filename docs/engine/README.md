@@ -128,6 +128,7 @@ catalog corrections arrive without a new engine release:
   stale answer), `catalog sync` (download the current release and make it active), `catalog verify` (re-check the
   stored files). From Python: `from os_optics import catalog; catalog.status(); catalog.check(); catalog.sync();
   catalog.verify()`.
+* **Read-only stores.** When lock creation is denied, [catalog checks](../../src/os_optics/catalog/service.py) apply the manifest response to an in-memory snapshot and report the restriction in `notes`. Stored releases still undergo integrity checks. Writes require the lock and report `CATALOG_STORE_READ_ONLY`. Lock contention retains its bounded wait and `CATALOG_STORE_BUSY` ([tests](../../tests/test_catalog_sync.py)).
 * **Which recovery command.** `catalog sync` downloads the service's current release and makes it active (the usual
   fix); `catalog sync --release V` fetches one release the service still distributes (it becomes active only when no
   release is active); `catalog use V` selects a release already stored on this computer; `catalog import FILE` adds a
@@ -192,6 +193,12 @@ os-optics view run                                           # the 3D Optical Si
 os-optics view run --snapshot shots                          # or PNG views + scene_summary.json, without a browser
 os-optics project verify run                                 # re-check the run directory's hashes and bindings
 ```
+
+[`json_api.run_project`](../../src/os_optics/local/json_api.py) writes the serialized files once.
+Its `verify` field is an empty list after a successful write and null without an output directory.
+Check stored bytes separately with `project verify` or `verify_run_artifacts`. The scene and record share
+the evaluation result and compiled elements. A plan projection checks the supplied record once for both
+the beam reference and the package binding. See the [boundary tests](../../tests/test_plan_run_axes.py).
 
 Reference designs (`project example --kind ...`): `focus` (a single lens), `folded` (a fold mirror and a lens),
 `beam_expander` (two-lens telescope), `relay_4f`, `folded_expander`, `dichroic_routing` (two wavelengths split by a
@@ -550,6 +557,20 @@ model-from-catalog`, `add_optical_model`, `set_component_model`). An address tha
 not a path). The read reply carries `project_hash`, the value to give `--expect-hash` / `expected_project_hash` when
 writing.
 
+
+### Surface figure and inspection specifications
+
+[Prescription and posed surfaces](../../src/os_optics/_vendor/shared_contracts/design_catalog/optical_catalog.py)
+accept optional `surface_quality` in declared models and optical catalog schema 3.8.
+At least one of `scratch_dig`, `iso_10110_5` (printable drawing callouts),
+`roughness_ra_nm` or `roughness_rq_nm` (nonnegative decimal strings) is required when present.
+An optional `basis` records conditions. The full product document retains these values.
+Absence preserves existing payloads. No optical calculations derive from these declarations.
+
+For a figure trial, set the surface's `sag` in the model. `IDEAL_SURFACE_FIGURE` assumes that
+explicit trial profile exactly. [The tolerance regression](../../tests/test_tolerance_perturbations.py)
+adds a calibrated Fringe Z4 to a sphere, checks the center-to-edge sag change and traces
+the result. See the [trial recipe](../en/tolerances.md).
 
 ### Numerical settings
 
@@ -2245,9 +2266,11 @@ policy footprint gives `BEAM_CLIPPED_AT_INCIDENCE` (ERROR, the optic and its mou
 `clearance_mm`, `max_incidence_deg` and `assumed_mount_facts`); one that passes only the lenient check on an unrecorded
 clear aperture gives `OBLIQUE_CLEARANCE_UNVERIFIED` (UNKNOWN). A cube and an optic the beam does not visit are not judged.
 So a `set_hardware` swap to a mount that clips a fold mirror's beam is found at check time. A holder whose fork points at
-its fixing hole but whose slot does not reach it (`move_optic` with `refix` `KEEP_HOLE`, or `set_fixation` on a hole too
-near or too far) gives `RANGE_EXCEEDED` of the optic with the slot-travel `range_id`, `slot_mm` and `along_mm`, in place
-of `FIXATION_HOLE_INVALID` (which keeps the holes off the grid, off the fork's centreline or shared).
+its fixing hole but whose slot does not reach it gives `RANGE_EXCEEDED` on the optic only with
+`placement.fixation.kept_on_move` (a `KEEP_HOLE` move recorded by `assembly_plan/ops.py`). With `set_fixation` or
+no recorded move, including older placements, check gives `FIXATION_HOLE_INVALID` on the holder or fork with
+reason `BEYOND_SLOT_TRAVEL`. Both include `range_id`, `slot_mm` and `along_mm`. See `tests/test_plan_ops.py`,
+`tests/test_plan_fork_clamp.py` and `tests/test_plan_interfaces.py`.
 
 The [board search](https://github.com/JunLin615/os-optics/blob/main/docs/en/assembly-plan.md#search-alternative-board-frames) applies `set_frame` independently
 to the original Project for each absolute frame. The kernel keeps hardware identities pinned, backtracks
@@ -2263,7 +2286,10 @@ A retained DOF the hardware does not deliver states the kernel's reason as it is
 mount delivers it with the optic's other retained DOFs (was stated as `NO_COMPATIBLE_HARDWARE`, with the kernel's reason
 only in the derive finding's `details.kernel_reason`). A component whose declared optical model does not say where the
 beam leaves it (`declared.declared_optic`: `beam_path_undefined` `FRAME_REQUIRED` or `PORTS_REQUIRED`) is placed as a
-position-only anchor, as before, and the PLAN_OPTICS check now reports it (`_declared_exit_finding` in
+design anchor. In `assembly_plan/kernel/beam.py`, both derive and check end each nominal path on first entry to
+its local bounding cylinder (a disc for a single plane), before following any downstream optics or branches.
+A missed cylinder leaves the path unchanged. This conservative extent can include space outside the actual faces.
+The PLAN_OPTICS check reports it (`_declared_exit_finding` in
 `assembly_plan/interfaces.py`): `DECLARED_OPTIC_BEAM_PATH_UNDEFINED` (UNKNOWN, the component's item, with `instance_id`,
 `reason` and `fields`, the model field to declare), so derive, reopen and check give the same finding and the plan reads
 `INCOMPLETE`. Both values are additive in plan schema `os-optics.assembly_plan` 1.0
@@ -2359,6 +2385,10 @@ cover all four values. The printed commands can mount the optics by editing the 
 `set_supply` if needed and `set_mounting CHAIN`), so the plan ends bound to the catalog its new hardware comes from. The edit preserves the board,
 table, recorded settings and bound run. Historical revisions get read-only commands and a draw of the head.
 Preview, view and the design BOM still work for these plans.
+
+The [mechanical reader](../../src/os_optics/assembly_plan/mechanical/model.py) accepts USER schema 1.4 for
+inventory-only `ADAPTER` and `OTHER` rows. The [mixed catalog test](../../tests/test_cli_catalog_mechanical.py)
+checks that they appear in discovery while leaving the placement candidate pool unchanged.
 
 The mechanical catalog in effect is the active release `catalog sync` or `catalog import` stored, or the documents you
 name with `--mechanical FILE` (repeatable) or `OS_OPTICS_MECHANICAL_CATALOG`, including your own hardware (`USER-MECH-*`,
@@ -2587,9 +2617,9 @@ os-optics order report-transfer ORDER_ID
 A report is not a confirmation: OpenSci confirms receipt of the payment and ships the parts.
 
 OpenSci no longer orders designs, selects mounts, assembles systems or delivers hosted previews, drawings, optical
-layouts and mounting sheets, and accepts no uploads. Against the current service `resolve`, `assembly preview
+layouts and mounting sheets, and accepts no uploads. The retired commands `resolve`, `assembly preview
 RESOLUTION_ID`, `assembly drawing RESOLUTION_ID`, `view --resolution`, `resolution layout` / `order layout`, `resolution
-mounting-sheet` / `order mounting-sheet` and `artifacts` exit 67 with the recovery `USE_LOCAL_PLAN` and the local
+mounting-sheet` / `order mounting-sheet` and `artifacts` exit 67 without contacting a service or opening credentials, with the recovery `USE_LOCAL_PLAN` and the local
 command that replaces them in `hint`; `order create` of a design resolution is refused with `ORDERING_BASIS_RETIRED`
 and `resolve-parts` with derived mechanics or another order option with `ORDER_OPTION_RETIRED`. Earlier Orders stay
 readable with `order show`.
@@ -2659,9 +2689,9 @@ per organization per day: above that the service answers `FEEDBACK_RATE_LIMITED`
 `os_optics.assembly`, `os_optics.assembly_drawing` and `os_optics.client_artifacts` also work on
 package objects and files directly: `load_assembly_preview(source)` verifies a package (manifest, digests, schema,
 geometry) and `validate_assembly_layout(package)` runs the local assembly check (`AssemblyLocalValidationV1`);
-`generate_assembly_drawing(preview, detail)` draws; `validation_artifact_upload` / `drawing_artifact_upload` build
-the upload (manifest + exact file bytes) an earlier service's artifact routes accepted (the current service accepts no
-uploads). The `os-optics assembly verify | validate | draw | verify-drawing` commands do the same on files; `assembly
+`generate_assembly_drawing(preview, detail)` draws. Historical artifact helpers reproduce manifests locally
+for comparison with archived records. The `os-optics assembly verify | validate | draw | verify-drawing` commands
+work on local files. `assembly
 draw PACKAGE --design-bom FILE` draws a local plan's package with its design BOM.
 
 ## Low-level Engine API
@@ -2703,7 +2733,7 @@ print(result.status.value, result.targets[0].value)    # the focused 1/e² beam 
 | `os_optics.assembly` | local assembly check of an Assembly Preview Package |
 | `os_optics.assembly_drawing` | local Detailed Assembly Drawing (SVG / PDF + result / manifest) from a preview + detail package |
 | `os_optics.protected_delivery` | open an encrypted assembly delivery in memory (extra `[protected]`); used by the client |
-| `os_optics.client_artifacts` | `validation_artifact_upload` / `drawing_artifact_upload`: the artifact upload (manifest + files, multipart parts) |
+| `os_optics.client_artifacts` | Read-only verification of historical manifests |
 | `validate(request)` / `validate_json(text)` | pure function: request -> `ValidationResult` (never raises for physical / contract validation outcomes represented by the result model) |
 | `evaluate(request, capabilities=..., exclude=..., targets=..., state=...)` / `os_optics.evaluation` | a selected part of `validate`: the capability table, the plan (`plan_evaluation`) and an `EvaluationState` that keeps each capability's product for the next evaluation |
 | `validate_with_ray_paths(request)` / `trace_ray_paths(request)` | the same single run plus a `RayPathTrace`: chief and pupil sample ray polylines of every traced path; `input_hash` / `trace_hash` equal the run's manifest |

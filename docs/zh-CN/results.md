@@ -38,8 +38,10 @@ os-optics project verify run
 每个像素在其有效孔径上对入射光束积分，因此在较窄或带曲率的光束下，像素包络零点附近的弱衍射级次更接近精确值。
 曲率很强的光束（相位在一个像素上的变化超过约 0.7 rad）达不到所述容差。此时
 `arrays.summary.validity.aperture_moments_unresolved` 列出该光束及其被略去的功率份额，检查项
-`aperture_moment_omitted_share` 不通过，`aperture_moment_error` 给出相对功率可能偏移的上限。该上限超过 0.01 时，
-各数值为 `OUT_OF_MODEL_SCOPE` 估计值（`MODULATOR_APERTURE_MOMENTS_UNRESOLVED`）。
+`aperture_moment_omitted_share` 不通过，`aperture_moment_error` 给出略去这些矩所致的绝对误差上限，
+以入射功率的份额表示（`aperture_moment_error_basis` = `ABSOLUTE_INCIDENT_POWER_SHARE`）。即使上限低于 0.01，
+弱衍射级次的误差仍可能超过该级次的全部功率，即使其状态为 `KNOWN`。上限超过 0.01 时，
+除入射功率外的所有数值均为 `OUT_OF_MODEL_SCOPE` 估计值（`MODULATOR_APERTURE_MOMENTS_UNRESOLVED`）。
 
 对于 LCOS，`arrays.summary.reflection_matrix` 表示各驱动级使用完整的偏振响应矩阵，
 `arrays.summary.subpixel_field` 记录像素内的场采样。使用任何调制器的功率结果前，请检查
@@ -245,6 +247,15 @@ os-optics results ghosts run-focus --monitor focal_plane
 得到一个原因为 `FIELD_NOT_A_BEAM_SOURCE` 的 `NOT_APPLICABLE` 物理量。两条命令默认都输出 `opensci.analysis_result`
 JSON 文档，包含各物理量的状态、区间和收敛依据、模型有效性检查及完整性说明。
 
+鬼像功率上界仅涵盖所选光束光源的谱线，不包括样品发射等扩展发光体的光。若运行中没有光束光源，
+默认请求返回 `GHOSTS_INVALID`（退出码 1）。若显式指定的视场或波长没有匹配任何光束谱线，
+文档会保留相应的视场诊断，并将 `completeness.proven` 设为 `false`，将 `unenumerated_power_upper_W` 设为 `null`。
+
+每条成像曲线的 JSON `scope` 都给出视场。声明系统孔径时，`field_reference` 为 `DESIGN_Z`。
+无限远物体的 `field_angle_deg` 为光束与 +Z 的夹角，有限距离物体的 `object_height_mm` 为物点到 Z 轴的径向距离。
+未声明系统孔径时，`SOURCE_AXIS` 表示相对于本次运行第一束光（`field_reference_source_id`）的夹角，
+该光束本身也可能离轴。夹角均无正负号。
+
 要查看 50 或 100 线对/毫米处的 MTF，可在 `results imaging` 后加 `--format text`。
 每个通过 `values_ref` 引用数组的物理量占一行，显示状态和采样点数。MTF 和 OTF 曲线还显示频率范围，
 以及可读取的 `@50` 和 `@100` 数值。多色 OTF 在每个频率处算一个点，按 `(实部,虚部)` 显示。
@@ -299,11 +310,13 @@ JSON 文档，包含各物理量的状态、区间和收敛依据、模型有效
 该选项也适用于含反射镜的系统和运行中的各光束，这些情形不在[传感器成像分析](sensor-imaging.md)的范围内。
 
 若扫描视场时只需要少数几个频率的 MTF，可加入 `"mtf_only": true`，例如
-`{"mtf_only": true, "frequencies_cyc_per_mm": [10, 30, 50]}`。此时不计算点扩散函数分布图，
-MTF 与完整分析一样由光瞳点对求得，因此曲线数值相同。斯特列尔比和环围能量半径为 `NOT_COMPUTED`。
-该选项适用于单色分析，也可与 `"polychromatic": true` 同用，但不能与 `include_psf_map` 或 `polychromatic_psf` 同用。
-没有分布图时，高于分布图奈奎斯特频率的样本不再为 `null`；完整分析仅因分布图相对光线间距过宽而判为
-`PUPIL_UNDERSAMPLED` 的视场，也能给出 MTF。
+`{"mtf_only": true, "frequencies_cyc_per_mm": [10, 30, 50]}`。该选项要求 `"diffraction": true`，并且拒绝将 `include_psf_map` 或 `polychromatic_psf` 设为 true。
+它适用于单色分析，也可与 `"polychromatic": true` 同用。斯特列尔比和环围能量半径为 `NOT_COMPUTED`。
+
+对于各视场的每条谱线，若所有采样网格上都有平滑的光瞳映射，分析便直接由光瞳点对计算 MTF，
+跳过点扩散函数分布图，因此频率不受分布图的奈奎斯特频率和窗口大小限制。
+若任一网格上没有平滑的光瞳映射，分析仍会在内部生成仅用于计算 MTF 的分布图。
+此时高于奈奎斯特频率的样本仍为 `null`，该视场也仍可能返回 `PUPIL_UNDERSAMPLED`。
 
 若要按实际透过系统的光量为各谱线加权，可加入 `"spectral_normalization": "TRANSMITTED_FLUX"`。
 此时权重表示单位面积上的入射功率，再乘以该谱线的透射直流量，其中计入每条光线经过的镀膜、界面和材料体吸收。

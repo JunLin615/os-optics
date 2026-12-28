@@ -105,6 +105,6 @@ Follow the payment instructions in the order. After the transfer, report it with
 
 The assembly drawing comes from your local plan (`os-optics assembly plan draw`), in English or, with `--locale zh-CN`, in Chinese, as SVG and PDF. It is never uploaded. A plan whose parts are all your own has nothing to dimension: draw then exits 65 with `DRAWING_NOTHING_TO_DIMENSION` and names the optics OpenSci can mount, while a plan with blocking findings exits 65 with `PLAN_HAS_FINDINGS`.
 
-OpenSci no longer orders designs, selects mounts, or delivers hosted previews, drawings, layouts and mounting sheets. The commands `resolve`, `assembly preview` and `assembly drawing` remain for an earlier service. Against the current service they print the local command that replaces them.
+The retired commands `resolve`, `assembly preview`, `assembly drawing`, `view --resolution`, hosted layouts, mounting sheets and `artifacts` exit 67 with `USE_LOCAL_PLAN` and a hint. They send no request, even with a token. The service refuses `resolve-parts --mechanics derived` with `ORDER_OPTION_RETIRED`. List every part in the BOM.
 
 Explore the platform and available products at **[opensci-optics.com](https://opensci-optics.com/)**.

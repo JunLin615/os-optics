@@ -227,14 +227,10 @@ def _model_warnings(lowered: Any) -> list[dict[str, Any]]:
     return out
 
 
-def _aperture_warnings(project: Any) -> list[dict[str, Any]]:
-    """``SYSTEM_APERTURE_AXIS_MISMATCH`` (module docstring)."""
-
+def misaligned_fields(project: Any) -> list[tuple[str, list[float]]]:
+    """Field sources that cannot use a design-Z pupil."""
     from ..composition.rotation import rotate
 
-    aperture = getattr(project, "system_aperture", None)
-    if aperture is None:
-        return []
     off = []
     for component in project.components:
         if component.optical_role != "source" or getattr(component.source_model, "model_kind", None) != "GAUSSIAN_BEAM":
@@ -242,6 +238,15 @@ def _aperture_warnings(project: Any) -> list[dict[str, Any]]:
         axis = rotate(tuple(float(v) for v in component.nominal_pose.quaternion_wxyz), (0.0, 0.0, 1.0))
         if axis[2] <= FIELD_AXIS_TOLERANCE:
             off.append((component.instance_id, [round(float(v), BEAM_AXIS_DECIMALS) + 0.0 for v in axis]))
+    return off
+
+
+def _aperture_warnings(project: Any) -> list[dict[str, Any]]:
+    """``SYSTEM_APERTURE_AXIS_MISMATCH`` (module docstring)."""
+    aperture = getattr(project, "system_aperture", None)
+    if aperture is None:
+        return []
+    off = misaligned_fields(project)
     if not off:
         return []
     names = ", ".join(source_id for source_id, _ in off)
@@ -250,7 +255,7 @@ def _aperture_warnings(project: Any) -> list[dict[str, Any]]:
         "message": (f"the declared system_aperture puts the entrance pupil perpendicular to design Z at z = "
                     f"{aperture.entrance_pupil_z_mm if aperture.entrance_pupil_z_mm is not None else 'the projected stop'}"
                     f" mm, but field source(s) {names} do not propagate towards increasing design Z (details.beam_axes), as "
-                    "after the design was turned off design Z: a transform moves no system aperture. The pupil analyses "
+                    "after the design was turned off design Z: the pupil cannot follow that turn. The pupil analyses "
                     "(os-optics project pupil, system_aperture_analysis, trace_system_pupil), the cold stop, prescription "
                     "export and the thermal sweep do not describe this design. Turn the design back, or remove the system aperture "
                     "(set_value system_aperture null) or declare one that fits; the run does not read it."),

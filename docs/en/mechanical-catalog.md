@@ -2,7 +2,7 @@
 
 [User guide](README.md) · English · [简体中文](../zh-CN/mechanical-catalog.md)
 
-A local assembly plan is derived from two public catalogs. The [optical catalog](catalog.md) describes the optics. The mechanical catalog describes the OpenSci mounts, posts, post holders, fork clamps and breadboards (`OS-MECH-*` part numbers) that hold them. It is a public document, `opensci.public_mechanical_catalog` with support for versions `1.0`, `1.1`, `1.2` and `1.3`. It lists, for each part number:
+A local assembly plan is derived from two public catalogs. The [optical catalog](catalog.md) describes the optics. The mechanical catalog describes the OpenSci mounts, posts, post holders, fork clamps and breadboards (`OS-MECH-*` part numbers) that hold them. It is a public document, `opensci.public_mechanical_catalog` with support for versions `1.0`, `1.1`, `1.2`, `1.3` and `1.4`. It lists, for each part number:
 
 - its kind and its English and Chinese names;
 - the engineering facts the plan derivation reads, such as a post's diameter, length and thread, or a mount's centre height, the optic it holds and its adjustment travel;
@@ -68,6 +68,8 @@ These commands also report the mechanical catalog in their `mechanical` block:
 Releases are stored in the catalog store, under `mechanical/` in `OPENSCI_CATALOG_DIR`. A release is written once and is never replaced by different bytes. None of these commands needs a token.
 
 ## Use your own hardware
+
+Version `1.4` extends USER `1.2` documents. Use `THREAD_ADAPTER` for modeled thread conversions and `DETECTOR_ADAPTER` for detector mounting plates. Choose `ADAPTER` for other adapters or `OTHER` for unmodeled hardware such as a cable clip. Both generic kinds carry the common names, single profile, color and visual primitives. Leave `basis` empty. Inspect them with `catalog mechanical list --kind ADAPTER` or `--kind OTHER`. They supply no interface facts for automatic placement. Collision profiles remain specific to OpenSci `1.3`.
 
 A plan can also use hardware you own, described in a USER document. In a USER document:
 

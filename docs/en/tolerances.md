@@ -91,3 +91,37 @@ Its [refocus case](https://github.com/JunLin615/os-optics-kit/blob/main/cases/ex
 varies L2 along local Z and compensates with the focus plane along design X.
 The [mirror case](https://github.com/JunLin615/os-optics-kit/blob/main/cases/mirror-alignment/studies/tolerance_alignment_compensated.json)
 tilts M1 about its local Y and X axes through its origin.
+
+## Draw a surface figure on a nominal lens
+
+For each trial, choose the shape of the error as well as its size. On S4 of
+the objective above, start with the nominal sphere of radius 52 mm. To add
+200 nm peak-to-valley (PV) defocus on its full centered 9 mm radius disk,
+use this operation in the update list.
+
+    {"op":"set_value","address":"optical_models/objective/model/surfaces/S4/sag",
+     "value":{"kind":"ZERNIKE","indexing":"FRINGE","normalization":"PEAK_UNIT",
+              "normalization_radius_mm":"9","terms":[{"index":4,"value_mm":"0.0001"}]}}
+
+Fringe Z4 adds `c (2ρ² − 1)` along local +Z, with ρ the radius divided by 9 mm.
+For a signed draw of p nm, set `c = p / 2000000` mm. Center and edge
+departures are −c and +c. The surface PV is 2|c| and RMS is |c|/√3 over that
+disk. These are sag errors, before any conversion to wavefront error.
+A zero draw restores the sphere. The [test](../../tests/test_tolerance_perturbations.py)
+checks both departures and the changed traced beam radius.
+
+The operation replaces the entire `sag` field. Preserve a pre-existing nominal
+Zernike figure by summing coefficients in the same basis and radius first.
+The tracer adds the result to the base radius, conic and asphere. A cylinder,
+axicon, biconic or toroid cannot take this addition directly. Recompute PV and
+RMS over the actual clear area for other shapes, apertures or obscurations.
+
+## Read a surface specification
+
+A declared or catalog surface can carry a `surface_quality` object such as
+`{"scratch_dig":"40-20","roughness_ra_nm":"1","roughness_rq_nm":"1.3","basis":"Drawing A, polished surface limits"}`.
+Use `iso_10110_5` for a drawing's literal 5/ callout. Ra and Rq are arithmetic
+mean and RMS roughness in nm. Record the applicable standard, bandwidth and
+measurement or limit basis when known. Read the declaration in the full part
+document or with `os-optics project get PROJECT components/OBJ/model/surfaces/S4/surface_quality`.
+The Engine preserves these declarations without inferring figure, scatter or compliance.

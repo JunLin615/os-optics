@@ -38,7 +38,7 @@ Field model (scalar, Fraunhofer):
    each pixel, put the first order 16 % high). A curved beam whose wavefront's tilt makes its phase change by more than
    about 0.7 rad across a pixel at its radius (``k a w / |R|`` above about 0.7; ``2.5e-9`` of its power omitted at 1,
    ``1.6e-6`` at 2) is not resolved to that tolerance by degree 4: the scalars name each such beam with its omitted share ``e``
-   and the bound ``2 sqrt(e) + e`` on how far it moves a relative power (``validity.aperture_moments_unresolved``,
+   and the absolute error bound ``2 sqrt(e) + e`` in shares of incident power (``validity.aperture_moments_unresolved``,
    ``APERTURE_MOMENTS_UNRESOLVED``, present only then), and above ``APERTURE_MOMENT_MAX_ERROR`` (1e-2) every value but the
    incident power is out of the model's domain (``aperture_moments_in_domain`` false). The incident power on the array
    stays the beam's pixel-sampled power, the field at the pixel centres times the pitch cell. The model's domain stays a beam
@@ -345,10 +345,9 @@ APERTURE_MOMENT_MAX_DEGREE = 4
 # reason of a beam whose aperture moments stop at APERTURE_MOMENT_MAX_DEGREE with more than APERTURE_MOMENT_RTOL of its power
 # omitted (``validity.aperture_moments_unresolved``, present only then): a strongly curved beam (module docstring, step 2)
 APERTURE_MOMENTS_UNRESOLVED = "MODULATOR_APERTURE_MOMENTS_UNRESOLVED"
-#: The most the omitted aperture moments may move a relative power, ``2 sqrt(omitted share) + omitted share`` (Parseval, for a
-#: share of at most 1), for the values to be in the model's domain (``APERTURE_MOMENTS_UNRESOLVED``): the size the model allows
-#: its other approximations (``NORMALIZATION_RTOL``, ``COLLECTION_FAR_FIELD_MAX_ERROR``). Above it every value but the incident
-#: power is out of the model's domain; at or below it the values stand and the validity check states the miss.
+#: Maximum absolute error in shares of incident power due to omitted aperture moments, ``2 sqrt(e) + e`` for omitted
+#: share e. A weak order can have much larger fractional error. Above this limit every value except incident power
+#: is out of the model's domain.
 APERTURE_MOMENT_MAX_ERROR = 1e-2
 #: The Gauss-Legendre nodes per aperture axis that the moments and the aperture irradiance are integrated with.
 APERTURE_QUADRATURE_NODES = APERTURE_MOMENT_MAX_DEGREE + 3
@@ -3111,6 +3110,7 @@ def modulator_field(device: ModulatorModelV1 | ModulatorInteraction | ModulatorG
         scalars["validity"].update({"aperture_moments_resolved": False, "aperture_moments_reason": APERTURE_MOMENTS_UNRESOLVED,
                                     "aperture_moment_rtol": APERTURE_MOMENT_RTOL, "aperture_moment_omitted_share": omitted,
                                     "aperture_moment_error": error, "aperture_moment_max_error": APERTURE_MOMENT_MAX_ERROR,
+                                    "aperture_moment_error_basis": "ABSOLUTE_INCIDENT_POWER_SHARE",
                                     "aperture_moments_in_domain": error <= APERTURE_MOMENT_MAX_ERROR,
                                     "aperture_moments_unresolved": moments})
     unresolved = [record for light in lights for record in light.unresolved]

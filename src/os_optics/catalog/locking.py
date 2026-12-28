@@ -13,6 +13,7 @@ to the same temporary file.
 
 from __future__ import annotations
 
+import errno
 import os
 import sys
 import threading
@@ -65,6 +66,16 @@ def _busy(root: Path, timeout: float) -> CatalogError:
     )
 
 
+def write_error(root: Path, exc: OSError, action: str) -> CatalogError:
+    if isinstance(exc, PermissionError) or exc.errno in (errno.EACCES, errno.EROFS) or getattr(exc, "winerror", None) == 5:
+        return CatalogError(
+            CatalogErrorCode.CATALOG_STORE_READ_ONLY,
+            f"the catalog store at {root} is read-only for this process. Use the program that owns the store to update it.",
+            {"store": str(root), "operation": action},
+        )
+    return CatalogError(CatalogErrorCode.CATALOG_STORE_ERROR, f"cannot {action} at {root}: {exc}")
+
+
 def _system_lock(root: Path, deadline: float, timeout: float) -> int:
     """The descriptor of ``<root>/store.lock`` with an exclusive lock on it."""
 
@@ -72,7 +83,7 @@ def _system_lock(root: Path, deadline: float, timeout: float) -> int:
         root.mkdir(parents=True, exist_ok=True)
         descriptor = os.open(root / LOCK_FILE, os.O_RDWR | os.O_CREAT | getattr(os, "O_BINARY", 0), LOCK_FILE_MODE)
     except OSError as exc:
-        raise CatalogError(CatalogErrorCode.CATALOG_STORE_ERROR, f"cannot open the catalog store lock at {root}: {exc}") from None
+        raise write_error(root, exc, "open the catalog store lock") from None
     while True:
         try:
             if msvcrt is not None:
@@ -81,7 +92,11 @@ def _system_lock(root: Path, deadline: float, timeout: float) -> int:
             else:
                 fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
             return descriptor
-        except OSError:
+        except OSError as exc:
+            # EACCES from a non-blocking lock can also mean contention (including msvcrt.locking).
+            if exc.errno == errno.EROFS or getattr(exc, "winerror", None) == 5:
+                os.close(descriptor)
+                raise write_error(root, exc, "take the catalog store lock") from None
             if time.monotonic() >= deadline:
                 os.close(descriptor)
                 raise _busy(root, timeout) from None

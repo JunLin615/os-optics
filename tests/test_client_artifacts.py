@@ -1,4 +1,4 @@
-"""``os_optics.client_artifacts``: the upload of what this device computed, from real Engine outputs.
+"""Read-only verification of historical client artifact manifests.
 
 Over the committed chain-L reference pair (``tests/fixtures/assembly_drawing``): ``generate_assembly_drawing`` ->
 ``drawing_artifact_upload`` and the local assembly check's result -> ``validation_artifact_upload``. The manifest must re-validate with the
@@ -97,13 +97,9 @@ def test_the_drawing_upload_is_deterministic_and_equals_the_canonical_builder(dr
     assert upload.manifest == canonical and upload.manifest.locale == "en"
 
 
-def test_the_multipart_fields_are_one_manifest_part_and_one_part_per_file(drawing):
+def test_the_legacy_manifest_has_no_transport_fields(drawing):
     upload = drawing_artifact_upload(drawing)
-    fields = upload.multipart_fields()
-    assert fields[0] == ("manifest", ("manifest.json", upload.manifest_json_bytes(), "application/json"))
-    assert [(name, filename, media) for name, (filename, _, media) in fields[1:]] == [
-        ("file", entry.filename, entry.media_type) for entry in upload.manifest.files]
-    assert {filename: data for _, (filename, data, _) in fields[1:]} == dict(drawing.files)
+    assert not hasattr(upload, "multipart_fields")
     assert upload.manifest_json_bytes().endswith(b"\n") and b"\r" not in upload.manifest_json_bytes()
     assert "build_id" in json.loads(upload.manifest_json_bytes())["generator"]
 

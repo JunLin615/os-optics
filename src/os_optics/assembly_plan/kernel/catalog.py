@@ -541,7 +541,9 @@ class KernelCatalog:
                         _component_planning: bool = False) -> KernelCatalog:
         """The catalog of ``(identity, publisher)`` pairs; ``boards`` replaces the catalog's boards (a customer table)."""
 
-        views = [view_of(identity, publisher) for identity, publisher in identities]
+        # Generic inventory has no mechanical interface to match.
+        views = [view_of(identity, publisher) for identity, publisher in identities
+                 if identity.kind not in ("ADAPTER", "OTHER")]
         embedded = any(v.collision is not None for v in views)
         if embedded:
             if collision is not None and any(v.collision != collision.profiles.get(v.identity) for v in views):

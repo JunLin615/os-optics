@@ -3,7 +3,7 @@
 A medium named by a surface resolves, in this order, to
 
 1. a material the prescription defines itself (``[materials]``; matched by its exact name, case-insensitively, when the
-   surface names no maker and no ``ID:``): a Sellmeier or constant-index ``ProjectModelMaterialV1`` exactly as written
+   surface names no maker and no ``ID:``): a self-contained ``ProjectModelMaterialV1`` exactly as written
    (with ``index_reference`` ``AIR``: the glass catalogues' convention, stated as ``IndexReferenceV1`` with its vacuum
    band), held to the same rule as every Project material (its refractive index real and at least 1 throughout its band:
    no Sellmeier pole inside it; ``MATERIAL_INVALID`` otherwise);
@@ -85,7 +85,7 @@ from pydantic import ValidationError
 
 from .._vendor.shared_contracts.common.decimal_string import decimal_to_string
 from .._vendor.shared_contracts.design_catalog import FactStatus, PublicCoatingV1, PublicOpticalCatalogV2, VACUUM, WavelengthBandV1
-from .._vendor.shared_contracts.optical_design.optical_model import ConstantIndexDispersionV1, ProjectModelMaterialV1
+from .._vendor.shared_contracts.optical_design.optical_model import CauchyGlassV1, ConstantIndexDispersionV1, ProjectModelMaterialV1
 from .._vendor.shared_contracts.design_catalog.material_physics import STANDARD_REFERENCE_AIR, IndexReferenceV1, MaterialNameIndex
 from .._vendor.shared_contracts.design_catalog.optical_catalog import SellmeierDispersionV1, TabulatedDispersionV1
 from ..catalog_copy import copy_catalog_material
@@ -212,6 +212,8 @@ class ResolvedMaterials:
 def _inline_material(definition: MaterialDefinition) -> ProjectModelMaterialV1:
     if isinstance(definition.dispersion, ConstantIndexDefinition):
         dispersion: object = ConstantIndexDispersionV1(refractive_index=decimal_to_string(definition.dispersion.refractive_index))
+    elif isinstance(definition.dispersion, CauchyGlassV1):
+        dispersion = definition.dispersion.law(definition.max_nm)
     elif isinstance(definition.dispersion, TabulatedIndexDefinition):
         dispersion = TabulatedDispersionV1(
             wavelength_nm=tuple(map(decimal_to_string, definition.dispersion.wavelength_nm)),
@@ -231,6 +233,8 @@ def _inline_material(definition: MaterialDefinition) -> ProjectModelMaterialV1:
         low, high = private_vacuum_band(reference) if tabulated else reference.vacuum_band()
     return ProjectModelMaterialV1(
         material_id=definition.name, display_name=definition.display_name or definition.name, dispersion=dispersion,
+        material_source=definition.material_source,
+        model_glass=definition.dispersion if isinstance(definition.dispersion, CauchyGlassV1) else None,
         valid_band_nm=WavelengthBandV1(min_nm=decimal_to_string(low), max_nm=decimal_to_string(high), status=FactStatus.SPECIFIED),
         absorption_coefficient_per_mm=decimal_to_string(definition.absorption_per_mm) if definition.absorption_per_mm is not None else None,
         basis=definition.basis or "Defined in the imported prescription.", index_reference=reference,
@@ -722,9 +726,10 @@ def resolve_materials(prescription: Prescription, *, catalog: Catalog | CatalogS
             if exact not in chosen and exact not in refused:
                 try:
                     chosen[exact] = _inline_material(inline[exact])
-                except ValidationError as exc:  # the contract's physics rule (a pole in the band, n < 1, ...)
+                except ValueError as exc:
                     refused.add(exact)
-                    reasons = "; ".join(str(e["msg"]).removeprefix("Value error, ") for e in exc.errors(include_url=False))
+                    reasons = ("; ".join(str(e["msg"]).removeprefix("Value error, ") for e in exc.errors(include_url=False))
+                               if isinstance(exc, ValidationError) else str(exc))
                     problems.add(E.MATERIAL_INVALID, f"{reasons}; correct the definition (or its min_nm / max_nm)",
                                  inline[exact].location)
                     continue
