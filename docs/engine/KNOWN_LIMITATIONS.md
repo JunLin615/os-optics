@@ -496,9 +496,9 @@ behind it. Section letters are kept so that references to them stay valid.
   `FACET_FACE_FITTED` above 1e-5 of the part's size). A face around holes (the annular face of a ring mount, a tube or a plate
   with bores) is one face with its holes as openings: a beam whose chief ray passes a hole keeps its power, and the part of it on
   the face around the hole is light beside the element, not taken out of the beam (a mount's bore does not vignette the beam;
-  the planes behind it read a power bounded below by 0, `POWER_TAKEN_BEFORE_PLANE`). A face's outlines have at most 1024 corners
-  together; a face with more, or whose hole touches its outline or another hole, is traced facet by facet. An
-  open sheet between two media, a crystal on a side of the facets, more than 1024 planar faces and closed facets whose shells
+  the planes behind it read a power bounded below by 0, `POWER_TAKEN_BEFORE_PLANE`). A face whose hole touches its outline
+  or another hole is traced facet by facet. An
+  open sheet between two media, a crystal on a side of the facets, more than `max_mesh_patches` planar faces and closed facets whose shells
   cross, overlap or touch (two parts in contact) are refused (`FACET_SURFACE_NOT_TRACED`). The optical-solid check takes the
   facets themselves as a facet solid's body. Tessellated facets are known only within their stated chord deviation of the
   part's true surface, so the check cannot tell an overlap, a contact and a clearance apart where the facets' measured

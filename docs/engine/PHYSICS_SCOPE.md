@@ -3602,8 +3602,8 @@ aperture is the patch's outline, a simple counter-clockwise polygon of mesh vert
 annular face of a ring mount, a tube or a plate with bores: its boundary is one loop running counter-clockwise and one clockwise loop per
 hole) has its outline less its holes, each hole a simple polygon of mesh vertices inside the outline and apart from the other holes, and
 light passes a hole as it passes any surface's hole (`facets.face_problem`). A patch whose outlines are not such a region (a face touching
-itself at a corner, outlines that cross or touch after their corners moved) or have more than `MAX_FACET_OUTLINE_CORNERS` = 1024 corners
-together is traced triangle by triangle. (The simplicity check compares only edges whose extents overlap: about 10 ms for a 1024-corner
+itself at a corner, outlines that cross or touch after their corners moved) is traced triangle by triangle.
+The mesh vertex count bounds the corners in all disjoint loops of one face. (The simplicity check compares only edges whose extents overlap: about 10 ms for a 1024-corner
 outline.) Patch ids are
 `<component>/<surface>.t<k>`, `k` the patch's first triangle. Every plane interaction applies unchanged: Snell refraction and total internal
 reflection with Fresnel (or coating) power and Jones phases, mirrors, absorbers, the Gaussian beam through a plane, the power ledger. A ray
@@ -3641,8 +3641,12 @@ Return-light analysis. Inside a glass solid every pair of faces may return light
 (`validation/return_work.py`: `PAIR_SCREEN_WORK` per pair plus `pair_cone_work`, the cones through the faces it considers, and
 `momentum_work` per class of parallel faces). Within `max_return_analysis_work` (4,000,000 units for the whole run, about 15 s on a desktop
 CPU) the pairs are named in `EXPOSURE_BOUND_WITHHELD` (at most `NAMED_RETURNS` = 12 named, all counted: `return_pair_count`); beyond it the
-analysis stops and the bounds that read it are withheld (`RETURN_ANALYSIS_BUDGET`). Measured, one beam along a glass rod (native, one
-thread): 50 faces 4.0 s (all 1225 pairs screened), 191 faces 14.9 s, 284 faces 17.9 s (the work limit reached in the pair screen).
+analysis stops and the bounds that read it are withheld (`RETURN_ANALYSIS_BUDGET`). For n faces whose all-angle reflectance bound is positive, the
+screen needs at least `1000 n(n−1)/2` units. If these cannot fit, it stops before examining any pair.
+A 1000-sided glass rod with two caps needs at least 501,501,000 units. Under the default budget its pair screen
+spends zero units, preserving the budget for subsequent wavelengths. The notice's `skipped_pair_work_min`
+lists this minimum per wavelength (zero where no pair screen was skipped). The primary trace and Fresnel transmission
+through the caps are still available (`tests/test_facet_cad_meshes.py`).
 
 **Validated** (`tests/test_facet_tracing.py`, `tests/test_facet_solid_project.py`): an equilateral prism (n 1.5) at minimum deviation
 (`2 asin(n sin(A/2)) - A`, the ray inside parallel to the base) and at two other incidences: exit direction by vector Snell at both faces
@@ -3657,8 +3661,8 @@ intersection (1e-12), no Gaussian state behind; the open-sheet and patch-count r
 `tests/test_facet_cad_meshes.py`: the annular faces of a 64- and a 200-sided ring mount (rounded to 6 decimals, axial and turned 17 deg
 about (1, 2, 3)) are one face each with the bore as its hole, of the areas of the regular polygons (within the rounding), their hole corners
 shared with the bore's walls (2e-10 mm); a beam on the annulus is absorbed whole with no facet edge, and a beam through the bore reaches the
-plane whole (1e-12); a face with holes outside, crossing, touching, nested or overlapping, a clockwise hole and more than 1024 corners in all
-are not one face. `tests/test_facet_cad_meshes.py`: a 10 mm cube turned 17 deg about (1, 2, 3) with its corners rounded to 12, 9, 8, 6, 5, 4 and 3 decimals,
+plane whole (1e-12); a face with holes outside, crossing, touching, nested or overlapping or a clockwise hole
+is rejected as a single face. A 2000-corner absorbing sheet traces as one patch. `tests/test_facet_cad_meshes.py`: a 10 mm cube turned 17 deg about (1, 2, 3) with its corners rounded to 12, 9, 8, 6, 5, 4 and 3 decimals,
 stored as float32 or kept: six faces of four corners, every corner within the face's deviation of its plane and within `2 sqrt(3) q`,
 neighbouring faces sharing their corners (1e-12 mm fitted, 2e-10 mm exact); a beam through two faces transmits `(4n/(n+1)^2)^2` (1e-12)
 with its Gaussian state, no facet edge; rays through every corner and edge midpoint into the solid refract exactly twice; a 96-sided rod
