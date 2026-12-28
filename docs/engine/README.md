@@ -2246,9 +2246,11 @@ policy footprint gives `BEAM_CLIPPED_AT_INCIDENCE` (ERROR, the optic and its mou
 `clearance_mm`, `max_incidence_deg` and `assumed_mount_facts`); one that passes only the lenient check on an unrecorded
 clear aperture gives `OBLIQUE_CLEARANCE_UNVERIFIED` (UNKNOWN). A cube and an optic the beam does not visit are not judged.
 So a `set_hardware` swap to a mount that clips a fold mirror's beam is found at check time. A holder whose fork points at
-its fixing hole but whose slot does not reach it (`move_optic` with `refix` `KEEP_HOLE`, or `set_fixation` on a hole too
-near or too far) gives `RANGE_EXCEEDED` of the optic with the slot-travel `range_id`, `slot_mm` and `along_mm`, in place
-of `FIXATION_HOLE_INVALID` (which keeps the holes off the grid, off the fork's centreline or shared).
+its fixing hole but whose slot does not reach it gives `RANGE_EXCEEDED` on the optic only with
+`placement.fixation.kept_on_move` (a `KEEP_HOLE` move recorded by `assembly_plan/ops.py`). With `set_fixation` or
+no recorded move, including older placements, check gives `FIXATION_HOLE_INVALID` on the holder or fork with
+reason `BEYOND_SLOT_TRAVEL`. Both include `range_id`, `slot_mm` and `along_mm`. See `tests/test_plan_ops.py`,
+`tests/test_plan_fork_clamp.py` and `tests/test_plan_interfaces.py`.
 
 The [board search](https://github.com/JunLin615/os-optics/blob/main/docs/en/assembly-plan.md#search-alternative-board-frames) applies `set_frame` independently
 to the original Project for each absolute frame. The kernel keeps hardware identities pinned, backtracks

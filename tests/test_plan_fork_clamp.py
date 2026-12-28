@@ -69,10 +69,10 @@ def test_separate_fork_owns_the_hole_and_bom_line(tmp_path):
     bad = plan.edit([{"op": "set_fixation", "item_id": fork.item_id, "hole": [0, 0]}]).revision
     slot, = [r for r in bad.item("opt-1").placement.ranges
              if r.kind.value == "SLOT_TRAVEL" and r.provided_by == fork.item_id]
-    error, = h.finding(bad, "RANGE_EXCEEDED")
-    assert "RANGE_EXCEEDED" in h.codes(bad, "ERROR") and error.item_ids == ("opt-1",)
+    error, = h.finding(bad, "FIXATION_HOLE_INVALID")
+    assert error.details["reason"] == "BEYOND_SLOT_TRAVEL" and error.item_ids == (fork.item_id,)
     assert error.details["range_id"] == slot.range_id and error.details["hole"] == [0, 0]
-    assert "FIXATION_HOLE_INVALID" not in h.codes(bad, "ERROR")
+    assert "RANGE_EXCEEDED" not in h.codes(bad, "ERROR")
     assert bad.item(tube.item_id).placement.pose_in_lab == tube.placement.pose_in_lab
     restored = plan.edit([{"op": "set_fixation", "item_id": fork.item_id, "hole": old}]).revision
     assert not h.codes(restored, "ERROR")

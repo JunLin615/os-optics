@@ -157,7 +157,7 @@ Each revision records the check made when it was written. `os-optics assembly pl
 
 - Each chain must fit the optic's shape, size, thickness and clear aperture. The check uses the same beam angle and offset as selection. A clipped footprint gives `BEAM_CLIPPED_AT_INCIDENCE`. Clearance that relies on an assumed aperture gives `OBLIQUE_CLEARANCE_UNVERIFIED`.
 - Check the mount thread against the post, its diameter and insertion depth against the holder, the height reached and the fixing screw against the board thread.
-- Keep each fixing hole within its fork slot, leave declared envelopes clear and avoid sharing holes. When a `KEEP_HOLE` move stays on the slot centreline but exceeds its travel, the check reports `RANGE_EXCEEDED` with the optic's slot-travel `range_id`.
+- Keep each fixing hole within its fork slot, leave declared envelopes clear and avoid sharing holes. When a `KEEP_HOLE` move stays on the slot centreline but exceeds its travel, the check reports `RANGE_EXCEEDED` with the optic's slot-travel `range_id`. Selecting a hole beyond the slot with `set_fixation` gives `FIXATION_HOLE_INVALID` with reason `BEYOND_SLOT_TRAVEL` on the holder or fork.
 - placement: each part you place yourself: its body, or its origin when no geometry is known, below the board top (error); its origin outside the board (warning; a light source may stand beside it) or above the highest beam height the hardware reaches (warning);
 - the layout and collision check of the plan's preview package: interference between parts, parts outside the board, the beam axis blocked by hardware;
 - supply and catalogs: parts nobody supplies, optics OpenSci supplies without a mount, identities missing from the catalogs in use;
