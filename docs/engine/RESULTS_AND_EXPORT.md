@@ -1636,13 +1636,22 @@ beam behind a TE / TM response, whose relative phase is open): it is never taken
 | `output.kind` | Fields | Result |
 | --- | --- | --- |
 | `DEVICE_PLANE` (default) | -- | the reflected field at the pixel centres of the region, or at the samples of a pattern's sub-pixel field (`arrays.device_plane`) |
-| `FOURIER_LENS` | `focal_length_mm`, `half_extent_mm` (one or `[u, v]`), `samples` (one or `[u, v]`, 3 to 2049) | the back focal plane of an ideal lens: `focal_plane` (`u_mm`, `v_mm`, `relative_irradiance_per_mm2`; `field_a` / `field_b` with `include_complex_field`), `grid_relative_power` and `grid_power_W` |
+| `FOURIER_LENS` | `focal_length_mm`, `half_extent_mm` (one or `[u, v]`), `samples` (one or `[u, v]`, 3 to 2049 by default) | the back focal plane of an ideal lens: `focal_plane` (`u_mm`, `v_mm`, `relative_irradiance_per_mm2`; `field_a` / `field_b` with `include_complex_field`), `grid_relative_power` and `grid_power_W` |
 | `DIRECTIONS` | `half_extent_sine` (one or `[alpha, beta]`) about the specular direction, `samples` | `directions` (relative density per unit direction cosine and per bin), `grid_relative_power`, `grid_power_W` |
 | `ORDERS` | `period_px` `[columns, rows]` of a periodic pattern, `max_order` (one or `[p, q]`) | `orders` (`rows`: `p`, `q`, `alpha`, `beta`, `gamma`, `propagating`, `relative_power`, absolute power), `table_relative_power`, `table_power_W` |
 | `COLLECTION` | `observation_id` of an observation plane of the run | the power through that plane's active area: `collected_relative_power`, `collected_power_W` (scope `observation_id`), `arrays.collection` |
 
-A collection grid, and the samples of a beam narrower than the pixels, hold at most 4,194,304 points; an order table at most 268,435,456,
-taken one lattice period at a time above 4,194,304 (`MODULATOR_FIELD_GRID_TOO_LARGE`).
+Optional request `work_limits` set the maximum `samples`, `period_px`, `max_order` and `roi_beam_radii`. Each real density map
+takes eight bytes per sample (49,200 bytes measured at 2050 × 3), excluding the other arrays. `grid_points` (4,194,304)
+bounds each collection grid and each narrow beam's subpixel samples. Larger order tables are tiled one lattice period at
+a time with a minimum strip of one row. The entire table must fit `order_table_points` (268,435,456) or the request fails
+with `MODULATOR_FIELD_GRID_TOO_LARGE`. Above `order_fine_points` (1,048,576), the table uses the illuminated pixels'
+resolution with at least four bins per order on each axis.
+
+Normalization uses powers of two, from 64 through `zone_samples` (1024) per axis, doubling within `zone_evaluations`
+(16,777,216 envelope evaluations beyond the minimum grid). The polarization search starts with 128 cells and can
+refine up to `polarization_cells` (4096) new cells per round for `polarization_rounds` (40) rounds including the first.
+Lower refinement budgets can widen bounds or leave normalization unresolved. Model validity checks still apply.
 
 **Conventions** (`arrays.conventions`). The device frame: x along device +X, y along +Y, z along the active face's outward normal; pixel (row r,
 column c) is centred at `x = (c - (Nx - 1) / 2) pitch_x`, `y = ((Ny - 1) / 2 - r) pitch_y` (row 0 at +Y). `alpha`, `beta` are the direction
