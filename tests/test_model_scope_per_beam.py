@@ -244,7 +244,7 @@ def test_an_arrival_a_finding_reaches_carries_its_check_on_every_number_of_a_kin
     """The thin-lens finding touches every kind of quantity: the out-of-band beam SRC#0's Gaussian radii, its position on
     the plane and its spot size carry the same ESTIMATE as the targets that read them (beam_radius_x_mm, position_u_mm,
     spot_rms_mm on SRC) -- on monitor(), the arrivals table and its CSV export, the evaluate_project reply and the run
-    summary; GOOD#0 carries none."""
+    summary. GOOD#0 has only the thin-element path assumption on phase and optical path length."""
 
     import csv
     import io
@@ -274,7 +274,14 @@ def test_an_arrival_a_finding_reaches_carries_its_check_on_every_number_of_a_kin
     assert monitor["SRC#0"]["beam"]["gaussian"]["value_basis"]["*"]["validity"] == entry["validity"]
     for field in ("uv_mm", "pupil_rms_radius_mm", "beam.position_mm"):
         assert monitor["SRC#0"]["value_basis"][field] == entry, field
-    assert not monitor["GOOD#0"].get("value_basis") and not monitor["GOOD#0"]["beam"]["gaussian"].get("value_basis")
+
+    def check_in_band(row):
+        for field, basis in (row.get("value_basis") or {}).items():
+            assert field.removeprefix("beam.") in {"optical_path_length_mm", "phase_rad"}
+            assert not basis.get("validity") and [item["input"] for item in basis["assumed"]] == ["THIN_ELEMENT_PATH"]
+
+    check_in_band(monitor["GOOD#0"])
+    assert not monitor["GOOD#0"]["beam"]["gaussian"].get("value_basis")
     for surface, rows in (("arrivals table", results.table("arrivals", monitor="early")[0]),
                           ("load_run arrivals csv", [{**r, "value_basis": json.loads(r["value_basis"]) if r["value_basis"] else None}
                                                      for r in csv.DictReader(io.StringIO(stored.export("arrivals", "csv").decode("utf-8")))
@@ -283,13 +290,13 @@ def test_an_arrival_a_finding_reaches_carries_its_check_on_every_number_of_a_kin
         for column in ("beam_radius_x_mm", "u_mm", "v_mm", "pupil_rms_radius_mm", "position_x_mm"):
             assert rows["SRC#0"]["value_basis"][column]["kind"] == "ESTIMATE", (surface, column)
             assert rows["SRC#0"]["value_basis"][column]["validity"] == entry["validity"], (surface, column)
-        assert not rows["GOOD#0"]["value_basis"], surface
+        check_in_band(rows["GOOD#0"])
     for surface, planes in (("evaluate_project", reply["monitors"]), ("run summary", run["summary"]["observations"])):
         (early,) = [m for m in planes if m["observation_id"] == "early"]
         arrivals = by_path(early["arrivals"])
         for key in ("beam_radius_x_mm", "position_mm"):
             assert arrivals["SRC#0"]["value_basis"][key]["kind"] == "ESTIMATE", (surface, key)
-        assert not arrivals["GOOD#0"].get("value_basis"), surface
+        check_in_band(arrivals["GOOD#0"])
 
 
 def test_a_coefficient_finding_on_an_arrival_marks_its_power_and_polarization_and_leaves_its_geometry():
@@ -1406,7 +1413,10 @@ def test_a_scattered_ray_that_leaves_an_element_through_its_edge_is_a_finding_on
     from declared_helpers import sequence, surface
 
     issue = _finding_of(_lamp_beside(sequence([surface(1, "0", clear="3"), surface(2, "40", clear="3")], ["CLEAR"], edge="3.5")), "RAY_LEFT_ELEMENT_THROUGH_EDGE")
-    assert issue.surface_id == "S1" and "rays of SRC#0 scattered at PLATE/S1" in issue.message
+    assert issue.surface_id == "S1"
+    (row,) = issue.numerical_context["paths"]
+    assert (row["source_id"], row["spectral_index"], row["scatter_surface_id"]) == ("SRC", 0, "PLATE/S1")
+    assert row["ray_count"] > 0
     assert issue.affected_observation_ids == ("behind",) and issue.affected_sampled_lines == (("behind", "SRC", 0),)
 
 
@@ -1416,7 +1426,10 @@ def test_a_scattered_ray_that_crosses_the_body_of_an_element_is_a_finding():
     from declared_helpers import sequence, surface
 
     issue = _finding_of(_lamp_beside(sequence([surface(1, "0", clear="3"), surface(2, "40", clear="3")], ["CLEAR"], edge="3.5")), "RAY_CROSSES_ELEMENT_BODY")
-    assert "rays of SRC#0 scattered at PLATE/S1" in issue.message and "before" not in issue.affected_observation_ids
+    assert "before" not in issue.affected_observation_ids
+    (row,) = issue.numerical_context["paths"]
+    assert (row["source_id"], row["spectral_index"], row["scatter_surface_id"]) == ("SRC", 0, "PLATE/S1")
+    assert row["ray_count"] > 0
 
 
 @pytest.mark.parametrize("limit, outside", [("10", True), ("40", False)])

@@ -775,6 +775,10 @@ def test_a_fluorescence_sample_beyond_the_thin_sample_limit_is_computed_and_its_
         assert record.validity == () and "validity" not in record.model_dump(mode="json")
         return
     (check,) = record.validity
+    issue = next(i for i in run.model_scope_issues if i.code == "SAMPLE_OUTSIDE_THIN_LIMIT")
+    assert issue.numerical_context["process"] == "FLUORESCENCE"
+    (row,) = issue.numerical_context["checks"]
+    assert (row["parameter"], row["maximum"], row["observed"]) == (parameter, pytest.approx(limit), observed)
     assert (check.parameter, check.maximum, check.observed, check.within, check.at) == (parameter, pytest.approx(limit), observed, False,
                                                                                         ("component S",))
 

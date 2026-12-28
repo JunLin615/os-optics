@@ -57,6 +57,14 @@ def _lens_run(wavelength_nm: float, quaternion=ALONG_X, **kwargs):
 
 
 def test_the_codes_are_stable():
+    from os_optics.errors.issue_facts import MODEL_SCOPE_FACTS
+    from os_optics.local.validity import _MESSAGES
+
+    assert set(MODEL_SCOPE_CODES) == set(_MESSAGES) == set(MODEL_SCOPE_FACTS)
+    for sentence in _MESSAGES.values():
+        assert len(sentence) <= 220 and sentence.count(".") == 1 and sentence.endswith(".")
+        assert not any(ch.isdigit() for ch in sentence)
+
     assert MODEL_SCOPE_CODES == ("MODEL_WAVELENGTH_OUTSIDE_BAND", "COATING_WAVELENGTH_OUTSIDE_BANDS", "COATING_AOI_OUTSIDE_RANGE",
                                  "ELEMENT_AOI_OUTSIDE_RANGE", "MATERIAL_DATA_OUTSIDE_RANGE", "COATING_DATA_OUTSIDE_RANGE",
                                  "BEAM_PARTIALLY_INTERCEPTED", "RAY_LEFT_ELEMENT_THROUGH_EDGE", "RAY_CROSSES_ELEMENT_BODY",
@@ -86,11 +94,10 @@ def test_a_wavelength_outside_the_band_is_out_of_model_scope_and_names_the_publi
     assert "BULK_LOSS_NOT_ESTABLISHED" in {issue.code.value for issue in result.result.issues}
     assert {target.status.value for target in result.result.targets} == {"PASS"}
     assert result.status is result.local_validation.validation_status is LocalValidationStatusV1.OUT_OF_MODEL_SCOPE
-    message = result.model_scope_issues[0].message
+    context = result.model_scope_issues[0].numerical_context
     # the element by its instance id and product name; the SKU stays a structured fact of the run (simulated_parts)
     name = next(p["display_name"] for p in catalog_document()["products"] if p["optical_sku"] == PCX_F100)
-    assert message.startswith(f"{wavelength_nm!r} nm light interacts with L1 ({name}), whose published model") and "400-1100 nm" in message
-    assert PCX_F100 not in message and "SURFACE_SEQUENCE" not in message
+    assert context == {"model_label": name, "wavelengths_nm": [wavelength_nm], "model_band_nm": [400, 1100], "paths": [], "tolerance_rel": None}
     assert [p.optical_sku for p in result.local_validation.simulated_parts if p.instance_id == "L1"] == [PCX_F100]
     assert check_local_validation_binding(result.local_validation, result.project) == ()
     summary = result.summary()
@@ -104,6 +111,9 @@ def test_light_beyond_a_materials_published_dispersion_is_stopped_by_the_engine_
     assert result.engine_status.value == "OUT_OF_MODEL_SCOPE"
     assert "MATERIAL_OUT_OF_RANGE" in {i.code.value for i in result.result.issues}
     assert ("L1", "MATERIAL_DATA_OUTSIDE_RANGE", "S1") in scope_codes(result)
+    stopped = next(i for i in result.model_scope_issues if i.code == "MATERIAL_DATA_OUTSIDE_RANGE")
+    assert stopped.numerical_context["wavelengths_nm"] == [2600.0]
+    assert stopped.numerical_context["model_band_nm"] == [400, 1100]
     assert result.status is LocalValidationStatusV1.OUT_OF_MODEL_SCOPE
 
 
@@ -112,9 +122,9 @@ def test_a_tilted_lens_leaves_its_anti_reflection_coatings_angle_range():
 
     result = _lens_run(780.0, quat_multiply(TILT_20_ABOUT_DESIGN_Z, ALONG_X))
     assert [(i, c, s) for i, c, s in scope_codes(result)] == [("L1", "COATING_AOI_OUTSIDE_RANGE", "S1"), ("L1", "COATING_AOI_OUTSIDE_RANGE", "S2")]
-    s1 = result.model_scope_issues[0].message
-    assert "0-10 deg" in s1 and "the coating of L1 (" in s1 and "surface S1" in s1 and "20 deg" in s1
-    assert "ANTI_REFLECTION" not in s1  # the coating is named by its element and surface, not by its catalog id
+    s1 = result.model_scope_issues[0].numerical_context
+    assert s1["valid_aoi_deg"] == [0, 10] and s1["angles_deg"] == pytest.approx([20])
+    assert (s1["aoi_reference"], s1["tolerance_deg"], s1["table_aoi_deg"]) == ("AIR_EQUIVALENT", 0, None)
     assert result.status is LocalValidationStatusV1.OUT_OF_MODEL_SCOPE
 
 
@@ -166,7 +176,7 @@ def test_an_exact_45_degree_fold_is_inside_a_0_to_45_degree_range():
 def test_a_mirror_met_beyond_its_coating_range_is_out_of_model_scope(aoi_deg):
     result = _mirror_at(aoi_deg)
     assert scope_codes(result) == [("M1", "COATING_AOI_OUTSIDE_RANGE", "S1")]
-    assert "0-45 deg" in result.model_scope_issues[0].message
+    assert result.model_scope_issues[0].numerical_context["valid_aoi_deg"] == [0, 45]
     assert result.status is LocalValidationStatusV1.OUT_OF_MODEL_SCOPE
 
 
@@ -316,22 +326,18 @@ def test_a_reflection_from_behind_a_lossy_coating_is_out_of_model_scope_and_name
     assert scope_codes(reversed_run) == [("BS", "ELEMENT_MET_FROM_BEHIND", "S2")]
     assert reversed_run.status is LocalValidationStatusV1.OUT_OF_MODEL_SCOPE
     (branch,) = [p for p in reversed_run.result.paths if p.parent_path_id is not None and p.branch_surface_id == "BS/S2"]
-    message = reversed_run.model_scope_issues[0].message
-    assert message.startswith(f"{branch.path_id} (780.0 nm) is reflected by BS (") and "surface S2" in message
-    assert "reflectance + transmittance" in message
-    assert "Turn the element so this beam meets the coated face first" in message
+    assert reversed_run.model_scope_issues[0].numerical_context["paths"] == [
+        {"path_id": branch.path_id, "wavelength_nm": 780.0, "also_met_from_front": False}]
 
 
-def test_a_lossy_combiner_is_never_told_to_turn_the_element():
-    """Met from both faces, turning the element only moves the reflection from behind to the other beam, so the remedy
-    is a lossless product."""
+def test_a_lossy_combiner_records_both_faces_being_illuminated():
 
     catalog = _lossy_splitter_catalog()
     for quaternion, behind in ((FOLD_X_TO_Y, "SRC_T"), (REVERSED_FOLD, "SRC_R")):
         result = _combine(PLATE_BS, 780.0, 780.0, quaternion, catalog=catalog, catalog_version=None)
         assert scope_codes(result) == [("BS", "ELEMENT_MET_FROM_BEHIND", "S2")]
-        message = result.model_scope_issues[0].message
-        assert message.startswith(f"{behind}#") and "Turn the element" not in message and "lossless" in message
+        (reflection,) = result.model_scope_issues[0].numerical_context["paths"]
+        assert reflection["path_id"].startswith(f"{behind}#") and reflection["also_met_from_front"]
 
 
 def test_a_reflection_at_the_back_face_from_outside_is_not_met_from_behind():
@@ -375,7 +381,8 @@ def test_a_polarization_element_has_its_own_angle_range():
                        [plane("out", (50.0, 0.0, 0.0), radius_mm=30.0)])
     result = run(document)
     assert scope_codes(result) == [("POL", "ELEMENT_AOI_OUTSIDE_RANGE", "element")]
-    assert "0-10 deg" in result.model_scope_issues[0].message
+    facts = result.model_scope_issues[0].numerical_context
+    assert facts["valid_aoi_deg"] == [0, 10] and facts["angles_deg"] == pytest.approx([20])
 
 
 def test_a_zero_order_waveplate_outside_its_band():
@@ -391,7 +398,11 @@ def test_issues_are_aggregated_per_element_surface_and_code():
                        [plane("screen", (100.0, 0.0, 0.0), radius_mm=40.0)])
     result = run(document)
     assert [c for _, c, _ in scope_codes(result)] == ["MODEL_WAVELENGTH_OUTSIDE_BAND", "COATING_WAVELENGTH_OUTSIDE_BANDS", "COATING_WAVELENGTH_OUTSIDE_BANDS"]
-    assert "350.0 nm, 1200.0 nm" in result.model_scope_issues[0].message
+    for issue in result.model_scope_issues:
+        assert issue.numerical_context["wavelengths_nm"] == [350.0, 1200.0]
+        if issue.code == "COATING_WAVELENGTH_OUTSIDE_BANDS":
+            assert issue.numerical_context["bands_nm"] == [[400, 1100]]
+            assert issue.numerical_context["data_kind"] == "BANDS"
 
 
 def _single_wavelength_hwp(*, multi_order: bool = False) -> dict:
@@ -418,7 +429,8 @@ def test_a_single_design_wavelength_is_matched_within_its_tolerance():
     for wavelength_nm in (629.5, 636.5, 650.0):
         result = _hwp_scope(document, wavelength_nm)
         assert scope_codes(result) == [("HWP", "MODEL_WAVELENGTH_OUTSIDE_BAND", None)], wavelength_nm
-        assert "633 nm (a single design wavelength, matched within +-0.5 %)" in result.model_scope_issues[0].message
+        context = result.model_scope_issues[0].numerical_context
+        assert context["model_band_nm"] == [633, 633] and context["tolerance_rel"] == 0.005
 
 
 def test_a_multi_order_waveplate_has_the_tighter_tolerance():
@@ -426,7 +438,7 @@ def test_a_multi_order_waveplate_has_the_tighter_tolerance():
     assert scope_codes(_hwp_scope(document, 632.8)) == []
     result = _hwp_scope(document, 633.5)
     assert scope_codes(result) == [("HWP", "MODEL_WAVELENGTH_OUTSIDE_BAND", None)]
-    assert "matched within +-0.05 %" in result.model_scope_issues[0].message
+    assert result.model_scope_issues[0].numerical_context["tolerance_rel"] == 0.0005
 
 
 def test_a_laser_line_coating_is_matched_within_its_tolerance_but_a_filter_is_not():
@@ -483,8 +495,8 @@ def test_a_single_design_angle_of_a_dichroic_is_matched_within_its_edge_margin(d
         assert _aoi_codes(result) == [] and result.model_scope_issues == ()
     else:
         assert ("DM", "COATING_AOI_OUTSIDE_RANGE", "S2") in _aoi_codes(result)
-        message = next(i.message for i in result.model_scope_issues if i.surface_id == "S2")
-        assert "characterized for 45-45 deg (a single design angle, matched within +-3 deg)" in message
+        facts = next(i.numerical_context for i in result.model_scope_issues if i.surface_id == "S2")
+        assert facts["valid_aoi_deg"] == [45, 45] and facts["tolerance_deg"] == 3
 
 
 def test_a_narrow_dichroic_edge_has_a_narrower_angle_tolerance():
@@ -501,7 +513,7 @@ def test_a_narrow_dichroic_edge_has_a_narrower_angle_tolerance():
     assert _aoi_codes(_dichroic_fold(1.0, catalog=document)) == []
     result = _dichroic_fold(1.5, catalog=document)
     assert _aoi_codes(result) == [("DM", "COATING_AOI_OUTSIDE_RANGE", "S2")]
-    assert "matched within +-1.1 deg" in result.model_scope_issues[0].message
+    assert result.model_scope_issues[0].numerical_context["tolerance_deg"] == 1.1
 
 
 def test_a_dichroic_without_a_transition_gap_keeps_its_angle_exactly():
@@ -589,7 +601,7 @@ def test_a_finding_at_a_single_design_angle_carries_the_point_the_tolerance_and_
     (issue,) = stated.model_scope_issues
     facts = issue.details["design_point"]
     assert (issue.surface_id, facts["tolerance_deg"], facts["source"]) == ("S2", 3.5, "PROJECT")
-    assert "(a single design angle, matched within +-3.5 deg)" in issue.message
+    assert issue.numerical_context["tolerance_deg"] == 3.5
     # every setting a finding names is recorded with the run
     for run_ in (default, stated):
         for found in run_.model_scope_issues:
@@ -599,7 +611,7 @@ def test_a_finding_at_a_single_design_angle_carries_the_point_the_tolerance_and_
     recorded = stated.local_validation.simulation.model_scope_issues[0].model_dump(mode="json", exclude_none=True)
     from os_optics.local.record import LISTING_ONLY_FIELDS
 
-    listing_only = {"details", "validity", "affected_arrivals", "affected_sampled_lines", "affected_element_beams", "validity_reach"}
+    listing_only = {"details", "numerical_context", "validity", "affected_arrivals", "affected_sampled_lines", "affected_element_beams", "validity_reach"}
     assert LISTING_ONLY_FIELDS == listing_only and "validity_reach" in issue.as_dict()
     assert not listing_only & recorded.keys() and recorded == {k: v for k, v in issue.as_dict().items() if k not in listing_only}
     # the finding's validity check: the published point as its range, the angle the light met, the setting of its tolerance
@@ -818,7 +830,7 @@ def test_a_finding_at_a_single_design_wavelength_carries_the_point_and_a_project
     assert wide.model_scope_issues == ()
     assert _beams(wide) == _beams(result)
     (issue,) = stated(660.0, {"single_wavelength_rel": 0.03}).model_scope_issues
-    assert issue.details["design_point"]["source"] == "PROJECT" and "matched within +-3 %" in issue.message
+    assert issue.details["design_point"]["source"] == "PROJECT" and issue.numerical_context["tolerance_rel"] == 0.03
     # the multi-order tolerance is its own setting: the zero-order one does not reach it
     assert scope_codes(stated(633.5, {"single_wavelength_rel": 0.03}, _single_wavelength_hwp(multi_order=True))) == [
         ("HWP", "MODEL_WAVELENGTH_OUTSIDE_BAND", None)]
@@ -875,3 +887,26 @@ def test_the_check_before_the_run_reads_the_projects_wavelength_tolerance():
 
     assert warnings(None) == ["SOURCE_WAVELENGTH_OUTSIDE_COMPONENT_BAND"]
     assert warnings({"single_wavelength_rel": 0.03}) == []
+
+
+def test_tabulated_limits_keep_the_engine_facts_on_each_offending_path():
+    from os_optics.errors.issue_facts import MODEL_SCOPE_FACTS
+    from os_optics.local import run_optical_project
+    from test_tabulated_lens_applicability import _tilted_project
+    from test_tabulated_thin_lens import laser, ttl_model, ttl_project
+
+    crossed = laser(((532.0, 0.001),), polarization_deg=90.0)
+    model = ttl_model(max_beam_radius_mm="0.3", validated_polarizations=["LINEAR_X"])
+    for document, expected in [
+        (_tilted_project(8.0), {"MODEL_FIELD_ANGLE_EXCEEDED": {"field_angle_deg": 8, "max_field_angle_deg": 2}}),
+        (ttl_project(model=model, src=crossed), {"MODEL_BEAM_SIZE_EXCEEDED": {"max_beam_radius_mm": 0.3},
+                                                "MODEL_POLARIZATION_NOT_VALIDATED": {"orthogonal_power_fraction": 1}}),
+    ]:
+        result = run_optical_project(document)
+        assert set(expected) == {issue.code for issue in result.model_scope_issues}
+        for issue in result.model_scope_issues:
+            assert set(issue.numerical_context) == {fact.key for fact in MODEL_SCOPE_FACTS[issue.code]}
+            (row,) = issue.numerical_context["paths"]
+            assert (row["path_id"], row["wavelength_nm"]) == ("SRC#0", 532.0)
+            for key, value in expected[issue.code].items():
+                assert row["numerical_context"][key] == pytest.approx(value)

@@ -83,7 +83,7 @@ def test_an_element_some_source_line_fits_has_no_warning_and_the_run_reports_the
     assert json_api.check_project(doc)["warnings"] == []
     lens = next(c["instance_id"] for c in doc["components"] if c.get("product"))
     (issue,) = [i for i in run_optical_project(doc).model_scope_issues if i.code == "MODEL_WAVELENGTH_OUTSIDE_BAND"]
-    assert issue.instance_id == lens and "350.0 nm, 1550.0 nm" in issue.message and "633" not in issue.message
+    assert issue.instance_id == lens and issue.numerical_context["wavelengths_nm"] == [350, 1550]
     # no line fits: one warning for the element, naming every line of every source
     model["spectral_lines"] = [{"wavelength_nm": 1550.0, "power_w": 0.001}, {"wavelength_nm": 350.0, "power_w": 0.001}]
     second = copy.deepcopy(_source(doc))
@@ -497,9 +497,13 @@ def test_targets_list_an_engine_issue_repeated_at_one_place_once(tmp_path):
     issue, scope = load_run(tmp_path / "run").targets()["out_of_model_issues"]
     assert (issue["source"], issue["code"], issue["location"]) == ("ENGINE_ISSUE", "MODEL_WAVELENGTH_OUTSIDE_BAND", "surface:ML/lens")
     assert issue["message"] == run.result.issues[0].message
-    # its model-scope entry is one per element, surface and code too, in the Engine's words for each line
+    # Its model-scope entry groups both paths under the same surface and code.
     assert (scope["source"], scope["code"], scope["surface_id"]) == ("MODEL_SCOPE", "MODEL_WAVELENGTH_OUTSIDE_BAND", "lens")
-    assert scope["message"] == " ".join(i.message for i in run.result.issues if i.code.value == "MODEL_WAVELENGTH_OUTSIDE_BAND")
+    assert scope["numerical_context"]["wavelengths_nm"] == [440, 450]
+    paths = scope["numerical_context"]["paths"]
+    assert sorted(row["wavelength_nm"] for row in paths) == [440, 450]
+    assert [row["numerical_context"] for row in paths] == [
+        i.numerical_context for i in run.result.issues if i.code.value == "MODEL_WAVELENGTH_OUTSIDE_BAND"]
 
 
 def test_targets_list_model_scope_issues_among_the_out_of_model_issues_and_an_in_model_run_is_in_scope(tmp_path):

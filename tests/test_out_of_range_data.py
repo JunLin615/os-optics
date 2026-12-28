@@ -9,7 +9,6 @@ materials is imported over the part they cover.
 
 from __future__ import annotations
 
-import math
 from decimal import Decimal
 
 import pytest
@@ -135,7 +134,7 @@ def test_local_validity_names_the_element_and_what_the_beam_reaches_behind_it():
     found = [i for i in element_scope_issues(result, lowered.elements, poses=element_poses(lowered)) if i.code == "COATING_DATA_OUTSIDE_RANGE"]
     (issue,) = found
     assert issue.instance_id == "M1" and issue.affected_observation_ids == ("screen",)
-    assert "780.0 nm light meets M1" in issue.message and "estimates" in issue.message and "stopped" not in issue.message
+    assert issue.numerical_context["wavelengths_nm"] == [780]
 
 
 SEED = load_public_catalog(REAL_CATALOG.read_bytes())

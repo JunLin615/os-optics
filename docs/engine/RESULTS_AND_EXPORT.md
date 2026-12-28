@@ -1743,6 +1743,14 @@ When any of them applies to the coarse grid alone, the fine curves remain, with 
 `results.imaging_otf.combine_transfer(weights, dc, transfers)` is the same sum for transfers computed elsewhere.
 It raises `ValueError` when no line carries flux.
 
+Each new run lists `model_scope_issues` in its summary and manifest. Read `numerical_context` for the values
+behind the finding. The per-code keys are in `os_optics.errors.issue_facts.MODEL_SCOPE_FACTS`. Band and angle
+findings give distinct offending values and the applicable ranges. A `paths` entry gives `wavelength_nm` with
+either `path_id` or the sampled `source_id`, `spectral_index`, `ray_count` and nullable `scatter_surface_id`.
+A tabulated lens or Faraday rotator domain entry includes the Engine issue's own `numerical_context`.
+An edge exit gives `crossed_observation_surfaces` in order (null for sampled rays) and `end_surface_id` (null on leaving the scene).
+The Local Validation record keeps only the applicability fields. Older run listings may omit this context.
+
 Model scope: where the run found a field's light outside an element's published model (a `model_scope_issues` finding whose `affected_arrivals` on the plane include the arrivals the field analyses: the line's strongest route at the plane, in both polarization components, at the `crossing_index` asked for, else its last crossing), every number of the field that reads what the finding touches is `OUT_OF_MODEL_SCOPE` (reason the finding's code), keeps its value, and carries a `value_basis` of kind `ESTIMATE` with the finding's validity checks of that light (`parameter`, `minimum` / `maximum` as published, `observed`, `within` false, `setting` of a single point's tolerance, `at` the element, `code`). A finding about a coating's or polarization element's coefficients leaves `image_space_na`, `geometric_spot_rms_radius`, `opd_rms_waves` and `opd_pv_waves` as they are. Another line on the same plane whose light the model covers keeps its quantities.
 
 The run's findings judge the run's beams at their chief rays. The analysis traces a denser pupil, and judges those rays by the
