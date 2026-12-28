@@ -41,6 +41,7 @@ class ErrorCode(StrEnum):
     # (the light is traced without it; the transmitted power is an upper bound)
     BULK_LOSS_NOT_ESTABLISHED = "BULK_LOSS_NOT_ESTABLISHED"
     # gaussian
+    GAUSSIAN_POINT_PUPIL = "GAUSSIAN_POINT_PUPIL"
     GAUSSIAN_HIGH_NA = "GAUSSIAN_HIGH_NA"
     GAUSSIAN_NEAR_HIGH_NA = "GAUSSIAN_NEAR_HIGH_NA"
     GAUSSIAN_SURFACE_TOO_STRONG = "GAUSSIAN_SURFACE_TOO_STRONG"

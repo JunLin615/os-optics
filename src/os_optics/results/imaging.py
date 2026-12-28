@@ -1263,8 +1263,12 @@ def _analyse_field(results: Any, monitor: str, request: ImagingRequestV1, plane:
     # One clipped ray establishes vignetting, but an off-axis pupil can still extend beyond the
     # opposite side of the disc. Keep the original search sequence for a fully open disc.
     count = request.launch_grid
-    stated = request.launch_radius_beam_radii is not None
+    point_sine = next(c["source"].get("point_pupil_sine") for c in results.request["project"]["components"]
+                      if c.get("source") and c["source"]["source_id"] == source)
+    stated = request.launch_radius_beam_radii is not None or point_sine is not None
     radius = request.launch_radius_beam_radii or LAUNCH_START_RADII
+    if point_sine is not None:
+        radius = min(radius, 1.)
     limit = request.max_launch_radius_beam_radii
     stand_in: ValueBasis | None = None
     traced = trace(radius, count)
@@ -1359,6 +1363,9 @@ def _analyse_field(results: Any, monitor: str, request: ImagingRequestV1, plane:
                                "crossing_index": fine_level.rays.crossing_index, "reference_point_mm": [_sig(float(c)) for c in fine_level.reference],
                                "image_axis": [_sig(float(c)) for c in fine_level.beam], "tangential_axis": [_sig(float(c)) for c in fine_level.tangential],
                                "reference_sphere_radius_mm": None if fine_level.radius is None else _sig(fine_level.radius)}
+    if point_sine is not None:
+        arrays[f"{prefix}rays"]["point_pupil_sine"] = point_sine * radius
+        del arrays[f"{prefix}rays"]["launch_radius_beam_radii"]
     plane_record = None
     if fine_level.on_plane:
         plane_record = _plane_record(plane, fine_level.beam, fine_level.axis, fine_level.tangential, fine_level.sagittal)

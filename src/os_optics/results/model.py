@@ -221,9 +221,9 @@ CONVENTIONS = {
     "optical_path": "optical_path_length_mm / opl_mm: sum of n x geometric length from the source (a branch includes its "
                     "ancestors). Every pupil ray starts on the source plane with 0. phase_rad is a plane-wave phase without the "
                     "Gaussian Gouy phase.",
-    "rays": "rays(): the chief ray (ray_index 0) and the pupil sample rays (equal-power Gaussian rings) at each plane crossing, "
+    "rays": "rays(): the chief ray (ray_index 0) and the pupil sample rays (equal-power rings) at each plane crossing, "
             "where the trace placed them; launch_offset_x/y label each pupil ray by its start offset at the source in units of "
-            "the source's 1/e^2 radii.",
+            "the source's 1/e^2 radii or, for a point pupil, their transverse direction cosines divided by point_pupil_sine.",
     "wavefront": WAVEFRONT_MODEL,
     "irradiance": IRRADIANCE_MODEL,
     "handoff": "handoff(monitor): the beams at an observation plane in its (u, v, n) frame -- q, waist, curvature, M^2, Jones vector, "

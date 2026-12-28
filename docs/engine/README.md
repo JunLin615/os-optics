@@ -305,6 +305,24 @@ rays, and `max_mesh_patches` (default 1024), the traced patches one faceted surf
 its memory and run-file limits (`--max-memory-mib`, `resource_limits`), whose estimate before the trace refuses a run that
 would exceed them, not by these fields.
 
+For a finite point object, set `source_model.point_pupil_sine` on a `GAUSSIAN_BEAM` source (or
+`builders.laser(point_pupil_sine=...)`). This is the sine of the forward cone half-angle, strictly between 0 and 1.
+At wavelength λ the object NA is n(λ) times this sine. The [tracer](../../src/os_optics/optics/rays/tracer.py)
+starts every pupil ray at the source origin about local +Z. The [rings](../../src/os_optics/optics/rays/pupil.py)
+sample uniform projected solid angle, one equal-weight sample per azimuth sector of each equal-area annulus in
+transverse direction cosines. Ring k (1 through K) samples its outer radius sqrt(k/K) times the declared sine,
+including the rim. This one-sided quadrature can overestimate clipping at a stop. Increase both sampling counts
+to check resolution. In `ray_data.json`, `pupil.point_pupil_sine` marks this layout and `launch_offset` gives local
+transverse direction cosines divided by the declared sine. The geometric wavefront has zero launch path correction.
+
+The waist and M² fields still describe the Gaussian template, independent of the cone. No Gaussian state represents
+this point pupil, even when that template alone would be in scope (`GAUSSIAN_POINT_PUPIL`). A failed divergence
+check remains `GAUSSIAN_HIGH_NA`. Clipping uses geometric sample shares. The ghost bound counts the unbounded
+source cells whole. Imaging uses the declared direction-cosine disc, or a fraction of its radius selected with
+`launch_radius_beam_radii` (capped at one), without a beam-radius search. The effective sine is in the field's
+`rays` record. A point has no spatial launch area for `TRANSMITTED_FLUX` normalization. See the
+[point pupil tests](../../tests/test_point_pupil.py).
+
 Use the same edit operation in Python, the CLI or a workspace:
 
 ```python

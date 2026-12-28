@@ -785,6 +785,7 @@ def _lower_source(owner: str, pose: Pose, spec: SourceSpec, cfg: NumericalConfig
         w0x=spec.waist_radius_x_mm, w0y=spec.waist_radius_y_mm, z_waist=spec.waist_position_z_mm,
         m2x=spec.m2_x, m2y=spec.m2_y, jones=jones, medium=spec.medium, coherence_lengths_mm=coh,
         coherence_group=spec.coherence_group if spec.coherence_group is not None else f"source:{spec.source_id}",
+        point_pupil_sine=spec.point_pupil_sine,
         ring_count=spec.pupil_ring_count or cfg.pupil_ring_count,
         points_per_ring=spec.pupil_points_per_ring or cfg.pupil_points_per_ring,
         degree_of_polarization=partially_polarized(spec.degree_of_polarization),

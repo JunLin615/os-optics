@@ -416,6 +416,9 @@ class GaussianBeamSourceV1(StrictContractModel):
     spectral_density: SpectralDensityV1 | None = Field(
         None, description="A continuous spectrum (a density shape over a band, traced as quadrature lines), instead of "
         "wavelength_nm or spectral_lines; power_w is then the power within its band and the coherence follows from it.")
+    point_pupil_sine: float | None = Field(None, gt=0, lt=1, description=(
+        "Sine of the half-angle of a geometric cone from the source origin about its local +Z. "
+        "Replaces Gaussian pupil sampling and takes Gaussian quantities out of scope."))
     waist_radius_mm: float = Field(gt=0, description="1/e^2 intensity radius along local +X, in mm (not the diameter).")
     waist_radius_y_mm: float | None = Field(None, gt=0, description="1/e^2 radius along local +Y; omitted means equal to waist_radius_mm.")
     waist_position_mm: float = Field(description="Signed waist position along local +Z from the local origin, in mm (positive = downstream).")
