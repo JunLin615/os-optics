@@ -70,6 +70,7 @@ import re
 from dataclasses import dataclass
 from decimal import ROUND_CEILING, ROUND_FLOOR, ROUND_HALF_EVEN, Context, Decimal, InvalidOperation, localcontext
 from enum import StrEnum
+from functools import wraps
 from typing import Annotated, Any, ClassVar, Literal
 
 from pydantic import Field, PrivateAttr, StringConstraints, field_validator, model_validator
@@ -191,6 +192,17 @@ CylinderAxis = Literal["X", "Y"]
 # Arithmetic on published values runs in this fixed context, never the caller's thread context, so a derived
 # value is the same on every runtime whatever ``decimal`` settings are active.
 DECIMAL_CONTEXT = Context(prec=28, rounding=ROUND_HALF_EVEN)
+
+
+def _decimal_check(check):
+    """Keep derived checks independent of the caller even when a record is read on its own."""
+    @wraps(check)
+    def validate(self):
+        with localcontext(DECIMAL_CONTEXT):
+            return check(self)
+
+    return validate
+
 
 # Public catalog text is generated English: printable ASCII only, with at least one visible character. This also keeps
 # look-alike and compatibility-character spellings (full-width, mathematical, Cyrillic look-alikes) out of the catalog.
@@ -511,6 +523,7 @@ class WavelengthBandV1(StrictContractModel):
     status: FactStatus
 
     @model_validator(mode="after")
+    @_decimal_check
     def _ordered(self) -> WavelengthBandV1:
         if not _positive(self.min_nm, "min_nm") <= _positive(self.max_nm, "max_nm"):
             raise ValueError("min_nm cannot exceed max_nm")
@@ -539,6 +552,7 @@ class AngleRangeV1(StrictContractModel):
     status: FactStatus
 
     @model_validator(mode="after")
+    @_decimal_check
     def _ordered(self) -> AngleRangeV1:
         low, high = Decimal(self.min_deg), Decimal(self.max_deg)
         if not Decimal(0) <= low <= high <= MAX_AOI_DEG:
@@ -562,6 +576,7 @@ class SellmeierDispersionV1(StrictContractModel):
     c_um2: tuple[OpticalDecimal, ...] = Field(min_length=1, max_length=MAX_SELLMEIER_TERMS)
 
     @model_validator(mode="after")
+    @_decimal_check
     def _terms(self) -> SellmeierDispersionV1:
         if len(self.b) != len(self.c_um2):
             raise ValueError("b and c_um2 must have equal length")
@@ -591,6 +606,7 @@ class TabulatedDispersionV1(OmitAbsentFields, StrictContractModel):
     measurement: TableMeasurementV1 | None = None
 
     @model_validator(mode="after")
+    @_decimal_check
     def _table(self) -> TabulatedDispersionV1:
         if len(self.wavelength_nm) != len(self.refractive_index):
             raise ValueError("wavelength_nm and refractive_index must have equal length")
@@ -730,6 +746,7 @@ class PublicMaterialV1(OmitAbsentFields, StrictContractModel):
     thermo_optic: ThermoOpticV1 | None = None
 
     @model_validator(mode="after")
+    @_decimal_check
     def _consistent(self) -> PublicMaterialV1:
         if not Decimal(self.valid_band_nm.min_nm) < Decimal(self.valid_band_nm.max_nm):
             raise ValueError(f"material {self.material_id}: the valid band must be an interval")
@@ -780,6 +797,7 @@ class CoatingBandV1(StrictContractModel):
         return _unpolarized_means_filled(data, per_row=False)
 
     @model_validator(mode="after")
+    @_decimal_check
     def _consistent(self) -> CoatingBandV1:
         if self.reflectance is None or self.transmittance is None:
             raise ValueError("a band states reflectance and transmittance, or all of reflectance_s, reflectance_p, transmittance_s "
@@ -863,6 +881,7 @@ class CoatingSpectrumV1(StrictContractModel):
         return _unpolarized_means_filled(data, per_row=True)
 
     @model_validator(mode="after")
+    @_decimal_check
     def _table(self) -> CoatingSpectrumV1:
         if self.reflectance is None or self.transmittance is None:
             raise ValueError("a spectrum states reflectance and transmittance, or all of reflectance_s, reflectance_p, "
@@ -960,6 +979,7 @@ class CoatingAngularSpectrumV1(StrictContractModel):
     status: FactStatus
 
     @model_validator(mode="after")
+    @_decimal_check
     def _table(self) -> CoatingAngularSpectrumV1:
         rows, columns = len(self.wavelength_nm), len(self.aoi_deg)
         if rows * columns > MAX_ANGULAR_SPECTRUM_NODES:
@@ -1061,6 +1081,7 @@ class CoatingPhaseV1(StrictContractModel):
     status: FactStatus
 
     @model_validator(mode="after")
+    @_decimal_check
     def _consistent(self) -> CoatingPhaseV1:
         stated = []
         for s_name, p_name in _PHASE_PAIRS:
@@ -1144,6 +1165,7 @@ class PublicCoatingV1(StrictContractModel):
         return _sorted_or_unchanged(value, lambda item: Decimal(_raw(item, "min_nm")))
 
     @model_validator(mode="after")
+    @_decimal_check
     def _consistent(self) -> PublicCoatingV1:
         if self.kind is CoatingKind.UNCOATED:
             raise ValueError("an uncoated surface has no coating model (coating_id is omitted)")
@@ -1373,7 +1395,29 @@ def _nonzero_terms(terms: object) -> object:
 
     if not isinstance(terms, (list, tuple)):
         return terms
-    kept = [term for term in terms if not (isinstance(term, dict) and _is_zero(term.get("value_mm")))]
+    # A repeated coefficient is one fact, never a second contribution to the sag.
+    # Keep conflicting values (including zero) for the duplicate-index check.
+    kept = []
+    seen = {}
+    for term in terms:
+        if not isinstance(term, dict):
+            return terms
+        if term.keys() == {"index", "value_mm"}:
+            key = (term["index"],)
+        elif term.keys() == {"x_power", "y_power", "value_mm"}:
+            key = (term["x_power"], term["y_power"])
+        else:
+            return terms
+        if any(type(k) is not int for k in key):
+            return terms
+        value = term["value_mm"]
+        if key in seen:
+            if not _same_decimals(seen[key], value):
+                return terms
+            continue
+        seen[key] = value
+        if not _is_zero(value):
+            kept.append(term)
     return kept if kept else terms
 
 
@@ -1396,6 +1440,8 @@ def _equivalent_profile_spellings(data: Any) -> Any:
     if not isinstance(data, dict):
         return data
     out = data
+    if _is_zero(data.get("radius_mm")):
+        out = {k: v for k, v in out.items() if k != "radius_mm"}
     if "conic" in data and _is_zero(data["conic"]):
         out = {k: v for k, v in out.items() if k != "conic"}
     if "linear_sag_coefficient" in data and _is_zero(data["linear_sag_coefficient"]):
@@ -1428,11 +1474,11 @@ class ZernikeSagV1(StrictContractModel):
     ``rho = sqrt(x^2 + y^2) / normalization_radius_mm``, ``x = rho cos(theta) normalization_radius_mm``.
 
     ``indexing`` and ``normalization`` go together: ``NOLL`` with ``RMS_ORTHONORMAL`` (Noll's single index, each term of unit RMS
-    over the unit disc: ``Z4 = sqrt(3) (2 rho^2 - 1)``, ``Z6 = sqrt(6) rho^2 cos(2 theta)``, index 4 .. 231), ``FRINGE`` with
+    over the unit disc: ``Z4 = sqrt(3) (2 rho^2 - 1)``, ``Z6 = sqrt(6) rho^2 cos(2 theta)``, index 1 .. 231), ``FRINGE`` with
     ``PEAK_UNIT`` (the 37-term Fringe ordering, each term of unit peak: ``Z4 = 2 rho^2 - 1``, ``Z5 = rho^2 cos(2 theta)``, index
-    4 .. 37). The terms are not referenced to the vertex: a term with no angular dependence moves the point on the axis
+    1 .. 37). The terms are not referenced to the vertex: a term with no angular dependence moves the point on the axis
     by its value at ``rho = 0`` and a coma term tilts the surface there, as in a sequential ray-tracer's Zernike sag surface.
-    Piston and tilt state a pose and are refused (``SAG_TERM_NOT_SUPPORTED``). The polynomial is defined at every radius:
+    Piston and tilt add constant and linear sag in the surface frame. The polynomial is defined at every radius:
     a clear aperture beyond the normalization radius evaluates the stated terms there (``rho > 1``)."""
 
     kind: Literal["ZERNIKE"] = "ZERNIKE"
@@ -1449,6 +1495,7 @@ class ZernikeSagV1(StrictContractModel):
         return _sorted_or_unchanged(_nonzero_terms(value), lambda item: _raw(item, "index"))
 
     @model_validator(mode="after")
+    @_decimal_check
     def _consistent(self) -> ZernikeSagV1:
         _positive(self.normalization_radius_mm, "normalization_radius_mm")
         indices = [term.index for term in self.terms]
@@ -1476,8 +1523,8 @@ class XyTermV1(StrictContractModel):
 
 class XyPolynomialSagV1(StrictContractModel):
     """XY polynomial sag added to the surface's radius, conic and aspheric terms: ``z += sum value_mm (x / R)^x_power
-    (y / R)^y_power``, ``R = normalization_radius_mm``, ``2 <= x_power + y_power <= 20``; each coefficient is a length.
-    Piston and tilt state a pose and are refused (``SAG_TERM_NOT_SUPPORTED``)."""
+    (y / R)^y_power``, ``R = normalization_radius_mm``, ``0 <= x_power + y_power <= 20``; each coefficient is a length.
+    Piston and tilt add constant and linear sag in the surface frame."""
 
     kind: Literal["XY_POLYNOMIAL"] = "XY_POLYNOMIAL"
     normalization_radius_mm: OpticalDecimal
@@ -1491,6 +1538,7 @@ class XyPolynomialSagV1(StrictContractModel):
         return _sorted_or_unchanged(_nonzero_terms(value), lambda item: (_raw(item, "x_power"), _raw(item, "y_power")))
 
     @model_validator(mode="after")
+    @_decimal_check
     def _consistent(self) -> XyPolynomialSagV1:
         _positive(self.normalization_radius_mm, "normalization_radius_mm")
         powers = [(term.x_power, term.y_power) for term in self.terms]
@@ -1522,6 +1570,7 @@ class BiconicSagV1(StrictContractModel):
     _form: SagForm = PrivateAttr()
 
     @model_validator(mode="after")
+    @_decimal_check
     def _consistent(self) -> BiconicSagV1:
         if self.radius_x_mm is None and self.radius_y_mm is None:
             raise ValueError("a biconic needs radius_x_mm, radius_y_mm or both")
@@ -1573,6 +1622,7 @@ class ToroidalSagV1(StrictContractModel):
         return out
 
     @model_validator(mode="after")
+    @_decimal_check
     def _consistent(self) -> ToroidalSagV1:
         if self.radius_y_mm is None and self.y_terms is None and self.radius_of_rotation_mm is None:
             raise ValueError("a toroid needs radius_y_mm, y_terms or radius_of_rotation_mm")
@@ -1613,6 +1663,7 @@ class ClearShapeV1(StrictContractModel):
     vertices_mm: tuple[DecimalPair, ...] | None = Field(None, min_length=3, max_length=MAX_POLYGON_VERTICES)
 
     @model_validator(mode="after")
+    @_decimal_check
     def _consistent(self) -> ClearShapeV1:
         if self.kind == "D_SHAPE":
             if self.flat_mm is None or self.flat_side is None or self.vertices_mm is not None:
@@ -1724,6 +1775,7 @@ class SurfaceHoleV1(StrictContractModel):
     shape: ClearShapeV1 | None = None
 
     @model_validator(mode="after")
+    @_decimal_check
     def _consistent(self) -> SurfaceHoleV1:
         if (self.radius_mm is None) == (self.half_widths_mm is None):
             raise ValueError("a hole has exactly one of radius_mm and half_widths_mm")
@@ -1778,6 +1830,7 @@ class SurfaceScatterV1(StrictContractModel):
     seed: int | None = Field(None, ge=0)
 
     @model_validator(mode="after")
+    @_decimal_check
     def _consistent(self) -> SurfaceScatterV1:
         fraction = _positive(self.fraction, "scatter fraction")
         if fraction > _ONE:
@@ -1810,6 +1863,7 @@ class DiffractiveReliefV1(StrictContractModel):
     levels: int | None = Field(None, ge=2, le=MAX_RELIEF_LEVELS)
 
     @model_validator(mode="after")
+    @_decimal_check
     def _consistent(self) -> DiffractiveReliefV1:
         if (self.depth_um is None) == (self.design_wavelength_nm is None):
             raise ValueError("a relief states exactly one of depth_um and design_wavelength_nm")
@@ -1839,6 +1893,7 @@ class DiffractivePhaseV1(StrictContractModel):
     ideal_efficiency: bool | None = None
 
     @model_validator(mode="after")
+    @_decimal_check
     def _consistent(self) -> DiffractivePhaseV1:
         _positive(self.normalization_radius_mm, "diffractive normalization_radius_mm")
         if self.relief is not None and self.ideal_efficiency:
@@ -2275,6 +2330,7 @@ class PrescriptionSurfaceV1(_SurfaceProfile, StrictContractModel):
         return _equivalent_profile_spellings(data)
 
     @model_validator(mode="after")
+    @_decimal_check
     def _consistent(self) -> PrescriptionSurfaceV1:
         self._check_profile()
         self._check_scatter()
@@ -2382,6 +2438,7 @@ class SurfaceSequenceModelV1(StrictContractModel):
         return _edges_at_the_outline_dropped(_outline_filled(data))
 
     @model_validator(mode="after")
+    @_decimal_check
     def _consistent(self) -> SurfaceSequenceModelV1:
         if len(self.media) != len(self.surfaces) - 1:
             raise ValueError("media must have exactly one entry per gap between consecutive surfaces")
@@ -2673,6 +2730,7 @@ class BodyFaceV1(StrictContractModel):
     outward_normal: DecimalTriple
 
     @model_validator(mode="after")
+    @_decimal_check
     def _unit(self) -> BodyFaceV1:
         _unit(self.outward_normal, "outward_normal")
         return self
@@ -2695,6 +2753,7 @@ class ConvexBodyV1(StrictContractModel):
     _vertices: tuple[Vec, ...] = PrivateAttr(default=())
 
     @model_validator(mode="after")
+    @_decimal_check
     def _consistent(self) -> ConvexBodyV1:
         if self.medium in RESERVED_MEDIA:
             raise ValueError(f"a body is made of a published material, not {self.medium}")
@@ -2928,6 +2987,7 @@ class PosedSurfaceV1(_SurfaceProfile, StrictContractModel):
         return _equivalent_profile_spellings(data)
 
     @model_validator(mode="after")
+    @_decimal_check
     def _consistent(self) -> PosedSurfaceV1:
         normal = _unit(self.normal, f"surface {self.surface_id} normal")
         u_axis = _unit(self.u_axis, f"surface {self.surface_id} u_axis")
@@ -3071,6 +3131,7 @@ class SurfaceSetModelV1(StrictContractModel):
         return self._untraced_faces
 
     @model_validator(mode="after")
+    @_decimal_check
     def _consistent(self) -> SurfaceSetModelV1:
         ids = [s.surface_id for s in self.surfaces]
         if ids != [f"S{i}" for i in range(1, len(ids) + 1)]:
@@ -3161,6 +3222,7 @@ class OpticAxisV1(StrictContractModel):
     direction: DecimalTriple
 
     @model_validator(mode="after")
+    @_decimal_check
     def _direction(self) -> OpticAxisV1:
         with localcontext(DECIMAL_CONTEXT):
             if _dot(_vec(self.direction), _vec(self.direction)) == 0:
@@ -3185,6 +3247,7 @@ class JoinedBodyV1(StrictContractModel):
     optic_axes: tuple[OpticAxisV1, ...] | None = Field(None, min_length=1, max_length=MAX_BODY_OPTIC_AXES)
 
     @model_validator(mode="after")
+    @_decimal_check
     def _consistent(self) -> JoinedBodyV1:
         if self.model.body is None:
             raise ValueError(f"body {self.member_id}: a joined body is a SURFACE_SET model with its body")
@@ -3220,6 +3283,7 @@ class BodyJointV1(StrictContractModel):
     cement_material_id: MaterialId | None = None
 
     @model_validator(mode="after")
+    @_decimal_check
     def _distinct(self) -> BodyJointV1:
         if self.member_a == self.member_b:
             raise ValueError(f"a joint joins two different bodies, got {self.member_a} twice")
@@ -3253,6 +3317,7 @@ class JoinedBodiesModelV1(StrictContractModel):
         return _sorted_or_unchanged(value, str)
 
     @model_validator(mode="after")
+    @_decimal_check
     def _consistent(self) -> JoinedBodiesModelV1:
         duplicates = duplicate_keys(self.members, "member_id")
         if duplicates:
@@ -3381,6 +3446,7 @@ class RetardanceRowV1(StrictContractModel):
     retardance_waves: OpticalDecimal
 
     @model_validator(mode="after")
+    @_decimal_check
     def _positive_values(self) -> RetardanceRowV1:
         _positive(self.wavelength_nm, "wavelength_nm")
         _positive(self.retardance_waves, "retardance_waves")
@@ -3398,6 +3464,7 @@ class PolarizationBandV1(StrictContractModel):
     status: FactStatus
 
     @model_validator(mode="after")
+    @_decimal_check
     def _consistent(self) -> PolarizationBandV1:
         if not _positive(self.min_nm, "min_nm") <= _positive(self.max_nm, "max_nm"):
             raise ValueError("min_nm cannot exceed max_nm")
@@ -3553,6 +3620,7 @@ class PolarizationElementModelV1(StrictContractModel):
         return min(holding, key=lambda band: Decimal(band.transmittance.value)) if holding else None
 
     @model_validator(mode="after")
+    @_decimal_check
     def _consistent(self) -> PolarizationElementModelV1:
         _fraction(self.transmittance.value, "transmittance")
         if not _positive(self.clear_radius_mm, "clear_radius_mm") <= _positive(self.edge_radius_mm, "edge_radius_mm"):
@@ -3624,6 +3692,7 @@ class FixedDensityV1(StrictContractModel):
     optical_density: OpticalDecimal
 
     @model_validator(mode="after")
+    @_decimal_check
     def _consistent(self) -> FixedDensityV1:
         _density(self.optical_density, "optical_density")
         return self
@@ -3648,6 +3717,7 @@ class LinearRotaryDensityV1(StrictContractModel):
     linearity_percent: OpticalDecimal | None = None
 
     @model_validator(mode="after")
+    @_decimal_check
     def _consistent(self) -> LinearRotaryDensityV1:
         _density(self.od_start, "od_start")
         _density(self.od_end, "od_end")
@@ -3670,6 +3740,7 @@ class DensityStepV1(StrictContractModel):
     optical_density: OpticalDecimal
 
     @model_validator(mode="after")
+    @_decimal_check
     def _consistent(self) -> DensityStepV1:
         _arc(self.start_deg, self.end_deg, "a density step")
         _density(self.optical_density, "optical_density")
@@ -3690,6 +3761,7 @@ class SteppedRotaryDensityV1(StrictContractModel):
         return _sorted_or_unchanged(value, lambda item: Decimal(_raw(item, "start_deg")))
 
     @model_validator(mode="after")
+    @_decimal_check
     def _consistent(self) -> SteppedRotaryDensityV1:
         for a, b in zip(self.steps, self.steps[1:]):
             if Decimal(b.start_deg) < Decimal(a.end_deg):
@@ -3713,6 +3785,7 @@ class LinearGradientDensityV1(StrictContractModel):
     x_end_mm: OpticalDecimal
 
     @model_validator(mode="after")
+    @_decimal_check
     def _consistent(self) -> LinearGradientDensityV1:
         _density(self.od_start, "od_start")
         _density(self.od_end, "od_end")
@@ -3778,6 +3851,7 @@ class NeutralDensityModelV1(StrictContractModel):
         return _sorted_or_unchanged(value, str)
 
     @model_validator(mode="after")
+    @_decimal_check
     def _consistent(self) -> NeutralDensityModelV1:
         if Decimal(self.plane_z_mm) != 0:
             raise ValueError("a neutral-density element lies in its frame's z = 0 plane: plane_z_mm is 0 (place the element at the plane)")
@@ -3929,6 +4003,7 @@ class FramePortV1(StrictContractModel):
     status: FactStatus
 
     @model_validator(mode="after")
+    @_decimal_check
     def _consistent(self) -> FramePortV1:
         if (self.role == "INPUT") != (self.port_id == "IN"):
             raise ValueError(f"port {self.port_id}: IN is the one INPUT port; every OUT port is an OUTPUT")
@@ -3974,6 +4049,7 @@ class OpticalFrameV1(StrictContractModel):
         return _sorted_or_unchanged(value, lambda item: str(_raw(item, "port_id")))
 
     @model_validator(mode="after")
+    @_decimal_check
     def _consistent(self) -> OpticalFrameV1:
         face = self.reference_axis is FrameReferenceAxis.FACE_NORMAL
         ported = self.reference_axis is FrameReferenceAxis.PORTS
@@ -4025,6 +4101,7 @@ class CylinderGeometryV1(StrictContractModel):
     status: FactStatus
 
     @model_validator(mode="after")
+    @_decimal_check
     def _ordered(self) -> CylinderGeometryV1:
         _positive(self.diameter_mm, "diameter_mm")
         if not Decimal(self.z_min_mm) < Decimal(self.z_max_mm):
@@ -4053,6 +4130,7 @@ class BoxGeometryV1(StrictContractModel):
     status: FactStatus
 
     @model_validator(mode="after")
+    @_decimal_check
     def _positive_extents(self) -> BoxGeometryV1:
         for value in self.half_extents_mm:
             _positive(value, "half_extents_mm")
@@ -4083,6 +4161,7 @@ class ConvexPolyhedronGeometryV1(StrictContractModel):
         return _sorted_or_unchanged(value, lambda item: tuple(Decimal(v) for v in item))
 
     @model_validator(mode="after")
+    @_decimal_check
     def _hull_of_extreme_corners(self) -> ConvexPolyhedronGeometryV1:
         with localcontext(DECIMAL_CONTEXT):
             points = [_vec(v) for v in self.vertices_mm]
@@ -4175,6 +4254,7 @@ class PowerRatingV1(StrictContractModel):
     basis: AuthorText
 
     @model_validator(mode="after")
+    @_decimal_check
     def _consistent(self) -> PowerRatingV1:
         _positive(self.value, "value")
         _positive(self.wavelength_nm, "wavelength_nm")
@@ -4269,6 +4349,7 @@ class ProductSpecificationsV1(StrictContractModel):
         return _sorted_or_unchanged(value, str)
 
     @model_validator(mode="after")
+    @_decimal_check
     def _consistent(self) -> ProductSpecificationsV1:
         if (self.outer_diameter_mm is None) == (self.outer_dimensions_mm is None):
             raise ValueError("publish exactly one of outer_diameter_mm and outer_dimensions_mm")
@@ -4446,6 +4527,7 @@ class PublicOpticalProductV2(StrictContractModel):
                                exclude=set(SUPPLY_FACT_FIELDS | PRESENTATION_FIELDS))
 
     @model_validator(mode="after")
+    @_decimal_check
     def _consistent(self) -> PublicOpticalProductV2:
         if self.form not in FORMS_BY_CATEGORY.get(self.category, frozenset()):
             raise ValueError(f"form {self.form} is not a {self.category} form")
@@ -5116,6 +5198,7 @@ class PublicOpticalCatalogV2(StrictContractModel):
         return _sorted_or_unchanged(value, str)
 
     @model_validator(mode="after")
+    @_decimal_check
     def _consistent(self) -> PublicOpticalCatalogV2:
         for label, items, key in (("optical_sku", self.products, "optical_sku"), ("material_id", self.materials, "material_id"),
                                   ("coating_id", self.coatings, "coating_id")):

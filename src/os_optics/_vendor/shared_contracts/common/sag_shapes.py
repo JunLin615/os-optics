@@ -18,10 +18,9 @@ sin(|m| theta)`` (``m < 0``), ``N R_n^0`` (``m = 0``):
 Each term is expanded once into integer monomials of ``(x / R, y / R)`` (``zernike_monomials``): ``rho^(2q) = (X^2 + Y^2)^q``,
 ``rho^m cos(m theta) = Re (X + i Y)^m`` and ``rho^m sin(m theta) = Im (X + i Y)^m``, so no trigonometric function is ever
 evaluated. The terms are not referenced to the vertex: a term with ``m = 0`` moves the point at ``(0, 0)`` by
-``value N R_n^0(0)`` and a coma term tilts the surface there. Piston and tilt (``n <= 1``) are not accepted: they state a
-pose, not a shape.
+``value N R_n^0(0)`` and a coma term tilts the surface there. Piston and tilt are constant and linear sag in this frame.
 
-XY polynomial (``kind = "XY_POLYNOMIAL"``). ``z = sum value (x / R)^i (y / R)^j`` over ``i + j >= 2``, ``R`` the normalization
+XY polynomial (``kind = "XY_POLYNOMIAL"``). ``z = sum value (x / R)^i (y / R)^j`` over ``i + j >= 0``, ``R`` the normalization
 radius; each coefficient is a length (mm).
 
 Biconic (``kind = "BICONIC"``). ``z = (c_x x^2 + c_y y^2) / (1 + S)``, ``S = sqrt(1 - (1 + k_x) c_x^2 x^2 - (1 + k_y) c_y^2 y^2)``,
@@ -65,7 +64,7 @@ NORMALIZATION_OF_INDEXING = {NOLL: RMS_ORTHONORMAL, FRINGE: PEAK_UNIT}
 MAX_RADIAL_ORDER = 20
 MAX_NOLL_INDEX = 231
 MAX_FRINGE_INDEX = 37
-#: The most terms one shape holds (all monomials of order 2 .. 20, or Noll 4 .. 231).
+#: The most terms one shape holds (all monomials of order 0 .. 20, or Noll 1 .. 231).
 MAX_SAG_TERMS = 231
 #: The most ``y_terms`` of a toroid: ``y^2`` .. ``y^16`` (the even-asphere column count plus the ``y^2`` term).
 MAX_TOROID_Y_TERMS = 8
@@ -156,9 +155,6 @@ def zernike_terms_problem(indexing: str, normalization: str, indices: Sequence[i
     for index in indices:
         if not 1 <= index <= limit:
             return f"{SAG_TERM_NOT_SUPPORTED}: {indexing} index {index} is outside 1 .. {limit}"
-        if zernike_order(indexing, index)[0] <= 1:
-            return (f"{SAG_TERM_NOT_SUPPORTED}: {indexing} index {index} is piston or tilt, which moves the surface as a whole: state it "
-                    "in the surface's pose")
     return None
 
 
@@ -170,8 +166,6 @@ def xy_terms_problem(powers: Sequence[tuple[int, int]]) -> str | None:
     for i, j in powers:
         if i < 0 or j < 0 or i + j > MAX_RADIAL_ORDER:
             return f"{SAG_TERM_NOT_SUPPORTED}: x^{i} y^{j} is outside the powers i, j >= 0, i + j <= {MAX_RADIAL_ORDER}"
-        if i + j < 2:
-            return f"{SAG_TERM_NOT_SUPPORTED}: x^{i} y^{j} is piston or tilt, which moves the surface as a whole: state it in the surface's pose"
     return None
 
 

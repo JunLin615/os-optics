@@ -522,11 +522,9 @@ def test_the_result_is_deterministic() -> None:
     ({"radius": "-80", "cylinder_axis": "X", "sag": noll("9.5", Z4="0.02")}, "SAG_SHAPE_COMBINATION_NOT_SUPPORTED"),
     ({"linear_sag_coefficient": "0.1", "sag": noll("9.5", Z4="0.02")}, "SAG_SHAPE_COMBINATION_NOT_SUPPORTED"),
     ({"radius": "-80", "sag": {"kind": "BICONIC", "radius_x_mm": "-60", "radius_y_mm": "-70"}}, "SAG_SHAPE_COMBINATION_NOT_SUPPORTED"),
-    ({"sag": noll("9.5", Z2="0.02")}, "SAG_TERM_NOT_SUPPORTED"),
     ({"sag": noll("9.5", Z232="0.02")}, "SAG_TERM_NOT_SUPPORTED"),
     ({"sag": {**noll("9.5", Z4="0.02"), "normalization": "PEAK_UNIT"}}, "SAG_NORMALIZATION_MISMATCH"),
     ({"sag": {**noll("9.5", Z4="0.02"), "indexing": "FRINGE"}}, "SAG_NORMALIZATION_MISMATCH"),
-    ({"sag": {"kind": "XY_POLYNOMIAL", "normalization_radius_mm": "9", "terms": [{"x_power": 1, "y_power": 0, "value_mm": "0.1"}]}}, "SAG_TERM_NOT_SUPPORTED"),
     ({"sag": {"kind": "XY_POLYNOMIAL", "normalization_radius_mm": "9", "terms": [{"x_power": 21, "y_power": 0, "value_mm": "0.1"}]}}, "SAG_TERM_NOT_SUPPORTED"),
     ({"sag": {"kind": "BICONIC", "radius_x_mm": "8", "radius_y_mm": "-70"}}, "SAG_OUTSIDE_DOMAIN"),
     ({"sag": {"kind": "TOROIDAL", "radius_y_mm": "-70", "radius_of_rotation_mm": "4"}}, "SAG_OUTSIDE_DOMAIN"),
@@ -830,7 +828,6 @@ def test_prescription_import_converts_units() -> None:
 
 
 @pytest.mark.parametrize("row, words", [
-    ("S2,ZERNIKE,-80,,,9,,9.5,Z2=0.02,,,", "SAG_TERM_NOT_SUPPORTED"),
     ("S2,ZERNIKE,-80,,,9,,,Z4=0.02,,,", "norm_radius"),
     ("S2,ZERNIKE,-80,,,9,,9.5,,,,", "sag_terms"),
     ("S2,ZERNIKE,-80,,,9,,9.5,Q4=0.02,,,", "sag_terms"),
@@ -895,3 +892,32 @@ def test_the_balls_that_hold_a_surface_reach_its_real_depth(name):
     a, b = 6.0 * np.cos(turn), 6.0 * np.sin(turn)
     for x, y, z in zip(a, b, ff.sag_at(face, a, b), strict=True):
         assert min(abs(float(centre[2]) - z) for centre, _ in balls) < 1e-12, (x, y)
+
+
+@pytest.mark.parametrize("shape", [
+    noll("10", Z1="0.1", Z2="0.025"),
+    {"kind": "XY_POLYNOMIAL", "normalization_radius_mm": "10",
+     "terms": [{"x_power": 0, "y_power": 0, "value_mm": "0.1"}, {"x_power": 1, "y_power": 0, "value_mm": "0.05"}]},
+])
+def test_constant_and_linear_sag_are_traced_once_in_the_declared_frame(shape):
+    canonical = lens_project(lens_model({"sag": shape}), lateral_mm=2)
+    written = copy.deepcopy(shape)
+    written["terms"].insert(0, dict(written["terms"][0], value_mm="0.100"))
+    document = lens_project(lens_model({"sag": written, "radius": "0"}), lateral_mm=2)
+    a, b = json_api.check_project(document), json_api.check_project(canonical)
+    assert a["ok"] and b["ok"], (a.get("error"), b.get("error"))
+    assert a["project"] == b["project"] and a["project_hash"] == b["project_hash"]
+    run = run_optical_project(document)
+    point, direction = chief_after(run)
+    assert point[0] == pytest.approx(THICKNESS + 0.1 + 0.005 * 2)
+    assert direction[1] > 0
+    assert run.result.manifest.trace_hash == run_optical_project(canonical).result.manifest.trace_hash
+    written["terms"][0]["value_mm"] = 0.11
+    assert not json_api.check_project(lens_project(lens_model({"sag": written})))["ok"]
+
+
+def test_view_normalizes_zero_axicon_and_radius():
+    from os_optics._vendor.shared_contracts.optical_view import OpticSurfaceV1
+
+    plain = dict(surface_id="S1", role="REFRACT", vertex_z_mm=0, clear_radius_mm=10)
+    assert OpticSurfaceV1(**plain, linear_sag_coefficient=0, radius_mm=0) == OpticSurfaceV1(**plain)

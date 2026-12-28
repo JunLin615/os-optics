@@ -312,8 +312,8 @@ comma):
 
 These columns belong to their types: on any other row they are refused (`VALUE_INVALID`). A shape does not combine with
 `cylinder_axis` or `linear_sag`, and a biconic or a toroid does not take `a4` .. (`UNSUPPORTED_FEATURE`,
-`SAG_SHAPE_COMBINATION_NOT_SUPPORTED`). Piston and tilt terms and a profile undefined in the clear aperture are refused
-with their reason codes (`SAG_TERM_NOT_SUPPORTED`, `SAG_OUTSIDE_DOMAIN`). A Zernike surface whose clear aperture reaches
+`SAG_SHAPE_COMBINATION_NOT_SUPPORTED`). Piston and tilt terms give constant and linear sag in the surface frame.
+A profile undefined in the clear aperture is refused (`SAG_OUTSIDE_DOMAIN`). A Zernike surface whose clear aperture reaches
 beyond its normalization radius is imported: the stated terms are evaluated there (`ρ > 1`), and a run states the reach
 on the surface (`surface_profiles[].aperture_reach_mm`). The `.zmx` `TOROIDAL` and `BICONIC` conventions apply. The
 `radius` is the Y section.

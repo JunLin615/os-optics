@@ -130,15 +130,13 @@ Ray `r(t) = o + t d̂`, `|d̂| = 1`, `t > t_min`.
     polynomial at `ρ > 1`; `surface_profiles[].aperture_reach_mm` states the
     reach). `NOLL` indexing pairs with `RMS_ORTHONORMAL` (R. J. Noll,
     J. Opt. Soc. Am. 66, 207, 1976: unit RMS over the unit disc, `Z₄ = √3 (2ρ² − 1)`,
-    `Z₆ = √6 ρ² cos 2θ`, index 4–231, radial order ≤ 20), `FRINGE` with `PEAK_UNIT`
+    `Z₆ = √6 ρ² cos 2θ`, index 1–231, radial order ≤ 20), `FRINGE` with `PEAK_UNIT`
     (the 37-term Fringe ordering: unit peak, `Z₄ = 2ρ² − 1`, `Z₅ = ρ² cos 2θ`, index
-    4–37). The terms are not referenced to the vertex: an `m = 0` term moves the
+    1–37). The terms are not referenced to the vertex: an `m = 0` term moves the
     point on the axis by its value at `ρ = 0` and a coma term tilts the surface
     there, as in a sequential ray-tracer's Zernike sag surface; the result states
-    `vertex_sag_mm`. The clear aperture lies inside `R`
-    (`SAG_APERTURE_BEYOND_NORMALIZATION`). Beyond `R` (a rim, a flange) the same
-    polynomial continues.
-  - XY polynomial: `z += Σ value (a/R)^i (b/R)^j`, `2 ≤ i + j ≤ 20`, each coefficient
+    `vertex_sag_mm`. Beyond `R` the same polynomial continues.
+  - XY polynomial: `z += Σ value (a/R)^i (b/R)^j`, `0 ≤ i + j ≤ 20`, each coefficient
     a length.
   - Biconic: `z = (c_x a² + c_y b²) / (1 + √(1 − (1+k_x) c_x² a² − (1+k_y) c_y² b²))`.
   - Toroid: the curve `z_y(b) = c b² / (1 + √(1 − (1+k) c² b²)) + Σ α_i b^(2i)` turned
@@ -146,8 +144,13 @@ Ray `r(t) = o + t d̂`, `|d̂| = 1`, `t > t_min`.
     `z = z_y + p a² / (1 + √(1 − p² a²))`, `p = 1 / (R − z_y)`, the cancellation-free
     form of `R − sign(R) √((R − z_y)² − a²)`. Without `R` the curve is extruded along `a`.
   - Zernike and XY add to the surface's radius, conic and aspheric terms; biconic
-    and toroid replace them. Piston and tilt state a pose and are refused
-    (`SAG_TERM_NOT_SUPPORTED`), as are a mismatched indexing and normalization
+    and toroid replace them. Piston and tilt add constant and linear sag in the
+    surface frame. A tilt leaves the aperture fixed, which rotating the whole
+    surface would generally change. A repeated coefficient of the same index or
+    powers counts once when its exact decimal value agrees. Conflicting values
+    are refused. A zero vertex radius denotes the plane base profile and a zero
+    axicon coefficient contributes no cone. See the [surface tests](../../tests/test_freeform_surfaces.py).
+    The contract refuses a mismatch between indexing and normalization
     (`SAG_NORMALIZATION_MISMATCH`), any shape with `cylinder_axis` or an axicon term
     (`SAG_SHAPE_COMBINATION_NOT_SUPPORTED`) and a profile undefined somewhere in the
     clear aperture (`SAG_OUTSIDE_DOMAIN`).
@@ -2067,6 +2070,8 @@ usually just before it) and the excitation's vacuum wavelength `lambda_ex`.
    and the sample then emits nothing.
 2. Photon numbers: the excitation photon rate is `N_ex = P_ex lambda_ex / (h c)` (exact SI `h`, `c`).
    * Fluorescence: the absorbed share is `a = 1 - 10^-A` from the decadic `absorbance` `A`, or `absorbed_fraction` as stated.
+     When both are supplied, the reader keeps absorbance if the fraction agrees within four ulps of
+     `-expm1(-A ln 10)` and rejects a contradiction.
      The model holds for a thin, optically dilute sample: `A` at most 0.1, `a` at most `1 - 10^-0.1` (0.2057), the usual
      limit of quantitative fluorescence (absorbance below 0.1, IUPAC Technical Report, Brouwer, Pure Appl. Chem. 83 (2011)
      2213). Across such a sample the excitation falls by at most 21 %, so the whole sample emits; a denser sample emits from a

@@ -271,6 +271,11 @@ class OpticSurfaceV1(StrictContractModel):
     obstruction_radius_mm: float | None = Field(None, gt=0)
     focal_length_mm: float | None = None
 
+    @field_validator("linear_sag_coefficient", "radius_mm")
+    @classmethod
+    def _zero_is_absent(cls, value: float | None) -> float | None:
+        return None if value == 0.0 else value
+
     @model_validator(mode="after")
     def _check(self) -> OpticSurfaceV1:
         numbers = [v for v in (self.vertex_z_mm, self.radius_mm, self.conic, self.clear_radius_mm, self.obstruction_radius_mm,
@@ -301,8 +306,6 @@ class OpticSurfaceV1(StrictContractModel):
             raise ValueError(f"surface {self.surface_id}: obstruction_radius_mm is a central disc smaller than an aperture stop's circular opening")
         if (self.focal_length_mm is not None and self.role is not OpticSurfaceRoleV1.THIN_LENS) or self.focal_length_mm == 0:
             raise ValueError(f"surface {self.surface_id}: only a thin lens plane has a focal_length_mm, and it is non-zero")
-        if self.linear_sag_coefficient == 0:
-            raise ValueError(f"surface {self.surface_id}: omit linear_sag_coefficient for a surface without an axicon term")
         if self.conic is not None and self.radius_mm is None:
             raise ValueError(f"surface {self.surface_id}: a conic profile needs radius_mm")
         if self.cylinder_axis is not None and self.radius_mm is None and self.linear_sag_coefficient is None:

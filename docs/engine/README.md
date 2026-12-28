@@ -504,7 +504,14 @@ for a tabulated thin lens or a Faraday rotator also as an Engine issue in `issue
 trace, and the run reports them per element and surface. An input the simulation does not read -- a `selected_parameters` entry that is not an attenuator
 position, an entry of the Project's `materials` list -- is listed as `INPUT_NOT_SIMULATED` (`details.field`,
 `details.key`): the run's results are those of the Project without it, and its summary and manifest carry the same list
-(`inputs_not_simulated`). A declared `system_aperture` (of the Project or of the configuration checked) that a Gaussian-beam
+(`inputs_not_simulated`). The component’s `optical_role` is a compatibility constraint.
+[Lowering](../../src/os_optics/local/lowering.py) checks the declared model kind
+(`OPTICAL_MODEL_ROLE_MISMATCH`) or product category and form (`PRODUCT_ROLE_MISMATCH`).
+The role selects no optical law. [Declared model tests](../../tests/test_declared_models.py) also check
+that the [catalog validators](../../src/os_optics/_vendor/shared_contracts/design_catalog/optical_catalog.py)
+use `DECIMAL_CONTEXT` even under a caller’s low-precision decimal context.
+
+A declared `system_aperture` (of the Project or of the configuration checked) that a Gaussian-beam
 field source does not propagate along -- its beam axis has a design Z component of at most `FIELD_AXIS_TOLERANCE`
 (`local/advisories.py`), as after a rigid turn of the design, which moves no system aperture -- is
 `SYSTEM_APERTURE_AXIS_MISMATCH` (location `system_aperture`; `details.source_ids`, `details.beam_axes`,

@@ -1259,8 +1259,8 @@ class ZernikeSagTerm(StrictModel):
 class ZernikeSag(StrictModel):
     """Zernike sag added to the surface's radius, conic and aspheric terms: ``z += sum value_mm Z_index(rho, theta)``,
     ``rho = sqrt(a^2 + b^2) / normalization_radius_mm``, ``a = rho cos(theta) normalization_radius_mm``. ``NOLL`` pairs with
-    ``RMS_ORTHONORMAL`` (unit RMS over the unit disc, index 4 .. 231), ``FRINGE`` with ``PEAK_UNIT`` (unit peak, index 4 .. 37).
-    The terms are not referenced to the vertex. Piston and tilt are refused (``SAG_TERM_NOT_SUPPORTED``). The polynomial is
+    ``RMS_ORTHONORMAL`` (unit RMS over the unit disc, index 1 .. 231), ``FRINGE`` with ``PEAK_UNIT`` (unit peak, index 1 .. 37).
+    The terms are not referenced to the vertex. Piston and tilt add constant and linear sag. The polynomial is
     defined at every radius: an aperture beyond the normalization radius evaluates the stated terms there (``rho > 1``; the
     reach is stated in ``SurfaceProfileEvidence.aperture_reach_mm``)."""
 
@@ -1279,7 +1279,7 @@ class XySagTerm(StrictModel):
 
 class XyPolynomialSag(StrictModel):
     """XY polynomial sag added to the surface's radius, conic and aspheric terms: ``z += sum value_mm (a / R)^x_power
-    (b / R)^y_power``, ``R = normalization_radius_mm``, ``2 <= x_power + y_power <= 20``.
+    (b / R)^y_power``, ``R = normalization_radius_mm``, ``0 <= x_power + y_power <= 20``.
 
     Check the powers on a vendor drawing. For a1, a2, a3 multiplying r^2, r^4, r^6, set R = 1 mm and give
     (2, 0) and (0, 2) equal values a1 in mm after unit conversion. Put a2 and a3 in A4 and A6. Copying the three

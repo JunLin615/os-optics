@@ -61,7 +61,7 @@ def test_the_codes_are_stable():
                                  "ELEMENT_AOI_OUTSIDE_RANGE", "MATERIAL_DATA_OUTSIDE_RANGE", "COATING_DATA_OUTSIDE_RANGE",
                                  "BEAM_PARTIALLY_INTERCEPTED", "RAY_LEFT_ELEMENT_THROUGH_EDGE", "RAY_CROSSES_ELEMENT_BODY",
                                  "ELEMENT_MET_FROM_BEHIND", "MODEL_FIELD_ANGLE_EXCEEDED", "MODEL_BEAM_SIZE_EXCEEDED",
-                                 "MODEL_POLARIZATION_NOT_VALIDATED")
+                                 "MODEL_POLARIZATION_NOT_VALIDATED", "SAMPLE_OUTSIDE_THIN_LIMIT")
     assert AOI_TOLERANCE_DEG == 1e-6
 
 
