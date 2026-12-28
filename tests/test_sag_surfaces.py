@@ -14,6 +14,8 @@ from decimal import Decimal, localcontext
 import numpy as np
 import pytest
 
+from surface_fact_helpers import assert_facts
+
 from os_optics import EngineConfiguration, ValidationRequest, builders as B
 from os_optics.config import DEFAULT_NUMERICAL_CONFIG as CFG
 from os_optics.contracts import (
@@ -741,7 +743,7 @@ def test_a_projected_u_axis_is_stated_in_a_notice_with_the_angle_removed():
     assert notice.status.value == "NOT_APPLICABLE" and notice.location == "component:E/surface:s"
     assert notice.numerical_context["tilt_deg"] == pytest.approx(expected, rel=1e-12)
     assert notice.numerical_context["tolerance_rad"] == CFG.unit_vector_tol
-    assert f"u_axis lies {expected:.6g} deg out of the surface plane" in notice.message
+    assert_facts(notice, axis_field="u_axis", tilt_deg=pytest.approx(expected, rel=1e-12), tolerance_rad=CFG.unit_vector_tol)
     assert _notices(sag("s", c=0.1, u_axis=(1.0, 0.0, 1e-12), aperture=CircularAperture(radius_mm=5.0))) == []
     assert _notices(sag("s", c=0.1, u_axis=(1.0, 0.0, 0.0), aperture=CircularAperture(radius_mm=5.0))) == []
     # (a run carries it among its issues, as a notice)
@@ -768,7 +770,7 @@ def test_a_projected_aperture_u_axis_of_a_plane_is_stated_in_the_same_notice():
     expected = math.degrees(math.asin(0.3 / math.sqrt(2.09)))
     assert notice.status.value == "NOT_APPLICABLE" and notice.location == "component:E/surface:p"
     assert notice.numerical_context["tilt_deg"] == pytest.approx(expected, rel=1e-12)
-    assert f"aperture_u_axis lies {expected:.6g} deg out of the surface plane" in notice.message
+    assert_facts(notice, axis_field="aperture_u_axis", tilt_deg=pytest.approx(expected, rel=1e-12), tolerance_rad=CFG.unit_vector_tol)
     assert notices((2.0, 0.0, 2e-12)) == [] and notices((1.0, 1.0, 0.0)) == []
 
 

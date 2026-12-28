@@ -338,13 +338,14 @@ def _modulator_on_plane(surf: co.PlaneSurface, ap: ApertureG, m: ModulatorG, nor
     return replace(m, on_normal=on, off_normal=off, tilt_axis=axis)
 
 
-def _refuse_mesh(surf: co.MeshSurface, why: str, loc: str, action: str, **context: object) -> None:
+def _refuse_mesh(surf: co.MeshSurface, why: str, loc: str, action: str, refusal: str, **context: object) -> None:
     approximation = surf.approximation.kind + ("" if surf.approximation.max_chord_deviation_mm is None
                                                else f", chord deviation {surf.approximation.max_chord_deviation_mm:g} mm")
     raise ModelScopeRefusal(
         ErrorCode.FACET_SURFACE_NOT_TRACED,
         f"surface {surf.surface_id} is a facet surface ({len(surf.triangles)} triangles, {approximation}) the trace does not take: {why}",
-        location=loc, suggested_action=action, **context)
+        location=loc, suggested_action=action, refusal=refusal, triangle_count=len(surf.triangles),
+        approximation=surf.approximation.kind, max_chord_deviation_mm=surf.approximation.max_chord_deviation_mm, **context)
 
 
 #: The most fitted faces a FACET_FACE_FITTED notice names (it counts them all).
@@ -391,11 +392,11 @@ def _lower_mesh(owner: str, surf: co.MeshSurface, pose: Pose, cfg: NumericalConf
                      f"{surf.medium_negative}: a solid of {surf.medium_negative} is bounded by closed facets, and light that enters "
                      "through an open sheet has no face to leave by", loc,
                      "close the facet surface around the solid (closed true, every edge on two facets), or give the open sheet "
-                     "the same medium on both sides (a reflecting or absorbing sheet)")
+                     "the same medium on both sides (a reflecting or absorbing sheet)", "OPEN_REFRACTING_SHEET")
     crystals = sorted(m for m in {surf.medium_positive, surf.medium_negative} if library.uniaxial(m) is not None)
     if crystals:
         _refuse_mesh(surf, f"the uniaxial crystal {crystals[0]} lies on a side of its facets: crystal faces are traced on declared "
-                     "plane surfaces", loc, "state the crystal's faces as plane surfaces", material=crystals[0])
+                     "plane surfaces", loc, "state the crystal's faces as plane surfaces", "CRYSTAL", material=crystals[0])
     vertices = tuple(tuple(float(x) for x in v) for v in surf.vertices_mm)
     patches = planar_patches(vertices, surf.triangles, surf.facet_group_of())
     # (each patch is a plane every trace step tests: the run's compute budget bounds them)
@@ -404,14 +405,14 @@ def _lower_mesh(owner: str, surf: co.MeshSurface, pose: Pose, cfg: NumericalConf
                      "takes on one surface (compute_budget.max_mesh_patches)", loc,
                      "merge coplanar facets, tessellate the surface more coarsely within its stated chord deviation, or raise "
                      f"compute_budget.max_mesh_patches to at least {len(patches)} (set_compute_budget; every trace step then "
-                     "tests that many planes)", patch_count=len(patches), limit=cfg.max_mesh_patches,
+                     "tests that many planes)", "PATCH_BUDGET", patch_count=len(patches), limit=cfg.max_mesh_patches,
                      setting="max_mesh_patches")
     if surf.closed:
         problem = solid_problem(vertices, surf.triangles, [p.triangles for p in patches])
         if problem is not None:
             _refuse_mesh(surf, f"its facets do not bound one solid: {problem}", loc,
                          "state each solid's surface once (shells that do not touch or cross; the surface of a cavity facing into "
-                         "it), or state touching or overlapping parts as separate components")
+                         "it), or state touching or overlapping parts as separate components", "TOPOLOGY", problem=problem)
     notice = _fitted_face_notice(owner, surf, vertices, patches, loc)
     if notice is not None and notices is not None:
         notices.append(notice)
@@ -726,7 +727,7 @@ def _u_axis_notice(surf: co.SagSurface | co.PlaneSurface, tilt_rad: float, cfg: 
         f"surface {surf.surface_id}: {field} lies {degrees:.6g} deg out of the surface plane. {what} is its "
         "projection onto that plane.",
         location=loc, suggested_action=f"state {field} perpendicular to the surface normal",
-        tilt_deg=degrees, tolerance_rad=cfg.unit_vector_tol)
+        axis_field=field, tilt_deg=degrees, tolerance_rad=cfg.unit_vector_tol)
 
 
 def _lower_sag(owner: str, surf: co.SagSurface, pose: Pose, cfg: NumericalConfig, inter: InteractionG, loc: str,
@@ -856,7 +857,7 @@ def _lower_pattern(spec: ExtendedEmitter, cfg: NumericalConfig, library: Materia
             + (f" (realization {where})" if pattern.realizations > 1 else "")
             + f"; its rays need at most {MAX_PHASE_STEP_RAD:.4g} rad (four grid points per 2 pi of phase), so this source is not traced",
             location=loc, suggested_action="Resample the stated field on a finer grid and check largest_phase_step_rad.",
-            largest_phase_step_rad=worst_step, **context))
+            largest_phase_step_rad=worst_step, phase_step_limit_rad=MAX_PHASE_STEP_RAD, realization=where, **context))
     if worst_sine >= 1.0:
         return replace(pattern, out_of_scope=make_issue(
             ErrorCode.SOURCE_FIELD_EVANESCENT, Status.OUT_OF_MODEL_SCOPE,

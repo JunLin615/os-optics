@@ -125,7 +125,7 @@ def facet_edge(cfg: NumericalConfig, accounting: TraceAccounting, pk: _Packet, s
         pk.gstate = pk.gstate.invalidated(
             ErrorCode.FACET_EDGE_DIVIDES_BEAM,
             f"the edge of the facet patch {surf.surface_id} divides the beam ({share:.3g} of its power falls beyond the edge): the "
-            "part on the patch is not a Gaussian beam")
+            "part on the patch is not a Gaussian beam", loss_fraction=share, facet_surface=surf.facet.mesh_id)
     if accounting.negligible(pk, lost):
         return
     accounting.issue(make_issue(
