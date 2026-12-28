@@ -193,6 +193,12 @@ class KMount(KMember):
         return post.top_thread == self.post_thread and (
             self.compatible_post_skus is None or post.identity in self.compatible_post_skus)
 
+    @property
+    def seat_stop_varies(self) -> bool:
+        """A range can be intersected, but differing stops provide no common axial placement."""
+        return (self.lens_seat is None and self.cube_seat is None
+                and "seat_stop_x_mm" in self.conservative_parameters)
+
 
 @dataclass(frozen=True, kw_only=True)
 class KGimbal(KMember):

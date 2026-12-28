@@ -2363,6 +2363,12 @@ hardware, and the head revision's recorded `derive_options` (customer table, bea
 customer-owned optics; the search budget comes from the current policy). A flag given overrides that one setting, a table
 flag one field of the recorded table, and `--no-inherit` uses only the flags given. Standard error names the settings kept.
 
+For a mount using an axial stop, a conservative profile listing `seat_stop_x_mm` among its varying parameters
+has no common placement. Derivation rejects it with `MOUNT_SEAT_STOP_VARIES`, including when pinned. Manual
+selection reports the same rule as an `INTERFACE_MISMATCH` error. A missing stop normally means centred placement,
+but cannot resolve a declared disagreement. A shared thickness interval or minimum aperture remains usable
+when the seat is common. Separate variant identities carry their own placement, fit and clearance data.
+
 The plan check judges each chain's mount against the Project's nominal beam as derive does (`_oblique_findings` in
 `assembly_plan/interfaces.py`): the beam visits of the context's beam axes give each optic's worst incidence and offset
 (`kernel.resolve._incidences`), and `kernel.resolve.oblique_status` judges the mount's bore there. A bore that clips the

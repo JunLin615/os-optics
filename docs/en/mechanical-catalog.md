@@ -15,6 +15,8 @@ Version `1.0` supports integrated fork bases. Version `1.1` also supports a step
 
 When a part number represents multiple hardware variants, the document gives one profile marked `CONSERVATIVE`. The profile uses the largest envelope, the smallest clear aperture and travel, and the narrowest thickness and insertion ranges. The parameters that differ between products are listed in `profile.conservative_parameters`.
 
+An axial stop sets the mounting position. When `profile.conservative_parameters` lists `seat_stop_x_mm`, the variants have no common stop. Automatic selection skips that mount (`MOUNT_SEAT_STOP_VARIES`). A manual swap reports `INTERFACE_MISMATCH` with the same rule. Use a distinct part number for each supported variant, keeping its seat, thickness range, aperture, bore depths and support geometry together. Omit the stop for a centred mount only when the centred position applies to all members.
+
 Version `1.2` extends the engineering fields while keeping `1.0` and `1.1` readable. Supported OpenSci `1.2` releases can be synchronized or imported. For preview data such as translation stages, laser clamps, iris diaphragms, tube clamps and mount lens seats, pass a local document explicitly with `--mechanical FILE`. The stored-release path rejects those previews in version `1.2`.
 
 Version `1.3` adds a `collision` profile to every OpenSci part. Each profile gives the quality of the evidence, the bounds in millimetres and the simplified bodies available for checking. Only `solid` parts qualify for ordinary static support selection. The Engine excludes `screen` (screening only) and `unverified` parts from that selection. A trial catalog can include restricted previews. See [assembly plans](assembly-plan.md) for the scope of the check.

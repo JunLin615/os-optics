@@ -43,7 +43,7 @@ from kernel_fixture import (
     look,
     mirror,
     mount,
-    optic,
+    optic as make_optic,
     reference_request,
     renamed,
     screen,
@@ -557,7 +557,7 @@ def test_a_mount_that_passes_the_oblique_beam_only_on_assumed_aperture_data_is_d
     front-seated ring is still used (the centre line clears the optic-sized bore). Both require disclosure.
     Only a member with a recorded aperture can establish transmission."""
 
-    small = optic("OS-OPT-TEST-FLT-DICHROIC-D12", "BEAMSPLITTER_PLATE", size=12.7, thickness=3.2, axial=(-3.2, 0.0))
+    small = make_optic("OS-OPT-TEST-FLT-DICHROIC-D12", "BEAMSPLITTER_PLATE", size=12.7, thickness=3.2, axial=(-3.2, 0.0))
     front_seated = mount("RING12F", "FIXED", size=12.7, centre=15.0, envelope=((-3.8, -8.9, 0.0), (3.8, 8.9, 23.9)), tmax=5.2, seat=3.1)
     mid_seated = mount("RING12M", "FIXED", size=12.7, centre=22.0, envelope=((-3.8, -8.9, 0.0), (3.8, 8.9, 44.0)), tmax=4.2)
     dm = OpticRequest("DM1", small.optical_sku, "splitter", (0.0, 0.0, 0.0), look((-SQRT_HALF, SQRT_HALF, 0.0)), (), small)
@@ -583,6 +583,22 @@ def test_a_mount_that_passes_the_oblique_beam_only_on_assumed_aperture_data_is_d
     alone = resolve_assembly(request, catalog(mounts=(front_seated,)))
     assert chain(alone, "DM1").mount == "OS-MECH-TEST-MOUNT-RING12F"
     assert "c1.mount.oblique_beam_clearance" in alone.assumptions
+
+
+@pytest.mark.parametrize("stop", [None, 3.1], ids=["centred-default", "one-members-stop"])
+def test_a_shared_mount_with_different_seat_stops_cannot_supply_one_pose(stop):
+    """Neither centring the lens nor taking one member's stop identifies the hardware to install."""
+    shared = renamed(FIXED, "OS-MECH-TEST-MOUNT-SHARED", seat_stop_x_mm=stop, profile="CONSERVATIVE",
+                     conservative_parameters=("seat_stop_x_mm",))
+    request = AssemblyResolutionRequestV2(optics=(lens(),))
+    refused = refusal_of(request, catalog(mounts=(shared,)))
+    assert refused.details["suggestion"]["near_misses"] == ["MOUNT_SEAT_STOP_VARIES"]
+    common = renamed(FIXED_ALT, "OS-MECH-TEST-MOUNT-COMMON", profile="CONSERVATIVE",
+                     conservative_parameters=("envelope", "holds.thickness_max_mm"))
+    result = resolve_assembly(request, catalog(mounts=(shared, common)))
+    assert chain(result, "L1").mount == common.identity
+    assert result.part("rp:c1:mount").pose.position[2] == pytest.approx(
+        result.part("rp:c1:optic").pose.position[2] - common.centre_height_mm)
 
 
 def test_a_layout_fallback_inside_a_linked_lens_pair_carries_the_pairs_pitch():
