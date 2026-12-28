@@ -93,6 +93,34 @@ ISSUE_FACTS: Mapping[ErrorCode, tuple[IssueFact, ...]] = {
         IssueFact("aoi_deg", "deg", "angle of incidence on the polarizing element"),
         IssueFact("warn_deg", "deg", "angle above which the thin-element polarization model is reported (retarder_warn_aoi_deg)"),
     ),
+    ErrorCode.SAG_SHAPE_COMBINATION_NOT_SUPPORTED: (
+        IssueFact("sag_kind", None, "two-variable shape family"),
+        IssueFact("incompatible_fields", None, "surface fields that conflict with the stated shape"),
+    ),
+    ErrorCode.SAG_NORMALIZATION_MISMATCH: (
+        IssueFact("indexing", None, "Zernike indexing convention"),
+        IssueFact("normalization", None, "declared coefficient normalization"),
+        IssueFact("expected_normalization", None, "coefficient normalization required for this indexing"),
+    ),
+    ErrorCode.SAG_TERM_NOT_SUPPORTED: (
+        IssueFact("term_family", None, "NOLL, FRINGE or XY_POLYNOMIAL"),
+        IssueFact("term", None, "one Zernike index or the ordered pair of XY powers"),
+        IssueFact("term_min", None, "minimum permitted value of each entry"),
+        IssueFact("term_max", None, "maximum permitted index or sum of powers"),
+        IssueFact("term_problem", None, "DUPLICATE or OUT_OF_RANGE"),
+    ),
+    # No issue is emitted. Zernike terms extend beyond normalization and surface_profiles records the aperture reach.
+    ErrorCode.SAG_APERTURE_BEYOND_NORMALIZATION: (),
+    ErrorCode.SAG_OUTSIDE_DOMAIN: (
+        IssueFact("sag_kind", None, "two-variable shape family"),
+        IssueFact("u_mm", "mm", "first transverse coordinate where the profile is undefined"),
+        IssueFact("v_mm", "mm", "second transverse coordinate where the profile is undefined"),
+        IssueFact("region", None, "CLEAR_APERTURE or PROFILE_EDGE"),
+    ),
+    ErrorCode.SAG_INTERSECTION_NOT_CONVERGED: (
+        IssueFact("non_converged_rays", None, "ray intersections traced as misses after failed refinement"),
+        IssueFact("max_iterations", None, "most refinement steps used at this surface"),
+    ),
     ErrorCode.CRYSTAL_LAYER_INTERFERENCE: (
         IssueFact("layer_thickness_mm", "mm", "thickness of the layer between the two parallel crystal faces"),
         IssueFact("round_trip_path_mm", "mm", "optical path difference between successive passages of the layer"),
