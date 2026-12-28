@@ -126,10 +126,25 @@ done
 
 Use `--fixtures branching --repeats 3` for a smaller check. Each of the three pairs starts two fresh processes, one at
 a time, in base/head, head/base, then base/head order. The workers time the same scripts and fixtures with fixed
-numerical-library thread settings. The command exits 1 when a fixture's `complete` or `readings` median ratio is
+numerical-library thread settings. The command exits 1 when a fixture's `complete`, `readings` or `write_run_files` median ratio is
 strictly above 1.10 in at least two pairs. Exit 2 means the comparison is invalid, for example because an environment
 or an effective evaluation budget differs or a worker failed. `run_optical_project` and per-phase timings are
 diagnostic. Phase times include nested phases and the report identifies which phases were entered by each build.
+
+The `write_run_files` row times the same operation as “write run files” in the ordinary report. It prepares one
+run outside the clock, writes to a fresh directory for each sample and excludes directory cleanup.
+On Linux with CPython 3.14 at `2538b17`, five writes per fixture gave the following medians in milliseconds.
+Each column was timed separately. The last three columns are included in commit.
+
+| Fixture | Total | Open and protect destination | Stage and hash | Commit | Keep previous manifest | Move files | Find stale temporary files |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| branching | 26.642 | 0.453 | 25.513 | 0.310 | 0.061 | 0.071 | 0.047 |
+| emitter | 32.022 | 0.461 | 31.063 | 0.317 | 0.060 | 0.073 | 0.048 |
+
+Opening checks links and protects existing user files. Staging serializes each artifact and records its digest.
+The manifest checks preserve recovery evidence if an earlier commit was interrupted. Moves put the new manifest
+last. Cleanup only removes temporary files at recognized run names. These measurements describe the current
+cost on empty destinations. Compare matched builds to measure a change.
 
 In comparison JSON, `pairs` contains the worker metadata, raw samples, phase samples and execution records.
 `rows` carries the gate status, per-pair medians, ratios and phase deltas. `fixture_sha256` identifies the common input

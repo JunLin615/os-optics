@@ -5,7 +5,9 @@
         [--json FILE] [--markdown FILE]
     python benchmarks/bench_evaluation.py --compare BASE_PYTHON [--fixtures a,b] [--repeats N] [--json FILE]
 
-Comparison runs three interleaved pairs of fresh processes. Each fixture's complete and readings latencies are gated.
+Comparison runs three interleaved pairs of fresh processes. Each fixture's complete, readings and write_run_files
+latencies are gated. The write uses one prepared run and a fresh destination per sample, as in the ordinary report.
+A median strictly above 1.10 times the base in at least two of the three pairs flags that row.
 Stop exercises use complete local JSON API runs and time caller cancellation from the request to RUN_STOPPED.
 
 Fixtures (``benchmarks/evaluation/``, catalog-free Project documents):
@@ -120,7 +122,7 @@ FIXTURES = ("double_gauss", "double_gauss_field", "branching", "emitter")
 #: Fixtures measured when named (``--fixtures``), not by default: an evaluation of seconds per sample.
 ON_REQUEST_FIXTURES = ("aspheric_lens",)
 STOP_FIXTURES = ("branching", "emitter", "double_gauss_field")
-SCOPES = ("complete", "readings", "run_optical_project")
+SCOPES = ("complete", "readings", "run_optical_project", "write_run_files")
 PAIR_ORDERS = (("base", "head"), ("head", "base"), ("base", "head"))
 REGRESSION_RATIO = 1.10
 WORKER_TIMEOUT_S = 600
@@ -218,6 +220,11 @@ def execution_text(state: dict) -> str:
 
 
 def fixture_samples(project: dict, scope: str, repeats: int):
+    if scope == "write_run_files":
+        run = run_optical_project(project)
+        for seconds in write_seconds(run, repeats):
+            yield seconds, run, {}, {}
+        return
     for _ in range(repeats):
         if scope == "run_optical_project":
             yield (*timed(lambda: run_optical_project(project)), {})
