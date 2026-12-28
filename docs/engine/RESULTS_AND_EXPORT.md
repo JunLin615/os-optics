@@ -2015,6 +2015,15 @@ unlisted-power bound does not apply to these sampled paths.
 detector (`os-optics schema detector-model`). Every parameter is optional; what is not stated leaves the quantities that need it `UNAVAILABLE`, naming them in `missing`, and the others unchanged (`PHYSICS_SCOPE.md`, P10e, has the table).
 State `0` for a dark current or a read noise you take as negligible.
 
+The optional detector `work_limits` object sets `pixel_count` per axis and `qe_rows` for the
+quantum efficiency table, both defaulting to 4096. This applies to detector models inside other
+requests too. A stated count above its limit fails validation. When counts are fitted to the map
+and exceed the limit, pixel quantities stay unavailable and the message names the override.
+An OK response includes the chosen limits when supplied. Each float64 pixel map takes
+8 × U × V bytes, plus separate integration weights and other buffers. In the
+[4098 × 1 detector example](../../tests/test_detector_response.py), one map took 32,784 bytes.
+The wavelength and efficiency arrays for 4097 rows took 65,552 bytes combined.
+
 The reply holds `status`, `inputs` (each parameter as stated, with its source, or `UNAVAILABLE`), `pixels` (the array: `u_mm`, `v_mm`, `shape`, rows are v, `active_width_mm`, `integration`), `quantities` (each with `status`, `unit`, `basis`, and `value` or `values` per pixel),
 `unavailable_quantities` and `totals`. An irradiance document with two different maps needs `composition` (`COHERENT` or `INCOHERENT`). A document without a map gives `status` `UNAVAILABLE`, `IRRADIANCE_UNAVAILABLE` with the `upstream_reason`. A document of status `OK` that lacks a member the response reads (`grid` with `u_mm` and `v_mm`, a map of `len(v_mm)` rows of `len(u_mm)` values) or holds one of the wrong form is refused with `IRRADIANCE_INVALID`, the member named (the command exits 64).
 
