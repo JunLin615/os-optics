@@ -320,6 +320,8 @@ project.setdefault("targets", []).extend(sampled)
 `results targets` 的 `mtf` 列出每个样本的条件，`mtf_summary` 给出最小带符号余量及缺失点。
 只要存在已知不合格点就返回 `UNMET`，否则缺失样本返回 `INDETERMINATE`，全部通过才返回 `MET`。
 运行清单的 `mtf_targets` 保存各采样结果。
+中点通过 `left_knot_id` 和 `right_knot_id` 关联两端节点。修改节点后请重新生成曲线。
+中点与端点不一致时无法判定。`mtf_summary.uncovered_intervals` 列出样本缺失或无法判定的区间。
 
 要查看 50 或 100 线对/毫米处的 MTF，可在 `results imaging` 后加 `--format text`。
 每个通过 `values_ref` 引用数组的物理量占一行，显示状态和采样点数。MTF 和 OTF 曲线还显示频率范围，

@@ -124,7 +124,8 @@ MTF_METRICS = {"mtf_tangential": "1", "mtf_sagittal": "1"}
 DESCRIPTORS: tuple[MetricDescriptor, ...] = (
     *(MetricDescriptor(name=name, unit=unit, kind="observation",
                        definition=f"Diffraction MTF, {name[4:]}, at frequency_lp_per_mm in a Project run.",
-                       selectors=("observation_id", "source_id", "wavelength_nm", "parameters.frequency_lp_per_mm"),
+                       selectors=("observation_id", "source_id", "wavelength_nm", "parameters.frequency_lp_per_mm",
+                                  "parameters.left_knot_id", "parameters.right_knot_id"),
                        reference_frame="Beam-normal image plane, last crossing, centroid reference",
                        model_basis="Direct sample from results imaging (mtf_only), one source and wavelength.",
                        validity="Requires Project model scope and a known, converged diffraction sample.")

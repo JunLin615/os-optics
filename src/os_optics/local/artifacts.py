@@ -317,8 +317,10 @@ def recorded_status(record: Any, model_scope_issues: Any) -> dict[str, Any]:
 
 
 def _mtf_targets(result):
-    return [t.model_dump(mode="json") for t in result.targets
-            if t.numerical_context and "frequency_lp_per_mm" in t.numerical_context]
+    from ..validation.descriptors import MTF_METRICS
+
+    # Invalid selectors leave the requirement INDETERMINATE without numerical context.
+    return [t.model_dump(mode="json") for t in result.targets if t.metric in MTF_METRICS]
 
 
 def _manifest(run: LocalOpticalRun, files: Mapping[str, tuple[int, str]]) -> dict[str, Any]:

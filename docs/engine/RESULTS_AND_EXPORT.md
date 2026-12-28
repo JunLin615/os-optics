@@ -1778,7 +1778,11 @@ minimum and numeric `parameters.frequency_lp_per_mm` (nonnegative).
 at knots and midpoints before Project serialization. Each point enters the ordinary Project
 and request hashes. A change to any sample therefore needs a fresh run. No interval between
 samples is certified. `results targets` reports the limiting known sample and uncovered IDs
-across the evaluated MTF targets. The run manifest mirrors those target results and verification
+across the evaluated MTF targets. Each midpoint records `left_knot_id` and `right_knot_id`.
+These must resolve to two knots with matching field, wavelength, direction and plane.
+After edits, an inconsistent midpoint stays indeterminate. `mtf_summary.uncovered_intervals`
+names the segment if any of its three samples is missing or undecided.
+The run manifest mirrors those target results and verification
 checks the mirror against the simulation result.
 
 The Project evaluation uses `results imaging` with `mtf_only` and the default beam-normal plane,

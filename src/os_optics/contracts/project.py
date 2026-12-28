@@ -102,7 +102,9 @@ class Target(OmitAbsentFields, StrictModel):
         from ..validation.target_parameters import check_target_parameters  # the metric registry imports this module
 
         metric = info.data.get("metric")
-        if isinstance(metric, str):
+        # A serialized not_assessable target has an empty parameter map. Required
+        # keys are checked below once we know whether the target is assessable.
+        if isinstance(metric, str) and value:
             check_target_parameters(metric, value)
         return value
 

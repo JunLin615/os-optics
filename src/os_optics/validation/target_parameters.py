@@ -36,6 +36,8 @@ from .scope import out_of_scope_metric
 #: The value type of every parameter key a metric can take.
 PARAMETER_TYPES: dict[str, str] = {
     "frequency_lp_per_mm": "number",
+    "left_knot_id": "string",
+    "right_knot_id": "string",
     "path_id": "string",
     "path_id_a": "string",
     "path_id_b": "string",
@@ -134,6 +136,8 @@ def parameter_problems(metric: str, parameters: Mapping[str, Any]) -> list[tuple
     for key in REQUIRED_PARAMETERS.get(metric, ()):
         if key not in parameters:
             problems.append((key, f"metric {metric!r} needs parameter {key!r}: add it to the target's parameters"))
+    if metric in MTF_METRICS and ("left_knot_id" in parameters) != ("right_knot_id" in parameters):
+        problems.append(("left_knot_id", "a linear midpoint needs both left_knot_id and right_knot_id"))
     selection, crossings = set(PAIR_PATH_SELECTION), {"crossing_index_a", "crossing_index_b"} & set(parameters)
     if crossings and accepted is not None and selection <= set(accepted) and not selection <= set(parameters):
         problems.append((min(crossings), "crossing_index_a and crossing_index_b select crossings of the two paths: give both, "

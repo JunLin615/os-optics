@@ -11,7 +11,7 @@ from ..validation.metrics import MetricValue, _graded
 from ..validation.outcome import requirement_record
 
 
-def _sample(run, target, catalog):
+def _sample(run, target, catalog, targets):
     from ..results.imaging import MTF_TOLERANCE
     from ..results.model import ResultsError
 
@@ -23,6 +23,22 @@ def _sample(run, target, catalog):
 
     def unknown(reason):
         return MetricValue(None, "1", Status.UNKNOWN, message=reason, numerical_context=facts)
+
+    if "left_knot_id" in target.parameters:
+        ids = [target.parameters[key] for key in ("left_knot_id", "right_knot_id")]
+        facts.update(limit_interpolation="linear", knot_target_ids=ids)
+        left, right = (targets.get(key) for key in ids)
+        # Recheck the serialized segment after Project edits. A moved knot must never
+        # silently leave a stale midpoint limit or compare a different field.
+        if any(t is None or "left_knot_id" in t.parameters or t.metric != target.metric
+               or t.observation_id != target.observation_id or t.source_id != target.source_id
+               or t.wavelength_nm != target.wavelength_nm for t in (left, right)):
+            return unknown("Linear MTF segment needs both knots under the same conditions")
+        a, b = (t.parameters["frequency_lp_per_mm"] for t in (left, right))
+        facts["segment_lp_per_mm"] = [a, b]
+        if not (a < frequency < b and frequency == a + (b - a) / 2
+                and target.minimum == left.minimum / 2 + right.minimum / 2):
+            return unknown("Linear MTF segment has an inconsistent midpoint frequency or minimum")
 
     try:
         analysis = run.imaging(target.observation_id, {
@@ -63,7 +79,7 @@ def assess_mtf(document, lowered, request, result, scope_issues, catalog):
                      recorded={"status": {"model_scope_issues": [x.as_dict() for x in scope_issues]}},
                      lowered=lowered, pattern_files=dict(lowered.pattern_files))
     selected = {t.target_id: t for t in request.project.targets if t.metric in MTF_METRICS and t.not_assessable is None}
-    targets = tuple(_graded(t, _sample(run, t, catalog)) if (t := selected.get(row.target_id)) else row for row in result.targets)
+    targets = tuple(_graded(t, _sample(run, t, catalog, selected)) if (t := selected.get(row.target_id)) else row for row in result.targets)
     counts = dict(sorted(Counter(t.status.value for t in targets).items()))
     statuses = [x.status for x in (*targets, *result.issues, *result.observations)]
     if result.control is not None:
@@ -96,9 +112,14 @@ def mtf_targets(prefix, *, source_id, observation_id, wavelength_nm, direction, 
                 raise ValueError("Curve frequencies must increase and admit an interior sample")
             samples.append((middle, limit / 2 + m / 2))
         samples.append((f, m))
-    return [dict(target_id=f"{prefix}_{i}", metric=metric, source_id=source_id, observation_id=observation_id,
+    rows = [dict(target_id=f"{prefix}_{i}", metric=metric, source_id=source_id, observation_id=observation_id,
                  wavelength_nm=wavelength_nm, minimum=m, parameters=[dict(key="frequency_lp_per_mm", value=f)])
             for i, (f, m) in enumerate(samples)]
+    if curve:
+        for i in range(1, len(rows), 2):
+            rows[i]["parameters"].extend([dict(key="left_knot_id", value=rows[i-1]["target_id"]),
+                                          dict(key="right_knot_id", value=rows[i+1]["target_id"])])
+    return rows
 
 
 def mtf_summary(rows):
@@ -108,8 +129,16 @@ def mtf_summary(rows):
         return {}
     missing = [r["target_id"] for r in points if r["assessment"] not in ("MET", "UNMET")]
     known = [r for r in points if r["target_id"] not in missing and r.get("mtf", {}).get("margin") is not None]
+    covered = {r["target_id"] for r in known}
+    gaps = []
+    for row in points:
+        facts = row.get("mtf", {})
+        knots = facts.get("knot_target_ids")
+        if knots and not covered.issuperset([row["target_id"], *knots]):
+            gaps.append({"midpoint_target_id": row["target_id"], "knot_target_ids": knots,
+                         "segment_lp_per_mm": facts.get("segment_lp_per_mm")})
     limiting = min(known, key=lambda r: r["mtf"]["margin"], default=None)
-    assessment = "UNMET" if any(r["assessment"] == "UNMET" for r in points) else "INDETERMINATE" if missing else "MET"
+    assessment = "UNMET" if any(r["assessment"] == "UNMET" for r in points) else "INDETERMINATE" if missing or gaps else "MET"
     return {"mtf_summary": {"assessment": assessment, "coverage": "declared samples only",
-                            "uncovered_target_ids": missing,
+                            "uncovered_target_ids": missing, "uncovered_intervals": gaps,
                             "limiting": None if limiting is None else {"target_id": limiting["target_id"], **limiting["mtf"]}}}

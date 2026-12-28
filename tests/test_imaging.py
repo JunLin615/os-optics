@@ -509,6 +509,9 @@ def test_project_mtf_targets(tmp_path, capsys):
     params = dict(source_id="SRC", observation_id="image", wavelength_nm=587.5618, direction="tangential")
     project["targets"] = mtf_targets("a", **params, points=[(30, 0.4), (50, 0.99)])
     project["targets"] += mtf_targets("b", **{**params, "wavelength_nm": 500}, points=[(40, 0.2)])
+    project["targets"] += mtf_targets("c", **params, points=[(30, 0.4), (50, 0.2)], curve=True)
+    project["targets"] += mtf_targets("bad", **params, points=[(30, 0.4)])
+    project["targets"][-1]["parameters"] = []
     path = tmp_path / "lens.json"
     path.write_text(json.dumps(project))
     out = tmp_path / "run"
@@ -517,9 +520,13 @@ def test_project_mtf_targets(tmp_path, capsys):
     result = load_run(out, verify=True)
     assert not result.integrity_problems
     rows = result.targets()
-    assert [r["assessment"] for r in rows["targets"]] == ["MET", "UNMET", "INDETERMINATE"]
+    assert [r["assessment"] for r in rows["targets"]] == [
+        "MET", "UNMET", "INDETERMINATE", "MET", "MET", "MET", "INDETERMINATE"]
+    middle = rows["targets"][4]["mtf"]
+    assert middle["segment_lp_per_mm"] == [30, 50] and middle["limit_interpolation"] == "linear"
+    assert middle["frequency_lp_per_mm"] == 40 and middle["minimum"] == pytest.approx(0.3)
     summary = rows["mtf_summary"]
-    assert summary["assessment"] == "UNMET" and summary["uncovered_target_ids"] == ["b_0"]
+    assert summary["assessment"] == "UNMET" and summary["uncovered_target_ids"] == ["b_0", "bad_0"]
     assert summary["limiting"]["frequency_lp_per_mm"] == 50
     one = rows["targets"][0]
     standalone = result.imaging("image", {"mtf_only": True, "frequencies_cyc_per_mm": [30]})
@@ -527,6 +534,8 @@ def test_project_mtf_targets(tmp_path, capsys):
     assert one["mtf"]["margin"] == pytest.approx(one["value"] - 0.4)
     manifest = json.loads((out / "manifest.json").read_text())
     assert manifest["mtf_targets"][0]["numerical_context"] == one["mtf"]
+    assert manifest["mtf_targets"][4]["numerical_context"] == middle
+    assert manifest["mtf_targets"][-1]["assessment"] == "INDETERMINATE"
     manifest["mtf_targets"][0]["value"] = 0.0
     (out / "manifest.json").write_text(json.dumps(manifest))
     assert load_run(out, verify=True).integrity_problems
@@ -541,11 +550,37 @@ def test_mtf_point_and_sampled_linear_curve():
     curve = mtf_targets("c", **params, curve=True)
     assert [p["minimum"] for p in points] == [0.8, 0.5, 0.2]
     assert [p["minimum"] for p in curve] == pytest.approx([0.8, 0.65, 0.5, 0.35, 0.2])
-    assert curve[3]["parameters"] == [{"key": "frequency_lp_per_mm", "value": 40}]
+    assert {p["key"]: p["value"] for p in curve[3]["parameters"]} == {
+        "frequency_lp_per_mm": 40, "left_knot_id": "c_2", "right_knot_id": "c_4"}
+
     rows = [{**t, "assessment": "MET", "mtf": {"margin": 0.0}} for t in curve]
     assert mtf_summary(rows)["mtf_summary"]["assessment"] == "MET"
     rows[3].update(assessment="INDETERMINATE", mtf={"margin": None})
-    assert mtf_summary(rows)["mtf_summary"]["assessment"] == "INDETERMINATE"
+    rows[3]["mtf"].update(knot_target_ids=["c_2", "c_4"], segment_lp_per_mm=[30, 50])
+    summary = mtf_summary(rows)["mtf_summary"]
+    assert summary["assessment"] == "INDETERMINATE"
+    assert summary["uncovered_intervals"] == [
+        {"midpoint_target_id": "c_3", "knot_target_ids": ["c_2", "c_4"], "segment_lp_per_mm": [30, 50]}]
     rows[3].update(assessment="UNMET", mtf={"margin": 0.30 - curve[3]["minimum"]})
     assert mtf_summary(rows)["mtf_summary"]["limiting"]["margin"] == pytest.approx(-0.05)
     assert mtf_summary([]) == {}
+
+
+def test_mtf_rejects_stale_curve_and_skips_imaging_for_scalar_targets():
+    from types import SimpleNamespace
+
+    from os_optics.contracts.project import Target
+    from os_optics.local.mtf import _sample, assess_mtf, mtf_targets
+
+    params = dict(source_id="SRC", observation_id="image", wavelength_nm=500, direction="sagittal")
+    curve = mtf_targets("line", **params, points=[(10, 0.8), (50, 0.2)], curve=True)
+    curve[0]["minimum"] = 0.7
+    targets = {t["target_id"]: Target(**{**t, "parameters": {p["key"]: p["value"] for p in t["parameters"]}})
+               for t in curve}
+    # A stale interpolated limit must not trigger any optical calculation.
+    invalid = _sample(None, targets["line_1"], None, targets)
+    assert invalid.value is None and "inconsistent midpoint" in invalid.message
+    del targets["line_0"]
+    assert "both knots" in _sample(None, targets["line_1"], None, targets).message
+    result = SimpleNamespace(targets=[SimpleNamespace(metric="power_W")])
+    assert assess_mtf(None, None, None, result, None, None) is result

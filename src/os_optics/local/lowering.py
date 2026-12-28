@@ -161,7 +161,8 @@ from ..manifest.canonical import canonical_json, sha256_hex
 from ..run_control import checkpoint
 from ..validation.alignment import ALIGNMENT_METRICS
 from ..validation.exposures import ELEMENT_METRICS
-from ..validation.metrics import COHERENCE_METRICS, CONTROL_METRICS, LAYOUT_METRICS, OBSERVATION_METRICS, PAIR_METRICS
+from ..validation.metrics import COHERENCE_METRICS as COHERENCE_METRICS
+from ..validation.metrics import CONTROL_METRICS, LAYOUT_METRICS, OBSERVATION_METRICS, PAIR_METRICS
 from ..contracts.metrics import MetricDescriptor
 from ..validation.descriptors import metric_descriptors as _metric_descriptors
 from ..validation.mechanical import MECHANICAL_METRICS

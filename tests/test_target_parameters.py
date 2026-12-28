@@ -338,7 +338,7 @@ def test_the_accepted_keys_follow_the_metric_descriptors():
     for descriptor in DESCRIPTORS:
         expected = single if descriptor.name in OBSERVATION_METRICS else () if descriptor.name in ELEMENT_METRICS else pair
         if descriptor.name in MTF_METRICS:
-            expected = ("frequency_lp_per_mm",)
+            expected = ("frequency_lp_per_mm", "left_knot_id", "right_knot_id")
         if descriptor.name == "estimated_exposure_time_s":
             expected = tuple(sorted((*pair, "dose_mj_per_cm2")))
         assert accepted_parameters(descriptor.name) == expected, descriptor.name

@@ -368,6 +368,9 @@ It samples the optics directly, without extrapolation or any claim between sampl
 Read `results targets` for each row's `mtf` facts and `mtf_summary` for the smallest signed margin
 and missing samples. Any known failure gives `UNMET`. Otherwise a gap gives `INDETERMINATE`.
 All samples must pass for `MET`. The run manifest records the samples under `mtf_targets`.
+A midpoint links to its two knots via `left_knot_id` and `right_knot_id`.
+After changing a knot, regenerate the curve. Inconsistent midpoints remain indeterminate.
+Check `mtf_summary.uncovered_intervals` for segments with a missing or undecided sample.
 
 To read the MTF at 50 or 100 cycles/mm, use `results imaging` with `--format text`.
 Each quantity with a `values_ref` gets one line with its state and point count. MTF and OTF
