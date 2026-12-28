@@ -416,7 +416,6 @@ from .artifacts import (
     committed_run,
     run_artifact_files,
     write_run_files,
-    written_run_problems,
 )
 from .catalog import StoredCatalog, _validation_message, catalog_resolution_status, load_project, load_public_catalog
 from .catalog import install_catalog as _install_catalog
@@ -1459,9 +1458,8 @@ def run_project(document: Any, view_settings: Any = None, output_dir: str | None
     directory ``manifest``, and ``files``: every run-directory file name -> ``bytes`` (``manifest.json``,
     ``project.json``, ``engine_request.json``, ``simulation_result.json``, ``ray_data.json``, ``local_validation.json``,
     ``optical_scene.json``, ``optical_scene.glb``). With ``output_dir`` the directory is also written there from the same
-    bytes (each file serialized once) and read back to check it holds them (size and SHA-256, ``written_run_problems``);
-    ``verify`` lists its problems (empty = consistent), else it is ``None``. The run itself is checked as it is built
-    (``run_optical_project``), so nothing is parsed a second time. ``ray_data``: what ``ray_data.json`` records, ``full``
+    bytes (each file serialized once). For compatibility ``verify`` is an empty list on a successful write and
+    ``None`` without a directory. The writer does not reread the files. Use ``verify_run_artifacts`` to check them. ``ray_data``: what ``ray_data.json`` records, ``full``
     (default) or ``summary`` (the chief rays only; ``run_optical_project``); another value is refused (``PROJECT_INVALID``).
 
     A Project with configurations (``ProjectDocumentV2.configurations``) runs every configuration, or those
@@ -1531,7 +1529,7 @@ def run_project(document: Any, view_settings: Any = None, output_dir: str | None
                     refused = _write_refused(lambda: write_configurations_files(files, output_dir))
                     if refused is not None:
                         return refused
-                    verify = list(written_run_problems(files, output_dir))
+                    verify = []
                 return _configured_reply(configured, files, verify)
             run = run_optical_project(project, view_settings=settings, ray_data=ray_data, pattern_files=patterns,
                                       pattern_dir=pattern_dir)
@@ -1547,16 +1545,16 @@ def run_project(document: Any, view_settings: Any = None, output_dir: str | None
             refused = _write_refused(lambda: write_run_files(files, output_dir))
             if refused is not None:
                 return refused
-            verify = list(written_run_problems(files, output_dir))
+            verify = []
     except LocalRunError as exc:
         return _error(exc.problems)
     except RunStopped as stopped:
         if held and committed_run(output_dir) is not None:  # (the stop came once the run was in place: it completed)
-            return _completed_reply(held, output_dir, monitor)
+            return _completed_reply(held, monitor)
         return stopped_reply(stop_run(stopped, project, monitor, output_dir=output_dir))
     except KeyboardInterrupt:
         if held and committed_run(output_dir) is not None:
-            return _completed_reply(held, output_dir, monitor)
+            return _completed_reply(held, monitor)
         if monitor is None:
             raise
         return stopped_reply(stop_run(monitor.stopped_by_interrupt(), project, monitor, output_dir=output_dir))
@@ -1576,9 +1574,9 @@ def _run_reply(reply: dict[str, Any], files: dict[str, bytes], verify: list[str]
     }
 
 
-def _completed_reply(held: dict[str, Any], output_dir: str, monitor: Any) -> dict[str, Any]:
+def _completed_reply(held: dict[str, Any], monitor: Any) -> dict[str, Any]:
     """The reply of a run whose move into ``output_dir`` completed before a stop or an interrupt (``held``: what it wrote)."""
-    verify = list(written_run_problems(held["files"], output_dir))
+    verify: list[str] = []
     if "configured" in held:
         return _configured_reply(held["configured"], held["files"], verify)
     return _run_reply(held["reply"], held["files"], verify, monitor)

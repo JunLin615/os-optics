@@ -28,7 +28,8 @@ from ..contracts.results import ValidationResult
 from ..errors import ExecutionOutcome, Status, TerminationReason
 from ..run_control import RunStopped, active_monitor, begin_attempt, checkpoint, end_attempt, monitored, phase
 from ..monitor_providers import RUN, providing
-from ..optical_view import OpticalViewBindingError, build_optical_simulation_scene
+from ..optical_view import OpticalViewBindingError
+from ..optical_view.builder import _scene_from_evaluation
 from ..validation.pipeline import NUMERICAL_FAILURE_MESSAGE
 from ..validation.pipeline import evaluate, quadrature_refusal
 from ..validation.ray_paths import RAY_DATA_FULL, RAY_DATA_LEVELS, RayPathTrace, recorded_ray_paths
@@ -753,9 +754,7 @@ def run_view(document: ProjectDocumentV2, catalog: Any, lowered: Any, result: Va
         with phase("scene", total=len(ray_paths.paths), unit="beam paths"):
             # (the result, the ray paths and the request are this evaluation's own objects: their hashes are compared as
             # stated, and the result is not serialized and hashed again)
-            return build_optical_simulation_scene(project=document, catalog=catalog, engine_request=lowered.request,
-                                                  engine_result=result, ray_paths=ray_paths, settings=view_settings,
-                                                  model_kind=model_kind, same_evaluation=True)
+            return _scene_from_evaluation(document, catalog, lowered, result, ray_paths, view_settings, model_kind)
     except OpticalViewBindingError as exc:
         raise fail(LocalRunErrorCode.OPTICAL_VIEW_BINDING_FAILED, str(exc)) from None
     except ValidationError as exc:  # defensive: a run the scene contract cannot express is refused, never raised raw
