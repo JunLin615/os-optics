@@ -140,6 +140,26 @@ RayOptics 0.9.10 opened a separate 16-interface zoom at its saved spacings of 17
 
 See the [microscope and two-mirror reference traces](../ZMX_IMPORT.md) and the [three-position zoom comparison](../ZOOM_IMPORT.md) for measured intercepts, pupil checks and focal lengths.
 
+### Radial phase in text prescriptions
+
+CODE V `.seq` and OSLO text `.len` can give a signed optical path W = Σ cᵢ r²ⁱ on a refracting face
+in millimetres. At the construction wavelength λ₀ (`HWL` in nm or `DWV` in µm, converted to mm),
+the [phase conversion](../../src/os_optics/prescription/radial_phase.py) gives 2πW/λ₀ radians. With a 1 mm normalization radius, coefficient i is 2π cᵢ / λ₀
+in these units. The engine applies the integer order once. A negative quadratic coefficient at
+order +1 increases focusing power. The construction wavelength supplies no relief or efficiency,
+so the Project reports `DIFFRACTIVE_RELIEF_NOT_STATED`. Other lens units and phases on mirrors
+or between two air spaces are refused. The `.seq` writer still refuses a phase.
+
+The [checks](../../tests/test_radial_phase_import.py) restore the
+[65-988 phase](https://github.com/mjhoptics/ray-optics/blob/a3da58d6cd6312cca209e1840a91da09517fe60a/src/rayoptics/codev/tests/CODV_65988.seq#L21-L36)
+on the control asphere and exercise [four numbered terms](https://github.com/princeton-computational-imaging/generalized-aberrations/blob/3f1fc08191c91feb5d37420401fcd3e03bf0d868/designs/smartphone_telephoto_lenses/6p1_tr85_e2e.seq#L96-L103)
+on a test substrate. For OSLO, the [lens demos](https://lambdares.com/support-posts/lens-demos)
+supply the `germdiff.len` and `magfrenl.len` phase records. The germanium check uses the printed
+index at 10 µm to calculate equivalent power independently. These examples isolate the phase
+from unrelated solves and optimization commands. The complete source files still raise located
+errors for unsupported records, including `HCC` in the hybrid asphere, `DDM` in the four-term
+example, `PY` in the germanium design and `FRN` in the magnifier.
+
 ### Reading `.len`
 
 The same command accepts sequential `.len` files, with mirrors, decentres and tilts. The [`.len` reader guide](../LEN_IMPORT.md) lists supported records, glass lookup, and the three-wavelength comparison for a double Gauss design.

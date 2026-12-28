@@ -22,6 +22,7 @@ from .ir import (
     air_to_vacuum_nm, power_to_mm, to_mm,
 )
 from .moves import Move, RowFrames
+from .radial_phase import radial_phase
 
 FORMAT_ID = ".len"
 _NUMBER = re.compile(r"[+-]?(?:[0-9]+\.?[0-9]*|\.[0-9]+)(?:[eE][+-]?[0-9]+)?\Z")
@@ -44,7 +45,8 @@ _ELLIPSE, _RECTANGLE, _HOLE, _TRANSMIT = 1, 2, 1, 4
 _COORDINATES = {*_DECENTRES, *_TILTS, "DT", "BEN", "RCO", "GC"}
 #: RFH is a mirror drawn hatched.
 _MIRRORS = ("RFL", "RFH")
-_SURFACE = {"AIR", "GLA", *_MIRRORS, "RD", "TH", "AP", "AST", "CC", *_ASPHERE_POWERS, *_COORDINATES, *_SPECIAL_APERTURE}
+_PHASE = ("DOE", "DOR", "DWV", "DF1")
+_SURFACE = {*_PHASE, "AIR", "GLA", *_MIRRORS, "RD", "TH", "AP", "AST", "CC", *_ASPHERE_POWERS, *_COORDINATES, *_SPECIAL_APERTURE}
 #: Drawing settings of a surface and of the lens (DL..), and the spot diagram's (SD..): no effect on the light.
 _DRAWING = re.compile(r"DRW|LME|NOT|DL[A-Z]{2}|SD[A-Z]{2}")
 
@@ -206,6 +208,17 @@ def _surface(block, unit: str, is_stop: bool, in_glass: bool, warnings: list[Imp
         raise refuse(E.ROW_INVALID, "give one of AIR, GLA, RFL and RFH", media[1].loc)
     mirror = any(key in data for key in _MIRRORS)
     inert = not mirror and "GLA" not in data and not in_glass
+    phase = None
+    first = next((data[key] for key in data if key in _PHASE), None)
+    if first:
+        if "DOE" in data and tuple(arg.upper() for arg in data["DOE"].args) != ("DFR", "2"):
+            raise refuse(E.UNSUPPORTED_FEATURE, "only DOE DFR 2 is supported", data["DOE"].loc)
+        for key in _PHASE:
+            if key not in data:
+                raise refuse(E.FIELD_MISSING, f"radial phase needs explicit {key}", first.loc)
+        order, wave = data["DOR"], data["DWV"]
+        phase = radial_phase(data["DOE"].loc, unit, not mirror and not inert, order.scalar(), order.loc,
+                             wave.scalar(), wave.loc, NM_PER_UM, (data["DF1"].scalar(),))
     radius = data["RD"].scalar() if "RD" in data else 0
     conic = data["CC"].scalar() if "CC" in data else 0
     if conic and not radius:
@@ -258,7 +271,7 @@ def _surface(block, unit: str, is_stop: bool, in_glass: bool, warnings: list[Imp
                                           data["AP"].loc))
     return IrSurface(label=loc.surface, location=loc, radius_mm=to_mm(radius, unit) if radius else None,
                      thickness_mm=to_mm(thickness, unit), clear_semi_diameter_mm=clear, conic=conic or None, aspheric_mm=tuple(coeffs),
-                     material=material, is_stop=is_stop, is_mirror=mirror, has_clear_aperture=inert and (checked or bounded), **special)
+                     material=material, diffractive=phase, is_stop=is_stop, is_mirror=mirror, has_clear_aperture=inert and (checked or bounded), **special)
 
 
 class _Rows:
