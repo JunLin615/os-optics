@@ -125,13 +125,11 @@ def test_valid_selectors_behave_as_before():
     assert passed.status.value == "PASS" and passed.value == pytest.approx(SPOT_RADIUS_MM, rel=1e-6)
     # A crossing or a path that does not occur selects no beam: UNKNOWN with TARGET_SELECTION_EMPTY naming what the run has
     #, never a value and never "not reached" (which would read as a measured result).
-    for parameters, says in (([{"key": "crossing_index", "value": 1}], "crossing_index 1 does not occur"),   # no second crossing
-                             ([{"key": "crossing_index", "value": 1.0}], "crossing_index 1 does not occur"),  # an integer
-                             ([{"key": "crossing_index", "value": -1}], "crossing_index -1 does not occur"),
-                             ([{"key": "path_id", "value": "123"}], "path_id '123' is not a beam path")):     # no such path
+    for key, value in (("crossing_index", 1), ("crossing_index", 1.0), ("crossing_index", -1), ("path_id", "123")):
+        parameters = [{"key": key, "value": value}]
         empty = _spot(run_optical_project(_focus(parameters)))
         assert (empty.status.value, empty.value, empty.issue_codes) == ("UNKNOWN", None, ("TARGET_SELECTION_EMPTY",)), parameters
-        assert says in empty.message, empty.message
+        assert empty.numerical_context["selector"] == key and empty.numerical_context["requested"] == value
 
 
 # ------------------------------------------------------------------------------------------------- CLI and json_api

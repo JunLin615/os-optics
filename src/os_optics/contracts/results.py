@@ -10,7 +10,7 @@ from typing import ClassVar, Literal
 
 from pydantic import model_serializer, Field, model_validator
 
-from ..errors.issues import ValidationIssue
+from ..errors.issues import ContextValue, ValidationIssue
 from ..errors.status import QuantityState, RequirementAssessment, Status, assessment_of
 from .base import OmitAbsentFields, StrictModel, Vector2, Vector3, schema_description
 from .basis import BasisCarrier, ValidityCheck, ValueBasisField
@@ -24,7 +24,7 @@ from .outcome import ResultOutcome
 
 
 class TargetResult(BasisCarrier, OmitAbsentFields, StrictModel):
-    absent_omitted: ClassVar[tuple[str, ...]] = ("value_basis", "validity")
+    absent_omitted: ClassVar[tuple[str, ...]] = ("value_basis", "validity", "numerical_context")
 
     target_id: str
     device_id: str | None = None
@@ -48,6 +48,7 @@ class TargetResult(BasisCarrier, OmitAbsentFields, StrictModel):
     source_revision: str | None = None
     message: str = ""
     issue_codes: tuple[str, ...] = ()
+    numerical_context: dict[str, ContextValue] | None = Field(None, description="Target diagnostic facts in the metric unit unless marked.")
     value_basis: ValueBasisField = None
     validity: tuple[ValidityCheck, ...] = Field(
         (), description="The validity checks of the model the metric needs that failed or stay open for this case: a Gaussian "

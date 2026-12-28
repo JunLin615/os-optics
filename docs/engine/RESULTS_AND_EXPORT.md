@@ -604,6 +604,13 @@ No exported value is NaN or infinite: a quantity the model does not define is em
 * **Metric signs.** `results metrics` gives each metric's sign convention and operand order, e.g.
   `optical_path_difference_mm = OPL(a) − OPL(b)` with `a` the beam selected by `parameters.path_id_a`.
 
+* **Target diagnostic facts.** The optional `TargetResult.numerical_context` records the selector, requested and available
+  values for empty selections, the surfaces and supported metrics for unvalidated targets, and the point or interval
+  endpoint that proves a failure. `interval_lower` and `interval_upper` give the reported interval in the target's unit.
+  A null endpoint is unbounded. When omitted light changes a decision, these endpoints include its contribution and
+  `left_out_upper` gives the maximum change (null if unbounded). `annular_lower` and `annular_width` describe the
+  counted annular beam before that change. For sampled or intercepted power the context also identifies the number of
+  sampled beams, resolution in watts, intercepting surfaces and the power range taken before the plane.
 * **Metric names and result fields.** A target metric and the result field that carries its value can differ in name:
   `divergence_half_angle_x_rad` is the arrival column `far_field_half_angle_x_rad`. Each descriptor's `result_fields`
   lists them as `<export kind>.<column>` (e.g. `arrivals.far_field_half_angle_x_rad`) and `monitor:<field>` (a field of

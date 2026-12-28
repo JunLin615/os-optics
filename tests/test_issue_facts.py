@@ -51,7 +51,7 @@ def test_every_listed_key_is_named_with_its_unit():
                 assert not fact.key.endswith(UNIT_SUFFIXES), fact.key
             else:
                 assert fact.key.endswith(f"_{fact.unit}"), fact.key
-    assert issue_fact_keys(ErrorCode.TARGET_NOT_MET) == ()
+    assert issue_fact_keys(ErrorCode.TARGET_NOT_MET) == ("comparison_end", "compared_value")
 
 
 @pytest.mark.parametrize(("waist_mm", "code", "setting"), [

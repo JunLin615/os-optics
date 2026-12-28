@@ -182,7 +182,11 @@ def test_wavelength_outside_the_rows_span_is_out_of_model_scope() -> None:
     run = run_optical_project(ttl_project(((450.0, 0.001), (500.0, 0.001))))
     assert run.status.value == "OUT_OF_MODEL_SCOPE"
     (issue,) = [i for i in run.result.issues if i.code.value == "MODEL_WAVELENGTH_OUTSIDE_BAND"]
-    assert issue.location == "surface:ML/lens" and "450.0 nm" in issue.message and "490.0-580.0 nm" in issue.message
+    assert issue.location == "surface:ML/lens"
+    facts = issue.numerical_context
+    assert facts["wavelength_nm"] == 450.0 and facts["table_wavelengths_nm"] == [490.0, 532.0, 580.0]
+    assert facts["points_only"] is False and facts["point_tolerance_rel"] == 0.0
+    assert facts["nearest_row_quantities"] == ["focal length", "transmittance"] and facts["power_upper_bound_W"] is None
 
 
 def test_points_only_rows_and_a_single_row_match_within_half_a_percent() -> None:
@@ -203,6 +207,7 @@ def test_field_angle_beyond_the_validated_one_is_out_of_model_scope() -> None:
     tilted = laser(((532.0, 0.001),), position=(SOURCE_X, 0.0, off), quaternion=_aim(angle))
     run = run_optical_project(ttl_project(src=tilted))
     (issue,) = [i for i in run.result.issues if i.code.value == "MODEL_FIELD_ANGLE_EXCEEDED"]
+    assert issue.numerical_context["max_field_angle_deg"] == 5.0
     assert issue.numerical_context["field_angle_deg"] == pytest.approx(math.degrees(angle), abs=1e-9)
     on_axis = run_optical_project(ttl_project(((532.0, 0.001),)))
     assert "MODEL_FIELD_ANGLE_EXCEEDED" not in _codes(on_axis)
@@ -226,6 +231,7 @@ def test_beam_larger_than_validated_is_out_of_model_scope() -> None:
     lam = 532e-6
     z_r = math.pi * WAIST_MM**2 / lam
     expected = WAIST_MM * math.sqrt(1.0 + (200.0 / z_r) ** 2)
+    assert issue.numerical_context["max_beam_radius_mm"] == 0.3
     assert issue.numerical_context["beam_radius_mm"] == pytest.approx(expected, rel=1e-9)
 
 
@@ -240,6 +246,7 @@ def test_polarization_outside_the_validated_states_is_out_of_model_scope() -> No
     assert "MODEL_POLARIZATION_NOT_VALIDATED" in _codes(run_optical_project(ttl_project(src=along_y, model=model)))
     run = run_optical_project(ttl_project(src=diagonal, model=model))
     (issue,) = [i for i in run.result.issues if i.code.value == "MODEL_POLARIZATION_NOT_VALIDATED"]
+    assert issue.numerical_context["validated_polarizations"] == ["linear_u"]
     assert issue.numerical_context["orthogonal_power_fraction"] == pytest.approx(0.5, abs=1e-12)
     both = ttl_model(validated_polarizations=["LINEAR_X", "LINEAR_Y"])
     assert "MODEL_POLARIZATION_NOT_VALIDATED" not in _codes(run_optical_project(ttl_project(src=along_y, model=both)))
@@ -265,7 +272,12 @@ def test_metric_level_scope() -> None:
         result = results[name]
         assert result.status.value == "OUT_OF_MODEL_SCOPE" and result.assessment.value == "INDETERMINATE"
         assert result.value == pytest.approx(expected[name], rel=1e-6, abs=1e-9)
-        assert "METRIC_NOT_VALIDATED_FOR_ELEMENT" in result.issue_codes and "ML/lens" in result.message
+        assert "METRIC_NOT_VALIDATED_FOR_ELEMENT" in result.issue_codes
+        facts = result.numerical_context
+        assert facts["unvalidated_surface_ids"] == ["ML/lens"] and facts["exposure"] is False
+        assert facts["validated_metrics"] == ["coherent_power_W", "power_W", "waist_distance_x_mm", "waist_distance_y_mm"]
+        assert facts["validated_metric_surface_ids"] == ["ML/lens"] * 4
+        assert "compared_value" not in facts
         assert "TARGET_NOT_MET" not in result.issue_codes
         entry = result.value_basis["value"]
         assert entry.kind.value == "ESTIMATE"
