@@ -339,13 +339,39 @@ Glasses that the OpenSci catalog does not publish are defined in a `[materials]`
 | Column | Required | Meaning |
 |---|---|---|
 | `name` | yes | the name used in the surface table (letters, digits, `.`, `_`, `-`) |
-| `kind` | yes (or implied) | `SELLMEIER` or `CONSTANT_INDEX` |
+| `kind` | yes (or implied) | `SELLMEIER`, `CONSTANT_INDEX`, `TABULATED` or `CAUCHY_ND_VD`. State the last two explicitly |
+| `wavelengths_nm`, `indices` | for `TABULATED` | two semicolon-separated lists of equal length. Give at least two wavelengths in increasing order covering the valid band. The engine interpolates with PCHIP |
+| `nd`, `vd` | for `CAUCHY_ND_VD` | index at the d line (>1) and Abbe number (>0), with `index_reference` set to `AIR` |
+| `source`, `data_version`, `attribution`, `license` | no | original reference, edition, credit and usage terms |
+| `wavelength_unit` | no | `nm` for the band and table. Convert other units before import |
+| `measurement_temperature_c`, `measurement_pressure_pa`, `conditions` | no | measurement conditions in °C and Pa and other source notes |
 | `b1`, `b2`, `b3`, `c1`, `c2`, `c3` | for `SELLMEIER` | n^2 = 1 + sum b_i L^2 / (L^2 - c_i), with L the wavelength in micrometres under `index_reference` and c_i in um^2 |
 | `index` | for `CONSTANT_INDEX` | the refractive index |
 | `index_reference` | no | `VACUUM` (default) for vacuum wavelengths and absolute index, or `AIR` for air wavelengths and index relative to air at 20 °C and 101325 Pa |
 | `min_nm`, `max_nm` | yes | limits of the material data in the wavelength convention of `index_reference` |
 | `absorption_per_mm` | no | bulk absorption coefficient alpha (power falls as exp(-alpha x), x in mm) |
 | `display_name`, `basis` | no | a readable name, and where the data comes from (printable ASCII) |
+
+Example with synthetic data
+
+```csv
+[materials]
+name,kind,wavelengths_nm,indices,min_nm,max_nm,source,data_version,measurement_temperature_c,attribution,license
+LAB,TABULATED,400;550;700,1.6;1.55;1.5,410,690,lab study,2,23,Example Lab,local only
+```
+
+The [reader](../../src/os_optics/prescription/csv_table.py) preserves these optional details in
+`model_materials[].material_source`. Measurement conditions describe the record. They do not change
+the reference air, imply a temperature interval or supply a thermal correction. Check the terms before
+redistributing the Project. [Offline tests](../../tests/test_portable_materials.py) exercise CSV export,
+reload, paraxial calculations and refusals.
+
+A pair of glass constants does not specify a unique dispersion curve. Selecting `CAUCHY_ND_VD`
+assumes n = A + B/L² in standard air with L in µm. For d, F and C at 0.5875618, 0.4861327 and
+0.6562725 µm, B = (nd − 1) / (vd (1/F² − 1/C²)) and A = nd − B/d².
+The [Project](../../src/os_optics/_vendor/shared_contracts/optical_design/optical_model.py) saves the
+model and inputs in `model_glass` and verifies the equivalent n² power series when reading it.
+This choice applies only to an explicit CSV model glass. The ZMX fallback remains a constant index.
 
 A defined material is held to the same rule as every material of a Project: its refractive index must be real and at
 least 1 throughout `min_nm` .. `max_nm`. A Sellmeier term with a pole inside the band (`c_i` between (min_nm/1000)^2 and

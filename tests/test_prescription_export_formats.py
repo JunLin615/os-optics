@@ -141,9 +141,6 @@ def test_csv_round_trip(projects, tmp_path, name, configuration):
     p0, catalog = projects[name]
     exported = export_prescription(p0, format="csv", configuration_id=configuration, catalog=catalog)
     report = exported.report
-    if name == "asphere":  # a tabulated private glass has no [materials] form
-        assert not exported.ok and report["refused"] == ["MATERIAL_UNREPRESENTABLE"] and exported.text is None
-        return
     assert exported.ok, report["entries"]
     assert report["format"] == "csv-surface-table/1" and report["status"] == "DEGRADED"
     read_back = report["read_back"]
