@@ -532,6 +532,17 @@ os-optics-kit package (<https://github.com/JunLin615/os-optics-kit>). Install an
 declared `os-optics` dependency includes the Engine version on your machine; its own guide gives the compatible
 installation and commands.
 
+**From an edit to a run.** The next `json_api.run_project` in the same execution context consumes the
+latest `update_project` check. Python callers can instead pass the same `session=EvaluationSession()`
+object to both calls or to `json_api.check_project` and the run. The session counts completed lowerings
+under `statistics()["prepared"]`. The [handoff](../../src/os_optics/local/checked.py) compares the full
+normalized Project, resolves the catalog again and checks the model selection and external pattern bytes.
+Configurations share that binding and reuse their own lowerings. A matching refusal returns the same problems.
+The run reply's `lowering` reports `reused`, `reason` (null on reuse, otherwise `PROJECT_CHANGED`,
+`CATALOG_CHANGED`, `MODEL_KIND_CHANGED`, `PATTERN_CHANGED`, `PATTERN_RECHECK` or `NO_CHECK`)
+and the completed run's `engine_input_hash`. These cache facts stay outside scientific hashes and saved files.
+See the [edit and run tests](../../tests/test_project_update.py). Separate CLI processes share no session.
+
 **Any value by its stable-id address.** An address is a `/`-separated path into the Project whose list segments are
 the items' ids, never their positions, so inserting a surface, a member or a component leaves every other address as
 it was: `optical_models/<model_id>/model/...` (inside a model `surfaces/<surface_id>`, `members/<member_id>`,
