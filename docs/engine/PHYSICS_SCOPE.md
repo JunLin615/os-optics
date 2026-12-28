@@ -3679,7 +3679,7 @@ beam's Gaussian state ends at the first one (`GAUSSIAN_UNDEFINED_AFTER_FACETS`, 
 matrix is not reported behind it; rays, powers and polarization are traced on.
 
 Mesh refusals identify the cause in `refusal` (`OPEN_REFRACTING_SHEET`, `CRYSTAL`, `PATCH_BUDGET` or `TOPOLOGY`).
-They include `triangle_count`, `approximation` and `max_chord_deviation_mm` (null for exact facets).
+They include `triangle_count` and `approximation`. Tessellated surfaces also give `max_chord_deviation_mm`.
 
 Domain. Refused as out of the model's scope (status `OUT_OF_MODEL_SCOPE`, termination `OUT_OF_MODEL_SCOPE`, issue
 `FACET_SURFACE_NOT_TRACED` naming the surface, its approximation and the reason): an open sheet (`closed` false) that refracts between two

@@ -143,7 +143,6 @@ ISSUE_FACTS: Mapping[ErrorCode, tuple[IssueFact, ...]] = {
         IssueFact("refusal", None, "OPEN_REFRACTING_SHEET, CRYSTAL, PATCH_BUDGET or TOPOLOGY"),
         IssueFact("triangle_count", None, "number of triangles in the mesh"),
         IssueFact("approximation", None, "FACETED_EXACT or TESSELLATED_FROM_CAD"),
-        IssueFact("max_chord_deviation_mm", "mm", "declared chord deviation, null for exact facets"),
     ),
     ErrorCode.FACET_EDGE_DIVIDES_BEAM: (
         IssueFact("facet_surface", None, "mesh containing the patch the chief ray meets"),

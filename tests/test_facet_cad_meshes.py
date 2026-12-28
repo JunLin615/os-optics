@@ -161,7 +161,14 @@ def test_a_face_fitted_farther_than_its_stated_fraction_of_the_size_is_stated_in
     assert notice.numerical_context["faces"] == [f"P/body.t{bent.first}"] and notice.numerical_context["face_count"] == 1
     assert notice.numerical_context["max_face_deviation_mm"] == worst == bent.deviation_mm
     diagonal = np.linalg.norm(np.ptp(vertices, axis=0))
-    assert_facts(notice, faces=["P/body.t2"], face_count=1, max_face_deviation_mm=worst,
+    # The cross product of the diagonals gives each quadrilateral's area normal.
+    deviations = []
+    for face in CUBE_FACES:
+        points = np.array(vertices)[face]
+        a, b, c, d = points
+        deviations.append(np.ptp(points @ unit(np.cross(c - a, d - b))) / 2)
+    expected = [f"P/body.t{2 * k}" for k, gap in enumerate(deviations) if gap > 1e-5 * diagonal]
+    assert_facts(notice, faces=expected, face_count=len(expected), max_face_deviation_mm=pytest.approx(max(deviations), abs=1e-12),
                  part_size_mm=pytest.approx(diagonal), notice_fraction=1e-5,
                  coplanar_tolerance_mm=pytest.approx(min(4 * math.sqrt(3.0) * 0.001, 1e-4 * diagonal)))
     # the stated deviation is the farthest corner of the face from its traced plane (computed here), and the four corners do

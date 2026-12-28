@@ -325,7 +325,7 @@ def test_an_open_sheet_between_two_media_is_refused_and_an_open_mirror_sheet_is_
     assert result.status.value == "OUT_OF_MODEL_SCOPE" and result.outcome.execution.termination == "OUT_OF_MODEL_SCOPE"
     (issue,) = [i for i in result.issues if i.code.value == "FACET_SURFACE_NOT_TRACED"]
     assert issue.location == "component:F/surface:face"
-    assert_facts(issue, refusal="OPEN_REFRACTING_SHEET", triangle_count=2, approximation="FACETED_EXACT", max_chord_deviation_mm=None)
+    assert_facts(issue, refusal="OPEN_REFRACTING_SHEET", triangle_count=2, approximation="FACETED_EXACT")
     # a hollow roof mirror: two open facets at 90 degrees reflect a beam in their principal plane back, reversed
     roof_v = ((-5.0, -5.0, 5.0), (0.0, -5.0, 0.0), (5.0, -5.0, 5.0), (-5.0, 5.0, 5.0), (0.0, 5.0, 0.0), (5.0, 5.0, 5.0))
     roof_t = ((0, 1, 4), (0, 4, 3), (1, 2, 5), (1, 5, 4))  # counter-clockwise seen from above (+z: the reflecting side)
@@ -358,6 +358,7 @@ def test_more_patches_than_the_trace_takes_are_refused():
     assert result.status.value == "OUT_OF_MODEL_SCOPE"
     (issue,) = [i for i in result.issues if i.code.value == "FACET_SURFACE_NOT_TRACED"]
     assert issue.numerical_context["patch_count"] > issue.numerical_context["limit"] == 1024
+    assert issue.numerical_context["max_chord_deviation_mm"] == 0.01
     assert issue.numerical_context["setting"] == "max_mesh_patches"
     assert f"compute_budget.max_mesh_patches to at least {issue.numerical_context['patch_count']}" in issue.suggested_action
 
@@ -389,7 +390,7 @@ def test_the_patch_budget_of_the_run_decides_which_facet_surface_is_traced():
     refused = validate(_with_patch_budget(base, patches - 1))
     assert refused.status.value == "OUT_OF_MODEL_SCOPE"
     (issue,) = [i for i in refused.issues if i.code.value == "FACET_SURFACE_NOT_TRACED"]
-    assert_facts(issue, refusal="PATCH_BUDGET", triangle_count=len(triangles), approximation="FACETED_EXACT", max_chord_deviation_mm=None)
+    assert_facts(issue, refusal="PATCH_BUDGET", triangle_count=len(triangles), approximation="FACETED_EXACT")
     assert issue.numerical_context["patch_count"] == 22 and issue.numerical_context["limit"] == 21
     assert issue.numerical_context["setting"] == "max_mesh_patches"
     assert "raise compute_budget.max_mesh_patches to at least 22" in issue.suggested_action
