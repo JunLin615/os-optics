@@ -397,11 +397,14 @@ def read_seq(text: str, *, default_unit: str = 'mm', requested_unit: str | None 
     fields = tuple(zip(axes.get('X', zeros), axes.get('Y', zeros), strict=True))
     if field_type == 'height':
         fields = tuple((ir.to_mm(x, unit), ir.to_mm(y, unit)) for x, y in fields)
-    for key in ('WTF', 'VUX', 'VLX', 'VUY', 'VLY'):
+    field_weights = settings['WTF'].numbers() if 'WTF' in settings else ()
+    if 'WTF' in settings and (len(field_weights) != (count or 1) or any(w < 0 for w in field_weights)):
+        raise refuse(E.VALUE_INVALID, 'Expected one nonnegative merit weight per field', settings['WTF'].location)
+    for key in ('VUX', 'VLX', 'VUY', 'VLY'):
         if key in settings:
             cmd = settings[key]
-            if cmd.numbers() != (int(key == 'WTF'),) * (count or 1):
-                raise cmd.unsupported('only unit field weights and zero vignetting are supported, one value per field')
+            if cmd.numbers() != (0,) * (count or 1):
+                raise cmd.unsupported('only zero vignetting is supported, one value per field')
     pupils = [settings[k] for k in ('EPD', 'NAO', 'FNO') if k in settings]
     if len(pupils) > 1:
         raise refuse(E.ROW_INVALID, 'Give one pupil specification', pupils[-1].location)
@@ -433,7 +436,7 @@ def read_seq(text: str, *, default_unit: str = 'mm', requested_unit: str | None 
         band_nm=None if not vacuum or any(s.material for s in surfaces) else (min(vacuum), max(vacuum)),
         wavelengths_in=ir.WAVELENGTHS_AIR, wavelengths_air_nm=wavelengths,
         environment=ir.ReferenceEnvironment(temperature, STANDARD_PRESSURE_PA, ('temperature_c',) if 'TEM' in settings else ()),
-        fields=fields, field_type=field_type, field_location=axis_commands[-1].location if axis_commands else None,
+        field_weights=field_weights, fields=fields, field_type=field_type, field_location=axis_commands[-1].location if axis_commands else None,
         wavelength_location=settings['WL'].location if wavelengths else None, warnings=tuple(warnings),
         aperture_location=pupils[0].location if pupils else None,
         object_na=settings['NAO'].scalar() if 'NAO' in settings else None,

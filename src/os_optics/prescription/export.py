@@ -342,7 +342,8 @@ def _check_agf_export(table: SurfaceTable, catalog: AgfCatalog) -> list[ExportEn
 
 
 def export_prescription(project: Any, *, format: str = ZEMAX_ZMX, configuration_id: str | None = None, glass: str = "name",
-                        catalog: Catalog | CatalogSource | None = None, read_back: bool = True) -> PrescriptionExport:
+                        catalog: Catalog | CatalogSource | None = None, read_back: bool = True,
+                        require_optical_match: bool = False) -> PrescriptionExport:
     """Export ``project`` (a ``ProjectDocumentV2`` or its document) in ``format`` (module docstring).
 
     ``configuration_id``: the configuration to export (required when the Project declares configurations).
@@ -350,11 +351,17 @@ def export_prescription(project: Any, *, format: str = ZEMAX_ZMX, configuration_
     own glass form: a .zmx model glass, a .seq private index table, a CSV ``[materials]`` law).
     ``catalog``: a public optical catalog, pinned local AGF selection or function returning one. The active public catalog
     is the default for public copies (loaded only when a glass name or the read-back needs it). ``read_back``: reopen a prescription text with the engine's reader of
-    its format and report every difference (default on)."""
+    its format and report every difference (default on). With ``require_optical_match``, withhold the file if this
+    engine cannot reproduce the selected prescription, including its field probes and material definitions."""
 
     format_id = FORMAT_ALIASES.get(format, format) if isinstance(format, str) else format
     writer = WRITERS.get(format_id) if isinstance(format_id, str) else None
     entries: list[ExportEntry] = []
+    if not isinstance(require_optical_match, bool):
+        entries.append(ExportEntry(C.OPTIONS_INVALID, REFUSED, "require_optical_match must be true or false", field="require_optical_match"))
+    elif require_optical_match and (read_back is not True or format_id not in (ZEMAX_ZMX, CODEV_SEQ)):
+        entries.append(ExportEntry(C.OPTIONS_INVALID, REFUSED, "an optical match requires .zmx or .seq with read-back enabled",
+                                   field="require_optical_match"))
     if format_id not in WRITE_FORMATS:
         entries.append(ExportEntry(C.FORMAT_UNSUPPORTED, REFUSED, f"format {format!r} is not written; formats: {', '.join(WRITE_FORMATS)}"))
     if glass not in GLASS_MODES:
@@ -408,6 +415,17 @@ def export_prescription(project: Any, *, format: str = ZEMAX_ZMX, configuration_
         summary = check.summary
         if "prescription_hash" in summary:
             summary["prescription_hash_equal"] = summary["prescription_hash"] == identity["prescription_hash"]
+        if require_optical_match:
+            # Even in its own reader, a glass can have the same indices at the sampled wavelengths
+            # and a different dispersion law elsewhere. Also compare the entire prescription identity.
+            if summary.get("prescription_hash_equal") is False:
+                entries.append(ExportEntry(C.READBACK_DIFFERS, REFUSED,
+                                           "the reopened prescription differs in its optical data, material or coating definitions",
+                                           configuration_id or "prescription", "prescription_hash"))
+            # Rim semantics can differ in other programs. The engine reconstructs its native rim
+            # from the same clear and mechanical radii, verified in the read-back above.
+            allowed = {C.DESCRIPTION_CHANGED, C.EDGE_AS_OPAQUE_RIM, C.TARGETS_NOT_EXPORTED, C.COMPONENT_NOT_OPTICAL}
+            entries = [replace(e, status=REFUSED) if e.status == DEGRADED and e.code not in allowed else e for e in entries]
     elif text is not None:
         summary = {"reader": None, "independent": False, "opened": None,
                    "note": "read-back not run (read_back=False): the file is not checked against the reader"}
@@ -419,7 +437,7 @@ def export_prescription(project: Any, *, format: str = ZEMAX_ZMX, configuration_
 
 
 
-EXPORT_OPTION_KEYS = ("format", "configuration_id", "glass", "read_back")
+EXPORT_OPTION_KEYS = ("format", "configuration_id", "glass", "read_back", "require_optical_match")
 
 
 def export_prescription_json(document: Any, options: Any = None, catalog: Catalog | CatalogSource | None = None) -> dict[str, Any]:
@@ -427,7 +445,8 @@ def export_prescription_json(document: Any, options: Any = None, catalog: Catalo
     "text", "report"}`` (``ok`` false and ``text`` null when the report refuses the artifact), or ``{"ok": False, "error":
     {"code": "PRESCRIPTION_EXPORT_INVALID", "problems": [{"code", "message"}]}}`` for options that are not an object or
     name an unknown key. Options: ``format`` (one of ``WRITE_FORMATS``, ``zemax-zmx/1`` default, or a short name of
-    ``FORMAT_ALIASES``), ``configuration_id``, ``glass`` (``name`` default, or ``model``), ``read_back`` (default true)."""
+    ``FORMAT_ALIASES``), ``configuration_id``, ``glass`` (``name`` default, or ``model``), ``read_back`` (default true),
+    ``require_optical_match`` (default false)."""
 
     from .export_report import PRESCRIPTION_EXPORT_INVALID
 
@@ -440,12 +459,14 @@ def export_prescription_json(document: Any, options: Any = None, catalog: Catalo
         if unknown:
             problems.append({"code": C.OPTIONS_INVALID.value, "message": f"unknown option(s) {', '.join(map(repr, unknown))}; "
                              f"options: {', '.join(EXPORT_OPTION_KEYS)}"})
-        if not isinstance(options.get("read_back", True), bool):
-            problems.append({"code": C.OPTIONS_INVALID.value, "message": "read_back must be true or false"})
+        for key in ("read_back", "require_optical_match"):
+            if key in options and not isinstance(options[key], bool):
+                problems.append({"code": C.OPTIONS_INVALID.value, "message": f"{key} must be true or false"})
     if problems:
         return {"ok": False, "error": {"code": PRESCRIPTION_EXPORT_INVALID, "problems": problems}}
     result = export_prescription(document, format=options.get("format", ZEMAX_ZMX), configuration_id=options.get("configuration_id"),
-                                 glass=options.get("glass", "name"), catalog=catalog, read_back=options.get("read_back", True))
+                                 glass=options.get("glass", "name"), catalog=catalog, read_back=options.get("read_back", True),
+                                 require_optical_match=options.get("require_optical_match", False))
     return result.as_dict()
 
 

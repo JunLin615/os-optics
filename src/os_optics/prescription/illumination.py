@@ -6,6 +6,7 @@ import math
 from decimal import Decimal
 from typing import TYPE_CHECKING
 
+from .._vendor.shared_contracts.common.decimal_string import canonical_decimal
 from .._vendor.shared_contracts.design_catalog.material_physics import STANDARD_TEMPERATURE_C
 from ..composition.rotation import QUARTER_TURN_DEG, Vector, cos_sin_deg, norm, normalize_quaternion, sub
 from ..units import NM_TO_MM
@@ -20,6 +21,7 @@ if TYPE_CHECKING:
 
 
 # The prescription describes design fields and relative spectral weights. Optical power is a probe setting.
+FIELD_MERIT_WEIGHT = "field_merit_weight"
 _PROBE_POWER_W = Decimal('0.001')
 _DEFAULT_PROBE_WAVELENGTH_NM = Decimal(550)
 # The collimated Gaussian probe waist samples 4% of the clear pupil radius.
@@ -417,6 +419,12 @@ def illumination(imported: PrescriptionImport) -> tuple[list[dict], dict | None]
                            "nominal_pose": {"position_mm": [*positions, z], "quaternion_wxyz": list(q)},
                            "source_model": {"model_kind": "GAUSSIAN_BEAM", **emission, "waist_radius_mm": waist,
                                             "waist_position_mm": 0.0, "m2": 1.0, "polarization": {"kind": "LINEAR", "angle_deg": 0.0}}})
+        if rx.field_weights:
+            try:
+                weight = canonical_decimal(rx.field_weights[i - 1])
+            except ValueError as exc:
+                raise refuse(E.VALUE_INVALID, f"field {i} merit weight: {exc}", field_loc) from None
+            components[-1]["selected_parameters"] = [{"semantic_key": FIELD_MERIT_WEIGHT, "value_kind": "DECIMAL", "value": weight}]
     if unaimed:
         imported.report.setdefault("warnings", []).append(ImportWarning(
             "FIELD_NOT_AIMED", f"no ray of {', '.join(unaimed)} through the rows meets stop {stop.label} at the point aimed for. Those probes keep "

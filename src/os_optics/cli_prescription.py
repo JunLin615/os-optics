@@ -87,6 +87,8 @@ def register_export(project_commands: argparse._SubParsersAction) -> None:
     command.add_argument("--report", help="also write the export report JSON here")
     command.add_argument("--catalog", help="use this public optical catalog JSON instead of the active release")
     command.add_argument("--no-read-back", action="store_true", help="do not reopen the written text with the engine's reader for the format")
+    command.add_argument("--require-optical-match", action="store_true",
+                         help="withhold a .zmx or .seq file unless the engine reopens the selected prescription with matching optics")
     command.set_defaults(handler=_export)
 
 
@@ -212,7 +214,8 @@ def _export(args: argparse.Namespace) -> int:
     def catalog():
         return named if named is not None else load_public_catalog()
 
-    options = {"format": args.format, "glass": args.glass, "read_back": not args.no_read_back}
+    options = {"format": args.format, "glass": args.glass, "read_back": not args.no_read_back,
+               "require_optical_match": args.require_optical_match}
     if args.configuration:
         options["configuration_id"] = args.configuration
     result = export_prescription_json(document, options, catalog=catalog)

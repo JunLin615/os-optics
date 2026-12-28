@@ -36,7 +36,7 @@ table, entries = extract_surface_table(project)  # the ordered surface table alo
 ```
 
 The JSON API has the same call: `export_prescription(document, options)` returns `{"ok", "format", "text", "report"}`
-(`options`: `format`, `configuration_id`, `glass`, `read_back`). `capabilities()["prescription_write_formats"]` lists
+(`options`: `format`, `configuration_id`, `glass`, `read_back`, `require_optical_match`). `capabilities()["prescription_write_formats"]` lists
 the formats.
 
 | Format | Writes |
@@ -128,6 +128,7 @@ position `x = y = 0` and the identity rotation (the quaternion `[1, 0, 0, 0]` or
 | System aperture | `ENPD`, `FNUM`, `OBNA` or `FLOA` |
 | Field sources, finite object | `FTYP 1`: object heights from the source positions; the object distance from the shared source plane. The direction of each source is not written: the reader aims the chief ray at the entrance pupil centre. |
 | Field sources, object at infinity | `FTYP 0`: angles from each source's rotation, with tan θx and tan θy per axis. The angle is written as the shortest decimal whose import rebuilds that rotation exactly. |
+| Field merit weights | `FWGN` in source order, from the dimensionless `DECIMAL` selected parameter `field_merit_weight` of each field probe. |
 | Spectrum (vacuum wavelengths, powers) | `WAVM` air wavelengths in µm with weights relative to the strongest line, `PWAV` the system aperture's primary wavelength. A primary line of zero weight is kept with weight 0. |
 | Environment | `ENVD` temperature in C, pressure in atm |
 | Image plane | The last `DISZ` and the image `DIAM` (a centred circular aperture) |
@@ -193,7 +194,7 @@ needed, `SO`, one `S` row per surface with its modifiers, `SI 0 0` and `GO`.
 | `clear_radius_mm`, the surface's edge | `CIR` (clear semi-diameter), `CIR EDG` (mechanical semi-diameter) on every surface |
 | Stop | `STO`, on the surface found as for `.zmx` (`STOP_LOCATED`) |
 | System aperture | `EPD`, `NAO` or `FNO`. `FLOAT_BY_STOP` writes no pupil command: the reader floats the aperture with the `STO` surface. |
-| Field sources | `XOB` / `YOB` object heights for a finite object, `XAN` / `YAN` angles for an object at infinity, found as for `.zmx`. No `WTF` is written. |
+| Field sources | `XOB` / `YOB` object heights for a finite object, `XAN` / `YAN` angles for an object at infinity, found as for `.zmx`. The merit weights of the field probes are written as `WTF` when present. |
 | Spectrum | `WL` air wavelengths in nm at 20 C and 101325 Pa, with the fewest digits that convert back exactly ([wavelengths](#wavelengths)); `WTW` weights; `REF` the primary line |
 | Environment | `TEM 20`. The format has no other temperature or pressure. |
 | Object | `SO 0 distance`; `SO 0 1e13` for an object at infinity (the reader reads 1e10 or more as infinite) |
@@ -385,6 +386,7 @@ These are refused with the code shown, and no file is written. Each text format 
 | `ORDER_UNPROVEN` | Elements that overlap on the axis; a plate that crosses an element; a field source after the front of the first element; an image plane before the back of the last element |
 | `STOP_UNDETERMINED`, `APERTURE_UNDEFINED`, `FIELDS_UNDETERMINED`, `WAVELENGTHS_UNDETERMINED` | No surface images to the Project's entrance pupil, a floating stop projected through components listed out of axial order, or no system aperture, fields or wavelengths, all of which a `.zmx` file states. With no field source, the system aperture's primary wavelength is written alone (`WAVELENGTHS_UNDETERMINED`, DEGRADED). |
 | `SOURCE_UNSUPPORTED`, `OBSERVATION_AMBIGUOUS` | A source that is not a Gaussian beam, or that starts inside an element (`medium`); more than one observation plane |
+| `FIELD_WEIGHTS_INVALID` | A field lacks a weight while another states one, or a weight is negative, carries a unit or has the wrong type. |
 | `READBACK_FAILED` | The engine's reader refuses the written text |
 
 Input that cannot be exported at all is refused the same way: `OPTIONS_INVALID` (an unknown option or value),
@@ -410,10 +412,19 @@ These are written with a `DEGRADED` entry:
 | `DESCRIPTION_CHANGED` | After the stated surface data agree, read-back reports replaced model display names and custom part descriptions per element as degraded. `read_back.element_correspondence` maps Project IDs to reopened IDs by surface order. This excludes source-file comments discarded before the Project was built. |
 | `READBACK_DIFFERS` | The reopened Project differs; the entry lists each difference. |
 
-`FIELD_WEIGHTS_UNKNOWN` applies because an import keeps field weights only in descriptions. Simulation settings
+`FIELD_WEIGHTS_UNKNOWN` applies to Projects without explicit field parameters, including older imports. Descriptions do not supply missing weights. Simulation settings
 (compute budget, numerical settings) are not prescription data and are not reported.
 
 ## Verification
+
+Use `--require-optical-match` (`require_optical_match=True`) to withhold a `.zmx` or `.seq` file unless
+the selected prescription can be read back with matching optical data. A mismatch of the prescription
+hash, including material and coating laws, or any optical degradation causes refusal. Descriptive changes,
+evaluation targets, nonoptical components and the rim warning for other readers can remain degraded.
+The engine reconstructs its own rims from the matching surface data. A missing field weight is grounds for
+refusal in this mode. Formats without a system read-back and `--no-read-back` give `OPTIONS_INVALID`.
+This check covers the selected state in the same engine with the same catalog. It does not trace all rays,
+guarantee another program's interpretation, transfer other configurations or compare simulation settings.
 
 **Read-back, on by default.** The written text is opened again with the engine's own reader of its format and import,
 using the same catalog (`read_back.reader` names it). A text the reader refuses is withheld (`READBACK_FAILED`). The

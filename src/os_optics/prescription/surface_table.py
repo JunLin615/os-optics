@@ -281,6 +281,7 @@ class SurfaceTable:
     image_pose: dict[str, Any] | None = None
     image_aperture: dict[str, Any] | None = None
     source_poses: tuple[dict[str, Any], ...] = ()
+    field_weights: tuple[str, ...] = ()  # exact, canonical decimals in field_sources order
 
     @property
     def stop_index(self) -> int | None:
@@ -313,7 +314,8 @@ class SurfaceTable:
             "environment": {"temperature_c": _s(self.temperature_c), "pressure_pa": _s(self.pressure_pa), "air_model": self.air_model},
             "wavelengths": {"vacuum_nm": [_s(w) for w in self.wavelengths_vacuum_nm], "weights": [_s(w) for w in self.wavelength_weights],
                             "primary_index": self.primary_wavelength_index},
-            "fields": {"type": self.field_type, "points": [[_s(x), _s(y)] for x, y in self.fields], "weights": None,
+            "fields": {"type": self.field_type, "points": [[_s(x), _s(y)] for x, y in self.fields],
+                       "weights": list(self.field_weights) if self.field_weights else None,
                        "sources": list(self.field_sources), **({"poses": list(self.source_poses)} if self.source_poses else {})},
             "aperture": {"kind": self.aperture_kind, "value": _s(self.aperture_value), "stop_surface_index": self.stop_index},
             "object": {"at_infinity": self.object_at_infinity, "distance_mm": _s(self.object_distance_mm)},
@@ -864,6 +866,24 @@ class _Extraction:
                  f"({expected[0]!r}, {expected[1]!r}): natively the probe samples another ray of that field", source.instance_id,
                  "nominal_pose")
 
+    def field_weights(self, sources, field_ids: tuple[str, ...]) -> tuple[str, ...]:
+        """Merit weights follow the field probes through edits. Never infer them from power or prose."""
+        from .illumination import FIELD_MERIT_WEIGHT
+
+        reported = {s.instance_id: p for s in sources for p in s.selected_parameters if p.semantic_key == FIELD_MERIT_WEIGHT}
+        if not reported:
+            return ()
+        weights = []
+        for cid in field_ids:
+            parameter = reported.get(cid)
+            if (parameter is None or parameter.value_kind != "DECIMAL" or parameter.unit_code is not None
+                    or Decimal(parameter.value) < 0):
+                self.refuse(C.FIELD_WEIGHTS_INVALID, "each field needs a nonnegative unitless DECIMAL merit weight when any is given",
+                            cid, FIELD_MERIT_WEIGHT)
+            else:
+                weights.append(parameter.value)
+        return tuple(weights)
+
     def fields(self, sources, aperture, first_z: Decimal, front_z: Decimal,
                pupil_z: float | None = None) -> tuple[str | None, tuple, tuple[str, ...], bool | None, Decimal | None]:
         """(field type, points, source ids, object at infinity, object distance). ``front_z``: the least z of the first
@@ -1079,7 +1099,7 @@ class _Extraction:
             surfaces=tuple(table_surfaces), materials=materials, origin_z_mm=surfaces[0].z_mm,
             temperature_c=Decimal(environment.temperature_c), pressure_pa=Decimal(environment.pressure_pa), air_model=environment.air_model,
             wavelengths_vacuum_nm=waves, wavelength_weights=weights, primary_wavelength_index=primary_index,
-            field_type=field_type, fields=points, field_sources=field_ids,
+            field_type=field_type, fields=points, field_sources=field_ids, field_weights=self.field_weights(sources, field_ids),
             aperture_kind=aperture.kind if aperture is not None else None, aperture_value=aperture_value,
             object_at_infinity=at_infinity, object_distance_mm=object_distance, image_observation=image_id,
             image_semi_diameter_mm=image_semi, configuration_id=self.configuration_id, project_hash=project.content_hash())

@@ -135,6 +135,13 @@ When handing off an edited `.zmx`, check the export report. If the stated surfac
 `read_back.element_correspondence` pairs the original and reopened element IDs. A `DESCRIPTION_CHANGED`
 entry identifies a replaced model name or part description. Review optical losses separately.
 
+Add `--require-optical-match` to `os-optics project export-prescription` to withhold a `.zmx` or `.seq`
+file when the engine cannot confirm matching optics for the selected state using the same catalog.
+The check requires read-back and leaves other configurations in the original Project.
+To edit merit weights, set the nonnegative, unitless `DECIMAL` parameter `field_merit_weight` in each probe's
+`selected_parameters`. This affects `FWGN` or `WTF` in the exported file. It leaves probe power unchanged.
+Older Projects without explicit weights can still export with a warning in ordinary mode.
+
 ## Export a placed table or glass catalogue
 
 Use `os-optics project export-prescription design.json --format surface-table-json --out table.json`
