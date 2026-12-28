@@ -61,7 +61,7 @@ from .power import DIFFRACTED_BEAM_ACTION, PARTIAL_CROSSING_ACTION, PAST_ACTIVE_
 from .sampled_light import sampled_at_plane
 from .scattered_light import scattered_at_plane
 from .superposition import superpositions
-from .untraced import (DIFFRACTED_BEAM, PAST_ACTIVE_AREA, PROBE_BUDGET, TURNED_LIGHT, TURNED_LIGHT_RETURNING, PlaneReach, faint_once_sum,
+from .untraced import (DIFFRACTED_BEAM, PAST_ACTIVE_AREA, PROBE_BUDGET, TURNED_LIGHT, TURNED_LIGHT_RETURNING, TURNED_PUMP, PlaneReach, faint_once_sum,
                        faint_power_sum, hazards, probe_budget_capped_action, probe_budget_raisable, return_causes, stop_charges,
                        withheld_by_work)
 
@@ -651,6 +651,20 @@ def plane_fate(obs: ObservationResult, lines, cfg: NumericalConfig, reach: Plane
                      returns=return_causes(reach, obs.observation_id, keys), charged=stop_charges(reach, obs.observation_id, keys))
 
 
+def turned_harmonics(budget: PowerBudget | None, reach: PlaneReach | None, oid: str, source_id: str | None = None) -> dict[float, float]:
+    """Harmonic wavelength -> most pump power (W) that turned shares may convert and send to this plane."""
+    out: dict[float, float] = {}
+    if budget is not None and reach and oid in reach:
+        for line in budget.lines:
+            if source_id is not None and line.source_id != source_id:
+                continue
+            pump = reach[oid].get((line.source_id, line.spectral_index), {}).get(TURNED_PUMP, 0.0)
+            if pump:
+                harmonic = line.wavelength_nm / 2.0
+                out[harmonic] = out.get(harmonic, 0.0) + pump
+    return out
+
+
 def complete_power_by_wavelength(observations: list[ObservationResult], budget: PowerBudget,
                                  cfg: NumericalConfig, reach: PlaneReach | None = None,
                                  followed: dict[str, list[FollowedLight]] | None = None,
@@ -699,9 +713,11 @@ def complete_power_by_wavelength(observations: list[ObservationResult], budget: 
                                           untraced_power_W=fate.untraced_W, power_out_of_scope_at=scoped_at.get(wavelength, ()),
                                           value_basis=None if entry is None else {"power_W": entry}))
         extra = [s for s in obs.power_by_wavelength if s.wavelength_nm not in by_wavelength]  # (none: arrivals are launched lines)
-        if unknown_harmonics_nm:
+        open_lines = [(w, ErrorCode.BULK_LOSS_NOT_ESTABLISHED) for w in unknown_harmonics_nm]
+        open_lines.extend((w, ErrorCode.OUT_OF_MODEL_SCOPE) for w in turned_harmonics(budget, reach, obs.observation_id))
+        if open_lines:
             by_reported_wavelength = {row.wavelength_nm: row for row in (*spectral, *extra)}
-            for harmonic_nm in unknown_harmonics_nm:
+            for harmonic_nm, reason in open_lines:
                 matching = [w for w in by_reported_wavelength if abs(w - harmonic_nm) <= cfg.interference_wavelength_tol_nm]
                 for wavelength in matching or [harmonic_nm]:
                     previous = by_reported_wavelength.get(wavelength)
@@ -710,7 +726,7 @@ def complete_power_by_wavelength(observations: list[ObservationResult], budget: 
                         wavelength_nm=wavelength, power_W=known, complete=False, untraced_power_W=None,
                         power_out_of_scope_at=previous.power_out_of_scope_at if previous is not None else (),
                         value_basis=None if known is None else {
-                            "power_W": _open_harmonic_basis((previous.value_basis or {}).get("power_W") if previous is not None else None)})
+                            "power_W": _open_harmonic_basis((previous.value_basis or {}).get("power_W") if previous is not None else None, reason)})
             spectral = list(by_reported_wavelength.values())
             extra = []
         overall = plane_fate(obs, budget.lines, cfg, reach)
@@ -758,10 +774,10 @@ def complete_power_by_wavelength(observations: list[ObservationResult], budget: 
     return out
 
 
-def _open_harmonic_basis(entry: ValueBasis | None) -> ValueBasis:
+def _open_harmonic_basis(entry: ValueBasis | None, reason: ErrorCode) -> ValueBasis:
     """``entry`` of a line's power that a harmonic of unestablished power may add to: the value is a lower end, or stays an
     estimate where ``entry`` does not leave it one, and the harmonic is a part it does not count."""
-    harmonic = Omitted(part=OmittedPart.OUT_OF_MODEL, code=ErrorCode.BULK_LOSS_NOT_ESTABLISHED.value)
+    harmonic = Omitted(part=OmittedPart.OUT_OF_MODEL, code=reason.value)
     if entry is None:
         return ValueBasis(kind=ValueKind.LOWER_BOUND, omitted=(harmonic,))
     lower_end = entry.kind in (ValueKind.MODEL, ValueKind.LOWER_BOUND)
