@@ -687,6 +687,30 @@ def _faint_class(key: str, wavelength_nm: float, power_w: float, pulse: PulseTra
                                             roots=(math.sqrt(power_w),), crossings=LEAST_CROSSINGS))
 
 
+def test_only_left_out_light_can_establish_within_for_an_explicitly_unrestricted_rating():
+    from os_optics._vendor.shared_contracts.design_catalog import PowerRatingV1
+    from os_optics.config import NumericalConfig
+    from os_optics.validation import exposures as X
+
+    fields = dict(regime="CW", value="1000000", unit="W/cm2", wavelength_nm="1064", value_definition="PEAK",
+                  status="DECLARED", basis=FIXTURE, unrestricted_conditions=("beam_diameter", "polarization"))
+    public = PowerRatingV1.model_validate(fields)
+    with pytest.raises(ValueError, match="unrestricted polarization"):
+        PowerRatingV1.model_validate({**fields, "polarization_condition": "linear"})
+    (rating,) = engine_power_ratings((public,), "fixture")
+    _, comparison, target = _beside_a_window(rating, None)
+    assert comparison.status == "WITHIN_RATING" and target.status.value == "PASS"
+    assert comparison.exposure_value is comparison.utilization is None
+    assert 0 < comparison.utilization_upper_bound == comparison.exposure_upper_bound / rating.value < 1
+    assert {c.condition for c in comparison.conditions if c.rated == "ANY"} == set(public.unrestricted_conditions)
+    classes = [_faint_class("S", 1064.0, 1e-9, None)]
+    bound = classes[0].amplitude(X._peak) ** 2
+    for threshold, status in ((bound, "WITHIN_RATING"), (math.nextafter(bound, 0.0), "UNKNOWN")):
+        cmp, _ = X._compare(0, rating.model_copy(update={"value": threshold}), [], classes, False, "M/face", None,
+                            NumericalConfig(), left_out=(Light("S", 1064.0, None),))
+        assert cmp.status == status and cmp.utilization_upper_bound == bound / threshold
+
+
 def test_left_out_light_of_another_line_leaves_every_condition_it_differs_in_not_verifiable():
     """Light left out as negligible of a line the rating is not for, beyond the tolerance: each condition that line differs
     in is not verifiable -- another duration and another rate both, another wavelength and both pulse conditions -- never
@@ -698,7 +722,7 @@ def test_left_out_light_of_another_line_leaves_every_condition_it_differs_in_not
     other = PulseTrain(pulse_duration_s=1e-9, repetition_rate_hz=1000.0)
     for wavelength, expected in ((1064.0, {"pulse_duration", "repetition_rate"}),
                                  (532.0, {"wavelength", "pulse_duration", "repetition_rate"})):
-        texts, _ = X._faint_mismatch(rating, [], [_faint_class("S2", wavelength, 1e-6, other)], "M/face")
+        texts, _, _ = X._faint_mismatch(rating, [], [_faint_class("S2", wavelength, 1e-6, other)], "M/face")
         assert set(texts) == expected
         conditions = {c.condition: c for c in scalar_conditions(rating, traced, texts)}
         for name in ("wavelength", "pulse_duration", "repetition_rate"):
@@ -720,7 +744,8 @@ def test_left_out_light_of_another_rate_is_weighed_in_the_fluence_too():
     peak_share, _ = X._off_share([], classes, {("S2", 0)}, X._peak)
     fluence_share, _ = X._off_share([], classes, {("S2", 0)}, X._fluence)
     assert peak_share < 0.01 < 0.9 < fluence_share
-    texts, _ = X._faint_mismatch(rating, [], classes, "M/face")
+    texts, _, details = X._faint_mismatch(rating, [], classes, "M/face")
+    assert details == dict(share=fluence_share, quantity="fluence", share_basis="OFF_LINE", share_source_ids=("S2",))
     assert set(texts) == {"repetition_rate"} and "S2 at 1064 nm (10 Hz)" in texts["repetition_rate"]
 
 
@@ -1071,7 +1096,7 @@ def test_the_left_out_light_on_a_surface_no_followed_light_reaches_keeps_its_pul
     conditions, comparison, target = _beside_a_window(rated(10.0, pulse_count=1), single)
     for name in ("regime", "wavelength", "pulse_duration", "repetition_rate"):
         assert _state(conditions[name]) == ("VERIFIED", None), conditions[name]
-        assert "leaves out as negligible" in conditions[name].message
+        assert conditions[name].light_state == "LEFT_OUT_ONLY"
     assert conditions["pulse_duration"].design_low == 1e-8 and conditions["repetition_rate"].design_low == 10.0
     count = conditions["pulse_count"]
     assert (_state(count), count.design_low, count.design_high) == (AT_MOST_RATED, 1.0, None)
@@ -1140,7 +1165,7 @@ def test_where_light_may_be_stored_a_left_out_line_the_rating_is_not_for_leaves_
             (pulsed, (("S100", 1064.0, 1.0, t100), ("S10", 1064.0, 0.001, t10)), "repetition_rate")):
         conditions, comparison, target = _beside_a_cavity(rating, lines)
         assert _state(conditions[kind]) == ("NOT_VERIFIABLE", "LIGHT_STATE_UNKNOWN"), conditions[kind]
-        assert "nothing bounds its share" in conditions[kind].message and lines[0][0] in conditions[kind].message
+        assert conditions[kind].light_state == "UNBOUNDED" and conditions[kind].share is None
         assert not any(c.state == "DIFFERS" for c in conditions.values())
         assert all(c.state == "VERIFIED" for name, c in conditions.items()
                    if name in ("regime", "wavelength", "pulse_duration", "repetition_rate") and name != kind and c.state != "NOT_STATED")
@@ -1217,10 +1242,10 @@ def test_followed_light_of_another_line_below_the_share_counts_in_the_exposure_n
         wavelength = next(c for c in comparison.conditions if c.condition == "wavelength")
         if applies:
             assert (comparison.applicability, comparison.status, wavelength.state) == ("AS_RATED", "WITHIN_RATING", "VERIFIED")
-            notes = [n for n in comparison.notes if "which the rating is not for" in n]
-            assert bool(notes) == (reflectance is not None or beside_mm is not None)
-            if notes:
-                assert "light of B at 532 nm" in notes[0] and "it counts in the exposure, not in the rating's conditions" in notes[0]
+            assert (wavelength.share is not None) == (reflectance is not None or beside_mm is not None)
+            if wavelength.share is not None:
+                assert wavelength.share_basis == "OFF_LINE" and wavelength.share_source_ids == ("B",)
+                assert wavelength.share <= 0.01 and wavelength.quantity in ("power", "peak", "linear")
         else:
             assert (comparison.applicability, comparison.status) == ("NOT_APPLICABLE", "CONDITIONS_MISMATCH")
             assert (wavelength.state, wavelength.effect) == ("DIFFERS", "NO_ESTABLISHED_RELATIONSHIP")

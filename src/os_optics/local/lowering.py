@@ -553,7 +553,7 @@ def engine_power_ratings(ratings: Any, origin: str, surface_ids: tuple[str, ...]
         pulse_duration_s=_decimal_number(r.pulse_duration_s), repetition_rate_hz=_decimal_number(r.repetition_rate_hz),
         beam_diameter_mm=_decimal_number(r.beam_diameter_mm), beam_diameter_definition=r.beam_diameter_definition,
         pulse_count=r.pulse_count, test_protocol=r.test_protocol, value_definition=r.value_definition,
-        polarization_condition=r.polarization_condition,
+        polarization_condition=r.polarization_condition, unrestricted_conditions=r.unrestricted_conditions,
         polarization=rating_polarization(r.polarization_condition), status=r.status.value, basis=r.basis,
         origin=origin, surface_ids=surface_ids, surface_kind=surface_kind) for r in ratings or ())
 

@@ -1082,7 +1082,8 @@ def _metric_scope(t: Target, result: TargetResult, obs: ObservationResult | None
         message += "; the value is computed with the element's ideal thin-lens step and is not graded"
     assumed = None if element else Assumed(input=AssumedInput.RESPONSE_MODEL_UNVALIDATED, at=tuple(crossed),
                                            code=ErrorCode.METRIC_NOT_VALIDATED_FOR_ELEMENT.value)
-    return _not_graded(result, ErrorCode.METRIC_NOT_VALIDATED_FOR_ELEMENT, message, assumed)
+    scoped = _not_graded(result, ErrorCode.METRIC_NOT_VALIDATED_FOR_ELEMENT, message, assumed)
+    return scoped.model_copy(update={"unvalidated_surfaces": tuple(crossed)}) if element else scoped
 
 
 def _target_lines(t: Target, power_budget: PowerBudget | None, cfg: NumericalConfig) -> list:

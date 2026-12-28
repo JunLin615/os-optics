@@ -4301,6 +4301,9 @@ class PowerRatingV1(StrictContractModel):
         "TOTAL_PER_1E2_AREA (the test pulse's total energy, or the beam's total power, divided by pi (d/2)^2 with d the test "
         "beam's 1/e^2 diameter: half the peak of a Gaussian test beam). Omitted when the rating does not state it: the value "
         "then establishes no damage threshold for a peak exposure.")
+    unrestricted_conditions: tuple[Literal["beam_diameter", "polarization"], ...] | None = Field(
+        None, min_length=1, max_length=2, description="Conditions the rating explicitly covers for all values, including "
+        "mixtures. Cite this scope in basis. Omit a condition when the scope is unknown.")
     polarization_condition: AuthorText | None = None
     status: FactStatus
     basis: AuthorText
@@ -4319,6 +4322,13 @@ class PowerRatingV1(StrictContractModel):
                 raise ValueError("a PULSED rating is a fluence in J/cm2 and states pulse_duration_s")
         elif self.unit not in ("W/cm", "W/cm2") or any(value is not None for value in pulse_fields):
             raise ValueError("a CW rating is in W/cm or W/cm2 and has no pulse_duration_s, repetition_rate_hz or pulse_count")
+        unrestricted = self.unrestricted_conditions or ()
+        if len(set(unrestricted)) != len(unrestricted):
+            raise ValueError("duplicate unrestricted condition")
+        if "beam_diameter" in unrestricted and self.beam_diameter_mm is not None:
+            raise ValueError("state a test beam diameter or unrestricted beam diameter, not both")
+        if "polarization" in unrestricted and (self.polarization_condition is not None):
+            raise ValueError("state a test polarization or unrestricted polarization, not both")
         if self.value_definition is not None and self.unit == "W/cm":
             raise ValueError("value_definition applies to a J/cm2 or W/cm2 value; a W/cm value is a power per beam diameter")
         if self.test_protocol is not None and self.pulse_count is None:

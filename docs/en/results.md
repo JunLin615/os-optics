@@ -161,6 +161,14 @@ in `turned_light`, with the surfaces that turn it (`turned_at`) and the most irr
 bound is wide, so the rating can stay undecided even where little light arrives. Move the element in
 `turned_at` clear of the beam to remove it.
 
+A surface's rating comparison reports each available exposure bound divided by the stated rating as
+`utilization_lower_bound` or `utilization_upper_bound`. Check the comparison's status before treating the
+ratio as a verdict. If the rating explicitly covers every beam diameter and polarization, record
+`"unrestricted_conditions": ["beam_diameter", "polarization"]` with that evidence in `basis`.
+Then a surface reached only by light left out of the trace can still be within the rating when the other
+conditions apply and its upper exposure bound stays at or below the threshold. Leave unknown conditions
+unspecified. Behind a tabulated lens, `unvalidated_surfaces` identifies any missing exposure validation.
+
 ## Exit codes
 
 `project run`, `workspace run` and `validate` choose their exit code with
