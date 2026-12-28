@@ -1019,7 +1019,7 @@ function (its quantities are `NOT_COMPUTED`), for a candidate loop that reads th
 wavefront states it as the full analysis does. A request with `"mtf_only": true` computes the MTF alone, from pairs of pupil points
 with no point spread function map, for a field scan at a short list of `frequencies_cyc_per_mm`: the curves equal the full
 analysis' and the Strehl ratio and the encircled-energy radii are `NOT_COMPUTED`. Outside a model's domain a quantity is `OUT_OF_MODEL_SCOPE` with
-a reason (`RAY_OPL_UNDEFINED` behind an ideal thin lens, `PUPIL_UNDERSAMPLED`, `PSF_WINDOW_TOO_SMALL`, `PSF_UNDERSAMPLED` for a map coarser than the cut-off allows at 512 samples, `GEOMETRIC_REGIME_NOT_MET`; the
+a reason (`RAY_OPL_UNDEFINED` behind an ideal thin lens, `PUPIL_UNDERSAMPLED`, `PSF_WINDOW_TOO_SMALL`, `PSF_UNDERSAMPLED` for a map coarser than the cut-off allows at the `work_limits.psf_samples` limit (default 512), `GEOMETRIC_REGIME_NOT_MET`; the
 geometric MTF is `UNKNOWN`, `GEOMETRIC_REGIME_UNKNOWN`, where no wavefront is defined; in both regime states its curve is stated with a
 `value_basis` of kind `ESTIMATE` that carries the regime check) and
 the geometric quantities stay. With `"image_plane": "OBSERVATION"` the spot, point spread function and MTF lie on the observation plane itself, such as a tilted

@@ -464,6 +464,25 @@ print(results.power_budget())
 Path("arrivals.csv").write_bytes(results.export("arrivals", "csv"))
 ```
 
+## Analysis work limits
+
+Imaging, through-focus imaging, sensor imaging, ghost paths, pupil field, focal field and sampled source field accept an optional
+`work_limits` object. Supply positive integers to change individual limits for that request. For example, to trace one 300-wide launch
+grid in an imaging request, use `{"launch_grid":300,"convergence":false,"work_limits":{"launch_grid":300}}`. A higher limit alone
+does not request more rays. Each disc has 90,000 candidate sites, plus 360,000 on a doubled grid if convergence is enabled.
+Through-focus requests put these options inside `imaging` and set `work_limits.focus_offsets_mm` at the top level for the number of positions.
+
+Use `os-optics schema imaging-request` or the corresponding request schema to see the default counts and `preflight_cost`.
+The JSON API lists these by request in `capabilities()["analysis_work_limits"]`. Costs describe individual operations.
+They exclude other buffers, repeated passes and interpreter overhead. Check memory and sampling before increasing limits.
+
+- Pupil field checks `fft_size` per axis including automatic padding. A 4098 × 16 complex128 plane alone takes 1,049,088 bytes.
+  `output_points` bounds the returned rectangle. Source field has separate `padding`, `map_points` and `field_points` limits.
+- Focal field checks the requested map width (`samples`) and input sampling (`grid_cells`, `quadrature_nodes`). Automatic increases
+  and refinement may use more sites. Imaging PSF refinement stops at `work_limits.psf_samples`, which must be even.
+- Raising `work_limits.max_bounce_order` permits a larger ghost order. Branch counts can grow exponentially with order.
+  The path and step budgets still apply, as do all physical validity checks.
+
 ## Units and conventions
 
 The API uses millimetres for length, nanometres for vacuum wavelength, degrees for angles, and watts for power. Gaussian beam size `w` is the **1/e² intensity radius**. Coordinates are right-handed; a transmissive element's local `+z` is its optical axis, while a reflector's local `+z` is the coated-face outward normal. Export column names and metric descriptors identify the relevant units.

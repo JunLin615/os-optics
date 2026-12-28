@@ -319,7 +319,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Callable
-from typing import Any
+from typing import Any, get_args
 
 from pydantic import ValidationError
 
@@ -599,6 +599,22 @@ def catalog_status() -> dict[str, Any]:
 
 
 @api_method("runtime")
+def _analysis_work_limits() -> dict[str, Any]:
+    """Request count defaults and their scaling, from the same models as the JSON schemas."""
+    from .._vendor.shared_contracts.common.work_limits import WorkLimits
+
+    limits = {}
+    for kind, model in SCHEMA_MODELS.items():
+        option = model.model_fields.get("work_limits")
+        if option is None:
+            continue
+        for cls in get_args(option.annotation):
+            if isinstance(cls, type) and issubclass(cls, WorkLimits):
+                limits[kind] = {name: {"default": field.default, "meaning": field.description, **field.json_schema_extra}
+                                for name, field in cls.model_fields.items()}
+    return limits
+
+
 def capabilities() -> dict[str, Any]:
     """What this runtime is and what it can do: identities, its methods (``json_api_methods``: per method its category,
     parameters, required parameters, the parameter taking a ``{file name: bytes}`` map (``file_map``) or raw bytes
@@ -689,6 +705,7 @@ def capabilities() -> dict[str, Any]:
         "target_metrics": target_metrics(),
         "coherence_metrics": sorted(COHERENCE_METRICS),
         "pupil_ray_selections": [selection.value for selection in PupilRaySelectionV1],
+        "analysis_work_limits": _analysis_work_limits(),
         "schema_kinds": sorted([*SCHEMA_MODELS, ASSEMBLY_SCHEMA_KIND, *DRAWING_SCHEMA_KINDS, NETWORK_SCHEMA_KIND, *_plan_schema_kinds()]),
         "drawing_locales": list(DRAWING_LOCALES),
         "prescription_formats": list(PRESCRIPTION_FORMATS),
@@ -710,6 +727,7 @@ def capabilities() -> dict[str, Any]:
                                          "result_schema_kind": "analysis-result"},
                            "ghost_paths": {"call": "run_results(files, {'kind': 'ghosts', 'monitor', 'request'})", "schema_kind": "ghost-request",
                                            "analysis": "GHOST_PATHS", "result_schema_kind": "analysis-result", "max_bounce_order": MAX_BOUNCE_ORDER,
+                                           "max_bounce_order_override": "work_limits.max_bounce_order",
                                            "reflections": ["FRESNEL", "COATING"]},
                            "modulator": {"call": "run_results(files, {'kind': 'modulator', 'device', 'request'})",
                                          "schema_kind": "modulator-field-request", "analysis": MODULATOR_FIELD_ANALYSIS,

@@ -269,11 +269,9 @@ def test_a_map_that_does_not_resolve_the_point_image_states_no_encircled_radius(
             assert (q.reason, q.values_ref) == ("PSF_UNDERSAMPLED", None)
 
     # Nyquist 160 cycles/mm below the cut-off 213: the transfer that does not fold stays.
-    monkeypatch.setattr(imaging_module, "MAX_PSF_SAMPLES", 64)
-    coarse = results.imaging("image", request)
+    coarse = results.imaging("image", {**request, "work_limits": {"psf_samples": 64}})
     withheld(coarse, radii)
     assert coarse.quantity(p + "mtf_tangential").state is QuantityState.KNOWN and coarse.arrays[p + "mtf_tangential"][2] is None
-    monkeypatch.setattr(imaging_module, "MAX_PSF_SAMPLES", 512)
     # The rays' power taken 2 % too low, so the samples sum to 1.01 of it.
     total = imaging_module._Level.total.fget
     monkeypatch.setattr(imaging_module._Level, "total", property(lambda level: 0.98 * total(level)))

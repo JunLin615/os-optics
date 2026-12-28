@@ -11,15 +11,14 @@ the field there, else the paraxial transfer.
 
 from __future__ import annotations
 
-from typing import Literal
+from typing import ClassVar, Literal
 
 from pydantic import Field, model_validator
 
-from .base import StrictModel
+from .._vendor.shared_contracts.common.work_limits import WorkLimits, limit
+from .base import OmitAbsentFields, StrictModel
 
 FIELD_REQUEST_KIND = "field-request"
-MAX_PADDING = 8
-MAX_MAP_POINTS = 1024
 #: The largest change of a plane's values the window refinement and the rays' aberration may make before the values are
 #: withheld (``value_tolerance``): the default, and the largest a request may state (the aberration check's estimate is
 #: evidenced against an exact diffraction reference up to changes of that size).
@@ -40,14 +39,27 @@ class FieldRegionV1(StrictModel):
         return self
 
 
-class FieldRequestV1(StrictModel):
+class FieldLimits(WorkLimits):
+    padding: int = limit(8, "Requested transform window multiplier.", "For an X × Y source and padding P, a padded grid has X Y P² sites.")
+    map_points: int = limit(1024, "Returned map points per axis.", "At most N² irradiance values.")
+    field_points: int = limit(1024, "Complex field points per returned axis.", "At most 2N² real values.")
+
+
+class FieldRequestV1(OmitAbsentFields, StrictModel):
     """What a field propagation computes (module docstring)."""
+
+    absent_omitted: ClassVar[tuple[str, ...]] = ("work_limits",)
+    work_limits: FieldLimits | None = Field(None, description="Override the default input size limits for this analysis.")
+
+    @property
+    def limits(self) -> FieldLimits:
+        return self.work_limits or FieldLimits()
 
     source_id: str | None = Field(None, description="The sampled-field or speckle source. Omitted: the run's only one.")
     method: Literal["AUTO", "ANGULAR_SPECTRUM", "PARAXIAL_TRANSFER"] = Field(
         "AUTO", description="ANGULAR_SPECTRUM (free space to a parallel plane), PARAXIAL_TRANSFER (Collins integral of the source "
         "axis's first-order matrix) or AUTO (module docstring).")
-    padding: int = Field(2, ge=1, le=MAX_PADDING,
+    padding: int = Field(2, ge=1,
                          description="The transform window in units of the source grid's extent, per axis (zero-padded).")
     region: FieldRegionV1 | None = Field(None, description="The statistics region on the plane. Omitted: the whole output window.")
     realizations: int | None = Field(None, ge=1, description="Use the first this many realizations of a speckle source. Omitted: all.")
@@ -61,9 +73,14 @@ class FieldRequestV1(StrictModel):
         "(window_refinement_change) and the rays' aberration beyond first order (aberration_value_change) may make; above it "
         "the values are OUT_OF_MODEL_SCOPE. Relative for powers, irradiances, rms widths and contrast; relative to the rms "
         "width for the centroid.")
-    map_points: int = Field(256, ge=8, le=MAX_MAP_POINTS,
+    map_points: int = Field(256, ge=8,
                             description="The irradiance maps in the document hold at most this many points per axis (block sums of the "
                             "computed grid, so their power is the grid's).")
+
+    @model_validator(mode="after")
+    def _check_size(self) -> FieldRequestV1:
+        self.limits.check(padding=self.padding, map_points=self.map_points)
+        return self
 
 
 __all__ = ["DEFAULT_VALUE_TOLERANCE", "FIELD_REQUEST_KIND", "FieldRegionV1", "FieldRequestV1", "MAX_VALUE_TOLERANCE"]

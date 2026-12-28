@@ -509,3 +509,10 @@ def test_a_ghost_that_bounces_at_an_element_a_finding_names_carries_its_check_on
     assert any(any(s.startswith("W2/") for s in row["bounce_surfaces"]) and row["reaches_image_plane"] for row in _rows(doc))
     assert any(not any(s.startswith("W2/") for s in row["bounce_surfaces"]) and row["reaches_image_plane"] for row in _rows(doc))
     assert {(f["code"], f["instance_id"]) for f in doc.arrays["model_scope"]} == {(AOI_OUTSIDE, "W1"), (AOI_OUTSIDE, "W2")}
+
+
+def test_raising_the_request_limit_allows_a_fifth_plate_reflection(plate):
+    report = plate.ghosts("image", {"max_bounce_order": 5, "work_limits": {"max_bounce_order": 5}})
+    (fifth,) = [row for row in _rows(report) if row["bounce_order"] == 5]
+    r = ((_nbk7(WL) - 1.0) / (_nbk7(WL) + 1.0)) ** 2
+    assert _value(report, fifth, "end_power_relative_to_line") == pytest.approx((1 - r) ** 2 * r ** 5, rel=1e-8)
