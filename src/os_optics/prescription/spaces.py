@@ -69,6 +69,8 @@ def enclosed(rx: Prescription, problems: ProblemList) -> Prescription:
             problems.add(E.UNSUPPORTED_FEATURE, "an object on or behind the first surface is read in air only", rx.object_medium.location)
             return rx
         lead = distance + _margin(first)
+        if first.is_mirror and first.thickness_mm is not None:
+            lead = max(lead, -first.thickness_mm + _margin(first))
         rx = replace(rx, surfaces=(_plane(OBJECT_SPACE_END, first, _object_reach(rx, distance), lead, rx.object_medium), *rx.surfaces),
                      lead_mm=lead, object=None)
     if last.material is not None and not last.is_mirror and not last.material.is_vacuum:

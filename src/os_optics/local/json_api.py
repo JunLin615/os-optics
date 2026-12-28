@@ -133,9 +133,9 @@ Catalog browsing scales to catalogs of thousands of products:
 * ``catalog_model(optical_sku, model_id=None, model_kind=None)`` -> ``{"ok": True, "catalog_version", "optical_sku",
   "optical_model", "model_materials", "model_coatings"}`` (materials / coatings ``null`` when none, like the Project
   fields): a product's simulation model as a declared model of the
-  Project (``os_optics.local.declared.declared_copy``), ready to insert into ``optical_models`` /
+  Project (``os_optics.local.declared.declared_models``), ready to insert into ``optical_models`` /
   ``model_materials`` / ``model_coatings`` and to use from a ``custom_part`` component (``optical_model_id``); it
-  traces exactly like the product.
+  traces exactly like the product. For joined bodies insert all models from optical_models, including the root.
 
 Declared optical models (``ProjectDocumentV2.optical_models``) need no catalog: a Project of sources, instruments and
 declared models runs without one. ``check_project`` lists them (``declared_models``); ``capabilities()`` names the
@@ -381,7 +381,6 @@ from ..results.detector import DetectorError
 from ..results.detector import detector_response as _detector_response
 from ..results.basis import dump_with_bases, row_bases, scoped_observation
 from ..results.model import RunProjectRefused, sampled_summary
-from ..contracts.analysis import AnalysisResultV1
 from ..contracts.focal_field import FocalFieldRequestV1
 from ..contracts.modulator_field import ModulatorFieldRequestV1
 from ..contracts.imaging import ImagingRequestV1
@@ -429,7 +428,7 @@ from .freshness import FRESHNESS_REASONS, RunNotReadable
 from .freshness import run_freshness as _run_freshness
 from .project_ops import OP_ERROR_CODES, PROJECT_OPS, ProjectUpdateError
 from .project_ops import update_project as _update_project
-from .declared import declared_copy, declared_model_summary
+from .declared import declared_models, declared_model_summary
 from .lowering import COHERENCE_METRICS, lower_project, target_metrics
 from .evaluate import EvaluationSession, capability_descriptor, capability_index, preset_descriptor
 from .prepared import DEFAULT_MAX_HANDLES, EVALUATION_CACHE_EVICTED, MAX_HANDLES_LIMIT, PREPARED_EVALUATIONS
@@ -454,7 +453,6 @@ from .configurations import (
     write_configurations_files,
 )
 from .submission import (
-    RUN_DIRECTORY_INCONSISTENT,
     SUBMISSION_FILE,
     RunDirectoryInconsistentError,
     canonical_json_bytes,
@@ -953,7 +951,7 @@ def catalog_product(optical_sku: str) -> dict[str, Any]:
 @api_method("catalog")
 def catalog_model(optical_sku: str, model_id: str | None = None, model_kind: str | None = None) -> dict[str, Any]:
     """A catalog product's simulation model as a declared model (module docstring): ``{"ok": True, "catalog_version",
-    "optical_sku", "optical_model", "model_materials", "model_coatings"}`` (JSON documents)."""
+    "optical_sku", "optical_model", "model_materials", "model_coatings"}`` (JSON documents). Joined bodies include the root and its dependencies in optical_models."""
 
     try:
         catalog = load_public_catalog()
@@ -963,13 +961,14 @@ def catalog_model(optical_sku: str, model_id: str | None = None, model_kind: str
     if product is None:
         return _error([LocalRunProblem(LocalRunErrorCode.OPTICAL_SKU_NOT_PUBLISHED, f"{optical_sku!r} is not published in public catalog {catalog.catalog_version}")])
     try:
-        model, materials, coatings = declared_copy(product, catalog, model_kind=model_kind, model_id=model_id)
+        models, materials, coatings = declared_models(product, catalog, model_kind=model_kind, model_id=model_id)
     except LocalRunError as exc:
         return _error(exc.problems)
     except ValidationError as exc:  # a model_id the contract refuses
         return _error([LocalRunProblem(LocalRunErrorCode.PROJECT_INVALID, f"invalid model_id {model_id!r}: {exc.errors(include_url=False)[0]['msg']}")])
     return {"ok": True, "catalog_version": catalog.catalog_version, "optical_sku": product.optical_sku,
-            "optical_model": model.model_dump(mode="json", exclude_none=True),
+            "optical_model": models[0].model_dump(mode="json", exclude_none=True),
+            **({"optical_models": [m.model_dump(mode="json", exclude_none=True) for m in models]} if len(models) > 1 else {}),
             "model_materials": [m.model_dump(mode="json", exclude_none=True) for m in materials] or None,
             "model_coatings": [c.model_dump(mode="json", exclude_none=True) for c in coatings] or None}
 
