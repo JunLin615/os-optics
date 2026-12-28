@@ -584,6 +584,53 @@ def test_a_lens_whose_face_light_passes_twice_between_reflections_has_no_bound()
     assert 0 < found < 180
 
 
+def test_last_transmissions_in_a_separated_train_match_the_full_walk(monkeypatch):
+    """The forward cone saves steps in either direction. Retain the complete history test,
+    rays inside glass, and reflections that could still lead to a critical incidence."""
+    scene, library = _scene(_train(4, 0.015))
+    rng = np.random.default_rng(358)
+    size = 2048
+    o = rng.uniform((-5.0, -10.0, -1.0), (-5.0, 10.0, 1.0), (size, 3))
+    d = rng.uniform((1.0, -0.8, -0.1), (1.0, 0.8, 0.1), (size, 3))
+    o[1::2, 0], d[1::2, 0] = 125.0, -1.0
+    d /= np.sqrt(np.sum(d * d, axis=1))[:, None]
+    o[:3] = [[-5, 0, 0], [125, 0, 0], [0, 0, 0]]
+    d[:3] = [[1, 0, 0], [-1, 0, 0], [0.6, 0.8, 0]]
+
+    def run_walk(prune):
+        walk = lens_bodies._Walk(scene, library, NumericalConfig(), LAM)
+        assert walk.forward
+        if not prune:
+            walk.forward.clear()
+        steps = 0
+        nearest = walk.nearest
+
+        def counted(points, directions):
+            nonlocal steps
+            steps += len(points)
+            return nearest(points, directions)
+
+        monkeypatch.setattr(walk, "nearest", counted)
+        rays = walk.rays(o, d, 1.0, 0)
+        rays.left[size // 2:] = lens_bodies.REFLECTIONS
+        rays.passed[0, 4] = rays.passed[1, 3] = True
+        rays.n[2] = INDEX
+        walk.run(rays)
+        assert {3, 4} <= walk.again and 1 in walk.held
+        return (walk.held, walk.again), steps
+
+    fast, fewer = run_walk(True)
+    full, more = run_walk(False)
+    assert fast == full
+    assert fewer < more
+
+
+def test_close_singlets_and_a_decentered_train_use_the_full_walk():
+    for second in (_lens("B", 10.0), _lens("B", 40.0, position=(40.0, 0.1, 0.0))):
+        scene, library = _scene(_project(_laser((-60, 0, 0), (1, 0, 0)), _lens("A", 0.0), second))
+        assert not lens_bodies._Walk(scene, library, NumericalConfig(), LAM).forward
+
+
 def test_the_screen_finds_the_surface_each_ray_meets_first():
     """The distances worked out together, block by block, name the surface that comes first when each is crossed by itself: spheres, planes,
     a tilted mirror and an aspheric face, with rays in every direction and more of them than one block holds."""
