@@ -266,6 +266,15 @@ class ReservedEnvelope:
 
 
 @dataclass(frozen=True)
+class BeamStop:
+    """Local cylinder where an unknown exit ends a nominal path. A single plane has equal Z limits."""
+
+    radius_mm: float
+    z_min_mm: float
+    z_max_mm: float
+
+
+@dataclass(frozen=True)
 class ExternalRequest:
     """A customer-supplied design component: not OpenSci hardware and without an OpenSci support chain. It is an
     external design anchor at its design pose.
@@ -293,6 +302,7 @@ class ExternalRequest:
     envelope: ReservedEnvelope | None = None
     ports: tuple[PortRequest, ...] = ()
     powered: bool = False
+    beam_stop: BeamStop | None = None
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "rotation_design", q_unit(tuple(float(c) for c in self.rotation_design)))  # taken by its direction, q / |q|

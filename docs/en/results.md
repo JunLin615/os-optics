@@ -40,8 +40,10 @@ Each pixel integrates the incident beam over its active aperture, so the weak di
 envelope under a narrow or curved beam come much closer to their exact values. A strongly curved beam, whose phase changes by
 more than about 0.7 rad across a pixel, is not resolved to the stated tolerance. Then
 `arrays.summary.validity.aperture_moments_unresolved` names the beam and the share of its power left out, the check
-`aperture_moment_omitted_share` fails, and `aperture_moment_error` bounds how far a relative power may move. Above 0.01 the
-values are `OUT_OF_MODEL_SCOPE` estimates (`MODULATOR_APERTURE_MOMENTS_UNRESOLVED`).
+`aperture_moment_omitted_share` fails, and `aperture_moment_error` bounds the absolute error from those omitted moments
+as a share of incident power (`aperture_moment_error_basis` = `ABSOLUTE_INCIDENT_POWER_SHARE`). Even below 0.01, the
+error can exceed the entire power of a weak `KNOWN` order. Above 0.01 every value except incident power becomes an
+`OUT_OF_MODEL_SCOPE` estimate (`MODULATOR_APERTURE_MOMENTS_UNRESOLVED`).
 
 For LCOS, `arrays.summary.reflection_matrix` indicates a full per-level polarization response.
 `arrays.summary.subpixel_field` describes the field sampled within each pixel. Check
@@ -284,6 +286,16 @@ emitter named in `fields` gets a `NOT_APPLICABLE` quantity with reason `FIELD_NO
 `opensci.analysis_result` JSON document with each quantity's state, interval and convergence
 evidence, model validity checks and a completeness statement.
 
+The ghost power bound covers only the selected beam source lines. It excludes extended emitters,
+including sample emission. With no beam source, the default request returns `GHOSTS_INVALID` (exit 1).
+If explicit field or wavelength selections match no beam line, the document keeps any field diagnostics
+and reports `completeness.proven` as `false` and `unenumerated_power_upper_W` as `null`.
+
+Each imaging curve’s JSON `scope` identifies the field. With a system aperture, `field_reference` is
+`DESIGN_Z`. Read `field_angle_deg` from +Z for an infinite object or radial `object_height_mm` from Z for a
+finite object. Without a system aperture, `SOURCE_AXIS` gives the angle relative to the first beam in the run
+(`field_reference_source_id`), which may itself be off axis. Angles are unsigned.
+
 To read the MTF at 50 or 100 cycles/mm, use `results imaging` with `--format text`.
 Each quantity with a `values_ref` gets one line with its state and point count. MTF and OTF
 lines show the frequency range and `@50` and `@100` values where available. Each polychromatic
@@ -347,12 +359,15 @@ the combination. `rays.plane` gives the angle of incidence and the image's axes 
 This also works behind mirrors and for the beams of a run, which [sensor imaging](sensor-imaging.md) does not cover.
 
 For a field scan that needs only the MTF at a few frequencies, add `"mtf_only": true`, for example
-`{"mtf_only": true, "frequencies_cyc_per_mm": [10, 30, 50]}`. The analysis then makes no point spread function map:
-the MTF comes from pairs of pupil points, as it does in the full analysis, so the curves are the same numbers.
-The Strehl ratio and the encircled-energy radii are `NOT_COMPUTED`. It works for single lines and with
-`"polychromatic": true`, but not with `include_psf_map` or `polychromatic_psf`. Without a map, a frequency above the
-map's Nyquist rate is no longer `null`, and a field that the full analysis refuses as `PUPIL_UNDERSAMPLED` only because
-its map is wide against the rays' spacing gets its MTF.
+`{"mtf_only": true, "frequencies_cyc_per_mm": [10, 30, 50]}`. The option requires `"diffraction": true` and refuses `include_psf_map` or `polychromatic_psf` set to true.
+It works with single lines and with `"polychromatic": true`. The Strehl ratio and encircled-energy radii
+are `NOT_COMPUTED`.
+
+For each field and spectral line with a smooth pupil on every sampling grid, the analysis computes the MTF
+directly from pairs of pupil points. It skips the point spread function map, so the map's Nyquist limit
+and window size do not restrict these frequencies. If any grid lacks a smooth pupil, the analysis builds
+an internal map for the MTF alone. In that case samples above Nyquist remain `null`, and the field can
+still report `PUPIL_UNDERSAMPLED`.
 
 To weigh each line by the light that also passes the system, add `"spectral_normalization": "TRANSMITTED_FLUX"`.
 The weights are then incident power per unit area. Each is multiplied by the line's transmitted DC, which includes the

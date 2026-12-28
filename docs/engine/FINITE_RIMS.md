@@ -51,9 +51,11 @@ XY terms keep the general two-dimensional checks.
   constant separation, so only their endpoints matter. A cell can contain multiple turns near a
   conic domain limit. On a profile, platform or bevel it also checks
   [stationary points](../../src/os_optics/optical_solids/radial.py) of the signed height difference.
-  In squared radius u, the derivative consists of a polynomial plus inverse square roots of affine
+  In squared radius u, the derivative consists of a polynomial in radius plus inverse square roots of affine
   functions of u. Multiplying by a positive power of one radicand and differentiating eliminates
-  that term. Repeating this step gives polynomial root brackets. Bisection then locates the turns, and the
+  that term. With odd powers, each elimination lowers the exponent of the half-integer part
+  by one. After eliminating the radicals, multiplying through by a power of radius clears any
+  negative exponents for polynomial root isolation in radius. Bisection then locates the turns, and the
   original face heights give the reported thickness. A shoulder uses the sampled arc search.
   These numerical candidates give no certified lower bound.
 * Coaxial bodies split at native edges, finish joins, slab outlines and the rims of stop openings and

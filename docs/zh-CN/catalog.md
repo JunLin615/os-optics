@@ -38,6 +38,8 @@ for lens in lenses[:5]:
 
 目录默认保存在 `~/.opensci/catalog/`，也可以通过 `OPENSCI_CATALOG_DIR` 指定位置。第一次使用设计命令时会按需下载目录，后续命令复用本地数据并定期检查更新。已保存的版本支持离线使用。
 
+目录库只读时，查询使用本地保存的版本并跳过自动更新。`catalog check` 仍会查询服务并在内存中返回结果，`notes` 会说明检查结果未保存的原因。`catalog sync` 等写入操作会返回 `CATALOG_STORE_READ_ONLY`。请使用管理该目录库的程序进行更新。
+
 ## 用本地 AGF 文件打开处方
 
 传入原始字节和已核准版本记录里的 SHA-256 摘要。将 `LAB-A` 换成处方中的目录标签，将 `TEST-A`
@@ -96,6 +98,8 @@ os-optics project run project-updated.json --out-dir run-updated
 保留项目和完整运行目录。清单记录引擎标识、目录标识、数值配置和文件摘要。运行 `os-optics project verify RUN_DIRECTORY` 可以校验这些结果文件是否属于同一次完整运行。
 
 导入标有 `wavelengths_in = AIR` 的 [CSV 处方](../engine/PRESCRIPTION_IMPORT.md#wavelength-band)后，可在导入报告中查看 `wavelength_band_nm`。引擎按文件指定的温度和气压将设计波段两端换算为真空波长，保留到 0.000001 nm，使端点谱线落在波段内。若材料或镀膜的有效范围进一步缩小了波段，`BAND_NARROWED` 警告会说明限制来自哪里。
+
+在 [CSV 材料表](../engine/PRESCRIPTION_IMPORT.md#materials-table)中自定义玻璃时，折射率采样表使用 `TABULATED`，假设采用两项柯西色散公式时使用 `CAUCHY_ND_VD`。测量条件、来源、版本、署名和许可条款可随项目保存，供离线使用。分享项目前请核对数据许可。
 
 目录和引擎分别发布：产品数据更新不需要重新安装引擎。如果新的目录格式要求更新引擎，按[安装指南](installation.md)升级软件包即可。
 

@@ -38,6 +38,8 @@ for lens in lenses[:5]:
 
 Releases are stored in `~/.opensci/catalog/`. Set `OPENSCI_CATALOG_DIR` to select a different location. The first design command downloads the catalog if needed; later commands reuse local data and periodically check for updates. Stored releases remain usable offline.
 
+When the store is read-only, lookups use stored releases and skip automatic updates. `catalog check` still asks the service and reports the result in memory. Its `notes` explain why the check was not saved. A write such as `catalog sync` returns `CATALOG_STORE_READ_ONLY`. Use the program that owns the store to update it.
+
 ## Open a prescription with a local AGF file
 
 Pass the original bytes and a SHA-256 digest from your approved release record. Replace `LAB-A` with the
@@ -100,6 +102,8 @@ The update report lists changed, withdrawn, and unverified products. `--include-
 Save the project and the complete run directory. Its manifest records the engine identity, catalog identity, numerical configuration, and artifact digests. Use `os-optics project verify RUN_DIRECTORY` to verify that the saved artifacts belong together.
 
 For a [CSV prescription](../engine/PRESCRIPTION_IMPORT.md#wavelength-band) with `wavelengths_in = AIR`, check `wavelength_band_nm` in the import report. The reader converts both design limits to vacuum at the stated temperature and pressure, keeping endpoint lines to 0.000001 nm. A `BAND_NARROWED` warning identifies any material or coating that restricts the band.
+
+For a glass defined in the [CSV materials table](../engine/PRESCRIPTION_IMPORT.md#materials-table), use `TABULATED` for index samples or `CAUCHY_ND_VD` for an assumed two-term Cauchy curve. Save the measurement conditions, source, edition, credit and license with the Project for offline use. Check the data terms before sharing it.
 
 Catalog releases and engine releases are separate: updating product data does not require reinstalling the engine. If a catalog format requires a newer engine, upgrade the package using the [installation guide](installation.md).
 

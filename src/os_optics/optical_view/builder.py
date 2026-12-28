@@ -334,12 +334,7 @@ def _lowered_models(project: ProjectDocumentV2, catalog: PublicOpticalCatalogV2 
     return selected
 
 
-def _bind(project: ProjectDocumentV2, catalog: PublicOpticalCatalogV2 | None, models: dict[str, tuple[PublicOpticalProductV2, PublicModel]],
-          request: ValidationRequest, result: ValidationResult, trace: RayPathTrace, same_evaluation: bool = False) -> dict[str, Any]:
-    """Every binding of the module docstring; returns the compiled element of each catalog and declared component.
-    ``same_evaluation``: ``result`` is the object the caller's own evaluation produced, so it is not serialized and hashed
-    again against its manifest (a result brought from elsewhere is)."""
-
+def _check_trace(request: ValidationRequest, result: ValidationResult, trace: RayPathTrace, same_evaluation: bool) -> None:
     manifest = result.manifest
     if manifest is None or not manifest.input_hash:
         raise OpticalViewBindingError("the Engine result has no manifest")
@@ -354,6 +349,15 @@ def _bind(project: ProjectDocumentV2, catalog: PublicOpticalCatalogV2 | None, mo
         raise OpticalViewBindingError("the ray trace and the Engine result are for different Engine inputs")
     if trace.trace_hash != manifest.trace_hash:
         raise OpticalViewBindingError("the ray trace does not reproduce the Engine result's trace hash")
+
+
+def _bind(project: ProjectDocumentV2, catalog: PublicOpticalCatalogV2 | None, models: dict[str, tuple[PublicOpticalProductV2, PublicModel]],
+          request: ValidationRequest, result: ValidationResult, trace: RayPathTrace, same_evaluation: bool = False) -> dict[str, Any]:
+    """Every binding of the module docstring; returns the compiled element of each catalog and declared component.
+    ``same_evaluation``: ``result`` is the object the caller's own evaluation produced, so it is not serialized and hashed
+    again against its manifest (a result brought from elsewhere is)."""
+
+    _check_trace(request, result, trace, same_evaluation)
     engine_components = {c.instance_id: c for c in request.project.components}
     project_components = {c.instance_id: c for c in project.components}
     if set(engine_components) != set(project_components):
@@ -446,6 +450,7 @@ def _profile_fields(surface: Any) -> dict[str, Any]:
         "radius_mm": None if surface.radius_mm is None else float(surface.radius_mm),
         "conic": None if surface.conic is None else float(surface.conic),
         "aspheric_coefficients": None if surface.aspheric_coefficients is None else _floats(surface.aspheric_coefficients),
+        "odd_aspheric_coefficients": _floats(surface.odd_aspheric_coefficients) if surface.odd_aspheric_coefficients else None,
         "linear_sag_coefficient": None if surface.linear_sag_coefficient is None else float(surface.linear_sag_coefficient),
         "cylinder_axis": surface.cylinder_axis,
         "sag": surface.sag,
@@ -1250,12 +1255,11 @@ def build_optical_simulation_scene(
     product must publish exactly one simulation model. Every case is bound by hash (input, trace and quantized result
     hash), every catalog element by its compiled public model and every declared element by its compiled declared model;
     a mismatch raises ``OpticalViewBindingError`` and no scene is returned. ``catalog`` may be ``None`` for a Project
-    without catalog products. ``same_evaluation`` (``run_optical_project`` passes true): ``engine_result`` and
+    without catalog products. ``same_evaluation``: ``engine_result`` and
     ``ray_paths`` are the objects one evaluation in this process just produced, so the result is not serialized and
     hashed again against its own manifest; the input and trace hashes and every element binding are still compared.
     """
     settings = settings or OpticalViewSettingsV1()
-    d = settings.coordinate_decimals
     if progress is not None:
         progress("phase 1/4 engine trace")
     models = _lowered_models(project, catalog, model_kind)
@@ -1267,6 +1271,24 @@ def build_optical_simulation_scene(
         result, trace = engine_result, ray_paths if ray_paths is not None else trace_ray_paths(engine_request)
     compiled = _bind(project, catalog, models, engine_request, result, trace, same_evaluation and engine_result is not None)
 
+    return _draw_scene(project, catalog, models, engine_request, result, trace, compiled, settings, progress)
+
+
+def _scene_from_evaluation(project: ProjectDocumentV2, catalog: PublicOpticalCatalogV2 | None, lowered: Any,
+                           result: ValidationResult, trace: RayPathTrace, settings: OpticalViewSettingsV1 | None,
+                           model_kind: str | None) -> OpticalSimulationSceneV1:
+    """Draw from the same lowering and result as the record. Only separately supplied pieces need element binding."""
+    _check_trace(lowered.request, result, trace, same_evaluation=True)
+    models = _lowered_models(project, catalog, model_kind)
+    compiled = {element.instance_id: element for element in lowered.elements}
+    return _draw_scene(project, catalog, models, lowered.request, result, trace, compiled, settings or OpticalViewSettingsV1(), None)
+
+
+def _draw_scene(project: ProjectDocumentV2, catalog: PublicOpticalCatalogV2 | None,
+                models: dict[str, tuple[PublicOpticalProductV2, PublicModel]], engine_request: ValidationRequest,
+                result: ValidationResult, trace: RayPathTrace, compiled: dict[str, Any], settings: OpticalViewSettingsV1,
+                progress: Progress | None) -> OpticalSimulationSceneV1:
+    d = settings.coordinate_decimals
     if progress is not None:
         progress(f"phase 2/4 elements {len(project.components)} / {len(project.components)}")
     elements, used_catalog = _elements(project, catalog, models, engine_request, d, compiled)

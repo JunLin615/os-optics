@@ -76,6 +76,7 @@ class Crossing:
 
     power: float
     field: float
+    may_convert: bool
 
 
 @dataclass(frozen=True)
@@ -184,16 +185,17 @@ class TurnedLight:
         fraction of the share at or below which a piece is left out. ``counted``: the planes (ids) whose crossing by light that
         passes beside an absorbing plane, on its first leg, is counted elsewhere."""
         graph = self._followed(share, floor, frozenset(i for i in self.planes if self.scene.surfaces[i].interaction.observation_id in counted))
+        may_convert = graph.may_convert if graph is not None else bool(self.scene.nonlinear)
         found: dict[str, Crossing] = {}
         for i in self.planes:
             inter = self.scene.surfaces[i].interaction
-            if graph is None:  # (more legs than are followed: it may be anywhere, any number of times)
+            if graph is None or may_convert:  # (unfinished reach: it may be anywhere, any number of times)
                 power = field = math.inf
             else:
                 if not any(i in reached for reached in graph.reached):
                     continue
                 power, field = graph.power(i), graph.field(i)
-            found[inter.observation_id or ""] = Crossing(min(power, 1.0) if inter.absorbing else power, field)
+            found[inter.observation_id or ""] = Crossing(min(power, 1.0) if inter.absorbing else power, field, may_convert)
         return found
 
     def arrivals(self, share: TurnedShare, floor: float) -> dict[str, Arrival]:
@@ -212,9 +214,12 @@ class TurnedLight:
         graph = self._follow(self._scenes[share.wavelength_nm], share, floor, counted)
         if self.rated:
             rated = {i: self.scene.surfaces[i].surface_id for i in sorted(self.rated)}
-            self._arrivals[id(share)] = (share, floor, dict.fromkeys(rated.values(), Arrival(math.inf, math.inf)) if graph is None else {
-                name: Arrival(graph.field(i), graph.field(i, spot=True)) for i, name in rated.items()
-                if any(i in met for met in graph.met)})
+            if graph is None or graph.may_convert:
+                arrivals = dict.fromkeys(rated.values(), Arrival(math.inf, math.inf))
+            else:
+                arrivals = {name: Arrival(graph.field(i), graph.field(i, spot=True)) for i, name in rated.items()
+                            if any(i in met for met in graph.met)}
+            self._arrivals[id(share)] = (share, floor, arrivals)
         return graph
 
     def beam_reach(self, wavelength_nm: float, centre, radius_mm: float, direction, reach_rad: float, medium: str, floor: float,
@@ -233,10 +238,8 @@ class TurnedLight:
         d = _unit(direction)
         free = _Light(_point(tuple(float(x) for x in centre), radius_mm, d), _cone(d, reach_rad, EITHER), sc.index(medium))
         graph = self._follow(sc, None, floor, frozenset(), free)
-        if graph is None or graph.dropped > most_dropped:
+        if graph is None or graph.may_convert or graph.dropped > most_dropped:
             return None
-        if any(i >= 0 and self._converts(i) for i in graph.left):
-            return None  # (light that enters a crystal generating a harmonic: the converted light is not followed at its wavelength)
         return frozenset(self.scene.surfaces[i].interaction.observation_id or "" for i in self.planes
                          if any(i in reached for reached in graph.reached))
 
@@ -301,6 +304,10 @@ class TurnedLight:
         kept: dict[tuple[int, int, str], list[int]] = {}
         while waiting:
             negative, _, parent, key, light, weight, crossed = heapq.heappop(waiting)
+            if key[0] >= 0 and self._converts(key[0]):
+                # The pump's wavelength no longer bounds the coatings or the directions beyond this face.
+                graph.may_convert = True
+                return graph
             same = kept.setdefault(key, [])
             node = next((k for k in same if _holds(graph.lights[k], light, self.faces[key[0]])), None)
             if node is None:
@@ -317,7 +324,6 @@ class TurnedLight:
                 if straight_on and parent == 0:
                     reached -= counted
                 node = graph.add(light, reached)
-                graph.left.add(key[0])
                 same.append(node)
                 for i in self.physical:
                     patch = self._meets(light, i, hidden)
@@ -660,7 +666,7 @@ class _Graph:
         self.follows: list[list[tuple[int, float, frozenset[int]]]] = [[]]
         self._legs: dict[bool, float] = {}
         self.dropped = 0  # (the pieces not followed: at or below the floor)
-        self.left: set[int] = set()  # (the surfaces some followed light leaves: -1 for the free light's start)
+        self.may_convert = False  # (stopped at a face of a crystal that can generate a second harmonic)
         self._amplitudes: list[list[tuple[int, float]]] | None = None
 
     def add(self, light: _Light, reached: frozenset[int]) -> int:

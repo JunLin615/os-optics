@@ -67,6 +67,11 @@ Project 中的光线会与路径上的任何实体相交，因此导入时会追
 `XDAT 1` 从 A2 开始统计偶次项数，`XDAT 2` 是按文件长度单位表示的归一化半径，
 `XDAT 3..11` 存放对应系数。导出采用 1 mm 归一化半径。原文件使用其他半径时，请对照面表中已换算的物理系数。
 
+`ODDASPHE` 用 `PARM 1..8` 表示 A1 至 A8。`XOSPHERE` 的 `XDAT 1` 从 A1 起逐次计数，
+`XDAT 2` 是归一化半径，`XDAT 3` 起依次给出各项系数，包括零值，最高至 A18。
+CSV 可以使用 `type=ODD` 和按幂次命名的列，如 `a3,a4,a5`。原生字段
+`odd_aspheric_coefficients` 从 A3 开始。同一面上的 A1 和 A2 不能同时非零。
+
 按图纸上的幂次对应系数。如果厂家的 a1、a2、a3 分别乘以 r²、r⁴、r⁶，请用 `PARM 1, 2, 3`
 或 CSV 列 `a2,a4,a6`。CSV 的 `a1` 表示锥面斜率，填入非零值时会收到提示。原生偶次系数从 A4 开始。
 两个导入器都将 A2 写为系数相同的 X² 和 Y² 两项，归一化半径为 1 mm。
@@ -104,3 +109,10 @@ os-optics surface sag project.json --surface S1 --at 0,3,6,9,12,13.8,14.2
 
 有效项缺失、求解方式不受支持或阶次超出表达范围时，错误信息会给出原始位置。
 详见[读取规则](../engine/PRESCRIPTION_IMPORT.md#reading-zmx)与[导出报告](../engine/PRESCRIPTION_EXPORT.md)。
+
+## 导出含位姿的面表或玻璃目录
+
+运行 `os-optics project export-prescription design.json --format surface-table-json --out table.json`
+可保留偏心元件和单面反射镜的位姿。折叠系统需要各视场探测光线以相同顺序经过所有表面。
+用 `--format agf --out glasses.agf` 导出面表使用的玻璃，支持以 20 °C、101325 Pa
+空气为基准的 AGF 公式 1 至 3。详见[导出限制](../engine/PRESCRIPTION_EXPORT.md#what-is-exported)。

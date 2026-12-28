@@ -1,6 +1,6 @@
 # Exporting a lens prescription
 
-Write a coaxial Project's optics as a sequential prescription file for another optical design program, with a report
+Write a Project's optics as a sequential prescription file for another optical design program, with a report
 that says, feature by feature, what the file holds. This is the reverse of
 [opening a prescription file](PRESCRIPTION_IMPORT.md#open-a-prescription-file).
 
@@ -44,6 +44,7 @@ the formats.
 | `zemax-zmx/1` (`zmx`) | A sequential `.zmx` text prescription: the subset of the text format below, written from its publicly documented structure. It is ASCII with CRLF line ends. |
 | `codev-seq/1` (`seq`, `codev-seq`) | A sequential CODE V-style `.seq` text: the [subset below](#writing-seq), the commands the engine's own [`.seq` reader](../SEQ_IMPORT.md) reads. It is ASCII with LF line ends. |
 | `csv-surface-table/1` (`csv`, `csv-surface-table`) | The engine's own [CSV surface table](PRESCRIPTION_IMPORT.md): the optics without fields, spectrum or system aperture ([below](#writing-a-csv-surface-table)). It is ASCII with LF line ends. |
+| `zemax-agf/1` (`agf`) | A glass catalogue containing the material laws used by the selected table. |
 | `surface-table-json/1` (`surface-table-json`) | The ordered surface table itself (`opensci.surface_table`, version 1), as deterministic JSON. |
 
 The export states no compatibility with any vendor program. Each text format holds only what the engine's own reader of
@@ -56,11 +57,34 @@ surface order, the stop and the fields) hold for every format; the mapping, glas
 The export unit is a whole Project in one configuration. A Project that declares configurations needs
 `--configuration`; the file holds that state only.
 
-**Supported subset.** Every optic must be a component with a declared optical model on the Project's Z axis:
+**Placed surfaces.** [Surface table JSON](../../src/os_optics/prescription/placed.py) and
+`extract_surface_table` can also represent decentred or folded trains. Each placed row gives its vertex
+`pose` in design coordinates, including `quaternion_wxyz`. Radius and sag are local. `thickness_mm` remains
+the signed difference of design Z coordinates, so use successive poses to measure a tilted gap. Single-face
+mirrors use `REFLECTIVE` and keep any `holes`. Probe and image poses are included. For parallel displaced
+elements the axial ordering rules below apply. For tilted elements or mirrors the primary geometric probes
+must encounter every face once in a common order and reach the image last if one is stated. The engine
+checks the first spectral line of each probe. This establishes encounter order for these rays only. A
+missing or inconsistent path gives `ORDER_UNPROVEN`. The folded stop may be an explicitly named floating
+stop, a single aperture plate without system data or a first axial surface at the entrance pupil.
+The [Keck test](../../tests/test_prescription_export.py) exercises the annular primary and return leg.
+
+**AGF.** [The writer](../../src/os_optics/prescription/agf_writer.py) uses Project material IDs as unique
+case-insensitive designations. It writes formulas 1 (Schott), 2 (three-term Sellmeier) and 3 (Herzberger)
+for indices relative to air and wavelengths in air at 20 °C and 101325 Pa. The band must include the d, F
+and C lines. It retains internal transmission samples and Schott TD at 20 °C without a temperature interval.
+Other laws, reference conditions and unsupported loss data give `MATERIAL_UNREPRESENTABLE`. Only glass
+records go into the file. The default [read-back](../../tests/test_prescription_agf.py) reopens them with
+`read_agf_catalog` and withholds output if an index differs by more than 1e-9 at the d line or any table wavelength.
+
+**Coaxial text subset.** Every optic must be a component with a declared optical model on the Project's Z axis:
 position `x = y = 0` and the identity rotation (the quaternion `[1, 0, 0, 0]` or its equal, `[-1, 0, 0, 0]`).
 
 - A `SURFACE_SEQUENCE` model may have transmitting surfaces, glass media, and Project air between elements.
-  Spherical, conic and even aspheric profiles are supported. EVENASPH holds A4 to A16. XASPHERE also carries A18.
+  Spherical, conic and radial aspheric profiles are supported. The surface table adds `odd_aspheric_mm`
+  for A3, A5, ..., A17 only when present. CSV names each column by power. ZMX writes mixed terms as
+  XOSPHERE with a 1 mm normalization radius. SEQ and ZMX BINARY_2 refuse odd powers.
+  EVENASPH holds A4 to A16. XASPHERE also carries A18.
   An `r^2` term counts when it is
   written as the rotationally symmetric XY polynomial that an import makes of it.
 - A surface may carry a
@@ -224,7 +248,7 @@ Beside the [general refusals](#not-exported), these are refused and no file is w
 | `ENVIRONMENT_UNREPRESENTABLE` | A Project environment other than 20 C and 101325 Pa |
 | `WAVELENGTH_UNREPRESENTABLE` | A wavelength whose air value lies outside the reader's 180-100000 nm |
 | `IMAGE_NOT_STATED` | No image plane: the last thickness must place one, so an afocal system has no form |
-| `SURFACE_TYPE_UNREPRESENTABLE` | An `r^2` term, more than eight aspheric terms (beyond `H`), a conic or polynomial on a plane, a surface with air on both sides that is not the stop |
+| `SURFACE_TYPE_UNREPRESENTABLE` | An odd power, an `r^2` term, more than eight aspheric terms (beyond `H`), a conic or polynomial on a plane, a surface with air on both sides that is not the stop |
 | `APERTURE_UNREPRESENTABLE` | An aperture plate that is not the stop |
 | `MATERIAL_UNREPRESENTABLE` | Glass in image space; a private glass the format cannot name or tabulate |
 
@@ -260,11 +284,12 @@ by the element's rim), so no `EDGE_AS_OPAQUE_RIM` entry is needed.
   the reader copies again from the catalog by that id alone. The catalog in use must publish it with the Project's
   physics.
 - **Every other material, and every material under `--glass model`,** is a `[materials]` row
-  (`MATERIAL_DEFINED_IN_FILE`, EXACT): a three-term Sellmeier law or a constant index, with `index_reference` `VACUUM`
+  (`MATERIAL_DEFINED_IN_FILE`, EXACT): a three-term Sellmeier law, a constant index, a source table
+  or an explicit [Cauchy model glass](PRESCRIPTION_IMPORT.md#materials-table), with `index_reference` `VACUUM`
   or `AIR` (the glass catalogues' standard air), its band and bulk absorption. The writer reads its own row back with
-  the format's reader and requires the same law, band, absorption and index convention. A catalog copy defined this way
+  the format's reader and requires the same law, band, absorption, index convention, source terms and model assumptions. A catalog copy defined this way
   loses its provenance (`copied_from`), which the read-back lists.
-- Any other law (power series, tabulated, Herzberger, temperature-dependent, a Sellmeier law of another number of
+- Any other law (general power series, tables with separate error or measurement metadata, Herzberger, temperature-dependent, a Sellmeier law of another number of
   terms), another index convention, or a material id the reader takes as a mirror or a vacuum gap is refused:
   `MATERIAL_UNREPRESENTABLE`. Spectral loss, thermo-optic data and scattering have no column:
   `MATERIAL_DETAIL_NOT_EXPORTED`.
@@ -351,7 +376,7 @@ These are refused with the code shown, and no file is written. Each text format 
 | --- | --- |
 | `CONFIGURATION_REQUIRED`, `CONFIGURATION_UNKNOWN` | A Project with configurations and no valid selection. A multi-configuration file is not written. |
 | `NON_COAXIAL_POSE` | A decentred or tilted optic or image plane, and a reversed element on a reflected leg |
-| `REFLECTION_UNSUPPORTED` | A mirror or any surface traced `REFLECTED`. Folded paths are not unrolled. |
+| `REFLECTION_UNSUPPORTED` | A reflected surface in a coaxial text file, or reflection within a multi-face sequence. |
 | `COMPOUND_UNSUPPORTED` | A `COMPOUND` unit. Place its members as components, as opening a prescription file does. |
 | `MODEL_KIND_UNSUPPORTED`, `PRODUCT_UNSUPPORTED` | Any other model kind, a catalog product without a declared model, a modulator pattern |
 | `SURFACE_TYPE_UNREPRESENTABLE` | Zernike, XY-polynomial, biconic and toroidal sag; cylinders; axicons; non-circular or decentred apertures; holes, scatter, powers beyond the selected format's limit |
@@ -417,7 +442,7 @@ and imports Z as P1. The test requires the following:
 - traced image intercepts agree to 1e-9 mm;
 - export(P1) is Z byte for byte.
 
-`Keck_f13.zmx` (two mirrors) is refused (`REFLECTION_UNSUPPORTED`, `NON_COAXIAL_POSE`). The same file has a negative
+ZMX export of `Keck_f13.zmx` (two mirrors) is refused (`REFLECTION_UNSUPPORTED`, `NON_COAXIAL_POSE`). The same file has a negative
 case, each checking the code and where it points, for these codes: the configuration codes, `NON_COAXIAL_POSE`,
 `ORDER_UNPROVEN`, `COMPOUND_UNSUPPORTED`, `SURFACE_TYPE_UNREPRESENTABLE`, `APERTURE_UNREPRESENTABLE`,
 `VACUUM_GAP_UNSUPPORTED`, `GRIN_UNSUPPORTED`, `MODEL_GLASS_CONSTANT`, `STOP_UNDETERMINED`, `APERTURE_UNDEFINED`,
@@ -450,8 +475,8 @@ requires the following:
 - export(P1) is Z byte for byte.
 
 `.seq` is exact for `5000548a`, the zoom states and `asphere.seq`; `kingslake.len` and the CSV fixtures are written with
-sampled private glasses. The CSV round trip is exact for every case it writes; `asphere.seq` is refused there (a
-tabulated glass has no `[materials]` form). `US04384765-1.zmx` is refused by both (`SPACING_UNREPRESENTABLE`) and
+sampled private glasses. The CSV round trip is exact for every case it writes, including the private table
+in `asphere.seq`. `US04384765-1.zmx` is refused by both (`SPACING_UNREPRESENTABLE`) and
 `Keck_f13.zmx` by both (`REFLECTION_UNSUPPORTED`). Each new code has a negative case: `SPACING_UNREPRESENTABLE`,
 `ENVIRONMENT_UNREPRESENTABLE`, `WAVELENGTH_UNREPRESENTABLE`, `IMAGE_NOT_STATED` (refused by `.seq`),
 `MATERIAL_UNREPRESENTABLE` (a reserved private glass name; a power series in a CSV), `PRIVATE_GLASS` (EXACT and

@@ -855,3 +855,28 @@ def test_the_excitation_trace_of_a_lowering_stops_at_its_monitor_and_is_no_lower
     with pytest.raises(RunStopped), monitored(monitor):
         lower_project(document)
     assert monitor.steps == 1000
+
+
+def test_thin_sample_failure_qualifies_collected_power_and_detector_but_not_dark_noise():
+    run = run_optical_project(chain_project(fluorescence(absorbance=0.2, sampling={"sample_count": 1024, "seed": 1}), chain_detection()))
+    validity = [c.model_dump(mode="json") for c in sample_record(run).validity]
+    results = load_run(run)
+    detector = results.monitor("D")
+    assert validity and detector["value_basis"]["total_power_W"]["validity"] == validity
+    assert all(s["value_basis"]["power_W"]["validity"] == validity for s in detector["power_by_wavelength"] if s["power_W"])
+    assert all(s["value_basis"]["power_W"]["validity"] == validity for s in results.sampled_light("D") if s["power_W"])
+    quantities = {q["name"]: q for q in results.detection("D")[0]["quantities"]}
+    for name in ("detected_power_W", "photocurrent_A", "lock_in_signal_A"):
+        q = quantities[name]
+        assert q["value_basis"]["value"]["validity"] == validity and "interval" not in q
+    assert "value_basis" not in quantities["dark_noise_current_A"]
+
+
+def test_redundant_absorption_is_read_once_and_a_contradiction_is_refused():
+    from os_optics._vendor.shared_contracts.optical_design.source import FluorescenceSourceV1
+
+    model = fluorescence(absorbance=math.log10(2))
+    canonical = FluorescenceSourceV1.model_validate(model)
+    assert FluorescenceSourceV1.model_validate(dict(model, absorbed_fraction=0.5)) == canonical
+    with pytest.raises(ValueError, match="absorption once"):
+        FluorescenceSourceV1.model_validate(dict(model, absorbed_fraction=0.6))

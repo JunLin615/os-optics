@@ -593,8 +593,6 @@ def test_a_refused_declared_model_names_its_item_and_surface_without_derived_cla
     assert outline["location"] == "optical model lens" and "Tuple should have" not in outline["message"]
     assert "surface S1: its clear aperture (reaching 9 mm from the axis) exceeds the edge radius 8 mm" in outline["message"]
     assert "Value error" not in outline["message"]
-    zero = _refusal(_document([_lens(r1="0")], [declared_component("L", "lens", "lens")]))
-    assert zero["location"] == "optical model lens surface S1" and "radius_mm must be non-zero" in zero["message"]
     # an exponent is read as the number it spells: 5.2e1 is 52, and 1e-30 is refused for what it is, not for its spelling
     lens = [declared_component("L", "lens", "lens")]
     spelled = json_api.check_project(_document([_lens(r1="5.2e1")], lens))
@@ -681,3 +679,17 @@ def test_a_declared_model_that_leaves_out_a_label_that_follows_from_it_runs_and_
     rows = [next(r for r in run.summary()["element_models"] if r["instance_id"] == "OBJ") for run in (listed, omitted)]
     assert rows[0]["approximations"] == rows[1]["approximations"] and "TYPICAL_SPECTRAL_CURVE" in rows[1]["approximations"]
     assert rows[0]["approximations"] == sorted(rows[0]["approximations"])
+
+
+def test_catalog_derived_checks_ignore_the_callers_decimal_context():
+    from decimal import Context, localcontext
+
+    from os_optics._vendor.shared_contracts.design_catalog import PublicOpticalCatalogV2
+
+    from local_helpers import catalog_document
+
+    document = catalog_document()
+    expected = PublicOpticalCatalogV2.model_validate(document)
+    with localcontext(Context(prec=3)) as context:
+        assert PublicOpticalCatalogV2.model_validate(document).payload() == expected.payload()
+        assert context.prec == 3

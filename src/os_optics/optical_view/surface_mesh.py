@@ -84,6 +84,7 @@ class Profile:
     cylinder_axis: str | None = None
     linear: float = 0.0
     form: SagForm | None = None
+    odd_coefficients: tuple[float, ...] = ()
 
     @classmethod
     def of(cls, surface) -> Profile:
@@ -94,11 +95,22 @@ class Profile:
         shape = getattr(surface, "sag", None)
         return cls(curvature=0.0 if radius is None else 1.0 / radius, conic=surface.conic or 0.0,
                    coefficients=tuple(surface.aspheric_coefficients or ()), cylinder_axis=surface.cylinder_axis,
+                   odd_coefficients=tuple(getattr(surface, "odd_aspheric_coefficients", None) or ()),
                    linear=getattr(surface, "linear_sag_coefficient", None) or 0.0, form=None if shape is None else sag_form(shape))
 
     @property
     def is_flat(self) -> bool:
-        return self.curvature == 0.0 and not self.coefficients and self.linear == 0.0 and self.form is None
+        return self.curvature == 0.0 and not self.coefficients and not self.odd_coefficients and self.linear == 0.0 and self.form is None
+
+    def _odd(self, rho_sq: float) -> tuple[float, float]:
+        """Odd sag and its radial slope divided by radius, both zero at the vertex."""
+        power = math.sqrt(rho_sq)
+        z = slope = 0.0
+        for j, coefficient in enumerate(self.odd_coefficients):
+            z += coefficient * power * rho_sq
+            slope += (2 * j + 3) * coefficient * power
+            power *= rho_sq
+        return z, slope
 
     def _cone_slope(self, rho_sq: float, root: float) -> float:
         """The axicon term's part of the gradient factor: ``root a / rho`` (0 at the apex and without the term)."""
@@ -166,6 +178,8 @@ class Profile:
         for coefficient in self.coefficients:
             sag += coefficient * power
             power *= rho_sq
+        if self.odd_coefficients:
+            sag += self._odd(rho_sq)[0]
         if self.linear != 0.0:
             sag += self.linear * math.sqrt(rho_sq)
         return sag
@@ -202,6 +216,10 @@ class Profile:
                 poly += (2 * i + 4) * coefficient * p2
                 p2 *= rho_sq
                 p4 *= rho_sq
+            if self.odd_coefficients:
+                odd_z, odd_g = self._odd(rho_sq)
+                z += odd_z
+                poly += odd_g
             slope = self.curvature + root * poly
             h_x, h_y, w = slope * x + root * h_x, slope * y + root * h_y, root
         length = math.sqrt(h_x * h_x + h_y * h_y + w * w)
@@ -227,6 +245,8 @@ class Profile:
         for i, coefficient in enumerate(self.coefficients):
             poly += (2 * i + 4) * coefficient * power
             power *= rho_sq
+        if self.odd_coefficients:
+            poly += self._odd(rho_sq)[1]
         slope = self.curvature + root * poly + self._cone_slope(rho_sq, root)
         gx = 0.0 if self.cylinder_axis == "X" else slope * x
         gy = 0.0 if self.cylinder_axis == "Y" else slope * y
@@ -257,6 +277,10 @@ class Profile:
                 p2 *= rho_sq
                 p4 *= rho_sq
             slope = c + root * poly
+        if self.odd_coefficients:
+            odd_z, odd_g = self._odd(rho_sq)
+            sag += odd_z
+            slope += root * odd_g
         if self.linear != 0.0:
             sag += self.linear * math.sqrt(rho_sq)
             slope = slope + self._cone_slope(rho_sq, root)

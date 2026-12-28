@@ -55,6 +55,7 @@ from dataclasses import dataclass
 from decimal import ROUND_CEILING, Context, Decimal, Inexact, ROUND_HALF_EVEN, localcontext
 
 from .._vendor.shared_contracts.design_catalog.optical_catalog import DECIMAL_CONTEXT
+from .._vendor.shared_contracts.optical_design.optical_model import CauchyGlassV1, MaterialSourceV1
 from .errors import ImportWarning, SourceLocation
 
 #: The step a section's reach from its vertex is rounded up to (mm).
@@ -172,7 +173,7 @@ class MaterialDefinition:
     wavelengths -- the Project copy states it as ``IndexReferenceV1`` and its valid band in vacuum wavelengths)."""
 
     name: str
-    dispersion: SellmeierDefinition | ConstantIndexDefinition | TabulatedIndexDefinition
+    dispersion: SellmeierDefinition | ConstantIndexDefinition | TabulatedIndexDefinition | CauchyGlassV1
     min_nm: Decimal
     max_nm: Decimal
     location: SourceLocation
@@ -180,6 +181,7 @@ class MaterialDefinition:
     display_name: str | None = None
     basis: str | None = None
     index_reference: str = LAW_VACUUM
+    material_source: MaterialSourceV1 | None = None
 
 
 @dataclass(frozen=True)
@@ -343,6 +345,7 @@ class IrSurface:
     radius_mm: Decimal | None = None
     conic: Decimal | None = None
     aspheric_mm: tuple[Decimal, ...] = ()
+    odd_aspheric_mm: tuple[Decimal, ...] = ()
     linear_sag: Decimal | None = None
     cylinder_axis: str | None = None
     sag: IrSagShape | None = None
@@ -390,7 +393,7 @@ class IrSurface:
 
     @property
     def is_plane(self) -> bool:
-        return self.radius_mm is None and not self.aspheric_mm and self.linear_sag is None and self.sag is None
+        return self.radius_mm is None and not self.aspheric_mm and not self.odd_aspheric_mm and self.linear_sag is None and self.sag is None
 
 
 @dataclass(frozen=True)

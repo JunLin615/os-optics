@@ -468,18 +468,19 @@ def _diffractive(block: _Block, unit: str, warnings: list[ImportWarning]) -> IrD
 
 
 def _asphere(block: _Block, unit: str, kind: str, warnings: list[ImportWarning]):
-    """Map both even-power encodings to the same physical millimetre coefficients."""
+    """Map standard and normalized radial encodings to the same physical millimetre coefficients."""
 
     params = block.indexed.get("PARM", {})
     extra = block.indexed.get("XDAT", {})
     norm = None
-    if kind == "XASPHERE":
+    mixed = kind in {"ODDASPHE", "XOSPHERE"}
+    if kind in {"XASPHERE", "XOSPHERE"}:
         if params:
-            raise next(iter(params.values())).unsupported("cannot be mixed with XDAT on XASPHERE")
+            raise next(iter(params.values())).unsupported(f"cannot be mixed with XDAT on {kind}")
         if 1 not in extra or 2 not in extra:
-            raise refuse(E.FIELD_MISSING, "XASPHERE requires XDAT 1 (term count) and 2 (normalization radius)", block["TYPE"].where)
+            raise refuse(E.FIELD_MISSING, f"{kind} requires XDAT 1 (term count) and 2 (normalization radius)", block["TYPE"].where)
         count = extra[1].integer(1)
-        if not 0 <= count <= 1 + MAX_ASPHERIC_TERMS:
+        if not 0 <= count <= (1 + MAX_ASPHERIC_TERMS) * (2 if mixed else 1):
             raise extra[1].unsupported(f"declares {count} terms. The native profile holds at most A{2 + 2 * MAX_ASPHERIC_TERMS}.")
         norm = to_mm(extra[2].number(1), unit)
         if norm <= 0:
@@ -489,7 +490,7 @@ def _asphere(block: _Block, unit: str, kind: str, warnings: list[ImportWarning])
                 raise record.unsupported(f"coefficient {index} lies beyond the declared term count {count}")
         missing = [str(i) for i in range(3, count + 3) if i not in extra]
         if missing:
-            raise refuse(E.FIELD_MISSING, f"state every active XASPHERE term including zeros. Missing XDAT {', '.join(missing)}",
+            raise refuse(E.FIELD_MISSING, f"state every active {kind} term including zeros. Missing XDAT {', '.join(missing)}",
                          extra[1].where)
         params = {i: extra[i + 2] for i in range(1, count + 1)}
     elif kind == BINARY_2:
@@ -497,31 +498,41 @@ def _asphere(block: _Block, unit: str, kind: str, warnings: list[ImportWarning])
     elif extra:
         raise next(iter(extra.values())).unsupported(f"has no supported mapping for {kind}")
     asphere = [Decimal(0)] * MAX_ASPHERIC_TERMS
-    sag = None
+    odd = [Decimal(0)] * MAX_ASPHERIC_TERMS
+    linear = sag = None
     for i, param in params.items():
         value = param.number(1)
         if not value:
             continue
+        power = i if mixed else 2 * i
         if norm is not None:
-            # alpha_i * (r / R) ** (2*i). Both alpha_i and R are lengths in the source unit.
+            # alpha_i * (r / R) ** power. Both alpha_i and R are lengths in the source unit.
             with localcontext(Context(prec=CONVERSION_DIGITS, rounding=ROUND_HALF_EVEN)) as ctx:
-                coeff = to_mm(value, unit) / norm ** (2 * i)
+                coeff = to_mm(value, unit) / norm ** power
                 exact = not ctx.flags[Inexact]
             if abs(coeff.adjusted()) > _MAX_DECIMAL_EXPONENT:
-                raise refuse(E.VALUE_INVALID, f"normalized A{2 * i} is outside the supported coefficient range", param.where)
+                raise refuse(E.VALUE_INVALID, f"normalized A{power} is outside the supported coefficient range", param.where)
         else:
-            if kind not in {"EVENASPH", BINARY_2} or not 1 <= i <= 1 + MAX_EVENASPH_TERMS:
+            if kind not in {"EVENASPH", "ODDASPHE", BINARY_2} or not 1 <= i <= 1 + MAX_EVENASPH_TERMS:
                 raise param.unsupported(f"parameter {i} has no supported mapping for {kind}")
-            coeff, exact = power_to_mm(value, unit, 1 - 2 * i)
+            coeff, exact = power_to_mm(value, unit, 1 - power)
         if not exact:
             warnings.append(ImportWarning("CONVERSION_ROUNDED", "the asphere coefficient was rounded to 28 significant digits", param.where))
-        if i == 1:
+        if power == 1:
+            linear = coeff
+        elif power == 2:
             sag = IrSagShape.quadratic(coeff)
+        elif power % 2:
+            odd[(power - 3) // 2] = coeff
         else:
-            asphere[i - 2] = coeff
+            asphere[power // 2 - 2] = coeff
+    if linear and sag:
+        raise block["TYPE"].unsupported("a cone term and a quadratic sag cannot be combined")
+    while odd and not odd[-1]:
+        odd.pop()
     while asphere and not asphere[-1]:
         asphere.pop()
-    return tuple(asphere), sag
+    return tuple(asphere), tuple(odd), linear, sag
 
 
 def _glass(block: _Block, warnings: list[ImportWarning]) -> tuple[str, MaterialRef | None]:
@@ -559,7 +570,7 @@ def _glass(block: _Block, warnings: list[ImportWarning]) -> tuple[str, MaterialR
 def _surface(block: _Block, unit: str, warnings: list[ImportWarning], *, incident_glass: bool) -> IrSurface:
     where = block["SURF"].where
     kind = _kind(block)
-    if kind not in {"STANDARD", "EVENASPH", "XASPHERE", BINARY_2}:
+    if kind not in {"STANDARD", "EVENASPH", "XASPHERE", "ODDASPHE", "XOSPHERE", BINARY_2}:
         raise block["TYPE"].unsupported(f"{kind} requires a different surface geometry")
     curvature = block["CURV"].number() if "CURV" in block else Decimal(0)
     radius = None
@@ -569,7 +580,7 @@ def _surface(block: _Block, unit: str, warnings: list[ImportWarning], *, inciden
         radius = to_mm(inverse, unit)
         if not exact:
             warnings.append(ImportWarning("CONVERSION_ROUNDED", "the reciprocal curvature was rounded to 28 significant digits", block["CURV"].where))
-    asphere, sag = _asphere(block, unit, kind, warnings)
+    asphere, odd, linear, sag = _asphere(block, unit, kind, warnings)
     diffractive = _diffractive(block, unit, warnings) if kind == BINARY_2 else None
     if diffractive is not None and sag is not None:
         raise block.indexed["PARM"][1].unsupported(f"gives a {BINARY_2} surface a sag in r^2, which is not read together with its phase")
@@ -622,7 +633,8 @@ def _surface(block: _Block, unit: str, warnings: list[ImportWarning], *, inciden
             profile, mechanical = None, None
         # (a lens face keeps its round body, DIAM and MEMA, around the part of it that passes light)
     return IrSurface(where.surface, where, clear, **section, radius_mm=radius, conic=block["CONI"].number() if "CONI" in block else None,
-                     aspheric_mm=asphere, sag=sag, diffractive=diffractive, thickness_mm=_distance(block.require("DISZ"), unit), material=material,
+                     aspheric_mm=asphere, odd_aspheric_mm=odd, linear_sag=linear, sag=sag, diffractive=diffractive,
+                     thickness_mm=_distance(block.require("DISZ"), unit), material=material,
                      profile_semi_diameter_mm=profile, profile_location=block.get("OEMA", diam).where if profile is not None else None,
                      mechanical_location=block["MEMA"].where if "MEMA" in block else None,
                      mechanical_semi_diameter_mm=mechanical or None, is_stop="STOP" in block, is_mirror=mirror,

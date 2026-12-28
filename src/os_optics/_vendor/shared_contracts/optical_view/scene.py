@@ -257,6 +257,7 @@ class OpticSurfaceV1(StrictContractModel):
     radius_mm: float | None = None
     conic: float | None = None
     aspheric_coefficients: tuple[float, ...] | None = Field(None, min_length=1, max_length=8)
+    odd_aspheric_coefficients: tuple[float, ...] | None = Field(None, min_length=1, max_length=8)
     linear_sag_coefficient: float | None = None
     cylinder_axis: Literal["X", "Y"] | None = None
     sag: SagShapeV1 | None = None
@@ -271,11 +272,16 @@ class OpticSurfaceV1(StrictContractModel):
     obstruction_radius_mm: float | None = Field(None, gt=0)
     focal_length_mm: float | None = None
 
+    @field_validator("linear_sag_coefficient", "radius_mm")
+    @classmethod
+    def _zero_is_absent(cls, value: float | None) -> float | None:
+        return None if value == 0.0 else value
+
     @model_validator(mode="after")
     def _check(self) -> OpticSurfaceV1:
         numbers = [v for v in (self.vertex_z_mm, self.radius_mm, self.conic, self.clear_radius_mm, self.obstruction_radius_mm,
                                self.focal_length_mm, self.linear_sag_coefficient, self.edge_radius_mm) if v is not None]
-        for group in (self.origin_mm, self.normal, self.u_axis, self.aspheric_coefficients, self.clear_half_widths_mm, self.aperture_center_mm,
+        for group in (self.origin_mm, self.normal, self.u_axis, self.aspheric_coefficients, self.odd_aspheric_coefficients, self.clear_half_widths_mm, self.aperture_center_mm,
                       self.edge_half_widths_mm):
             numbers.extend(group or ())
         rings = ([self.clear_outline_mm] if self.clear_outline_mm is not None else []) + list(self.hole_outlines_mm or ())
@@ -301,8 +307,6 @@ class OpticSurfaceV1(StrictContractModel):
             raise ValueError(f"surface {self.surface_id}: obstruction_radius_mm is a central disc smaller than an aperture stop's circular opening")
         if (self.focal_length_mm is not None and self.role is not OpticSurfaceRoleV1.THIN_LENS) or self.focal_length_mm == 0:
             raise ValueError(f"surface {self.surface_id}: only a thin lens plane has a focal_length_mm, and it is non-zero")
-        if self.linear_sag_coefficient == 0:
-            raise ValueError(f"surface {self.surface_id}: omit linear_sag_coefficient for a surface without an axicon term")
         if self.conic is not None and self.radius_mm is None:
             raise ValueError(f"surface {self.surface_id}: a conic profile needs radius_mm")
         if self.cylinder_axis is not None and self.radius_mm is None and self.linear_sag_coefficient is None:
@@ -338,13 +342,13 @@ class OpticSurfaceV1(StrictContractModel):
 
     @property
     def is_plane(self) -> bool:
-        return self.radius_mm is None and self.aspheric_coefficients is None and self.linear_sag_coefficient is None and self.sag is None
+        return self.radius_mm is None and self.aspheric_coefficients is None and self.odd_aspheric_coefficients is None and self.linear_sag_coefficient is None and self.sag is None
 
     @property
     def is_spherical(self) -> bool:
         """A sphere: a radius, no conic, no polynomial, axicon or two-variable terms, not cylindrical."""
 
-        return (self.radius_mm is not None and self.conic is None and self.aspheric_coefficients is None and self.cylinder_axis is None
+        return (self.radius_mm is not None and self.conic is None and self.aspheric_coefficients is None and self.odd_aspheric_coefficients is None and self.cylinder_axis is None
                 and self.linear_sag_coefficient is None and self.sag is None)
 
     @property
@@ -365,6 +369,11 @@ class OpticSurfaceV1(StrictContractModel):
         for coefficient in self.aspheric_coefficients or ():
             sag += coefficient * power
             power *= rho_sq_mm2
+        if self.odd_aspheric_coefficients:
+            power = rho_sq_mm2 * math.sqrt(rho_sq_mm2)
+            for coefficient in self.odd_aspheric_coefficients:
+                sag += coefficient * power
+                power *= rho_sq_mm2
         if self.linear_sag_coefficient is not None:
             sag += self.linear_sag_coefficient * math.sqrt(rho_sq_mm2)
         return sag

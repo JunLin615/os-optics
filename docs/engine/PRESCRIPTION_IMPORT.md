@@ -25,10 +25,17 @@ Path("telescope.project.json").write_text(json.dumps(project.payload(), indent=2
 
 ### Reading `.zmx`
 
-The reader accepts sequential text in UTF-8 or byte-order-marked UTF-16. It supports standard, even-aspheric and extended aspheric surfaces through A18, conic mirrors in air, circular clear apertures, rectangular and decentred clear apertures of mirrors and planes in air, annular mirror openings, catalog glass, and real finite or infinite object conjugates. It converts design wavelengths in air to vacuum at the prescription's reference temperature and pressure. The image observation uses a clipping radius only when the file specifies a physical image aperture.
+The reader accepts sequential text in UTF-8 or byte-order-marked UTF-16. It supports standard, odd, even and extended aspheric surfaces through A18, conic mirrors in air, circular clear apertures, rectangular and decentred clear apertures of mirrors and planes in air, annular mirror openings, catalog glass, and real finite or infinite object conjugates. It converts design wavelengths in air to vacuum at the prescription's reference temperature and pressure. The image observation uses a clipping radius only when the file specifies a physical image aperture.
 
 The [ZMX guide](../en/zmx.md) covers the aperture, profile and rim settings. The [reader](../../src/os_optics/prescription/zmx.py)
-collects independent record and surface errors with source rows. `EVENASPH` uses `PARM 1..8` for A2 through A16.
+collects independent record and surface errors with source rows.
+[ODDASPHE](https://ansyshelp.ansys.com/public/Views/Secured/Zemax/v26103/en/OpticStudio_User_Guide/OpticStudio_Help/topics/Odd_Asphere.html)
+uses PARM 1 through 8 for A1 through A8.
+[XOSPHERE](https://ansyshelp.ansys.com/public/views/secured/zemax/v26103/en/opticstudio_user_guide/OpticStudio_Help/topics/Extended_Odd_Asphere.html)
+counts consecutive powers from A1 through at most A18. XDAT 1 gives the count, XDAT 2 the normalization
+radius R, XDAT m+2 the coefficient multiplying (r/R)^m in lens units. Give active zeros explicitly.
+A1 and A2 cannot both be nonzero because the quadratic shape excludes a cone.
+ `EVENASPH` uses `PARM 1..8` for A2 through A16.
 `PARM 1` adds A2 times r². The reader represents it as an `XY_POLYNOMIAL` with equal (2, 0) and (0, 2)
 terms at a normalization radius of 1 mm, preserving both principal curvatures.
 For [extended aspheres](https://ansyshelp.ansys.com/public/Views/Secured/Zemax/v251/en/OpticStudio_User_Guide/OpticStudio_Help/topics/Extended_Asphere.html),
@@ -211,13 +218,14 @@ One row per surface, in the order light meets them. Header names are not case-se
 | `semi_diameter` | yes | radius of the surface's clear aperture. Blank with a rectangular one. |
 | `mech_semi_diameter` | no | the radius this surface is edged to (its mechanical semi-diameter); also accepted as `edge_semi_diameter` |
 | `conic` | no | conic constant k |
-| `a2` | no | coefficient of r², in inverse lens units. Use a blank type or `EVENASPH`. See the drawing example below. |
+| `a2` | no | coefficient of r², in inverse lens units. Use a blank type, `ODD` or `EVENASPH`. See the drawing example below. |
+| `a3`, `a5`, ..., `a17` | no | odd radial coefficients, in lens units raised to 1 minus the power |
 | `a4`, `a6`, ..., `a18` | no | even-asphere coefficients (a4 multiplies r^4, ...) |
 | `linear_sag` | no | the axicon term a (multiplies r: a cone of slope dz/dr = a, dimensionless); also accepted as `a1` or `axicon` |
 | `cylinder_axis` | no | `X` or `Y`: the axis a cylindrical surface is straight along |
 | `stop` | no | `yes` marks the aperture stop (same as the label `STO`) |
 | `coating` | no | a coating defined in the file's `[coatings]` table, or a coating id published in the OpenSci catalog; blank for an uncoated surface |
-| `type` | no | `STANDARD`, `PLANE`, `CONIC`, `EVENASPH`, `AXICON` or `CYLINDER` (also `SPHERE`, `CONE`), or a two-variable sag shape: `ZERNIKE`, `FZERNSAG`, `XY_POLY`, `BICONIC`, `TOROIDAL`, or a diffractive phase `DIFFRACTIVE`, or `COORDBRK` for a row that moves the frame (see below); other types are refused. The values decide the profile; a stated type is checked against them (see below) |
+| `type` | no | `STANDARD`, `PLANE`, `CONIC`, `EVENASPH`, `ODD`, `EXTENDED`, `AXICON` or `CYLINDER` (also `SPHERE`, `CONE`), or a two-variable sag shape: `ZERNIKE`, `FZERNSAG`, `XY_POLY`, `BICONIC`, `TOROIDAL`, or a diffractive phase `DIFFRACTIVE`, or `COORDBRK` for a row that moves the frame (see below); other types are refused. The values decide the profile; a stated type is checked against them (see below) |
 | `norm_radius` | with `ZERNIKE`, `FZERNSAG`, `XY_POLY`, `DIFFRACTIVE` | the normalization radius |
 | `sag_terms` | with `ZERNIKE`, `FZERNSAG`, `XY_POLY`; optional with `TOROIDAL` | the shape's terms, `name=value` separated by `;` (see below) |
 | `radius_x`, `conic_x` | with `BICONIC` | the radius and conic constant of the section along X |
@@ -256,7 +264,7 @@ surfaces it meets with the rows. `import_prescription` makes one unit to place i
 so a unit whose light leaves the axis carries the warning `SEQUENCE_NOT_TRACED`. A table with mirrors and no glass needs the
 wavelength band directives.
 
-The surface profile is `z(r) = c r^2 / (1 + sqrt(1 - (1 + k) c^2 r^2)) + a2 r^2 + a4 r^4 + a6 r^6 + ... + a r` with
+The surface profile is `z(r) = c r^2 / (1 + sqrt(1 - (1 + k) c^2 r^2)) + a2 r^2 + a3 r^3 + a4 r^4 + a5 r^5 + a6 r^6 + ... + a r` with
 `c = 1 / radius` and `a` = `linear_sag`. A cone alone (an axicon face) has `linear_sag` and no radius: a face of base
 angle alpha (between the cone and a plane normal to the axis) rising toward +Z has `linear_sag = tan(alpha)`, falling
 toward +Z `-tan(alpha)`. An odd-asphere prescription whose only term is r^1 (`.zmx` `ODDASPHE` with only its first
@@ -267,7 +275,10 @@ and aspheric terms give an acylinder, `linear_sag` a roof.
 use the CSV columns `a2,a4,a6`. A nonzero `a1` column still gives a cone slope and now produces
 `A1_IS_LINEAR_SAG`. The native `aspheric_coefficients` tuple starts at A4. The quadratic term changes
 the vertex curvature from c to c + 2 A2. It uses the same additive XY pair as `EVENASPH` in ZMX.
-A nonzero `a2` requires a blank type or an even asphere without `linear_sag` or `cylinder_axis`.
+The optional `odd_aspheric_coefficients` tuple holds A3, A5, ..., A17. Include any intermediate zeros.
+At the vertex the odd terms contribute zero to both slope and curvature. In the ray solver the A3 term
+has a singular second derivative in squared radius, but its product with squared radius tends to zero.
+A nonzero `a2` requires a blank type or a radial asphere without `linear_sag` or `cylinder_axis`.
 When specifying `XY_POLY` explicitly, include the quadratic pair in `sag_terms` and leave `a2` blank.
 Zero and blank values leave the existing profile unchanged.
 
@@ -312,8 +323,8 @@ comma):
 
 These columns belong to their types: on any other row they are refused (`VALUE_INVALID`). A shape does not combine with
 `cylinder_axis` or `linear_sag`, and a biconic or a toroid does not take `a4` .. (`UNSUPPORTED_FEATURE`,
-`SAG_SHAPE_COMBINATION_NOT_SUPPORTED`). Piston and tilt terms and a profile undefined in the clear aperture are refused
-with their reason codes (`SAG_TERM_NOT_SUPPORTED`, `SAG_OUTSIDE_DOMAIN`). A Zernike surface whose clear aperture reaches
+`SAG_SHAPE_COMBINATION_NOT_SUPPORTED`). Piston and tilt terms give constant and linear sag in the surface frame.
+A profile undefined in the clear aperture is refused (`SAG_OUTSIDE_DOMAIN`). A Zernike surface whose clear aperture reaches
 beyond its normalization radius is imported: the stated terms are evaluated there (`ρ > 1`), and a run states the reach
 on the surface (`surface_profiles[].aperture_reach_mm`). The `.zmx` `TOROIDAL` and `BICONIC` conventions apply. The
 `radius` is the Y section.
@@ -339,13 +350,39 @@ Glasses that the OpenSci catalog does not publish are defined in a `[materials]`
 | Column | Required | Meaning |
 |---|---|---|
 | `name` | yes | the name used in the surface table (letters, digits, `.`, `_`, `-`) |
-| `kind` | yes (or implied) | `SELLMEIER` or `CONSTANT_INDEX` |
+| `kind` | yes (or implied) | `SELLMEIER`, `CONSTANT_INDEX`, `TABULATED` or `CAUCHY_ND_VD`. State the last two explicitly |
+| `wavelengths_nm`, `indices` | for `TABULATED` | two semicolon-separated lists of equal length. Give at least two wavelengths in increasing order covering the valid band. The engine interpolates with PCHIP |
+| `nd`, `vd` | for `CAUCHY_ND_VD` | index at the d line (>1) and Abbe number (>0), with `index_reference` set to `AIR` |
+| `source`, `data_version`, `attribution`, `license` | no | original reference, edition, credit and usage terms |
+| `wavelength_unit` | no | `nm` for the band and table. Convert other units before import |
+| `measurement_temperature_c`, `measurement_pressure_pa`, `conditions` | no | measurement conditions in °C and Pa and other source notes |
 | `b1`, `b2`, `b3`, `c1`, `c2`, `c3` | for `SELLMEIER` | n^2 = 1 + sum b_i L^2 / (L^2 - c_i), with L the wavelength in micrometres under `index_reference` and c_i in um^2 |
 | `index` | for `CONSTANT_INDEX` | the refractive index |
 | `index_reference` | no | `VACUUM` (default) for vacuum wavelengths and absolute index, or `AIR` for air wavelengths and index relative to air at 20 °C and 101325 Pa |
 | `min_nm`, `max_nm` | yes | limits of the material data in the wavelength convention of `index_reference` |
 | `absorption_per_mm` | no | bulk absorption coefficient alpha (power falls as exp(-alpha x), x in mm) |
 | `display_name`, `basis` | no | a readable name, and where the data comes from (printable ASCII) |
+
+Example with synthetic data
+
+```csv
+[materials]
+name,kind,wavelengths_nm,indices,min_nm,max_nm,source,data_version,measurement_temperature_c,attribution,license
+LAB,TABULATED,400;550;700,1.6;1.55;1.5,410,690,lab study,2,23,Example Lab,local only
+```
+
+The [reader](../../src/os_optics/prescription/csv_table.py) preserves these optional details in
+`model_materials[].material_source`. Measurement conditions describe the record. They do not change
+the reference air, imply a temperature interval or supply a thermal correction. Check the terms before
+redistributing the Project. [Offline tests](../../tests/test_portable_materials.py) exercise CSV export,
+reload, paraxial calculations and refusals.
+
+A pair of glass constants does not specify a unique dispersion curve. Selecting `CAUCHY_ND_VD`
+assumes n = A + B/L² in standard air with L in µm. For d, F and C at 0.5875618, 0.4861327 and
+0.6562725 µm, B = (nd − 1) / (vd (1/F² − 1/C²)) and A = nd − B/d².
+The [Project](../../src/os_optics/_vendor/shared_contracts/optical_design/optical_model.py) saves the
+model and inputs in `model_glass` and verifies the equivalent n² power series when reading it.
+This choice applies only to an explicit CSV model glass. The ZMX fallback remains a constant index.
 
 A defined material is held to the same rule as every material of a Project: its refractive index must be real and at
 least 1 throughout `min_nm` .. `max_nm`. A Sellmeier term with a pole inside the band (`c_i` between (min_nm/1000)^2 and
@@ -608,8 +645,8 @@ These are refused with an `UNSUPPORTED_FEATURE` error naming the row:
 - mirrors in glass;
 - non-sequential surfaces, gradient-index media, gratings, holograms, ideal paraxial surfaces, and a diffractive phase on a
   mirror or with air on both sides;
-- profiles other than plane, sphere, conic, even asphere, axicon, cylinder, Zernike, XY polynomial, biconic and toroid
-  (extended polynomial, Chebyshev, Q-type, odd asphere beyond its r^1 term, ...).
+- profiles other than plane, sphere, conic, radial asphere, axicon, cylinder, Zernike, XY polynomial, biconic and toroid
+  (extended polynomial, Chebyshev, Q-type, ...).
 - a tilted image inside a medium other than air, and an evacuated object or image space;
 - a coated surface with air on both sides, an aperture stop included (its coating would have no substrate);
 - more than 16 surfaces in one element or more than 64 elements and stops in one lens.

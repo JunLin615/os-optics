@@ -218,6 +218,9 @@ class _SeqWriter:
                 self.add(code, REFUSED, "the surface has air on both sides and is not the stop: the format's reader opens such a "
                          "surface only as the aperture stop (STO)", s.where, "clear_radius_mm")
             before = s.material
+            if s.odd_aspheric_mm:
+                self.add(C.SURFACE_TYPE_UNREPRESENTABLE, REFUSED, "the SEQ subset holds only even polynomial terms",
+                         s.where, "odd_aspheric_coefficients")
             if s.r2:
                 self.add(C.SURFACE_TYPE_UNREPRESENTABLE, REFUSED, f"the surface has an r^2 term ({_w(s.r2)}); the format's "
                          "polynomial starts at r^4 (A)", s.where, "aspheric_coefficients")

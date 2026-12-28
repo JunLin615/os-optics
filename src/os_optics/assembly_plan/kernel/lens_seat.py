@@ -106,7 +106,7 @@ def lens_profile_of(product: Any) -> LensProfile | None:
         surfaces = []
         apertures = []
         for face in model["surfaces"]:
-            if (any(face.get(key) is not None for key in ("aspheric_coefficients", "linear_sag_coefficient", "cylinder_axis",
+            if (any(face.get(key) is not None for key in ("aspheric_coefficients", "odd_aspheric_coefficients", "linear_sag_coefficient", "cylinder_axis",
                     "sag", "clear_half_widths_mm", "clear_shape", "edge_half_widths_mm", "holes", "aperture_center_mm"))
                     or _number(face["conic"] if face.get("conic") is not None else 0) != 0
                     or (face.get("edge_radius_mm") is not None and abs(_number(face["edge_radius_mm"]) - edge) > TOLERANCE_MM)

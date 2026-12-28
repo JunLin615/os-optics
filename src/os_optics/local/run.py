@@ -28,7 +28,8 @@ from ..contracts.results import ValidationResult
 from ..errors import ExecutionOutcome, Status, TerminationReason
 from ..run_control import RunStopped, active_monitor, begin_attempt, checkpoint, end_attempt, monitored, phase
 from ..monitor_providers import RUN, providing
-from ..optical_view import OpticalViewBindingError, build_optical_simulation_scene
+from ..optical_view import OpticalViewBindingError
+from ..optical_view.builder import _scene_from_evaluation
 from ..validation.pipeline import NUMERICAL_FAILURE_MESSAGE
 from ..validation.pipeline import evaluate, quadrature_refusal
 from ..validation.ray_paths import RAY_DATA_FULL, RAY_DATA_LEVELS, RayPathTrace, recorded_ray_paths
@@ -562,6 +563,24 @@ def stop_run(stopped: RunStopped, document: ProjectDocumentV2 | None, monitor: A
 # ``EvaluationSession`` evaluation (local/evaluate.py) compose these and nothing else.
 
 
+class CatalogCache(dict):
+    """A session's catalogs in access order."""
+
+    def __init__(self, size: int) -> None:
+        if type(size) is not int or size < 0:
+            raise ValueError("catalog_cache_size must be a nonnegative integer")
+        super().__init__()
+        self.size = size
+        self.evicted = 0
+
+    def remember(self, key: tuple, value: tuple) -> None:
+        if self.size:
+            self[key] = value
+            if len(self) > self.size:
+                del self[next(iter(self))]
+                self.evicted += 1
+
+
 def project_catalog(document: ProjectDocumentV2, catalog: Any, catalogs: dict[Any, Any] | None = None) -> Any:
     """The public catalog a Project's run uses: ``catalog`` when given, else the release its components pin (else the
     active one); ``None`` for a Project without catalog components and no ``catalog``. ``catalogs``: a dictionary the
@@ -570,8 +589,7 @@ def project_catalog(document: ProjectDocumentV2, catalog: Any, catalogs: dict[An
     the dictionary keeps the latest content of each file), another given catalog by the identity of the object given
     (another object is loaded, and its elements compiled, anew), and without a catalog the release this call resolves to
     (``catalog.resolved_release``: the release the parts pin when this runtime holds it, else the active one), checked at
-    each call -- a release installed, or made active, after an earlier call is the one used, and the dictionary keeps only
-    the release in force."""
+    each call -- a release installed, or made active, after an earlier call is the one used, and a session retains recently used releases up to its bound."""
 
     if catalog is None and not any(c.product is not None for c in document.components):
         return None
@@ -580,9 +598,6 @@ def project_catalog(document: ProjectDocumentV2, catalog: Any, catalogs: dict[An
     if catalog is None:
         release = resolved_release(pin)
         key: tuple[Any, ...] = ("pinned", pin) if release is None else ("release", *release)
-        if catalogs is not None:
-            for stale in [k for k in catalogs if k[0] in ("release", "pinned") and k != key]:
-                del catalogs[stale]  # (a release no longer in force)
     elif catalogs is not None and _is_catalog_path(catalog):
         source = _raw(catalog, "public optical catalog", LocalRunErrorCode.CATALOG_INVALID)  # (the bytes, read once per call)
         key = ("file", str(Path(catalog).resolve()), hashlib.sha256(source).hexdigest())
@@ -591,9 +606,12 @@ def project_catalog(document: ProjectDocumentV2, catalog: Any, catalogs: dict[An
     else:
         key = ("given", id(catalog))
     if catalogs is not None and key in catalogs:
+        catalogs[key] = catalogs.pop(key)
         return catalogs[key][1]
     loaded = load_public_catalog(source, catalog_version=pin)
-    if catalogs is not None:
+    if isinstance(catalogs, CatalogCache):
+        catalogs.remember(key, (catalog, loaded))
+    elif catalogs is not None:
         catalogs[key] = (catalog, loaded)  # (the given object is held, so its id names it while the session lives)
     return loaded
 
@@ -753,9 +771,7 @@ def run_view(document: ProjectDocumentV2, catalog: Any, lowered: Any, result: Va
         with phase("scene", total=len(ray_paths.paths), unit="beam paths"):
             # (the result, the ray paths and the request are this evaluation's own objects: their hashes are compared as
             # stated, and the result is not serialized and hashed again)
-            return build_optical_simulation_scene(project=document, catalog=catalog, engine_request=lowered.request,
-                                                  engine_result=result, ray_paths=ray_paths, settings=view_settings,
-                                                  model_kind=model_kind, same_evaluation=True)
+            return _scene_from_evaluation(document, catalog, lowered, result, ray_paths, view_settings, model_kind)
     except OpticalViewBindingError as exc:
         raise fail(LocalRunErrorCode.OPTICAL_VIEW_BINDING_FAILED, str(exc)) from None
     except ValidationError as exc:  # defensive: a run the scene contract cannot express is refused, never raised raw

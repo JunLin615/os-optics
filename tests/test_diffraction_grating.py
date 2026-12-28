@@ -35,6 +35,7 @@ import math
 import pytest
 from pydantic import ValidationError
 
+from os_optics import builders as B, validate
 from os_optics._vendor.shared_contracts.optical_design import ProjectOpticalModelV1
 from os_optics.contracts.optics import DiffractionGratingInteraction, GratingOrderTable
 from os_optics.local import PROJECT_OPS, json_api, run_optical_project
@@ -718,6 +719,29 @@ def test_a_mixed_order_loses_its_power_at_a_polarizer_and_keeps_it_at_a_thin_len
     assert arrivals["AFTER"].power_upper_bound_W == pytest.approx(POWER_W * 0.4, rel=1e-9)
     assert any(i.code.value == "GRATING_RESPONSE_UNAVAILABLE" and "share" in i.message for i in result.issues)
     assert result.power_budget.conserved
+
+
+@pytest.mark.parametrize("angle", [-45.0, -30.0])
+def test_light_beside_a_mirror_keeps_the_mixed_orders_unknown_relative_phase(angle):
+    """Only a probe reaches the analyzer. Its arbitrary Jones phase cannot decide the power limit."""
+    loss = [dict(wavelength_nm="550", aoi_deg="0", absorption_te="0.4", absorption_tm="0.8")]
+    response = table([te_tm("550", "0", 0, "0.6", "0.2")], absorption=loss)
+    model = grating(mode="TRANSMISSION", density="300", orders=(0,), response=response)
+    parts = [laser(550.0, polarization_deg=45.0), declared_component("G", "other_optical", "g", (0.0, 0.0, 0.0), ALONG_X)]
+    screen = dict(plane("SCREEN", (75.0, 0.0, 0.0), ALONG_X, radius_mm=20.0), absorbing=True)
+    req = run(parts, [screen], [model], targets=[_power_target(maximum=2e-7)]).request
+    mirror = B.mirror_for_reflection("M", position=(20, 0, 0), d_in=(1, 0, 0), d_out=(0, 1, 0), clear_radius_mm=1.2)
+    polarizer = B.polarizer("P", position=(50, 0, 0), axis=(1, 0, 0), angle_deg=angle, t_par=0.9999, t_perp=1e-6)
+
+    def with_optics(*elements):
+        system = req.project.model_copy(update={"components": (*req.project.components, *elements)})
+        return validate(req.model_copy(update={"project": system}))
+
+    bypass = with_optics(mirror).observations[0].power_upper_bound_W
+    assert bypass == pytest.approx(0.853586e-6, rel=1e-5)
+    result = with_optics(mirror, polarizer)
+    assert result.observations[0].power_upper_bound_W == pytest.approx(bypass)
+    assert result.targets[0].status.value == "UNKNOWN"
 
 
 def test_a_response_that_does_not_depend_on_the_polarization_keeps_the_state_that_arrives():

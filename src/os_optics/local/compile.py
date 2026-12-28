@@ -1533,6 +1533,8 @@ def _profile(surface: PrescriptionSurfaceV1 | PosedSurfaceV1) -> dict:
     profile = {"curvature_per_mm": curvature, "conic": _number(surface.conic) if surface.conic is not None else 0.0,
                "aspheric_coefficients": tuple(_number(a) for a in surface.aspheric_coefficients or ()),
                "cylindrical": surface.cylinder_axis is not None}
+    if surface.odd_aspheric_coefficients:
+        profile["odd_aspheric_coefficients"] = tuple(_number(a) for a in surface.odd_aspheric_coefficients)
     if surface.linear_sag_coefficient is not None:
         profile["linear_sag_coefficient"] = _number(surface.linear_sag_coefficient)
     if surface.sag is not None:
@@ -3049,8 +3051,10 @@ def _check_paraxial_profiles(name, surfaces, axis, *, centered_xy=False):
 
 
 def _xy_vertex_curvature(surface, axis):
-    # The native XY contract excludes piston and tilt. The diagonal Hessian gives its separate section powers.
+    # The diagonal Hessian gives section powers only for a centered, untilted surface.
     terms = {(t.x_power, t.y_power): _number(t.value_mm) for t in surface.sag.terms}
+    if any(i + j < 2 for i, j in terms):
+        raise ParaxialSurfaceNotSupported(f"{PARAXIAL_SURFACE_NOT_SUPPORTED}: {surface.surface_id} has piston or tilt")
     if terms.get((1, 1)):
         raise ValueError(f'{surface.surface_id} has an XY cross term coupling the pupil sections')
     quadratic = terms.get((2, 0) if axis == 'X' else (0, 2), 0.0)

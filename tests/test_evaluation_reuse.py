@@ -582,3 +582,12 @@ def test_a_recorder_passed_to_an_evaluation_that_does_not_trace_drops_nothing():
     # (an evaluation that traces with a recorder the retained trace did not have is traced again, as before)
     evaluate(request, capabilities=("readings",), state=state, recorder=ray_path_recorder())
     assert state.invalidations == {"recorder": 1} and state.executions["beam_trace"] == 2
+
+
+def test_overwriting_one_observer_cannot_offer_the_other_identity_its_record():
+    state, recorder = EvaluationState(), ray_path_recorder()
+    a, b = FIXTURES["mzi_window"](), FIXTURES["keplerian_expander"]()
+    for request in (a, b, a):
+        result = evaluate(request, state=state, recorder=recorder)
+        assert recorded_ray_paths(request, result, recorder)[1] == validate_with_ray_paths(request)[1]
+    assert state.executions["beam_trace"] == 3 and state.executions["scene"] == 2

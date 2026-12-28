@@ -416,6 +416,9 @@ def merge_into_project(project: Any, imported: PrescriptionImport, *, instance_i
                 conflict = material_conflict(known, data)  # the same glass copied by another route or release is shared
                 if conflict is not None:
                     problems.add(_E.PROJECT_INVALID, conflict)
+                elif any(data.get(k) is not None and data[k] != known.get(k) for k in ("material_source", "model_glass")):
+                    problems.add(_E.PROJECT_INVALID, f"material {data[ident]} already exists with different source terms or "
+                                 "model assumptions. Use another material id to preserve both records")
                 elif data[ident] in pinned and known.get("copied_from") != data.get("copied_from"):
                     problems.add(_E.PROJECT_INVALID, f"material {data[ident]} already exists with different provenance. "
                                  "Use another material id to preserve the pinned AGF edition")

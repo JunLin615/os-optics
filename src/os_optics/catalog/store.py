@@ -41,7 +41,7 @@ from pydantic import ValidationError
 
 from .._vendor.shared_contracts.design_catalog import PUBLIC_OPTICAL_CATALOG_SCHEMA_ID, PUBLIC_OPTICAL_CATALOG_SCHEMA_VERSIONS, PublicOpticalCatalogV2
 from .errors import CatalogError, CatalogErrorCode
-from .locking import LOCK_TIMEOUT_SECONDS, StoreLock, temporary_path
+from .locking import LOCK_TIMEOUT_SECONDS, StoreLock, temporary_path, write_error
 
 ENV_CATALOG_DIR = "OPENSCI_CATALOG_DIR"
 DEFAULT_STORE_DIR = Path(".opensci") / "catalog"
@@ -368,16 +368,21 @@ class CatalogStore:
         """The current index; an absent store is empty. An unreadable or missing index is rebuilt from the release files
         present (module docstring: no active release) and the rebuilt index is written."""
 
+        return self.read_snapshot()[0]
+
+    def read_snapshot(self) -> tuple[StoreState, bool]:
+        """Return the index and whether this read needed the read-only fallback."""
+
         if not self.root.is_dir():
-            return StoreState()
+            return StoreState(), False
         try:
             with self.lock():
-                return self._load_state()
+                return self._load_state(), False
         except CatalogError as exc:
-            if exc.code is not CatalogErrorCode.CATALOG_STORE_ERROR:
+            if exc.code is not CatalogErrorCode.CATALOG_STORE_READ_ONLY:
                 raise
-        # the lock cannot be created (a read-only store): nobody can write the index either, so read it as it is
-        return self._load_state(persist=False)
+        # A different process may still replace the index atomically. Never persist a rebuild here.
+        return self._load_state(persist=False), True
 
     def update_state(self, change: Callable[[StoreState], StoreState]) -> StoreState:
         """Apply ``change`` to the current index under the store lock and write the result (when it differs). ``change``
@@ -485,7 +490,7 @@ class CatalogStore:
                 temporary.unlink()
             except OSError:
                 pass
-            raise CatalogError(CatalogErrorCode.CATALOG_STORE_ERROR, f"cannot write the catalog store at {self.root}: {exc}") from None
+            raise write_error(self.root, exc, "write the catalog store") from None
 
     # ------------------------------------------------------------------------------------------------ releases
 

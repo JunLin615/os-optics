@@ -58,7 +58,8 @@ def test_the_opensci_fixture_covers_the_planned_identities():
                       MechanicalKindV1.BREADBOARD: 4, MechanicalKindV1.FORK_CLAMP: 0, MechanicalKindV1.LENS_TUBE: 0,
                       MechanicalKindV1.TUBE_CLAMP: 0, MechanicalKindV1.IRIS_DIAPHRAGM: 0, MechanicalKindV1.LASER_CLAMP: 0,
                       MechanicalKindV1.TRANSLATION_STAGE: 0, MechanicalKindV1.THREAD_ADAPTER: 0,
-                      MechanicalKindV1.OBSERVATION_SCREEN: 0, MechanicalKindV1.DETECTOR_ADAPTER: 0}
+                      MechanicalKindV1.OBSERVATION_SCREEN: 0, MechanicalKindV1.DETECTOR_ADAPTER: 0,
+                      MechanicalKindV1.ADAPTER: 0, MechanicalKindV1.OTHER: 0}
     assert model.mechanical_version == "m1.0123456789ab"
     assert {m.mount_kind.value for m in model.of_kind("MOUNT")} == {"FIXED", "XY_TRANSLATION", "ROTATION", "KINEMATIC"}
     assert [i.opensci_sku for i in model.identities if i.profile.kind == "CONSERVATIVE"] == ["OS-MECH-TEST-MIRROR-MOUNT-KIN-D25"]

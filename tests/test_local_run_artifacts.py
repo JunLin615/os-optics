@@ -210,7 +210,7 @@ def test_missing_or_foreign_directories_are_reported(tmp_path):
                                               "project run PROJECT --out-dir DIR')",)
     assert verify_run_artifacts(tmp_path / "nodir")[0].startswith("not a run directory")
     (tmp_path / MANIFEST_FILE).write_text(json.dumps({"schema": "something.else"}), encoding="utf-8")
-    assert verify_run_artifacts(tmp_path) == ("manifest.json: not an opensci.local_run 1.1 or 1.2 manifest",)
+    assert verify_run_artifacts(tmp_path) == ("manifest.json: not an opensci.local_run 1.1 or 1.2 or 1.3 manifest",)
 
 
 # ---- regeneration -------------------------------------------------------------------------------------------------------------
@@ -245,7 +245,7 @@ def test_ray_data_is_the_trace_of_the_same_engine_run(reference):
     assert ray_data["schema"] == "opensci.ray_data" and ray_data["status"] == "TRACED"
     assert ray_data["input_hash"] == result.input_hash and ray_data["trace_hash"] == result.trace_hash == manifest["ray_data"]["trace_hash"]
     assert [p["path_id"] for p in ray_data["paths"]] == [p.path_id for p in reference.result.paths]
-    assert manifest["schema_version"] == "1.2" and manifest["ray_data"]["path_count"] == len(reference.result.paths)
+    assert manifest["schema_version"] == "1.3" and manifest["ray_data"]["path_count"] == len(reference.result.paths)
 
 
 def _copy_run(reference, tmp_path):
@@ -281,7 +281,7 @@ def test_a_run_directory_must_carry_its_ray_data(reference, tmp_path):
     manifest.pop("ray_data")
     manifest["files"] = [f for f in manifest["files"] if f["role"] != "ray_data"]
     (directory / MANIFEST_FILE).write_text(json.dumps(manifest), encoding="utf-8")
-    assert verify_run_artifacts(directory) == ("manifest.json: not an opensci.local_run 1.1 or 1.2 manifest",)
+    assert verify_run_artifacts(directory) == ("manifest.json: not an opensci.local_run 1.1 or 1.2 or 1.3 manifest",)
     manifest["schema_version"] = "1.1"
     (directory / MANIFEST_FILE).write_text(json.dumps(manifest), encoding="utf-8")
     assert "manifest.json: the ray_data file is not listed as ray_data.json" in verify_run_artifacts(directory)

@@ -74,7 +74,7 @@ The format:
   exact designation (``S-FPL53``, ``D-K9-25``) or a documented alias; ``MAKER:DESIGNATION`` (``SCHOTT:F5``, the same as
   ``F5`` with ``glass_manufacturer`` ``SCHOTT``) names that maker's (or catalogue's) record; ``ID:<material id>``
   (``ID:F2``) names a stable id only -- no designation lookup and no catalogue order;
-* materials table: ``name``, ``kind`` (``SELLMEIER`` or ``CONSTANT_INDEX``), ``b1`` .. ``b3`` and ``c1`` .. ``c3``
+* materials table: ``name``, ``kind`` (``SELLMEIER``, ``CONSTANT_INDEX``, ``TABULATED`` or ``CAUCHY_ND_VD``), ``b1`` .. ``b3`` and ``c1`` .. ``c3``
   (um^2) or ``index``, ``min_nm``, ``max_nm``, and optionally ``absorption_per_mm``, ``display_name``, ``basis`` and
   ``index_reference``: blank or ``VACUUM`` (the law takes vacuum wavelengths and gives the absolute index; ``min_nm`` /
   ``max_nm`` are vacuum wavelengths) or ``AIR`` (the glass catalogues' convention: the law takes air wavelengths and
@@ -103,6 +103,9 @@ import re
 from dataclasses import replace
 from decimal import Decimal, InvalidOperation
 
+from pydantic import ValidationError
+
+from .._vendor.shared_contracts.optical_design.optical_model import CauchyGlassV1, MaterialSourceV1
 from .._vendor.shared_contracts.common.sag_shapes import FRINGE, NOLL, PEAK_UNIT, RMS_ORTHONORMAL, SAG_COMBINATION_NOT_SUPPORTED
 from .errors import ImportWarning, PrescriptionErrorCode as E, ProblemList, SourceLocation, refuse
 from .._vendor.shared_contracts.design_catalog.material_physics import (
@@ -137,6 +140,7 @@ from .ir import (
     ObjectSpace,
     Prescription,
     SellmeierDefinition,
+    TabulatedIndexDefinition,
     power_to_mm,
     reciprocal,
     rounded_vacuum_nm,
@@ -163,7 +167,8 @@ GLASS_ID_PREFIX = "ID"
 CATALOGUE_TAG_MAX = 64
 #: ``report.ignored_columns[].reason``: the caller named the column (option or directive) / every cell of it is blank.
 IGNORED_DECLARED, IGNORED_BLANK = "DECLARED", "BLANK"
-#: Even-asphere columns (A4 .. A18: the native model's eight polynomial terms).
+#: Radial coefficient columns by power.
+ODD_COLUMNS = tuple(f"a{n}" for n in range(3, 18, 2))
 ASPHERIC_COLUMNS = ("a4", "a6", "a8", "a10", "a12", "a14", "a16", "a18")
 #: Columns of a coordinate break row, which decentres and turns the frame of every row after it.
 BREAK_COLUMNS = ("decenter_x", "decenter_y", "tilt_x", "tilt_y", "tilt_z", "tilts_first")
@@ -175,7 +180,7 @@ SHAPE_COLUMNS = ("norm_radius", "sag_terms", "radius_x", "conic_x", "radius_of_r
 #: Columns of a diffractive phase (with ``norm_radius``).
 PHASE_COLUMNS = ("phase_terms", "diffraction_order", "relief_design_nm", "relief_depth_um", "relief_levels")
 SURFACE_COLUMNS = ("surface", "type", "radius", "curvature", "thickness", "material", "semi_diameter", "mech_semi_diameter",
-                   "conic", "a2", *ASPHERIC_COLUMNS, "linear_sag", "cylinder_axis", "stop", "coating", "comment", *SHAPE_COLUMNS, *BREAK_COLUMNS,
+                   "conic", "a2", *ASPHERIC_COLUMNS, *ODD_COLUMNS, "linear_sag", "cylinder_axis", "stop", "coating", "comment", *SHAPE_COLUMNS, *BREAK_COLUMNS,
                    *APERTURE_COLUMNS, "glass_manufacturer", *PHASE_COLUMNS)
 SURFACE_ALIASES = {
     "surf": "surface", "label": "surface", "surface_type": "type", "r": "radius", "roc": "radius", "c": "curvature",
@@ -190,8 +195,10 @@ SURFACE_ALIASES = {
     "glass_catalog": "glass_manufacturer",
 }
 SURFACE_REQUIRED = ("surface", "thickness", "material", "semi_diameter")
+SOURCE_COLUMNS = ("source", "data_version", "attribution", "license", "wavelength_unit", "measurement_temperature_c",
+                  "measurement_pressure_pa", "conditions")
 MATERIAL_COLUMNS = ("name", "kind", "b1", "b2", "b3", "c1", "c2", "c3", "index", "min_nm", "max_nm", "absorption_per_mm",
-                    "display_name", "basis", "index_reference")
+                    "display_name", "basis", "wavelengths_nm", "indices", "nd", "vd", *SOURCE_COLUMNS, "index_reference")
 MATERIAL_ALIASES = {"material": "name", "glass": "name", "n": "index", "refractive_index": "index"}
 MATERIAL_REQUIRED = ("name", "min_nm", "max_nm")
 SELLMEIER_COLUMNS = ("b1", "b2", "b3", "c1", "c2", "c3")
@@ -223,10 +230,11 @@ XY_TYPES = frozenset({"XY_POLY", "XY_POLYNOMIAL"})
 BICONIC_TYPES = frozenset({"BICONIC"})
 TOROID_TYPES = frozenset({"TOROIDAL", "TOROID"})
 SHAPE_TYPES = ZERNIKE_NOLL_TYPES | ZERNIKE_FRINGE_TYPES | XY_TYPES | BICONIC_TYPES | TOROID_TYPES
+ODD_TYPES = frozenset({"ODD", "ODDASPH", "ODDASPHE", "ODD_ASPHERE", "EXTENDED", "EXTENDED_ODD_ASPHERE"})
 EVEN_TYPES = frozenset({"EVENASPH", "EVEN_ASPHERE", "ASPHERE", "ASPHERIC"})
 DIFFRACTIVE_TYPES = frozenset({"DIFFRACTIVE", "DIFFRACT", "BINARY", "BINARY_2", "DOE", "KINOFORM"})
 SUPPORTED_TYPES = frozenset({"", "STANDARD", "SPHERE", "SPHERICAL", "PLANE", "FLAT", "CONIC",
-                             "CYLINDER", "CYLINDRICAL", "AXICON", "CONE"}) | EVEN_TYPES | SHAPE_TYPES | DIFFRACTIVE_TYPES
+                             "CYLINDER", "CYLINDRICAL", "AXICON", "CONE"}) | EVEN_TYPES | ODD_TYPES | SHAPE_TYPES | DIFFRACTIVE_TYPES
 AXICON_TYPES = frozenset({"AXICON", "CONE"})
 CYLINDER_TYPES = frozenset({"CYLINDER", "CYLINDRICAL"})
 PLANE_TYPES = frozenset({"PLANE", "FLAT"})
@@ -241,8 +249,7 @@ UNSUPPORTED_TYPE_PREFIXES = (
     (("DIFFRACT", "GRATING", "BINARY", "HOLOGRAM", "DOE", "KINOFORM"), "a diffractive surface other than a rotationally symmetric phase on a glass surface (type DIFFRACTIVE)"),
     (("PARAXIAL",), "an ideal paraxial surface (declare an IDEAL_THIN_LENS model instead)"),
     (("ODD", "EXTENDED", "QTYPE", "Q_TYPE", "CHEBYSHEV", "FREEFORM"),
-     "a profile other than plane, sphere, conic, even asphere, axicon, cylinder, Zernike, XY polynomial, biconic or toroid (an odd "
-     "asphere whose only odd term is r^1 is an axicon: give that term in linear_sag)"),
+     "a profile other than plane, sphere, conic, radial asphere, axicon, cylinder, Zernike, XY polynomial, biconic or toroid"),
 )
 MATERIAL_ID_PATTERN = re.compile(r"^[A-Z0-9][A-Z0-9_.-]*$")
 MATERIAL_ID_MAX = 64
@@ -663,7 +670,7 @@ def _surface_type(row: _Row) -> str:
                              "represent", row.at("type"))
             return kind
     row.problems.add(E.VALUE_INVALID, f"unknown surface type {row.raw('type')!r}; leave it blank or use STANDARD, PLANE, CONIC, "
-                     "EVENASPH, AXICON, CYLINDER, ZERNIKE, FZERNSAG, XY_POLY, BICONIC, TOROIDAL, DIFFRACTIVE or COORDBRK", row.at("type"))
+                     "EVENASPH, ODD, AXICON, CYLINDER, ZERNIKE, FZERNSAG, XY_POLY, BICONIC, TOROIDAL, DIFFRACTIVE or COORDBRK", row.at("type"))
     return kind
 
 
@@ -746,7 +753,7 @@ class _SurfaceReader:
         value = row.number("a2", what="the coefficient of r^2 in inverse lens units")
         if not value:
             return None
-        if (kind and kind not in EVEN_TYPES) or axis is not None or linear is not None:
+        if (kind and kind not in EVEN_TYPES | ODD_TYPES) or axis is not None or linear is not None:
             row.problems.add(E.UNSUPPORTED_FEATURE, "a2 multiplies r^2. Use a blank type or EVENASPH without cylinder_axis "
                              "or linear_sag. For XY_POLY, include the quadratic terms in sag_terms.", row.at("a2"))
             return None
@@ -755,14 +762,14 @@ class _SurfaceReader:
             self.rounded(row, "a2", row.raw("a2"), coefficient)
         return IrSagShape.quadratic(coefficient)
 
-    def aspheric(self, row: _Row) -> tuple[Decimal, ...]:
+    def aspheric(self, row: _Row, columns: tuple[str, ...]) -> tuple[Decimal, ...]:
         terms: list[Decimal] = []
-        for power, column in enumerate(ASPHERIC_COLUMNS, start=2):
+        for column in columns:
             value = row.number(column, what="an aspheric coefficient")
             if value is None or value == 0:
                 terms.append(Decimal(0))
                 continue
-            converted, exact = power_to_mm(value, self.unit, 1 - 2 * power)
+            converted, exact = power_to_mm(value, self.unit, 1 - int(column[1:]))
             if not exact:
                 self.rounded(row, column, row.raw(column), converted)
             terms.append(converted)
@@ -993,7 +1000,10 @@ class _SurfaceReader:
         conic = row.number("conic", what="a conic constant")
         if conic is not None and conic == 0:
             conic = None
-        aspheric = self.aspheric(row)
+        aspheric = self.aspheric(row, ASPHERIC_COLUMNS)
+        odd = self.aspheric(row, ODD_COLUMNS)
+        if odd and kind in EVEN_TYPES | NO_ASPHERE_TYPES:
+            row.problems.add(E.VALUE_INVALID, "odd powers require type ODD or an unspecified type", row.at("type"))
         linear = row.number("linear_sag", what="an axicon term (the cone slope dz / dr, dimensionless)")
         if linear is not None and linear == 0:
             linear = None
@@ -1018,7 +1028,7 @@ class _SurfaceReader:
                 row.problems.add(E.UNSUPPORTED_FEATURE, f"{SAG_COMBINATION_NOT_SUPPORTED}: surface type {row.raw('type')} does not combine with "
                                  "cylinder_axis or linear_sag", row.at("type"))
             if shape.kind in ("BICONIC", "TOROIDAL"):
-                if aspheric:
+                if aspheric or odd:
                     row.problems.add(E.UNSUPPORTED_FEATURE, f"{SAG_COMBINATION_NOT_SUPPORTED}: surface type {row.raw('type')} replaces the even-asphere "
                                      "terms a4 ..; a toroid's curve takes its polynomial in sag_terms", row.at("type"))
                 radius, conic = None, None  # (the shape's own section)
@@ -1055,7 +1065,8 @@ class _SurfaceReader:
         comment = row.raw("comment") or None
         return IrSurface(
             label=label, location=row.location, **{"clear_semi_diameter_mm": Decimal(0), **aperture},
-            radius_mm=radius, conic=conic, aspheric_mm=aspheric, linear_sag=linear, cylinder_axis=axis, sag=shape, diffractive=diffractive,
+            radius_mm=radius, conic=conic, aspheric_mm=aspheric, odd_aspheric_mm=odd,
+            linear_sag=linear, cylinder_axis=axis, sag=shape, diffractive=diffractive,
             thickness_mm=self.length(row, "thickness", thickness), material=self.material(row),
             mechanical_semi_diameter_mm=self.length(row, "mech_semi_diameter", mechanical),
             is_stop=stop, is_mirror=mirror, coating=coating, comment=comment,
@@ -1071,6 +1082,18 @@ class _SurfaceReader:
         if row.raw("material").upper() in MIRROR_NAMES:
             row.problems.add(E.UNSUPPORTED_FEATURE, "the object row names the medium of the object space, not a mirror", row.at("material"))
         return space
+
+
+def _samples(row: _Row, column: str) -> tuple[Decimal, ...]:
+    values = []
+    for raw in row.raw(column).split(";"):
+        value = _decimal(raw.strip())
+        if value is None or not NUMBER_MIN <= value <= NUMBER_MAX:
+            row.problems.add(E.MATERIAL_INVALID, f"{column} needs semicolon-separated positive numbers, got {raw!r}",
+                             row.at(column))
+            return ()
+        values.append(value)
+    return tuple(values)
 
 
 def _materials(reader: _Reader, wavelengths_in: str = WAVELENGTHS_VACUUM) -> tuple[MaterialDefinition, ...]:
@@ -1098,7 +1121,20 @@ def _materials(reader: _Reader, wavelengths_in: str = WAVELENGTHS_VACUUM) -> tup
             kind = "CONSTANT_INDEX" if has_index and not has_sellmeier else "SELLMEIER" if has_sellmeier and not has_index else ""
         elif kind == "CONSTANT":
             kind = "CONSTANT_INDEX"
-        dispersion: SellmeierDefinition | ConstantIndexDefinition | None = None
+        source_fields = {column: row.raw(column) for column in SOURCE_COLUMNS if row.raw(column)}
+        try:
+            source = MaterialSourceV1.model_validate(source_fields) if source_fields else None
+        except ValidationError as exc:
+            for error in exc.errors():
+                column = str(error["loc"][0]) if error["loc"] else "name"
+                row.problems.add(E.MATERIAL_INVALID, f"{column}: {error['msg']}", row.at(column))
+            continue
+        dispersion: SellmeierDefinition | ConstantIndexDefinition | TabulatedIndexDefinition | CauchyGlassV1 | None = None
+        for required_kind, columns in (("TABULATED", ("wavelengths_nm", "indices")), ("CAUCHY_ND_VD", ("nd", "vd"))):
+            if kind != required_kind and any(row.raw(c) for c in columns):
+                row.problems.add(E.MATERIAL_INVALID, f"{', '.join(columns)} require kind {required_kind}", row.at("kind"))
+        if kind in ("TABULATED", "CAUCHY_ND_VD") and (has_index or has_sellmeier):
+            row.problems.add(E.MATERIAL_INVALID, f"{kind} cannot also state index or Sellmeier coefficients", row.at("kind"))
         if kind == "SELLMEIER":
             if has_index:
                 row.problems.add(E.MATERIAL_INVALID, "a SELLMEIER material has b1..b3 and c1..c3, not index", row.at("index"))
@@ -1111,8 +1147,20 @@ def _materials(reader: _Reader, wavelengths_in: str = WAVELENGTHS_VACUUM) -> tup
             index = row.positive("index", required=True, what="the refractive index")
             if index is not None:
                 dispersion = ConstantIndexDefinition(index)
+        elif kind == "TABULATED":
+            dispersion = TabulatedIndexDefinition(_samples(row, "wavelengths_nm"), _samples(row, "indices"))
+        elif kind == "CAUCHY_ND_VD":
+            nd = row.positive("nd", required=True)
+            vd = row.positive("vd", required=True)
+            if nd is not None and vd is not None:
+                try:
+                    dispersion = CauchyGlassV1(nd=nd, vd=vd)
+                except ValidationError as exc:
+                    row.problems.add(E.MATERIAL_INVALID, exc.errors()[0]["msg"], row.at("nd"))
+            if row.raw("index_reference").upper() != LAW_AIR:
+                row.problems.add(E.MATERIAL_INVALID, "CAUCHY_ND_VD requires index_reference AIR", row.at("index_reference"))
         else:
-            row.problems.add(E.MATERIAL_INVALID, f"kind {row.raw('kind')!r} is not SELLMEIER or CONSTANT_INDEX" if row.raw("kind")
+            row.problems.add(E.MATERIAL_INVALID, f"kind {row.raw('kind')!r} must be SELLMEIER, CONSTANT_INDEX, TABULATED or CAUCHY_ND_VD" if row.raw("kind")
                              else "give kind SELLMEIER (b1..b3, c1..c3) or CONSTANT_INDEX (index)", row.at("kind"))
         low = row.positive("min_nm", required=True, what="the shortest valid wavelength in nm")
         high = row.positive("max_nm", required=True, what="the longest valid wavelength in nm")
@@ -1145,7 +1193,7 @@ def _materials(reader: _Reader, wavelengths_in: str = WAVELENGTHS_VACUUM) -> tup
         if dispersion is not None and low is not None and high is not None:
             definitions.append(MaterialDefinition(
                 name=name, dispersion=dispersion, min_nm=low, max_nm=high, location=row.at("name"), absorption_per_mm=absorption,
-                display_name=texts["display_name"], basis=texts["basis"], index_reference=law))
+                display_name=texts["display_name"], basis=texts["basis"], index_reference=law, material_source=source))
     return tuple(definitions)
 
 

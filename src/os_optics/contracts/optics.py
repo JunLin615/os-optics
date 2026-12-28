@@ -1192,7 +1192,7 @@ class _OptionalMountOutline:
     def _omit_absent_outline(self, handler: SerializerFunctionWrapHandler) -> Any:
         data = handler(self)
         if isinstance(data, dict):
-            for name in ("mount_outline", "linear_sag_coefficient", "sag_shape", "holes", "profile_edge"):
+            for name in ("mount_outline", "odd_aspheric_coefficients", "linear_sag_coefficient", "sag_shape", "holes", "profile_edge"):
                 if name in data and data[name] is None:
                     data.pop(name)
         return data
@@ -1259,8 +1259,8 @@ class ZernikeSagTerm(StrictModel):
 class ZernikeSag(StrictModel):
     """Zernike sag added to the surface's radius, conic and aspheric terms: ``z += sum value_mm Z_index(rho, theta)``,
     ``rho = sqrt(a^2 + b^2) / normalization_radius_mm``, ``a = rho cos(theta) normalization_radius_mm``. ``NOLL`` pairs with
-    ``RMS_ORTHONORMAL`` (unit RMS over the unit disc, index 4 .. 231), ``FRINGE`` with ``PEAK_UNIT`` (unit peak, index 4 .. 37).
-    The terms are not referenced to the vertex. Piston and tilt are refused (``SAG_TERM_NOT_SUPPORTED``). The polynomial is
+    ``RMS_ORTHONORMAL`` (unit RMS over the unit disc, index 1 .. 231), ``FRINGE`` with ``PEAK_UNIT`` (unit peak, index 1 .. 37).
+    The terms are not referenced to the vertex. Piston and tilt add constant and linear sag. The polynomial is
     defined at every radius: an aperture beyond the normalization radius evaluates the stated terms there (``rho > 1``; the
     reach is stated in ``SurfaceProfileEvidence.aperture_reach_mm``)."""
 
@@ -1279,7 +1279,7 @@ class XySagTerm(StrictModel):
 
 class XyPolynomialSag(StrictModel):
     """XY polynomial sag added to the surface's radius, conic and aspheric terms: ``z += sum value_mm (a / R)^x_power
-    (b / R)^y_power``, ``R = normalization_radius_mm``, ``2 <= x_power + y_power <= 20``.
+    (b / R)^y_power``, ``R = normalization_radius_mm``, ``0 <= x_power + y_power <= 20``.
 
     Check the powers on a vendor drawing. For a1, a2, a3 multiplying r^2, r^4, r^6, set R = 1 mm and give
     (2, 0) and (0, 2) equal values a1 in mm after unit conversion. Put a2 and a3 in A4 and A6. Copying the three
@@ -1327,11 +1327,11 @@ class SagSurface(_OptionalMountOutline, StrictModel):
     ``origin + a u + b v + sag(rho) normal`` with ``rho = sqrt(a^2 + b^2)`` (rotational) or ``rho = |a|`` (``cylindrical``:
     curved along u, straight along v) and
 
-        sag(rho) = c rho^2 / (1 + sqrt(1 - (1 + k) c^2 rho^2)) + sum_i A_(2i+4) rho^(2i+4) + L rho
+        sag(rho) = c rho^2 / (1 + sqrt(1 - (1 + k) c^2 rho^2)) + sum_{m=3..18} A_m rho^m + L rho
 
     (``c = curvature_per_mm`` = 1 / vertex radius, positive when the centre of curvature lies on the +normal side;
     ``k = conic``: 0 sphere, -1 paraboloid, < -1 hyperboloid; ``aspheric_coefficients`` = (A4, A6, A8, ...) in
-    mm^(1-2i-4); ``L = linear_sag_coefficient``, the axicon term: a cone of slope ``dz / d rho = L`` with its apex at the
+    mm^(1-2i-4), with optional ``odd_aspheric_coefficients`` = (A3, A5, ...) in mm^(1-2i-3); ``L = linear_sag_coefficient``, the axicon term: a cone of slope ``dz / d rho = L`` with its apex at the
     vertex, or on a cylinder a roof of two planes meeting along the straight axis; ``None`` = 0). The apex of an axicon
     term is a single point where the profile has no tangent plane: a ray meeting the surface within
     ``AXICON_APEX_RADIUS_MM`` of the apex (``rho`` below it) takes the surface axis as its normal, so a ray along the
@@ -1360,6 +1360,7 @@ class SagSurface(_OptionalMountOutline, StrictModel):
     conic: float = 0.0
     aspheric_coefficients: tuple[float, ...] = Field((), max_length=8, description="A4, A6, ... (even polynomial terms).")
     cylindrical: bool = Field(False, description="Curved along u only (a cylinder / acylinder), straight along v.")
+    odd_aspheric_coefficients: tuple[float, ...] | None = Field(None, max_length=8, description="A3, A5, ... A17 in mm^(1-m) for power m.")
     linear_sag_coefficient: float | None = Field(
         None, description="Axicon term L (dz / d rho, dimensionless) added to the sag; None = no axicon term (0 is read as None). "
         "Serialized only when given.")

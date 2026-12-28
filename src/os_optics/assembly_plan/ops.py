@@ -413,6 +413,8 @@ class _Edit:
             hole = tuple(holder.placement.fixation.board_holes[0])
         placed = self.place_chain(optic, lab, views, hole=hole, nearest=nearest)  # type: ignore[arg-type]
         self.build_chain(optic, placed, {r: hardware[r].item_id for r in HARDWARE_ROLES}, pinned=pinned)
+        if not nearest and hole is not None and placed.hole == hole:
+            self.item_dict(holder.item_id)["placement"]["fixation"]["kept_on_move"] = True
 
     # ------------------------------------------------------------------------------------------- project
 

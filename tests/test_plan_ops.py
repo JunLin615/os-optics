@@ -114,8 +114,14 @@ def test_set_fixation_and_board_refix_holders(tmp_path):
     plan = derive(tmp_path)
     holder = hardware(plan.head, LENS_ID)["POST_HOLDER"]
     hole = list(holder.placement.fixation.board_holes[0])
-    off = plan.edit([{"op": "set_fixation", "item_id": holder.item_id, "hole": [0, 0]}]).revision
-    assert {f.code.value for f in off.findings} & {"FIXATION_HOLE_INVALID", "RANGE_EXCEEDED"}
+    off = plan.edit([{"op": "set_fixation", "item_id": holder.item_id, "hole": [0, 2]}]).revision
+    for result in (off, plan.check()):
+        assert not finding(result, "RANGE_EXCEEDED")
+        invalid, = finding(result, "FIXATION_HOLE_INVALID")
+        assert invalid.item_ids == (holder.item_id,)
+        assert invalid.message == "This holder's fixing hole is off the board grid, outside its slot, or shared with another holder."
+        assert invalid.details["reason"] == "BEYOND_SLOT_TRAVEL" and invalid.details["hole"] == [0, 2]
+        assert invalid.details["along_mm"] == 50 and invalid.details["slot_mm"] == [15, 35]
     back = plan.edit([{"op": "set_fixation", "item_id": holder.item_id, "hole": hole}]).revision
     assert not {f.code.value for f in back.findings} & {"FIXATION_HOLE_INVALID", "RANGE_EXCEEDED"}
     bigger = plan.edit([{"op": "set_board", "opensci_sku": BOARD_450, "recentre": True}]).revision

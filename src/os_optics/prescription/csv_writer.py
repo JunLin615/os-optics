@@ -12,7 +12,7 @@ returns opens again with ``read_csv_surface_table`` and the import:
   ``r^2`` term as the rotationally symmetric ``XY_POLY`` it was imported as, a diffractive phase as ``DIFFRACTIVE`` with its
   order and relief, ``stop``, ``coating``, and
   ``element/surface`` in ``comment``), then ``IMA``; the last thickness places the image (``inf`` with no image plane);
-* ``[materials]``: each material the file defines itself, exactly: a three-term Sellmeier law or a constant index, on
+* ``[materials]``: each material the file defines itself, exactly: a three-term Sellmeier law, source table, Cauchy model glass or constant index, on
   vacuum wavelengths or (``index_reference AIR``) on the glass catalogues' standard air, with its band and bulk
   absorption (``MATERIAL_DEFINED_IN_FILE``);
 * ``[coatings]``: each coating the file defines itself, as the tabulated rows the reader rebuilds it from
@@ -40,6 +40,8 @@ from typing import Any
 from .._vendor.shared_contracts.design_catalog.material_physics import STANDARD_REFERENCE_AIR
 from .csv_table import (
     FORMAT_ID,
+    MATERIAL_COLUMNS,
+    SOURCE_COLUMNS,
     MIRROR_NAMES,
     NAME_MAX,
     PHASE_COLUMNS,
@@ -60,8 +62,6 @@ MAX_ASPHERE_TERMS = 8
 NEWLINE = "\n"
 #: Material data the format has no column for.
 _NO_COLUMN = ("bulk_loss", "thermo_optic", "scattering_coefficient_per_mm", "anisotropy_g")
-_MATERIAL_HEADER = ("name", "kind", "b1", "b2", "b3", "c1", "c2", "c3", "index", "min_nm", "max_nm", "absorption_per_mm",
-                    "display_name", "basis", "index_reference")
 _COATING_HEADER = ("name", "wavelength_nm", "aoi_deg", "reflectance", "transmittance", "reflectance_s", "reflectance_p",
                    "transmittance_s", "transmittance_p", "reflection_phase_s", "reflection_phase_p", "transmission_phase_s",
                    "transmission_phase_p", "kind", "min_aoi_deg", "max_aoi_deg", "aoi_reference", "status", "display_name", "basis")
@@ -241,19 +241,29 @@ class _CsvWriter:
                           "index_reference cannot state")
             law = "AIR"
             low, high = reference.source_band_nm
+        kind = dispersion.kind
         values = [""] * 7
+        waves = indices = nd = vd = ""
+        source = project_material.material_source
         if dispersion.kind == "SELLMEIER" and len(dispersion.b) == 3:
             values = [*dispersion.b, *dispersion.c_um2, ""]
         elif dispersion.kind == "CONSTANT_INDEX":
             values[6] = dispersion.refractive_index
+        elif dispersion.kind == "TABULATED" and dispersion.origin == "SOURCE_TABLE":
+            waves = ";".join(dispersion.wavelength_nm)
+            indices = ";".join(dispersion.refractive_index)
+        elif project_material.model_glass is not None:
+            model = project_material.model_glass
+            kind, nd, vd = model.kind, model.nd, model.vd
         elif refuse is None:
             refuse = (f"its {dispersion.kind} law{f' of {len(dispersion.b)} terms' if dispersion.kind == 'SELLMEIER' else ''} has "
-                      "no [materials] form (a three-term Sellmeier law or a constant index)")
+                      "no [materials] form (three-term Sellmeier, constant index, source table or Cauchy model glass)")
         if refuse is None:
-            row = [mid, dispersion.kind, *values, low, high,
+            row = [mid, kind, *values, low, high,
                    "" if project_material.absorption_coefficient_per_mm is None else project_material.absorption_coefficient_per_mm,
-                   _text(project_material.display_name, NAME_MAX), _text(project_material.basis, TEXT_MAX), law]
-            parsed, problems = _read_section(_MATERIAL_HEADER, [row], "materials")
+                   _text(project_material.display_name, NAME_MAX), _text(project_material.basis, TEXT_MAX),
+                   waves, indices, nd, vd, *(getattr(source, field, None) or "" for field in SOURCE_COLUMNS), law]
+            parsed, problems = _read_section(MATERIAL_COLUMNS, [row], "materials")
             if problems or len(parsed) != 1:
                 refuse = f"the format's reader refuses the row: {'; '.join(p.message for p in problems.items) or 'no material read'}"
             else:
@@ -262,7 +272,9 @@ class _CsvWriter:
                 if law == "VACUUM" and reference is not None:
                     ours = ours.model_copy(update={"index_reference": None})  # (a vacuum law stated explicitly is the default)
                 difference = physics_difference(ours, rebuilt)
-                if difference is not None:
+                if source != rebuilt.material_source or project_material.model_glass != rebuilt.model_glass:
+                    refuse = "the row loses source terms or model-glass assumptions"
+                elif difference is not None:
                     refuse = f"the row the format's reader reads back differs in {difference}"
         if refuse is not None:
             self.add(C.MATERIAL_UNREPRESENTABLE, REFUSED, f"the material is not a catalog name here ({reason}), and {refuse}; it "
@@ -396,10 +408,12 @@ class _CsvWriter:
         lines.append("# Exported from an OS Optics Project. A CSV surface table states the optics only: no fields, spectrum or "
                      "system aperture.")
         terms = max((len(s.aspheric_mm) for s in t.surfaces), default=0)
+        odd = max((len(s.odd_aspheric_mm) for s in t.surfaces), default=0)
         shaped = any(s.r2 is not None for s in t.surfaces)
         phases = [_phase_cells(s.diffractive) for s in t.surfaces if s.diffractive is not None]
         phase_columns = [c for c in PHASE_COLUMNS if any(c in cells for cells in phases)]
         header = ["surface", "radius", "thickness", "material", "semi_diameter", "mech_semi_diameter", "conic",
+                  *(f"a{2 * k + 3}" for k in range(odd)),
                   *(f"a{2 * k + 4}" for k in range(terms)), *(("type", "norm_radius") if shaped or phases else ()),
                   *(("sag_terms",) if shaped else ()), *phase_columns, "stop", "coating", "comment"]
         lines += ["[surfaces]", _row(header)]
@@ -417,6 +431,7 @@ class _CsvWriter:
                      "semi_diameter": _w(s.clear_semi_diameter_mm), "mech_semi_diameter": _w(s.profile_radius_mm),
                      "conic": "" if s.conic is None else _w(s.conic), "stop": "yes" if s.stop else "",
                      "coating": "" if s.coating_id is None else self.coatings.get(s.coating_id, ""), "comment": s.where}
+            cells.update({f"a{2 * k + 3}": _w(a) for k, a in enumerate(s.odd_aspheric_mm)})
             cells.update({f"a{2 * k + 4}": _w(a) for k, a in enumerate(s.aspheric_mm)})
             if s.r2 is not None:
                 cells.update(type="XY_POLY", norm_radius="1", sag_terms=f"X2Y0={_w(s.r2)}; X0Y2={_w(s.r2)}")
@@ -425,7 +440,7 @@ class _CsvWriter:
             lines.append(row(**cells))
         lines.append(row(surface="IMA", comment="image"))
         if self.material_rows:
-            lines += ["", "[materials]", _row(_MATERIAL_HEADER), *(_row(r) for r in self.material_rows)]
+            lines += ["", "[materials]", _row(MATERIAL_COLUMNS), *(_row(r) for r in self.material_rows)]
         if self.coating_rows:
             lines += ["", "[coatings]", _row(_COATING_HEADER), *(_row(r) for r in self.coating_rows)]
         return NEWLINE.join(lines) + NEWLINE

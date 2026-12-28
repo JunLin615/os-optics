@@ -111,7 +111,7 @@ SEAL_DESCRIPTION = (
 )
 MECHANICAL_KINDS = ("POST", "POST_HOLDER", "FORK_CLAMP", "MOUNT", "BREADBOARD", "LENS_TUBE", "TUBE_CLAMP",
                     "IRIS_DIAPHRAGM", "LASER_CLAMP", "TRANSLATION_STAGE", "THREAD_ADAPTER", "OBSERVATION_SCREEN",
-                    "DETECTOR_ADAPTER")
+                    "DETECTOR_ADAPTER", "ADAPTER", "OTHER")
 #: The engineering facts a one-line listing shows for each kind (``catalog mechanical list``).
 MECHANICAL_KEY_FACTS = {
     "POST": ("diameter_mm", "length_mm", "top_thread"),

@@ -81,6 +81,12 @@ it with the rows. Read these entries of the report before using the design:
 `XDAT 3..11` hold the corresponding coefficients. Export uses a 1 mm normalization radius. Check the
 physical coefficients in the surface table when the original file used another radius.
 
+`ODDASPHE` reads `PARM 1..8` as A1 through A8. For mixed powers, `XOSPHERE` counts
+**every** power from A1 in `XDAT 1`, uses the normalization radius in `XDAT 2` and stores the terms
+from `XDAT 3`. State all terms including zeros through the highest power, up to A18. CSV accepts
+`type=ODD` and columns named by power such as `a3,a4,a5`. The native `odd_aspheric_coefficients`
+list starts at A3. The same surface cannot combine nonzero A1 and A2.
+
 Match the drawing by power. When the vendor's a1, a2, a3 multiply r², r⁴, r⁶, use `PARM 1, 2, 3`
 or the CSV columns `a2,a4,a6`. CSV `a1` describes a cone and warns on a nonzero value. The native even
 coefficients start at A4. Both readers preserve A2 as equal X² and Y² terms with a 1 mm normalization radius.
@@ -119,3 +125,11 @@ Export with `--format csv` to keep the relief.
 
 Missing active terms, unsupported solves and non-representable orders produce located errors.
 See [reading](../engine/PRESCRIPTION_IMPORT.md#reading-zmx) and [export reports](../engine/PRESCRIPTION_EXPORT.md).
+
+## Export a placed table or glass catalogue
+
+Use `os-optics project export-prescription design.json --format surface-table-json --out table.json`
+to keep the poses of displaced elements and single-face mirrors. Folded systems need field probes
+that traverse all faces in the same order. Use `--format agf --out glasses.agf` for the table's glasses
+in AGF formulas 1 to 3, relative to air at 20 °C and 101325 Pa. See the
+[export limits](../engine/PRESCRIPTION_EXPORT.md#what-is-exported).

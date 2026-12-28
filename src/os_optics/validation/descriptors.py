@@ -124,8 +124,8 @@ EXPOSURE_NOT_COUNTED = ("the internal folds of a plane-faced solid (a cube's dia
                         "bound no one convex body) whose faces may close a fold; no bound on the faces of a curved lens body in which left-out light, followed as "
                         "sampled rays through at most two reflections at lens faces, meets a face beyond its critical angle or passes a face "
                         "twice before its next reflection (EXPOSURE_BOUND_WITHHELD); not counted: such light reflected more often, the parts "
-                        "below 1 % of a branch's power that mirrors, splitters and plane faces turn, and not shown counted: the closed walks "
-                        "through three or more planes of a row of tilted planes in one element")
+                        "below 1 % of a branch's power that mirrors, splitters and plane faces turn. A wedge that may return"
+                        " light by total internal reflection or a tilted stack without a certified sum is a closed return")
 
 DESCRIPTORS: tuple[MetricDescriptor, ...] = (
     _obs("power_W", "W", "Power the plane receives from the matching beams, the sum of their powers with no interference term (counted "

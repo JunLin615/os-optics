@@ -337,7 +337,7 @@ class Tracer:
         # not a rated surface (``FootprintBounds.beside`` reads its row) and not one with holes (``obstruction.filled_chief``)
         holed = {i for i, s in enumerate(scene.surfaces) if s.interaction.kind != "observe" and s.aperture.holes}
         self._cullable = frozenset(i for i in self._other_ids if scene.surfaces[i].freeform is None
-                                   and (scene.surfaces[i].coefficients or scene.surfaces[i].linear != 0.0)
+                                   and (scene.surfaces[i].coefficients or scene.surfaces[i].odd_coefficients or scene.surfaces[i].linear != 0.0)
                                    and i not in self._watch and i not in holed)
         # observation planes, physical surfaces and the surfaces that stop or turn a ray (every physical surface and the
         # absorbing planes; a transparent observation plane is virtual: it never changes, stops or retires a ray), with the
@@ -742,12 +742,12 @@ class Tracer:
         # aberration check's bound holds for it as for all of them)
         rows = None if pk.chief_obstructed or not pk.pupil_total else self._probe_rows(pk)
         pupil_total = 0 if rows is None else int(rows.size)
-        count = 1 + pupil_total
+        kept = np.concatenate([[0], rows]).astype(np.intp) if rows is not None else np.zeros(1, dtype=np.intp)
         d_rows = np.array(direction, dtype=float)[None, :]
         e1_rows, e2_rows = np.array(e1, dtype=float)[None, :], np.array(e2, dtype=float)[None, :]
         j_rows = np.array(jones, dtype=np.complex128)[None, :]
         live = np.ones(1, dtype=bool)
-        o_rows = pk.o[np.concatenate([[0], rows])] if rows is not None else pk.o[:1].copy()
+        o_rows = pk.o[kept]
         if rows is not None:
             # (the chief ray's row as computed for it alone: the probe's chief ray is the same with or without pupil rays)
             with np.errstate(invalid="ignore", divide="ignore", over="ignore"):  # (retired rays' rows may hold no hit)
@@ -758,41 +758,39 @@ class Tracer:
             live = np.concatenate([live, (pk.alive if alive is None else alive)[rows]])
             finite = (np.isfinite(d_rows).all(axis=1) & np.isfinite(e1_rows).all(axis=1) & np.isfinite(e2_rows).all(axis=1)
                       & np.isfinite(j_rows.real).all(axis=1) & np.isfinite(j_rows.imag).all(axis=1)
-                      & np.isfinite(pk.o[:count]).all(axis=1))
+                      & np.isfinite(o_rows).all(axis=1))
             if not bool(finite.all()):  # a retired ray without a hit: kept retired, on the chief ray's values
                 live = live & finite
                 d_rows = np.where(finite[:, None], d_rows, d_rows[0])
                 e1_rows, e2_rows = np.where(finite[:, None], e1_rows, e1_rows[0]), np.where(finite[:, None], e2_rows, e2_rows[0])
                 j_rows = np.where(finite[:, None], j_rows, 0.0)
                 o_rows = np.where(finite[:, None], o_rows, o_rows[0])
-        launch_rows = None
-        if rows is not None:
-            launch_rows = rows - 1 if pk.launch_rows is None else pk.launch_rows[rows - 1]
-        # Opening offsets use packet row indices, just like origins and Jones vectors.
-        # An annular branch intentionally retains only its reference ray; preserve the
-        # opening geometry but no discarded pupil evidence for the map's sign.
-        opening = pk.opening
-        if opening is not None:
-            kept_rows = np.concatenate([[0], rows]) if rows is not None else np.array([0])
-            opening = replace(opening, ray_offsets=opening.ray_offsets[kept_rows].copy())
-        kept = np.concatenate([[0], rows]).astype(np.intp) if rows is not None else np.zeros(1, dtype=np.intp)
-        n_seed, leg = (pk.n, pk.crystal) if wave is None else wave
-        seed = _Packet(
-            path_id=pk.path_id, src=pk.src, spectral_index=pk.spectral_index, wavelength_nm=pk.wavelength_nm,
-            power0_W=pk.power0_W, medium=pk.medium, n=n_seed, o=o_rows, d=d_rows,
-            e1=e1_rows, e2=e2_rows, jones=j_rows, alive=live,
-            opl=pk.opl[np.concatenate([[0], rows])] if rows is not None else pk.opl[:1].copy(),
-            length=pk.length[np.concatenate([[0], rows])] if rows is not None else pk.length[:1].copy(), gstate=gstate, lineage=[*pk.lineage, f"{surf.surface_id}:{kind.lower()}"],
-            parent_path_id=pk.path_id, branch_surface_id=surf.surface_id, branch_kind=kind,
-            interactions=pk.interactions + 1, pupil_total=pupil_total, opl_undefined=pk.opl_undefined, thin_path=pk.thin_path,
-            crossings=dict(pk.crossings),
-            pending_observers=pk.pending_observers, leg_crossed=pk.leg_crossed, chief_obstructed=pk.chief_obstructed,
-            annulus_fraction=pk.annulus_fraction, opening=opening,
-            passes_owner=surf.owner_id if kind == SINK_APERTURE_TRUNCATION else None,
-            gpl=pk.gpl, gdd=pk.gdd, dispersive=pk.dispersive, spread=pk.spread, segment_normal=pk.segment_normal,
-            segment_surface=pk.segment_surface, segment_start=pk.segment_start, segment_mm=pk.segment_mm, launch_rows=launch_rows, delays=pk.delays if delay is None else (*pk.delays, delay),
-            crystal=None if leg is None else leg.rows(kept), gaussian_error_mm=pk.gaussian_error_mm,
-            reference_promoted=pk.reference_promoted)
+        # A probe stays on the parent's path, including its crossing counts. Record the
+        # interaction that launched it and skip the bypassed element on the outgoing leg.
+        seed = pk.fork(pk.path_id, surf.surface_id, kind)
+        seed.crossings = dict(pk.crossings)
+        seed.interactions += 1
+        seed.lineage.append(f"{surf.surface_id}:{kind.lower()}")
+        if kind == SINK_APERTURE_TRUNCATION:
+            seed.passes_owner = surf.owner_id
+        if delay is not None:
+            seed.delays = (*pk.delays, delay)
+        # Only the outgoing chief and selected pupil rays travel on. Source-grid
+        # evidence (edge cells and previous openings) stays indexed by launch_rows.
+        seed.gstate = gstate
+        seed.pupil_total, seed.differential = pupil_total, 0
+        seed.launch_rows = None if rows is None else (rows - 1 if pk.launch_rows is None else pk.launch_rows[rows - 1])
+        seed.o, seed.d, seed.e1, seed.e2 = o_rows, d_rows, e1_rows, e2_rows
+        seed.jones, seed.alive = j_rows, live
+        seed.opl, seed.length = pk.opl[kept], pk.length[kept]
+        # All geometry indexed by packet row follows the same selection, including
+        # the reference ray alone for an annulus with no retained pupil evidence.
+        seed.n, leg = (pk.n, pk.crystal) if wave is None else wave
+        seed.crystal = None if leg is None else leg.rows(kept)
+        if pk.opening is not None:
+            seed.opening = replace(pk.opening, ray_offsets=pk.opening.ray_offsets[kept])
+        if pk.shadow is not None:
+            seed.shadow = replace(pk.shadow, ray_points=pk.shadow.ray_points[kept])
         (self.out.faint_branches if faint else self.out.untraced_branches).append(UntracedBranch(
             kind, pk.src.source_id, pk.spectral_index, pk.path_id, surf.surface_id, pk.o[0].copy(),
             np.array(direction, dtype=float), gstate if gstate.valid else None, float(power_W), seed))

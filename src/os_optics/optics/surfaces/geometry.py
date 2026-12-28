@@ -512,7 +512,7 @@ def _intersect_sag(s: SurfaceG, o: Array, d: Array, cfg: NumericalConfig) -> Hit
     (``SAG_INTERSECTION_NOT_CONVERGED``), not taken for a real miss."""
     shift, (a0, b0, z0), (da, db, dz), tau_min, support = _sag_frame(s, o, d, cfg)
     tol = cfg.aperture_edge_tol_mm
-    if s.freeform is not None or s.coefficients or s.linear != 0.0 or rim.varying(s):
+    if s.freeform is not None or s.coefficients or s.odd_coefficients or s.linear != 0.0 or rim.varying(s):
         tau = _sag_polynomial_root(s, (a0, b0, z0), (da, db, dz), tau_min, support, cfg)
     else:
         tau = np.full(o.shape[0], np.inf)
@@ -791,6 +791,19 @@ def _radial_candidates(s: SurfaceG, a2: float, r0: Array, r1: Array, length2: Ar
         radial = radial + (n - 1) * term
         error = upper * error + half * np.maximum(np.abs(radial), np.abs(tangent))
         tangent, radial = tangent * mid, radial * mid
+    if s.odd_coefficients:
+        # r times a polynomial in r². Enclose the product using the
+        # endpoints of r and the same midpoint/error recurrence as above.
+        rt, rr = np.sqrt(lower), np.sqrt(upper)
+        centre, spread = (rt + rr) * 0.5, (rr - rt) * 0.5
+        ot = orad = oe = 0.0
+        for j in reversed(range(len(s.odd_coefficients))):
+            n = 2 * j + 3
+            oe = upper * oe + half * np.maximum(np.abs(ot), np.abs(orad))
+            ot = ot * mid + n * s.odd_coefficients[j]
+            orad = orad * mid + n * (n - 1) * s.odd_coefficients[j]
+        error = error + rr * oe + spread * np.maximum(np.abs(ot), np.abs(orad))
+        tangent, radial = tangent + centre * ot, radial + centre * orad
     if a2 != 0.0:
         tangent, radial = tangent + 2.0 * a2, radial + 2.0 * a2
     # Conic eigenvalues c/S and c/S^3. Allow a vertical slope at the domain edge.

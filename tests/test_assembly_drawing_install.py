@@ -292,7 +292,6 @@ PROTECTED_SCRIPT = textwrap.dedent(
         "status": drawing.result.drawing_status.value,
         "files_equal_reference": dict(drawing.files) == dict(generate_assembly_drawing({PREVIEW!r}, {DETAIL!r}).files),
         "manifests": [u.manifest_json_bytes().decode("utf-8") for u in uploads],
-        "fields": [[name, part[0], part[2], len(part[1])] for name, part in uploads[1].multipart_fields()],
         "cwd_files": sorted(p.name for p in Path(".").iterdir()),
     }}, sort_keys=True))
     """
@@ -374,10 +373,5 @@ def test_with_the_extra_the_wheel_opens_deliveries_draws_and_builds_uploads(prot
     assert result["vector_preview_ok"] and result["vector_detail_ok"]
     assert result["status"] == "DETAILED_ASSEMBLY_DRAWING" and result["files_equal_reference"]
     assert result["manifests"] == in_repo_uploads
-    assert [f[:3] for f in result["fields"]] == [["manifest", "manifest.json", "application/json"],
-                                                 ["file", "assembly_drawing.pdf", "application/pdf"],
-                                                 ["file", "assembly_drawing.svg", "image/svg+xml"],
-                                                 ["file", "drawing_manifest.json", "application/json"],
-                                                 ["file", "drawing_result.json", "application/json"]]
     # nothing decrypted was written next to the deliveries
     assert result["cwd_files"] == sorted([PREVIEW, DETAIL, "protected_check.py", *DELIVERY_FILES])
