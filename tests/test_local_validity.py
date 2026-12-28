@@ -632,6 +632,7 @@ def test_values_computed_with_a_held_single_design_angle_state_the_held_point():
     assert entry["kind"] == "ESTIMATE" and _held(entry) == expected
     assert sorted(c["at"][0] for c in entry["validity"] if c["within"] is False) == ["BS/S1", "BS/S2"]  # the checks stay
     monitor = load_run(result).monitor("t")
+    assert monitor["quantity_state"] == result.result.observations[0].quantity_state.value != "OUT_OF_MODEL_SCOPE"
     assert _held(monitor["value_basis"]["total_power_W"]) == expected
     (arrival,) = monitor["arrivals"]
     assert _held(arrival["value_basis"]["beam.power_W"]) == expected
@@ -652,6 +653,7 @@ def test_an_interference_coating_beyond_its_edge_shift_limit_states_no_held_poin
     result = _dichroic_fold(3.2, catalog=with_lossless_bulk(catalog_document()))
     facts = {i.surface_id: i.details["design_point"] for i in result.model_scope_issues if i.code == "COATING_AOI_OUTSIDE_RANGE"}
     assert "assumed" not in facts["S2"] and facts["S1"]["assumed"] == "HELD_AT_NEAREST_STATED_POINT"
+    assert load_run(result).monitor("t")["quantity_state"] == "OUT_OF_MODEL_SCOPE"
     entry = load_run(result).monitor("t")["value_basis"]["total_power_W"]
     assert _held(entry) == [("DM/S1", 45.0, "deg", "COATING_AOI_OUTSIDE_RANGE")]
     assert {c["at"][0] for c in entry["validity"] if c["code"] == "COATING_AOI_OUTSIDE_RANGE"} == {"DM/S1", "DM/S2"}
@@ -732,17 +734,18 @@ def test_light_of_two_wavelengths_is_held_where_held_and_interpolated_where_inte
     assert "held_at" not in _two_line_mirror(800.0).model_scope_issues[0].details["design_point"]
 
 
-def test_a_retarder_published_for_one_wavelength_states_its_checks_only():
-    """A waveplate's single design wavelength is a finding of the model's band, which touches every kind of quantity: the
-    Engine computes the plate's retardance at the light's wavelength (zero-order: lambda0 / lambda), so its numbers carry the
-    failed check, and no held coefficient."""
-
+def test_zero_order_retarder_uses_the_design_retardance_but_multi_order_stays_outside_scope():
     from os_optics.results import load_run  # noqa: PLC0415
 
     for multi_order, wavelength_nm in ((False, 650.0), (True, 633.5)):
         monitor = load_run(_hwp_scope(_single_wavelength_hwp(multi_order=multi_order), wavelength_nm)).monitor("out")
         entry = monitor["value_basis"]["total_power_W"]
-        assert [c["code"] for c in entry["validity"]] == ["MODEL_WAVELENGTH_OUTSIDE_BAND"] and not _held(entry)
+        assert [c["code"] for c in entry["validity"]] == ["MODEL_WAVELENGTH_OUTSIDE_BAND"]
+        if multi_order:
+            assert monitor["quantity_state"] == "OUT_OF_MODEL_SCOPE" and not _held(entry)
+        else:
+            assert monitor["quantity_state"] != "OUT_OF_MODEL_SCOPE"
+            assert _held(entry) == [("HWP", 633.0, "nm", "MODEL_WAVELENGTH_OUTSIDE_BAND")]
 
 
 def test_a_run_directory_with_a_design_point_finding_verifies(tmp_path):

@@ -720,9 +720,12 @@ at (`value`, in the check's `unit`) and the finding's `code`. Light between two 
 is not held: the Engine interpolates the coating's values between them, so the numbers of that light carry its checks
 only. One finding can hold both: beams of 450 nm and 800 nm on a coating stated at 532 nm and 1064 nm give one finding
 with `observed` `[450, 800]`, `assumed` and `held_at` `[532, null]`; the 450 nm arrival states the held 532 nm point,
-the 800 nm arrival its check alone, and the plane, which adds both, the held point beside both checks. An interference coating beyond its edge-shift limit, a filter and a published model's
-band (`MODEL_WAVELENGTH_OUTSIDE_BAND`, which touches every kind of quantity) carry their checks only. The plane and the
-target stay `OUT_OF_MODEL_SCOPE` and `INDETERMINATE`.
+the 800 nm arrival its check alone, and the plane, which adds both, the held point beside both checks.
+For [one held design point](../../src/os_optics/local/validity.py), the plane retains the computed quantity state.
+This includes a zero-order retarder whose published design retardance is the reference for the inverse-wavelength
+law. The computed value carries an estimate and a failed validity check, and affected targets stay indeterminate.
+A [separate scope limit](../../tests/test_local_validity.py), including a multi-order retarder or an interference
+coating beyond its edge-shift limit, still makes the plane `OUT_OF_MODEL_SCOPE` even alongside a held point.
 
 ## Power on a plane where beams of one source arrive
 
