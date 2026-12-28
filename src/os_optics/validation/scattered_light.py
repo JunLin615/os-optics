@@ -27,12 +27,10 @@ from ..optics.materials.library import MaterialLibrary
 from ..optics.rays.emitter_samples import SEQUENCE_ID
 from ..optics.rays.scatter import SINK_BULK_SCATTER, SINK_SURFACE_SCATTER
 from ..optics.rays.scatter_trace import ScatterTrace, trace_scatter
-from ..optics.rays.tracer import SINK_UNTRACED_REFLECTION, SINK_UNTRACED_TRANSMISSION, TraceOutput
+from ..optics.rays.tracer import TraceOutput
 from ..scene.model import Scene
 from .sampled_light import _plane_line
-from .untraced import SAMPLED_BRANCH, PlaneReach
 
-_LEFT_BEHIND = (SINK_UNTRACED_REFLECTION, SINK_UNTRACED_TRANSMISSION)
 _TWO_PI_SR = 2.0 * PI_SR
 
 
@@ -51,7 +49,6 @@ def trace_scattered_light(scene: Scene, library: MaterialLibrary, cfg: Numerical
             continue
         kept.append(flow)
     trace.power_flows = kept + tracer.out.power_flows
-    scattered.flows = list(tracer.out.power_flows)
     trace.issues.extend(tracer.out.issues)
     for line in scattered.lines:
         trace.surface_hits.extend(line.hits)
@@ -98,31 +95,6 @@ def scattered_sources(scattered: ScatterTrace | None) -> tuple[SampledSourceLine
             exponent=origin.exponent if origin.law == "COSINE_POWER" else None, beam_radius_mm=origin.beam_radius_mm,
             power_out_of_scope_at=origin.power_scope))
     return tuple(out)
-
-
-def scattered_reach(reach: PlaneReach, scattered: ScatterTrace | None, observation_ids: list[str], cfg: NumericalConfig) -> PlaneReach:
-    """``reach`` with the scattered light that may reach each plane (module docstring): per traced origin, what its rays left
-    behind (``ScatterTrace.flows``: the scatter rays' ledger entries)."""
-
-    if scattered is None or not scattered.lines:
-        return reach
-    out = {oid: {line: dict(kinds) for line, kinds in lines.items()} for oid, lines in reach.items()}
-    left_behind: dict[tuple[str, int], float] = {}
-    for flow in scattered.flows:
-        if flow.kind in _LEFT_BEHIND:
-            key = (flow.source_id, flow.spectral_index)
-            left_behind[key] = left_behind.get(key, 0.0) + flow.power_W
-    for oid in observation_ids:
-        for item in scattered.lines:
-            key = (item.line.source_id, item.line.spectral_index)
-            kinds = out.setdefault(oid, {}).setdefault(key, {})
-            if left_behind.get(key, 0.0) > cfg.negligible_power_fraction * item.line.emitted_W:
-                kinds[SAMPLED_BRANCH] = max(kinds.get(SAMPLED_BRANCH, 0.0), left_behind[key])
-            if not kinds:
-                del out[oid][key]
-        if oid in out and not out[oid]:
-            del out[oid]
-    return out
 
 
 def scatter_issues(trace: TraceOutput, library: MaterialLibrary, scattered: ScatterTrace | None,
@@ -184,8 +156,7 @@ def scatter_issues(trace: TraceOutput, library: MaterialLibrary, scattered: Scat
             f"{ev.scattering_per_mm:.6g} /mm) and not followed: it may reach any plane, whose power is then not complete",
             location=f"material:{medium}", scattered_power_W=power, scattering_coefficient_per_mm=ev.scattering_per_mm,
             anisotropy_g=ev.anisotropy_g,
-            suggested_action="read power_upper_bound_W and untraced_power_W of the planes; the transmitted beams carry "
-                             "exp(-(absorption + scattering) x path) of their power"))
+            suggested_action="Read power_upper_bound_W and untraced_power_W on the observation planes."))
     return issues
 
 

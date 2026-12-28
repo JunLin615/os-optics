@@ -123,8 +123,7 @@ def aoi_guard(cfg: NumericalConfig, paths: PacketOperations, accounting: TraceAc
 
 
 #: What to do about a medium mismatch: at the first surface light meets from its source, and behind another.
-START_MEDIUM_ACTION = ("state the medium the source lies in (medium of the source: the material_id of the element around it, or air), "
-                       "or move it out of the element")
+START_MEDIUM_ACTION = ("state the medium the source lies in (medium of the source: the material_id of the element around it, or air)")
 MEDIA_ACTION = "fix the media on the two sides of the surfaces (overlapping or missing solids)"
 
 
@@ -159,7 +158,7 @@ def hold_coating(accounting: TraceAccounting, pk: _Packet, surf: SurfaceG, value
         location=f"surface:{surf.surface_id}", path_id=pk.path_id, wavelength_nm=point.asked_wavelength_nm,
         aoi_deg=point.asked_aoi_deg, valid_wavelength_nm=list(point.valid_wavelength_nm), valid_aoi_deg=list(point.valid_aoi_deg),
         held_wavelength_nm=point.wavelength_nm, held_aoi_deg=point.aoi_deg,
-        suggested_action="restrict the operating wavelength/AOI or provide a coating table covering them"))
+        suggested_action="Supply coating data covering the incident wavelength and angle."))
 
 
 def delay_stated(inter: InteractionG, which: str) -> bool:
@@ -487,18 +486,15 @@ class Interfaces:
             if transmitted is not None:
                 t, aoi = transmitted
                 self.accounting.issue(make_issue(ErrorCode.OUT_OF_MODEL_SCOPE, Status.OUT_OF_MODEL_SCOPE,
-                                       f"the beam meets the back of a mirror whose coating transmits T = {t:.6g} at {aoi:.6g} deg: the trace "
-                                       "does not follow light through a mirror, so the beam ends here; the cavity analysis evaluates light fed "
-                                       "into a cavity through its mirror ('os-optics project cavity' with --inject-power-w or --inject-source)",
+                                       f"The beam ends at the back of a mirror with coating transmittance {t:.6g} at {aoi:.6g} deg.",
                                        location=f"surface:{surf.surface_id}", cause=MIRROR_TRANSMISSION_NOT_TRACED,
                                        reflective_side=inter.reflective_side, transmittance=t, aoi_deg=aoi, path_id=pk.path_id,
-                                       suggested_action="analyse the injected cavity with the cavity analysis, or turn the mirror's reflective "
-                                                        "side toward the beam"))
+                                       suggested_action="Use os-optics project cavity with --inject-power-w or --inject-source to analyse injected light."))
             else:
                 self.accounting.issue(make_issue(ErrorCode.BLOCKED_BY_BACK_SIDE, Status.WARNING,
                                        "the beam hits the non-reflective side of a mirror and is blocked",
                                        location=f"surface:{surf.surface_id}", reflective_side=inter.reflective_side,
-                                       suggested_action="flip the mirror normal or change the geometry"))
+                                       suggested_action="Compare reflective_side with the incident direction in the ray data."))
             self.paths.end_event(pk, "blocked_back_side")
             pk.alive[:] = False
             return BLOCKED_BACK

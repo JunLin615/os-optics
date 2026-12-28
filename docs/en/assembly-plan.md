@@ -79,7 +79,7 @@ os-optics project run plan/projects/HASH.json --out-dir RUN_DIR
 os-optics assembly plan derive RUN_DIR/configurations/config-1/project.json --run RUN_DIR/configurations/config-1 --from plan --out NEW_PLAN_DIR_config-1
 ```
 
-A plan made with `--from` keeps the base plan's `plan_id` and item ids; its content digest differs. A run of a Project's configurations holds each configuration's run in `RUN_DIR/configurations/<id>`, beside the `project.json` it ran: give that directory as `--run`. The whole run directory is refused as a plan's run (`RUN_HAS_CONFIGURATIONS`, exit 65), and its `details.next` names each configuration's directory, repeating the refused command's settings, `--plan-id`, `--tolerance`, `--catalog` and `--mechanical`.
+A plan made with `--from` keeps the base plan's `plan_id` and item ids; its content digest differs. A run of a Project's configurations holds each configuration's run in `RUN_DIR/configurations/<id>`, beside the `project.json` it ran: give that directory as `--run`. The whole run directory is refused as a plan's run (`RUN_HAS_CONFIGURATIONS`, exit 65), and its `error.details.next` names each configuration's directory, repeating the refused command's settings, `--plan-id`, `--tolerance`, `--catalog` and `--mechanical`.
 
 You can also plan one configuration directly: `derive project.json --configuration config-1` plans that configuration's geometry (its component poses, as `project run --configuration config-1` runs it), and `--run` may then be the whole `RUN_DIR`, whose `configurations/config-1` run is bound, or that configuration's own run. An id the Project does not declare, or `--configuration` for a Project without configurations, is refused (`CONFIGURATION_UNKNOWN`, exit 65); a `RUN_DIR` that holds no completed run of that configuration is refused with `RUN_HAS_CONFIGURATIONS`.
 
@@ -88,6 +88,10 @@ os-optics assembly plan derive project.json --configuration config-1 --run RUN_D
 ```
 
 A plan of one configuration records it in each revision (`bindings.project.configuration_id`), and so does a plan derived from `RUN_DIR/configurations/<id>/project.json` with `--run RUN_DIR/configurations/<id>`, the printed commands above. A derive `--from` a plan that binds the same Project keeps its configuration, as do edits and `run-optics`. The summaries of `derive`, `show`, `check` and `edit`, the `plan` of `check --json`, each `history` line, the design BOM's `plan` and the purchase BOM report's `source` state it as `configuration_id`; the purchase BOM itself, the request body `order quote` sends, does not. Plans of a Project of its own, plans of the base geometry and plans written before this field carry no `configuration_id` and reopen unchanged, with the same digests.
+
+Read plan refusal commands under `error.details`, including `error.details.next_argv` for `draw` when there is nothing to dimension. The JSON API returns the same command templates with `PLAN` standing for a local plan directory whose head matches the supplied revision. Pass the same optical and mechanical catalog files. On `RUN_HAS_CONFIGURATIONS`, the JSON API provides `error.details.configuration_prefixes`, for example `configurations/config-1/`. Strip that prefix from the matching file keys to use that configuration's files.
+
+When `CONFIGURATION_NOT_SELECTED` appears after reopening a plan, the `show` and `check` summaries give `next_argv` commands for `derive --configuration ID`. Each uses the saved Project and a new output directory. The head uses `--from PLAN` to keep its settings. Earlier revisions omit it because it would otherwise use the current head. `show --json` still returns the stored revision itself.
 
 The printed commands come in three forms: `next` (texts for your default shell), `next_argv` (argument lists, for an Agent that runs them without a shell) and `next_commands` (one list of texts per shell, `posix` and, on Windows, `powershell`; `next_shells` says which shells the `next` texts are for). Replace only `RUN_DIR`, `NEW_PLAN_DIR_<id>`, `NEW_PLAN_DIR` and `DRAWING_DIR` by a directory of your own. In a text from `next` or `next_commands`, use a name or relative path without spaces or quotes, such as `run1` or `runs/zoom`: a placeholder can be the start of a longer argument (`RUN_DIR/configurations/config-1`), and a quoted path there does not stay one argument in Windows PowerShell. For a directory whose path has spaces, replace the placeholder inside the arguments of `next_argv` and run that list without a shell; `preview.zip` and `BOM.json` are written in the current directory. The commands name the `--catalog` and `--mechanical` files you gave and repeat the settings the plan records: the customer table (size, pitch, edge offset, thread and any specified thickness), the beam height, the board-size limit, the time limit and the optics that are still yours (`--customer-owned`; one you later set to OpenSci supply is not repeated). If a recorded setting is invalid, `next_note` identifies it and the commands that need it are omitted. `os-optics view PLAN --catalog FILE` reads the same optical catalog file for that view only, without importing it or changing the active release on this device, so the printed `view` carries the `--catalog` you gave. The PowerShell text of an argument that holds `"` (a JSON `--op`) picks its quoting by the PowerShell edition and `$PSNativeCommandArgumentPassing`, so it runs in Windows PowerShell 5.1 and in PowerShell 7; it also covers an argument that ends with `\` and has a space. When no PowerShell text exists (such an argument holds a line break), every text is for `posix` only and `next_note` says so.
 
@@ -185,6 +189,7 @@ A finding whose part rests on a conservative profile of the mechanical catalog h
 | `adjust` | moves an optic within one of its declared ranges (`range_id`, `delta`) |
 | `set_hardware` | replaces a mount, post, holder or clamp (`opensci_sku`, OS-MECH or USER-MECH) |
 | `set_fixation` | moves the integrated base or separate clamp to another fixing hole (`hole: [i, j]`) |
+| `set_insertion` | Set an item's or compound member's insertion path, or change the member order. |
 | `set_frame` | sets absolute `translation_mm` and `yaw_deg` for the whole design. Refit existing hardware around `occupied` holes and preserve the fixing item IDs in `keep_fixations`. |
 | `set_board` | replaces the board (`opensci_sku` or `customer_table`), `recentre` to centre the layout on it |
 | `set_supply` | `OPENSCI` or `CUSTOMER_OWNED` for an item |
@@ -207,6 +212,16 @@ Findings of the derivation, such as `MOUNT_NOT_FOUND`, stay with their part unti
 
 Moving an optic changes the Project, so the optics results bound to the plan become stale. The edit reports `project_changed` and `run_freshness`, and the status says `optics_results: STALE`. `os-optics assembly plan run-optics PLAN --out RUN_DIR` runs the Project on your computer and binds the new run; the results are then `CURRENT` again. A plan does not hold the pattern files of a modulator (`.npy`): name their directory with `--pattern-dir DIR`.
 
+Read `placement.insertion` in `derive --json` or the stored revision. Follow `assembly_order`. Each `path` ends at the placed pose. Subtract the unit vector `direction_lab` times `travel_mm` from the final position to get the start. Translation and rotation progress together. `rotation_deg` counts signed right-hand degrees about this direction through the moving origin, including full turns.
+
+Default paths are `PREVIEW_ASSUMPTION`. The board stays in place. Other items move down by the board's longer side length, except catalog optics which move along local +Z. The default turn is zero. A `COMPOUND` unit lists `member_steps` after placing the unit. Members enter along unit +Z by the envelope length, deepest first. A member's `pose_in_unit` is relative to the unit. Supply a `member_id` to change its path or a full `member_order` list to change the order. User motions keep their lab directions after edits. Review them after a move. Earlier plans may lack paths. The check does not certify swept clearance, thread fit or barrel access.
+
+This example models two turns over 2 mm along a tilted axis. Use your own measured motion.
+
+```bash
+os-optics assembly plan edit plan --op '{"op":"set_insertion","item_id":"mnt-1","path":{"direction_lab":[0.6,0,-0.8],"travel_mm":2,"rotation_deg":720}}'
+```
+
 ## Preview, view and draw
 
 ```bash
@@ -216,11 +231,19 @@ os-optics view plan --finding f-1a2b3c4d5e6f                # frames the parts o
 os-optics assembly plan draw plan --out drawing             # the assembly drawing of your design (SVG and PDF)
 ```
 
-The preview package (manifest `3.1`) is bound to the plan revision and its design BOM. A plan that holds your own `USER-MECH` hardware has no preview package yet: the plan checks still run on it. `draw` writes the Detailed drawing (schema `4.2`) when the layout check passes. It refuses a plan with plan-level errors or unknown findings (`PLAN_HAS_FINDINGS`, which lists them), and with `--diagnostic` writes a diagnostic sheet for a layout check that did not pass (exit 2).
+Use `--finding ID` to frame the affected part or pair. Yellow outlines stay visible through other parts in the browser and in `--snapshot` images. In the browser these outlines remain visible when you turn general outlines off.
+
+Run `os-optics assembly verify-drawing drawing` to check the four drawing files. For local plans it recognizes the adjacent `preview.zip` and `assembly-detail.json` as inputs and skips them without warnings. It does not verify those inputs.
+
+The manifest’s `LOCAL_PLAN` usage terms are advisory. The Viewer uses this declaration to allow `--write-html` for local plan packages. The package hash checks internal consistency. It cannot authenticate who created the package or grant redistribution rights. Display assets have separate export permissions.
+
+The preview package (manifest `3.1`, scene `3.2`) binds the revision and its design BOM. The layout check includes your `USER-MECH-*` hardware. Mates retain the supplied diameter and depth. A declared box keeps its local corners and `USER_DECLARED` basis.
+
+Drawing `4.3` records plan findings by item or pair in `validation.plan_findings`. The independent layout result is `validation.status`. Ordinary drawing refuses blocking plan findings (`PLAN_HAS_FINDINGS`). Use `draw --diagnostic` to see a sheet with the errors or unknowns (exit 2). Both modes require dimensionable geometry.
 
 Check `drawable` in the `derive` summary or the output of `check` (including `--json` and `--out`). A `READY` plan can still have no dimensions. For example, if you supply L1 in the focus example, `drawable` is false and `remedy` is `SET_SUPPLY_OPENSCI`. Only a drawable plan gets a `draw` command in the derive summary. `derive --json` returns the stored revision unchanged.
 
-When `drawable` is false, `drawing_refusal` gives the reason code for ordinary drawing. A blocking plan finding takes precedence. If there are no dimensions, `drawing_reason` and `remedy` match the drawing error's details below. If only layout validation blocks a drawing, `diagnostic_available` is true and you can request `draw --diagnostic`.
+When `drawable` is false, `drawing_refusal` gives the reason code for ordinary drawing. A blocking plan finding takes precedence. If there are no dimensions, `drawing_reason` and `remedy` match the drawing error's details below. If a plan or layout finding blocks a drawing and the diagnostic sheet fits, `diagnostic_available` is true and you can request `draw --diagnostic`.
 
 Both checks lay out the views, dimensions, part numbers and notes in memory using the projected geometry and the default drawing language. They produce no drawing files. A check with custom tolerances reports the result for those tolerances. Run `check` with the default tolerances to match `draw`.
 
@@ -296,7 +319,7 @@ The design BOM lists every item, in lines `D1`, `D2`, ...: OpenSci optics, then 
 | 1 | done; the plan `HAS_ERRORS` (the revision or output is written; `derive` still writes the plan) |
 | 2 | done; the plan is `INCOMPLETE` (`draw`: a diagnostic sheet) |
 | 64 | usage error, or a file that cannot be read or written |
-| 65 | Refused due to an invalid Project or operation, missing mechanical catalog, `CONFIGURATION_NOT_SELECTED` on `run-optics`, `RUN_HAS_CONFIGURATIONS` on `--run`, `CONFIGURATION_UNKNOWN` on `derive --configuration`, or a drawing refusal (`PLAN_HAS_FINDINGS`, `DRAWING_NOTHING_TO_DIMENSION`, `PLAN_USER_HARDWARE_NOT_PROJECTABLE`, or a failed layout check without `--diagnostic`). No new revision or drawing files. Opening the plan may restore `plan.json`. |
+| 65 | Refused due to an invalid Project or operation, missing mechanical catalog, `CONFIGURATION_NOT_SELECTED` on `run-optics`, `RUN_HAS_CONFIGURATIONS` on `--run`, `CONFIGURATION_UNKNOWN` on `derive --configuration`, or a drawing refusal (`PLAN_HAS_FINDINGS`, `DRAWING_NOTHING_TO_DIMENSION`, or a failed layout check without `--diagnostic`). No new revision or drawing files. Opening the plan may restore `plan.json`. |
 | 66 | the plan directory is inconsistent |
 | 70 | an internal error of os-optics |
 

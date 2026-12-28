@@ -11,6 +11,7 @@ import numpy as np
 from numpy.typing import NDArray
 
 from ..config import NumericalConfig
+from ..source_limits import source_budget_problem
 from ..contracts import optics as co
 from ..contracts.optics import JONES_PASSIVITY_TOL
 from ..contracts.components import EngineeringComponentSnapshot, ExtendedEmitter, SourceSpec
@@ -764,6 +765,9 @@ def _lower_sag(owner: str, surf: co.SagSurface, pose: Pose, cfg: NumericalConfig
 
 def _lower_source(owner: str, pose: Pose, spec: SourceSpec, cfg: NumericalConfig, library: MaterialLibrary) -> SourceG:
     loc = f"component:{owner}/source:{spec.source_id}"
+    problem = source_budget_problem(spec, cfg)
+    if problem is not None:
+        raise EngineInputError(ErrorCode.INVALID_INPUT, problem, location=loc)
     sp = pose.compose(_lower_pose(spec.local_pose, cfg, loc))
     library.evaluator(spec.medium, location=loc)
     if spec.spectrum:
@@ -786,6 +790,7 @@ def _lower_source(owner: str, pose: Pose, spec: SourceSpec, cfg: NumericalConfig
         w0x=spec.waist_radius_x_mm, w0y=spec.waist_radius_y_mm, z_waist=spec.waist_position_z_mm,
         m2x=spec.m2_x, m2y=spec.m2_y, jones=jones, medium=spec.medium, coherence_lengths_mm=coh,
         coherence_group=spec.coherence_group if spec.coherence_group is not None else f"source:{spec.source_id}",
+        point_pupil_sine=spec.point_pupil_sine,
         ring_count=spec.pupil_ring_count or cfg.pupil_ring_count,
         points_per_ring=spec.pupil_points_per_ring or cfg.pupil_points_per_ring,
         degree_of_polarization=partially_polarized(spec.degree_of_polarization),
@@ -848,8 +853,7 @@ def _lower_pattern(spec: ExtendedEmitter, cfg: NumericalConfig, library: Materia
             f"source {spec.source_id}: the field's phase changes by {worst_step:.4g} rad between neighbouring lit grid points"
             + (f" (realization {where})" if pattern.realizations > 1 else "")
             + f"; its rays need at most {MAX_PHASE_STEP_RAD:.4g} rad (four grid points per 2 pi of phase), so this source is not traced",
-            location=loc, suggested_action="sample the field on a finer grid" + (
-                " (a speckle screen: a smaller pitch, a longer correlation length or a smaller phase_rms_rad)" if spec.speckle else ""),
+            location=loc, suggested_action="Resample the stated field on a finer grid and check largest_phase_step_rad.",
             largest_phase_step_rad=worst_step, **context))
     if worst_sine >= 1.0:
         return replace(pattern, out_of_scope=make_issue(
@@ -857,14 +861,15 @@ def _lower_pattern(spec: ExtendedEmitter, cfg: NumericalConfig, library: Materia
             f"source {spec.source_id}: the field's phase gradient reaches {worst_sine:.4g} times the medium's wavenumber at a grid "
             "point the rays take their directions from (a point of an emitting cell or its neighbour): that light is evanescent "
             "and does not propagate, so this source is not traced", location=loc,
-            suggested_action="state a field whose transverse wavevector stays below the medium's wavenumber wherever its amplitude "
-                             "is not zero (set the amplitude of unused grid points to 0 and keep their neighbours' phase smooth)",
             largest_transverse_sine=worst_sine, **context))
     return pattern
 
 
 def _lower_emitter(owner: str, pose: Pose, spec: ExtendedEmitter, cfg: NumericalConfig, library: MaterialLibrary) -> EmitterG:
     loc = f"component:{owner}/source:{spec.source_id}"
+    problem = source_budget_problem(spec, cfg)
+    if problem is not None:
+        raise EngineInputError(ErrorCode.INVALID_INPUT, problem, location=loc)
     sp = pose.compose(_lower_pose(spec.local_pose, cfg, loc))
     library.evaluator(spec.medium, location=loc)
     total = correctly_rounded_sum(line.weight for line in spec.spectrum)
@@ -1041,12 +1046,11 @@ def _gradients(scene: Scene, project: ProjectSnapshot, poses: dict[str, Pose], c
     for src in (*scene.sources, *scene.emitters):
         if library.gradient(src.medium) is not None:
             refuse(f"source {src.source_id} starts inside the gradient-index medium {src.medium}", f"source:{src.source_id}",
-                   material=src.medium, suggested_action="place the source outside the rod")
+                   material=src.medium)
     for obs in project.observations:
         if library.gradient(obs.medium) is not None:
             refuse(f"observation {obs.observation_id} lies inside the gradient-index medium {obs.medium}: light is observed outside "
-                   "it", f"observation:{obs.observation_id}", material=obs.medium,
-                   suggested_action="place the observation plane outside the rod")
+                   "it", f"observation:{obs.observation_id}", material=obs.medium)
     out: dict[str, GradientG] = {}
     for material_id in sorted(faces):
         laws = library.gradient(material_id)
@@ -1094,8 +1098,7 @@ def _gradients(scene: Scene, project: ProjectSnapshot, poses: dict[str, Pose], c
         if local[lo].z_max >= local[hi].z_min:
             refuse(f"the end faces {scene.surfaces[indices[lo]].surface_id} and {scene.surfaces[indices[hi]].surface_id} of the "
                    f"gradient-index medium {material_id} overlap along its axis within the rod's radius ({material.radius_mm:.6g} mm): "
-                   "a rod is traced between faces that do not reach past each other", f"material:{material_id}", material=material_id,
-                   suggested_action="lengthen the rod or reduce the slant or curvature of its end faces")
+                   "a rod is traced between faces that do not reach past each other", f"material:{material_id}", material=material_id)
         across = all(f.kind == "plane" and f.normal[2] >= 1.0 - GRADIENT_FACE_TOL for f in local)
         out[material_id] = GradientG(material_id, origin, axis, ex, ey, material.radius_mm, indices[lo], indices[hi], z[lo], z[hi],
                                      None if across else (local[lo], local[hi]))
@@ -1132,8 +1135,7 @@ def _gradient_face(surf: SurfaceG, origin: Array, axis: Array, ex: Array, ey: Ar
     if not plain or abs(along) < 1.0 - GRADIENT_FACE_TOL or off_axis > GRADIENT_VERTEX_TOL_MM:
         refuse(f"surface {surf.surface_id} bounds the gradient-index medium {material_id} and is not a sphere or conic surface of "
                "revolution about its axis: a curved end face is traced centred on the rod's axis, without aspheric, cylindrical, "
-               "axicon or two-variable terms", where, material=material_id,
-               suggested_action="centre the curved end face on the rod's axis, or use a plane end face")
+               "axicon or two-variable terms", where, material=material_id)
     if surf.geometry == "sphere":
         centre = local(surf.center - origin)
         curvature, conic = 1.0 / (centre[2] - vertex[2]), 0.0
@@ -1169,27 +1171,24 @@ def _crystals(scene: Scene, project: ProjectSnapshot, poses: dict[str, Pose], cf
         where = f"surface:{surf.surface_id}"
         if surf.geometry != "plane":
             refuse(f"surface {surf.surface_id} bounds the uniaxial crystal {crystals[0]} and is curved: crystal faces are traced as "
-                   "planes only", where, material=crystals[0], geometry=surf.geometry,
-                   suggested_action="give the crystal plane faces (a curved crystal surface is outside the model)")
+                   "planes only", where, material=crystals[0], geometry=surf.geometry)
         if surf.interaction.kind != "refract":
             refuse(f"surface {surf.surface_id} bounds the uniaxial crystal {crystals[0]} with a {surf.interaction.kind} interaction: a "
                    "crystal face is traced as a refracting interface only", where, material=crystals[0],
-                   interaction=surf.interaction.kind,
-                   suggested_action="model the element on the crystal's face as a separate element in the surrounding medium")
+                   interaction=surf.interaction.kind)
         used.update(crystals)
     for src in scene.sources:
         if library.uniaxial(src.medium) is not None:
             refuse(f"source {src.source_id} starts inside the uniaxial crystal {src.medium}", f"source:{src.source_id}",
-                   material=src.medium, suggested_action="place the source outside the crystal")
+                   material=src.medium)
     for emitter in scene.emitters:
         if library.uniaxial(emitter.medium) is not None:
             refuse(f"source {emitter.source_id} starts inside the uniaxial crystal {emitter.medium}", f"source:{emitter.source_id}",
-                   material=emitter.medium, suggested_action="place the source outside the crystal")
+                   material=emitter.medium)
     for obs in project.observations:
         if library.uniaxial(obs.medium) is not None:
             refuse(f"observation {obs.observation_id} lies inside the uniaxial crystal {obs.medium}: light is observed outside "
-                   "crystals", f"observation:{obs.observation_id}", material=obs.medium,
-                   suggested_action="place the observation plane outside the crystal")
+                   "crystals", f"observation:{obs.observation_id}", material=obs.medium)
     axes: dict[str, Array] = {}
     for material_id in sorted(used):
         laws = library.uniaxial(material_id)

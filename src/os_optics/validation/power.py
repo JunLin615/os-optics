@@ -137,7 +137,7 @@ LOCATED_AT_LISTED = 16
 _CAUSE_TEXT = {
     SINK_PATH_LIMIT: "the run's trace budget left {w} W untraced (MAX_PATHS)",
     SINK_INTERACTION_LIMIT: "{w} W stopped at the per-path interaction limit (MAX_INTERACTIONS)",
-    SINK_SOURCE_NOT_TRACED: "{w} W of source lines was not launched (no medium data at the source)",
+    SINK_SOURCE_NOT_TRACED: "{w} W of source lines could not be traced",
     SINK_TERMINATED_OUT_OF_MODEL: "{w} W left the model on paths ended out of model scope",
     SINK_UNMODELLED_RESPONSE: ("{w} W whose fate a response model does not state may reach it (UNMODELLED_RESPONSE: what a tabulated thin "
                                "lens does not deliver into its focused beam, what a diffraction grating's response does not give to the "
@@ -172,26 +172,15 @@ _CAUSE_TEXT = {
     PROBE_BUDGET: "{w} W of untraced light was not followed: the trace budget for following it was reached (MAX_PATHS)",
     PROBE_INTERACTION_LIMIT: "{w} W of untraced light stopped at the per-path interaction limit (MAX_INTERACTIONS)",
     PROBE_POWER_FLOOR: "{w} W of untraced light stopped at the power floor (ZERO_POWER)",
-    SAMPLED_BRANCH: "{w} W that sampled rays leave behind at surfaces (reflections the trace does not follow) may reach it",
+    SAMPLED_BRANCH: "{w} W that sampled rays leave behind at surfaces (reflections or transmissions) may reach it",
     PROBE_SCATTERED: "{w} W of untraced light was scattered by a surface or a medium and is not followed",
 }
 _ORDER = UNKNOWN_FATE_SINKS + REACH_KINDS
-#: What a finite bound of a plane no traced beam reaches decides (``validation/metrics.py`` ``_no_arrival``, decision B7):
-#: a power target only in the direction the bound proves; nothing else.
-BOUND_DECIDES = ("a finite bound decides a power target on this plane only in the direction it proves (a maximum at or above "
-                 "it is met, a minimum above it is not); other power limits and beam metrics are not decided")
-#: What makes a plane only part of a traced beam reaches (``PARTIAL_CROSSING``) readable, and what its bound decides.
-PARTIAL_CROSSING_PLACEMENT = "place the plane where the beam's chief ray crosses it, or outside the beam's envelope, to read its power"
-PARTIAL_CROSSING_ACTION = f"{PARTIAL_CROSSING_PLACEMENT}; {BOUND_DECIDES}"
-#: What takes away light a surface beside a beam's chief ray turns out of it (``TURNED_LIGHT``), and what its bound decides.
-TURNED_LIGHT_ACTION = ("move the element beside the beam, or the beam, until the beam clears it by more of its radius, or make the beam "
-                       f"narrower there; {BOUND_DECIDES}")
-#: What takes away light that passes beside an absorbing plane's active area (``PAST_ACTIVE_AREA``), and what its bound decides.
-PAST_ACTIVE_AREA_ACTION = ("give the absorbing plane the beam ends on a larger active area, center it on the beam, or make the beam narrower "
-                           f"there; {BOUND_DECIDES}")
-#: What makes a plane readable behind a severe hard-edge truncation (``DIFFRACTED_BEAM``), and what its bound decides.
-DIFFRACTED_BEAM_ACTION = ("open the aperture until the beam keeps its Gaussian state, or place the plane where this source line lights it; "
-                          f"{BOUND_DECIDES}")
+#: Inspect the available bounds without prescribing changes to the optical design.
+PARTIAL_CROSSING_ACTION = "Read power_upper_bound_W and partial_before_surface_ids for this crossing."
+TURNED_LIGHT_ACTION = "Inspect the turned light in the monitor's followed_light and untraced_light fields."
+PAST_ACTIVE_AREA_ACTION = "Inspect the absorbing plane's outside_active_area readings."
+DIFFRACTED_BEAM_ACTION = "Read power_upper_bound_W and the diffraction contribution in followed_light."
 #: Kinds of light that may reach a plane whose power there the probe traces measured (every crossing): a finite amount.
 FOLLOWED_REACH_KINDS = frozenset({SINK_UNTRACED_REFLECTION, SINK_UNTRACED_TRANSMISSION, SINK_CLIPPED, SINK_APERTURE_TRUNCATION,
                                   ACTIVE_AREA_TAIL, PARTIAL_CROSSING, TURNED_LIGHT, PAST_ACTIVE_AREA, DIFFRACTED_BEAM})
@@ -232,6 +221,8 @@ class LineFate:
     returns: tuple[str, ...] = ()
     # the lines' negligible level (W): ``negligible_power_fraction`` x their input
     level_W: float = 0.0
+    # Samples whose additional emission has no upper end, even on an absorbing plane.
+    unbounded_sources: tuple[str, ...] = ()
 
     @property
     def faint_accounted(self) -> bool:
@@ -263,12 +254,12 @@ class LineFate:
     def partial_only(self) -> bool:
         """All the light that may reach the plane is part of traced beams crossing it where their chief rays do not
         (``PARTIAL_CROSSING``): nothing else is unknown."""
-        return bool(self.unknown_W) and set(self.unknown_W) <= {PARTIAL_CROSSING} and not self.floor_significant
+        return not self.unbounded_sources and bool(self.unknown_W) and set(self.unknown_W) <= {PARTIAL_CROSSING} and not self.floor_significant
 
     @property
     def complete(self) -> bool:
         """Every launched watt of these lines has a known fate: a plane none of their traced beams reaches is dark."""
-        return not self.unknown_W and not self.floor_significant
+        return not self.unbounded_sources and not self.unknown_W and not self.floor_significant
 
     @property
     def untraced_W(self) -> float:
@@ -280,7 +271,7 @@ class LineFate:
     def unbounded(self) -> bool:
         """Part of the untraced power has an unknown fate (not only light the probes followed to the plane): it may cross a
         transparent plane any number of times."""
-        return self.floor_significant or any(kind not in FOLLOWED_REACH_KINDS for kind in self.unknown_W)
+        return bool(self.unbounded_sources) or self.floor_significant or any(kind not in FOLLOWED_REACH_KINDS for kind in self.unknown_W)
 
     def faint_code(self, amount: float) -> str:
         """The code of the light left out as negligible that may add ``amount`` (W, or sqrt(W) for a field) to a result:
@@ -294,16 +285,28 @@ class LineFate:
         """The code of each kind of light the result does not count (``UNKNOWN_FATE_CAUSES``; ``ZERO_POWER`` for the power
         floor), in report order: the same code for the same light whether or not other light has an unknown fate."""
         codes = [UNKNOWN_FATE_CAUSES[kind].value for kind in _ORDER if kind in self.unknown_W]
+        if self.unbounded_sources:
+            codes.append(ErrorCode.INCOMPLETE_TRACE.value)
         if self.floor_significant:
             codes.append(ErrorCode.ZERO_POWER.value)
         return tuple(dict.fromkeys(codes))
 
+    def omitted_emission(self) -> Omitted:
+        """The additional sample emission without a known wattage."""
+        return Omitted(part=OmittedPart.SOURCE_NOT_DERIVED, at=tuple(f"source:{s}" for s in self.unbounded_sources),
+                       code=ErrorCode.INCOMPLETE_TRACE.value)
+
     def causes(self) -> list[str]:
         """The ledger sinks / kinds of light behind ``cause_codes`` (``ZERO_POWER`` for the power floor)."""
-        return [kind for kind in _ORDER if kind in self.unknown_W] + ([ErrorCode.ZERO_POWER.value] if self.floor_significant else [])
+        kinds = [kind for kind in _ORDER if kind in self.unknown_W]
+        if self.unbounded_sources and SINK_SOURCE_NOT_DERIVED not in kinds:
+            kinds.append(SINK_SOURCE_NOT_DERIVED)
+        return kinds + ([ErrorCode.ZERO_POWER.value] if self.floor_significant else [])
 
     def describe(self) -> str:
         parts = [_CAUSE_TEXT[kind].format(w=f"{self.unknown_W[kind]:.4g}") for kind in _ORDER if kind in self.unknown_W]
+        if self.unbounded_sources:
+            parts.append(f"the emission of sample(s) {', '.join(self.unbounded_sources)} has no upper bound (SOURCE_NOT_DERIVED)")
         if self.floor_significant:
             parts.append(f"{self.below_floor_W:.4g} W fell below the power floor, where paths stop (ZERO_POWER)")
         return "; ".join(parts)
@@ -324,7 +327,10 @@ def line_fate(lines: Iterable[PowerBudgetLine], cfg: NumericalConfig, reach: dic
     light a budget stopped that may reach the plane, in place of the ledger's whole (``validation/stopped_light.py``)."""
     unknown: dict[str, float] = {}
     total_in = below = 0.0
+    unbounded_sources: set[str] = set()
     for line in lines:
+        if line.emission_unbounded_reason:
+            unbounded_sources.add(line.source_id)
         total_in += line.input_power_W
         # (a line whose unknown-fate power -- other than what a budget stopped -- is at or below its negligible level is
         # complete: that power is left out as negligible, in the left-out light of ``untraced.surface_reach``)
@@ -339,7 +345,7 @@ def line_fate(lines: Iterable[PowerBudgetLine], cfg: NumericalConfig, reach: dic
         if power > 0.0:
             unknown[kind] = unknown.get(kind, 0.0) + power
     level = cfg.negligible_power_fraction * total_in
-    return LineFate(total_in, unknown, below, below > level, root_sum, faint_root, faint_W, withheld_by_work, returns, level)
+    return LineFate(total_in, unknown, below, below > level, root_sum, faint_root, faint_W, withheld_by_work, returns, level, tuple(sorted(unbounded_sources)))
 
 
 def left_out_parts(fate: LineFate, budget: PowerBudget | None = None, *, absorbing: bool, gap: float | None,
@@ -390,6 +396,8 @@ def left_out_parts(fate: LineFate, budget: PowerBudget | None = None, *, absorbi
     parts = [Omitted(part=OMITTED_PARTS[kind], at=places(kind), upper=most(fate.unknown_W[kind], absorbing or kind in FOLLOWED_REACH_KINDS),
                      code=UNKNOWN_FATE_CAUSES[kind].value)
              for kind in _ORDER if kind in fate.unknown_W]
+    if fate.unbounded_sources:
+        parts.append(fate.omitted_emission())
     if fate.floor_significant:
         parts.append(Omitted(part=OmittedPart.BELOW_POWER_FLOOR, at=places(SINK_BELOW_POWER_FLOOR), upper=most(fate.below_floor_W, absorbing),
                              setting="power_epsilon_W", code=ErrorCode.ZERO_POWER.value))
@@ -481,6 +489,7 @@ def build_power_budget(trace: TraceOutput, observations: list[ObservationResult]
                                                if oid not in scoped.get((line.source_id, line.spectral_index), ())},
             observed_out_of_scope_at=tuple(sorted(scoped.get((line.source_id, line.spectral_index), ()))),
             residual_W=residual, conserved=conserved, generated_from=line.generated_from,
+            emission_unbounded_reason=line.emission_unbounded_reason,
         ))
         if negative:
             issues.append(make_issue(ErrorCode.POWER_BALANCE_RESIDUAL, Status.WARNING,

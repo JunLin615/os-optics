@@ -105,7 +105,7 @@ class CoaxialSurface:
     #: the exact clear region (an ``optics.apertures`` region, holes included) of a surface with a shaped clear aperture
     #: (ellipse, D shape, polygon) or holes; ``None``: ``aperture`` is exact
     region: Any = None
-    #: Explicit finite rim for inspection only. Without one the conservative clear-aperture check still applies.
+    #: Explicit finite rim in the Project or selected for inspection. Without one the conservative clear-aperture check still applies.
     rim: RadialRim | None = None
 
     @property
@@ -1030,14 +1030,23 @@ def body_of(element: Any, *, member_id: str | None = None, design_geometry: Any 
             hx, hy = model.gap_outline_mm(k)
             return Circle(0.0, 0.0, float(hx)) if round_edge else Polygon.rectangle(0.0, 0.0, float(hx), float(hy))
 
-        surfaces = tuple(CoaxialSurface(s.surface_id, _f(s.vertex_z_mm), _profile(s), _aperture(s), edge_of(i, s), round_edge,
-                                        _clear_region(s))
-                         for i, s in enumerate(model.surfaces))
+        def face(index: int, s: Any) -> CoaxialSurface:
+            edge = edge_of(index, s)
+            surface = CoaxialSurface(s.surface_id, _f(s.vertex_z_mm), _profile(s), _aperture(s), edge, round_edge, _clear_region(s))
+            if s.rim_finish == "FLAT" and edge is not None:
+                z = surface.profile_z(edge[0], 0.0)
+                # An undefined endpoint still goes through the normal profile domain diagnostics.
+                if z is not None and math.isfinite(z):
+                    outer = float(model.glass_outline_mm(index)[0])
+                    surface = replace(surface, rim=RadialRim(edge[0], outer, z, None, 0.0, 0.0))
+            return surface
+
+        surfaces = tuple(face(i, s) for i, s in enumerate(model.surfaces))
         gaps = tuple(gap_outline(k) for k in range(len(model.media)))
         pieces: list[Piece] = [Slab(m, surfaces[k], surfaces[k + 1], gaps[k]) for k, m in enumerate(model.media) if m not in SURROUNDINGS]
         if len(surfaces) == 1:
             (surface,) = surfaces
-            span = _design_z_range(design_geometry)
+            span = None if model.surfaces[0].substrate_free else _design_z_range(design_geometry)
             if span is not None:  # the unmodelled substrate: from the surface to the far face of the design body
                 reflects = str(getattr(model.surfaces[0].traced, "value", model.surfaces[0].traced)) == "REFLECTED"
                 far = substrate_face_z(surface.vertex_z, span[0], span[1], reflects)

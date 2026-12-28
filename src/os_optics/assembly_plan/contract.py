@@ -51,7 +51,7 @@ E2 (kernel port and derive)::
 E4 (local outputs)::
 
     projection.project_plan_package(revision: AssemblyPlanRevisionV1, context) -> AssemblyPreviewPackageV1
-        (part_ref = item_id; refuses USER_MECH plans with PLAN_USER_HARDWARE_NOT_PROJECTABLE)
+        (part_ref = item_id)
     detail.project_plan_detail(package, revision, context) -> AssemblyDetailPackageV1
         (refuses a scene with nothing to dimension with DRAWING_NOTHING_TO_DIMENSION)
     drawing.plan_drawing(plan_or_dir, out_dir, *, locale="en", diagnostic=False, revision=None) -> DrawingOutcome
@@ -84,7 +84,7 @@ from .._vendor.shared_contracts.common.text import check_author_text
 from .._vendor.shared_contracts.design_catalog.optical_catalog import CatalogVersion
 from .._vendor.shared_contracts.optical_design.configuration import ConfigurationId
 from .._vendor.shared_contracts.optical_design.dof import DOF_AXIS_ORDER, DofAxisV1, DofControlIntentV1
-from .._vendor.shared_contracts.optical_design.optical_model import DesignIntentV1
+from .._vendor.shared_contracts.optical_design.optical_model import MAX_COMPOUND_CELLS, DesignIntentV1, MemberId
 from .._vendor.shared_contracts.optical_design.workspace import OperationId
 from .designations import board_designation
 
@@ -135,7 +135,7 @@ LENGTH_DECIMALS = 6
 ANGLE_DECIMALS = 6
 UNIT_COMPONENT_DECIMALS = 12
 #: Keys whose numbers are unit-quaternion or unit-vector components (rounded to ``UNIT_COMPONENT_DECIMALS``).
-UNIT_COMPONENT_KEYS = frozenset({"quaternion_wxyz", "axis_lab"})
+UNIT_COMPONENT_KEYS = frozenset({"quaternion_wxyz", "axis_lab", "direction_lab"})
 #: A declared axis is a unit vector within this tolerance (of its rounded components).
 UNIT_AXIS_TOLERANCE = 1e-9
 #: The identity a customer optical table takes in a plan.
@@ -978,7 +978,47 @@ class DofResultV1(StrictContractModel):
         return self
 
 
+class InsertionMotionV1(StrictContractModel):
+    """A constant-pitch screw or straight translation ending at the placed pose."""
+
+    direction_lab: Vec3 = Field(description="Unit direction of motion in ASSEMBLY_WORLD.")
+    travel_mm: NonNegativeMm
+    rotation_deg: Deg = Field(default=0.0, description="Signed total right-hand turn about direction_lab through the moving origin.")
+
+    @model_validator(mode="after")
+    def _direction(self) -> InsertionMotionV1:
+        if abs(sum(v * v for v in self.direction_lab) - 1.0) > UNIT_AXIS_TOLERANCE:
+            raise ValueError("direction_lab must be a unit vector")
+        return self
+
+
+class InsertionPathV1(InsertionMotionV1):
+    basis: Literal["USER_DECLARED", "PREVIEW_ASSUMPTION"]
+
+
+class MemberStepV1(StrictContractModel):
+    member_id: MemberId
+    pose_in_unit: PoseV1
+    path: InsertionPathV1
+
+
+class InsertionStepV1(StrictContractModel):
+    path: InsertionPathV1
+    member_order_basis: Literal["USER_DECLARED", "PREVIEW_ASSUMPTION"] | None = None
+    member_steps: tuple[MemberStepV1, ...] = Field(default=(), max_length=MAX_COMPOUND_CELLS,
+                                                 description="In installation order inside the placed compound unit.")
+
+    @model_validator(mode="after")
+    def _members(self) -> InsertionStepV1:
+        if bool(self.member_steps) != (self.member_order_basis is not None):
+            raise ValueError("member order basis is required exactly when there are member steps")
+        if len({step.member_id for step in self.member_steps}) != len(self.member_steps):
+            raise ValueError("duplicate insertion member")
+        return self
+
+
 class PlacementV1(StrictContractModel):
+    insertion: InsertionStepV1 | None = Field(default=None, description="Absent in earlier plans. No sweep is implied when absent.")
     pose_in_lab: PoseV1 = Field(description="ASSEMBLY_WORLD mm. Authoritative for hardware and the board; for an optic or "
                                             "component it is frame o Project nominal pose (recorded and checked).")
     support: SupportRefV1 | None = None
@@ -1056,6 +1096,9 @@ def _item_problems(item: PlanItemV1) -> list[str]:
     parts = item_id_parts(item.item_id)
     if parts is None or parts[0] is not ROLE_PREFIX[role]:
         problems.append(f"a {role.value} item id is '{ROLE_PREFIX[role].value}-<n>'")
+    if (item.placement and item.placement.insertion and item.placement.insertion.member_steps
+            and role is not ItemRoleV1.COMPONENT):
+        problems.append("only a declared component can have compound insertion steps")
     if (item.stage is not None) != (role is ItemRoleV1.TRANSLATION_STAGE):
         problems.append("only a translation stage has a stage placement and it requires one")
     if item.stage is not None and (item.stage.stage_sku != item.identity.opensci_sku or item.purchase.selected):
@@ -1604,6 +1647,20 @@ class SetHardwareOpV1(StrictContractModel):
     opensci_sku: HardwareSku
 
 
+class SetInsertionOpV1(StrictContractModel):
+    op: Literal["set_insertion"] = "set_insertion"
+    item_id: ItemId
+    member_id: MemberId | None = None
+    path: InsertionMotionV1 | None = None
+    member_order: tuple[MemberId, ...] | None = Field(default=None, min_length=1, max_length=MAX_COMPOUND_CELLS)
+
+    @model_validator(mode="after")
+    def _change(self) -> SetInsertionOpV1:
+        if self.path is None and (self.member_order is None or self.member_id is not None):
+            raise ValueError("set_insertion needs a path for the selected step or a complete member_order")
+        return self
+
+
 class SetFixationOpV1(StrictContractModel):
     op: Literal["set_fixation"] = "set_fixation"
     item_id: ItemId
@@ -1744,7 +1801,7 @@ class RevertToOpV1(StrictContractModel):
 AssemblyPlanOpV1 = Annotated[
     MoveOpticOpV1 | AdjustOpV1 | SetHardwareOpV1 | SetFixationOpV1 | SetBoardOpV1 | SetSupplyOpV1 | SetPurchaseOpV1
     | SetMountingOpV1 | RederiveChainOpV1 | PinOpV1 | RebindCatalogsOpV1 | DeclareEnvelopeOpV1 | RemoveEnvelopeOpV1
-    | SetFrameOpV1 | RevertToOpV1,
+    | SetFrameOpV1 | SetInsertionOpV1 | RevertToOpV1,
     Field(discriminator="op"),
 ]
 

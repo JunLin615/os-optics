@@ -283,6 +283,24 @@ def test_a_field_at_a_plane_lights_a_pupil_field():
     assert peak == pytest.approx(2.0 * power / (math.pi * wf * wf), rel=0.01)
 
 
+def test_a_field_through_a_thin_lens_keeps_its_unknown_constant_phase_in_the_pupil_file():
+    from test_phase_undefined_behind_elements import _built, _document
+
+    document = _document(LAM_NM, (_built("lens.ideal_thin"), "E", 5.0))
+    document["components"][0] = _component(_gaussian_field(128, 0.02, 0.3))
+    results = load_run(run(document))
+    doc = results.field("OUT", {"include_field": True, "padding": 1, "refinement": False})
+    assert doc.arrays["phase_reference"] == "UNDETERMINED_CONSTANT"
+    data = field_npz(doc)
+    count = len(doc.arrays["field_u_mm"])
+    pitch = doc.arrays["field_u_mm"][1] - doc.arrays["field_u_mm"][0]
+    request = {"wavelength_nm": LAM_NM, "focal_length_mm": 100.0, "sampling": {"pixel_count": [count, count], "pitch_mm": [pitch, pitch]},
+               "illumination": {"kind": "FIELD", "file_name": "f.npz", "sha256": hashlib.sha256(data).hexdigest()},
+               "output": {"half_extent_mm": [0.3, 0.3]}}
+    reply = pupil_field(request, {"f.npz": data})
+    assert reply["phase_reference"] == "UNDETERMINED_CONSTANT", reply.get("message")
+
+
 def _untraced_field(result, code: str):
     """The issue of a sampled field the run did not trace, after checking what that means for the run: the run completed, no
     ray of the source was launched, its whole power is booked as not traced and its plane's power is not a known value."""
@@ -957,3 +975,28 @@ def test_a_weak_diffuser_is_not_reported_as_fully_developed_speckle():
         if not developed:
             assert _value(doc, "unscattered_power_share") == pytest.approx(math.exp(-sigma * sigma), abs=0.01)
             assert "fully developed" in _quantity(doc, "contrast").message
+
+
+@pytest.mark.parametrize(("key", "count", "model"), [
+    ("max_emitter_samples", 131072, _intensity([[1.0]], 0.01, rays=131072)),
+    ("max_source_grid_samples", 257, _intensity([[1.0] * 257], 0.01)),
+    ("max_speckle_grid_samples", 1025, {**_speckle(1), "grid": {"column_count": 1025, "row_count": 4, "pitch_mm": [0.01, 0.01]}}),
+    ("max_speckle_realizations", 257, _speckle(257)),
+])
+def test_source_budgets_can_be_raised_before_sampling(key, count, model):
+    from os_optics.local import lower_project
+
+    doc = project([_component(model)], [plane("P", (1.0, 0.0, 0.0))])
+    with pytest.raises(LocalRunError, match=key):
+        lower_project(doc, catalog=None)
+    doc["compute_budget"] = {key: count}
+    request = lower_project(doc, catalog=None).request
+    assert getattr(request.configuration.numerical, key) == count
+
+
+def test_the_last_realization_seed_must_still_be_an_exact_json_integer():
+    from os_optics._vendor.shared_contracts.optical_design.source import SpeckleSourceV1
+
+    SpeckleSourceV1.model_validate(_speckle(2, seed=2**53 - 2))
+    with pytest.raises(ValueError, match="realization seed"):
+        SpeckleSourceV1.model_validate(_speckle(3, seed=2**53 - 2))

@@ -202,6 +202,8 @@ def verify_assembly_preview_package(
         scene = AssemblyPreviewSceneV1.model_validate_json(files[SCENE_PATH])
     except (ValidationError, ValueError) as exc:
         return tuple(problems + [f"scene.json is not a valid scene: {_first_error(exc)}"])
+    if scene.schema_version == "3.2" and manifest.binding.local_plan is None:
+        problems.append("scene 3.2 needs a LOCAL_PLAN binding")
     if files[SCENE_PATH] != json_file_bytes(scene.payload()):
         problems.append("scene.json is not in canonical file form")
 

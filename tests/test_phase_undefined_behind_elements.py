@@ -1,8 +1,5 @@
-"""No phase and no optical path length behind an element whose model states no optical path: an ideal or tabulated thin lens, a
-Faraday rotator, a diffraction grating (an acousto-optic deflector is one). ``ArrivalResult.ray_opl_defined`` is false there, and every
-reader of the arrival says the same: the result, ``monitor``, the arrivals table and export, the handoff, ``json_api.run_results``, the
-CLI and a target. Glass, which states its optical path, keeps both. The difference of two beams' optical paths is stated only where the
-passes they do not share state theirs. This module checks the retained headless result and JSON transports.
+"""Thin-element chief path and phase carry an estimate through the result readers.
+The handoff and wavefront require per-ray optical paths. Glass keeps its model values.
 """
 
 from __future__ import annotations
@@ -105,12 +102,22 @@ def _phases_on_every_consumer(run, directory: Path) -> dict[str, list]:
 
 
 @pytest.mark.parametrize("name", list(UNDEFINED))
-def test_every_consumer_reads_no_phase(name, tmp_path):
+def test_phase_readers_keep_the_estimate_or_refuse(name, tmp_path):
     run = run_optical_project(_document(UNDEFINED[name], (_built(name), "E", ELEMENT_X)), catalog=None)
     arrivals = run.result.observations[0].arrivals
     assert arrivals and all(a.ray_opl_defined is False for a in arrivals)
     phases = _phases_on_every_consumer(run, tmp_path)
-    assert phases == dict.fromkeys(phases, [None] * len(arrivals)), phases
+    assert phases.pop("handoff") == [None] * len(arrivals)
+    for values in phases.values():
+        assert [None if x is None else float(x) for x in values] == [a.beam.phase_rad for a in arrivals]
+    results = load_run(tmp_path)
+    for a, row, monitored in zip(arrivals, results.arrivals("OUT"), results.monitor("OUT")["arrivals"], strict=True):
+        if a.beam.phase_rad is None:
+            assert a.beam.polarization is None
+            continue
+        entry = a.value_basis["beam.phase_rad"]
+        assert entry.kind.value == "ESTIMATE" and entry.assumed[0].input.value == "THIN_ELEMENT_PATH"
+        assert row["value_basis"]["phase_rad"] == monitored["value_basis"]["beam.phase_rad"] == entry.model_dump(mode="json")
 
 
 @pytest.mark.parametrize("name", [name for name in UNDEFINED if name != "deflector.acousto_optic"])  # (several orders: a target needs one beam)
@@ -124,11 +131,22 @@ def test_a_phase_target_has_no_value(name):
         assert target.status.value == "UNKNOWN" and "PHASE_UNDEFINED" in target.issue_codes
 
 
-def test_glass_behind_the_element_does_not_bring_the_phase_back(tmp_path):
+def test_two_handed_off_beams_behind_a_lens_cannot_use_the_estimates_as_coherent_pupil_phases():
+    document = _document(633.0, (_built("lens.ideal_thin"), "E", ELEMENT_X))
+    document["components"].append(source("SECOND", (SOURCE_X, 0.1, 0.0), wavelength_nm=633.0, waist_mm=0.5))
+    results = load_run(run_optical_project(document, catalog=None))
+    wanted = {"wavelength_nm": 633.0, "focal_length_mm": 100.0, "sampling": {"pixel_count": [64, 64], "pitch_mm": [0.1, 0.1]},
+              "illumination": {"kind": "HANDOFF_BEAMS", "composition": "COHERENT"}}
+    assert all(a["phase_rad"] is not None for a in results.arrivals("OUT"))
+    reply = results.pupil_field("OUT", wanted)
+    assert reply["status"] == "UNAVAILABLE" and reply["reason"] == "PHASE_NOT_DEFINED", reply.get("message")
+
+
+def test_glass_behind_the_element_keeps_the_phase_estimate(tmp_path):
     glass = _built("lens.singlet", "glass")
     run = run_optical_project(_document(UNDEFINED["rotator.faraday"], (_built("rotator.faraday"), "E", ELEMENT_X), (glass, "GLASS", 20.0)), catalog=None)
     (arrival,) = run.result.observations[0].arrivals
-    assert arrival.ray_opl_defined is False and arrival.beam.phase_rad is None
+    assert arrival.ray_opl_defined is False and arrival.value_basis["beam.phase_rad"].kind.value == "ESTIMATE"
 
 
 def test_glass_alone_keeps_its_phase_on_every_consumer(tmp_path):
@@ -144,10 +162,11 @@ def test_glass_alone_keeps_its_phase_on_every_consumer(tmp_path):
 
 
 @pytest.mark.parametrize("path", sorted(SNAPSHOTS.glob("*.json")), ids=lambda path: path.stem)
-def test_recorded_scenes_hold_no_phase_where_no_optical_path_is_stated(path):
+def test_recorded_scenes_name_estimated_paths_and_phases(path):
     snapshot = json.loads(path.read_text(encoding="utf-8"))
     stated = [(o["observation_id"], a["beam"]["path_id"]) for o in snapshot.get("observations", ()) for a in o.get("arrivals", ())
-              if a.get("ray_opl_defined") is False and (a["beam"].get("phase_rad") is not None or a["beam"].get("optical_path_length_mm") is not None)]
+              if a.get("ray_opl_defined") is False for key in ("phase_rad", "optical_path_length_mm")
+              if a["beam"].get(key) is not None and a["value_basis"]["beam." + key]["kind"] != "ESTIMATE"]
     assert stated == []
     for o in snapshot.get("observations", ()):
         for a in o.get("arrivals", ()):
@@ -183,12 +202,21 @@ def _paths_on_every_consumer(run, directory: Path) -> dict[str, list]:
 
 
 @pytest.mark.parametrize("name", list(UNDEFINED))
-def test_every_consumer_reads_no_optical_path_length(name, tmp_path):
+def test_path_readers_keep_the_estimate_or_refuse(name, tmp_path):
     run = run_optical_project(_document(UNDEFINED[name], (_built(name), "E", ELEMENT_X)), catalog=None)
     arrivals = run.result.observations[0].arrivals
     lengths = _paths_on_every_consumer(run, tmp_path)
-    assert lengths == dict.fromkeys(lengths, [None] * len(arrivals)), lengths
+    assert lengths.pop("handoff") == [None] * len(arrivals)
+    for values in lengths.values():
+        assert [None if x is None else float(x) for x in values] == [a.beam.optical_path_length_mm for a in arrivals]
     results = load_run(tmp_path)
+    for a, row, monitored in zip(arrivals, results.arrivals("OUT"), results.monitor("OUT")["arrivals"], strict=True):
+        if a.beam.optical_path_length_mm is None:
+            assert a.beam.polarization is None
+            continue
+        entry = a.value_basis["beam.optical_path_length_mm"]
+        assert entry.kind.value == "ESTIMATE" and entry.assumed[0].input.value == "THIN_ELEMENT_PATH"
+        assert row["value_basis"]["optical_path_length_mm"] == monitored["value_basis"]["beam.optical_path_length_mm"] == entry.model_dump(mode="json")
     # no other name for it in a reader
     assert all("relative_path_mm" not in a for a in results.monitor("OUT")["arrivals"])
     assert all("relative_path_mm" not in row for row in results.arrivals("OUT"))
@@ -260,10 +288,10 @@ def _opd_target(metric: str = "optical_path_difference_mm") -> Target:
     return Target(target_id="OPD", metric=metric, observation_id="OUT", minimum=-1000.0, maximum=1000.0)
 
 
-def test_a_lens_both_beams_cross_cancels_in_their_difference_and_their_lengths_stay_unstated():
+def test_a_shared_lens_cancels_in_the_difference_but_both_lengths_are_estimates():
     result = run_snapshot(_mach_zehnder(-20.0, target=_opd_target()))
     (pair,) = [p for p in result.interference if p.observation_id == "OUT"]
-    assert pair.optical_path_length_mm_a is None and pair.optical_path_length_mm_b is None
+    assert all(pair.value_basis[key].kind.value == "ESTIMATE" for key in ("optical_path_length_mm_a", "optical_path_length_mm_b"))
     assert pair.optical_path_difference_mm == pytest.approx(0.0, abs=1e-9)
     (target,) = result.targets
     assert target.status.value == "PASS" and target.value == pytest.approx(0.0, abs=1e-9)
@@ -276,7 +304,7 @@ def test_the_coherent_sum_behind_a_shared_lens_still_conserves_power_and_reads_b
     observed = {o.observation_id: o for o in result.observations}
     assert sum(observed[name].superpositions[0].total_power_W for name in ("OUT", "OUT_Y")) == pytest.approx(1e-3, rel=1e-9)
     out = observed["OUT"]
-    assert all(a.beam.optical_path_length_mm is None and a.relative_path_mm is not None for a in out.arrivals)
+    assert all(a.beam.optical_path_length_mm == a.relative_path_mm and a.relative_path_mm is not None for a in out.arrivals)
     points = np.array([[0.0, 0.0], [0.2, -0.1]])
     direct = irradiance(list(out.arrivals), out.plane, points, NumericalConfig())
     reread = irradiance([ArrivalResult.model_validate(a.model_dump(mode="json")) for a in out.arrivals], out.plane, points, NumericalConfig())
@@ -284,29 +312,28 @@ def test_the_coherent_sum_behind_a_shared_lens_still_conserves_power_and_reads_b
 
 
 @pytest.mark.parametrize("metric", ["optical_path_difference_mm", "optical_path_difference_abs_mm"])
-def test_a_lens_in_one_arm_leaves_the_optical_path_difference_unstated(metric):
+def test_a_lens_in_one_arm_gives_an_estimated_path_difference(metric):
     """The Mach-Zehnder's splitters state their phases, so the phase difference's entry names only the lens."""
     # on arm 1, between the first splitter and its mirror
     result = run_snapshot(_mach_zehnder(50.0, target=_opd_target(metric)))
     (pair,) = [p for p in result.interference if p.observation_id == "OUT"]
-    # (the phase is an estimate on the thin-element path, the optical path difference has none)
-    assert pair.optical_path_difference_mm is None and "PHASE_UNDEFINED" not in pair.issue_codes
+    assert pair.value_basis["optical_path_difference_mm"].kind.value == "ESTIMATE" and "PHASE_UNDEFINED" not in pair.issue_codes
     assert [x.input.value for x in pair.value_basis["phase_difference_rad"].assumed] == ["THIN_ELEMENT_PATH"]
-    assert {pair.optical_path_length_mm_a is None, pair.optical_path_length_mm_b is None} == {True, False}
+    assert len({"optical_path_length_mm_a", "optical_path_length_mm_b"} & pair.value_basis.keys()) == 1
     (target,) = result.targets
-    assert target.value is None and target.status.value == "UNKNOWN" and "PHASE_UNDEFINED" in target.issue_codes
+    assert target.value is not None and target.assessment.value == "INDETERMINATE"
 
 
-def test_mutually_incoherent_beams_with_a_lens_on_one_read_no_difference_and_no_extra_issue():
+def test_mutually_incoherent_beams_have_an_estimated_path_difference_but_no_relative_phase():
     parts = (laser("A", wavelength_nm=633.0, waist_radius_mm=0.5, position=(-50.0, 0.0, 0.0), direction=X),
              laser("B", wavelength_nm=633.0, waist_radius_mm=0.5, position=(-50.0, 30.0, 0.0), direction=X),
              thin_lens("T", focal_length_mm=FOCAL_MM, clear_radius_mm=5.0, position=(0.0, 30.0, 0.0), axis=X))
     snapshot = ProjectSnapshot(components=parts, observations=(observation_plane("OUT", position=(60.0, 0.0, 0.0), normal=X, radius_mm=100.0),), targets=(_opd_target(),))
     result = run_snapshot(snapshot)
     (pair,) = result.interference
-    assert pair.optical_path_difference_mm is None and "INCOHERENT_SOURCES" in pair.issue_codes and "PHASE_UNDEFINED" not in pair.issue_codes
+    assert pair.value_basis["optical_path_difference_mm"].kind.value == "ESTIMATE" and "INCOHERENT_SOURCES" in pair.issue_codes and "PHASE_UNDEFINED" not in pair.issue_codes
     (target,) = result.targets
-    assert target.value is None and target.status.value == "UNKNOWN" and "PHASE_UNDEFINED" in target.issue_codes and "no optical path" in target.message
+    assert target.value is not None and target.assessment.value == "INDETERMINATE"
 
 
 def test_only_a_pass_that_states_no_optical_path_opens_the_difference():

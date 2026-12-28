@@ -9,6 +9,8 @@ OS Optics 支持 Windows、macOS 和 Linux，要求 **Python 3.11 及以上版�
 `main` 上的指南描述 `main` 上的源代码。某个发布版本的指南位于[仓库标签](https://github.com/JunLin615/os-optics/tags)中该版本的标签；
 [PyPI 项目页](https://pypi.org/project/os-optics/)列出已发布的版本。
 `os-optics doctor` 显示已安装版本。
+其中的 `monitor_providers` 列出已安装的监控提供程序入口点、是否启用以及当前进程因加载或调用失败而跳过的提供程序。新进程不保留失败记录。
+设置 `OS_OPTICS_MONITOR_PROVIDERS=0` 可禁用监控提供程序，也可使用 `off`、`false` 或 `no`，不区分大小写。
 
 安装当前发布版本：
 

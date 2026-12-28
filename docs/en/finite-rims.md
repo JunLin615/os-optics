@@ -3,8 +3,21 @@
 [User guide](README.md) · English · [简体中文](../zh-CN/finite-rims.md)
 
 A round lens can have a polished face that ends before the opposite clear aperture.
-When the two analytic profiles cross there, the default Project check still refuses the lens.
+Without an explicit finish, the Project check refuses a crossing there.
 The report shows whether a flat rim would leave glass at the same point.
+
+## Declare a sharp platform in the Project
+
+On the selected surface of a `SURFACE_SEQUENCE` model, set `"edge_radius_mm": "1.4599"`
+and `"rim_finish": "FLAT"` when the drawing specifies a platform starting at 1.4599 mm.
+The edge must contain the clear aperture. The rotational profile ends there and its height
+stays constant to the glass outline, given by the larger edge across each glass interval.
+This works on a cemented interface and on a member of a compound component.
+
+Both `project solids` and `project run` check that finite section. Rays hitting the platform
+outside the profile edge are blocked. The report retains the untrimmed comparison and gives
+`checked_clear_min_thickness_mm` for the declared finish. Check each face separately. An
+undeclared face keeps the conservative comparison and a real crossing still refuses the run.
 
 ## Read the two thicknesses
 

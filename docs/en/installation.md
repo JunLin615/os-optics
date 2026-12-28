@@ -10,6 +10,9 @@ The guides on `main` describe the source on `main`. The guides of a release are 
 [repository tags](https://github.com/JunLin615/os-optics/tags); the
 [PyPI project page](https://pypi.org/project/os-optics/) lists the published releases.
 `os-optics doctor` reports the installed version.
+Its `monitor_providers` section lists installed monitoring entry points, whether providers are enabled,
+and which providers this process has skipped after a failure. A fresh process starts with no recorded failures.
+To disable providers, set `OS_OPTICS_MONITOR_PROVIDERS=0` (`off`, `false` and `no` also work, in any letter case).
 
 Install the current release:
 

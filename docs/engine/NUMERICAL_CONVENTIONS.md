@@ -211,6 +211,16 @@ Current runs use a native CPython process, including runs submitted through the 
 | `interference_det_tol` | `1e-30` | Determinant floor for the summed envelope matrix. |
 | `max_scatter_origins` | `64` | Work budget: scattering origins whose scattered light the run traces as rays, the strongest first; the light of the others stays booked as scattered at its surface (SCATTERED_LIGHT_NOT_FOLLOWED on the planes it may reach). |
 | `max_mesh_patches` | `1024` | Work budget: traced planar patches one faceted surface may have; a surface with more is refused. |
+| `max_lower_boxes` | `1500000` | Boxes across the whole leg for one refinement of a possible surface crossing. |
+| `max_region_boxes` | `600000` | Boxes examined in a sag surface region before using a coarser bound. |
+| `max_path_boxes` | `96000000` | Boxes examined over all surface crossing bounds on one beam path. |
+| `max_deeper_passes` | `4` | Extra probe passes to decide a power rating limited by faint light. |
+| `max_emitter_samples` | `65536` | Sampled rays per emitter spectral line. |
+| `max_density_lines` | `256` | Quadrature lines per continuous spectrum. |
+| `max_density_rows` | `4096` | Input rows per tabulated spectral density. |
+| `max_source_grid_samples` | `256` | Points per axis of a sampled intensity or field grid. |
+| `max_speckle_grid_samples` | `1024` | Points per axis of a generated speckle field. |
+| `max_speckle_realizations` | `256` | Realizations per speckle source. |
 | `rating_wavelength_tol_rel` | `0.02` | Relative distance from a rating's test wavelength within which the light's matches it. |
 | `rating_pulse_duration_tol_rel` | `0.1` | Relative distance from a rating's test pulse duration within which the light's matches it. |
 | `rating_repetition_rate_tol_rel` | `0.1` | Relative distance from a rating's test repetition rate within which the light's matches it. |
@@ -269,7 +279,7 @@ computation as `q / |q|`, which may differ from the unit quaternion in its last 
   (`validation.resonance.SIDE_ABS_TOL_MM`, `SIDE_REL_TOL`); within it the answer is that the surface lies on either side
   and meets the hull. Coplanar faces (a window's, a cube splitter's) sit exactly level or a few 1e-14 mm apart by
   rounding, and the screen's work count and outcome do not follow that bit;
-* the iterations of a solid's first-return sums and of their certificate stop where a round moves no entry by more than
+* the iterations of a solid's closed-walk sums and of their certificate stop where a round moves no entry by more than
   1e-12 of the largest (`validation.solid_folds.CERTIFY_RESOLUTION`), not where the sums repeat bit for bit: they
   converge geometrically, so the round where they stop, and the return analysis's work count, do not follow the last
   bits of the poses. The certificate keeps its margin (`MARGIN`, 1e-9) and its row check wherever the iteration stops;
@@ -295,7 +305,14 @@ computation as `q / |q|`, which may differ from the unit quaternion in its last 
   the last place of one component of `d̂` or `n̂` turns the exact `d̂×n̂` of those doubles by up to 2e-11 at 4.4e-6
   from normal, so no arithmetic holds these components to the cross-runtime tolerance under last-bit pose noise, and the
   pose-scale tests hold them to this resolution. Its powers, positions, directions and its field in the lab frame keep the
-  cross-runtime tolerance;
+  cross-runtime tolerance. Both the upright and rigidly turned fold-prism pose tests use this same basis resolution;
+* in those fold-prism tests the 9-digit hash boundary check also allows the following exposure differences.
+  The angle of incidence of an untraced ghost resolves to 1e-11 deg absolute (a few 1e-12 deg of accumulated
+  direction error at 0.034 deg). For beside hits above 89 deg, the beam radii, and for beam diameter rating
+  conditions, the `design_high` footprint extent, resolve to 5e-10 relative. Propagation distance and projection
+  each carry a factor of `1 / |cos(AOI)|`. Near the 1e-5 footprint cutoff a 1e-15 change in cosine can move a
+  radius by order 1e-10 relative, and both factors can enter a diameter. These limits apply when comparing
+  two pose scales. The engine retains each computed value and the test still requires every status to match;
 * a Gaussian beam's waist distance `z = Re q` is resolved to 1e-11 mm (`optics.gaussian.state.WAIST_DISTANCE_RESOLUTION_MM`),
   so its curvature radius `|q|² / z` carries a relative error of 1e-11 mm / `|z|`: within 0.01 mm of the waist
   (`FLAT_WAIST_DISTANCE_MM`, where that error exceeds the cross-runtime relative tolerance) the reported
@@ -305,7 +322,12 @@ computation as `q / |q|`, which may differ from the unit quaternion in its last 
 * a chief ray does not cross an observation plane with an active area beyond the scene's reach along it
   ([optics.rays.footprint.bounds.off_area_far](../../src/os_optics/optics/rays/footprint/bounds.py), section 2): such a crossing lies off the area, and it is where a ray nearly
   parallel to the plane meets it (1e14 mm on for a ray 2e-12 off parallel to a plane 200 mm away), so whether it exists
-  would follow the last bit of the ray's direction against `parallel_dot_tol`;
+  would follow the last bit of the ray's direction against `parallel_dot_tol`.
+  For an observation plane **without** an active area, the intersection requires
+  `|n̂·d̂| > parallel_dot_tol + 8 × 2^-52` (`optics.surfaces.geometry.OBSERVATION_PARALLEL_ROUNDOFF`).
+  The additional absolute margin covers a few last bits of the rotated unit vectors and their dot product. At the
+  default tolerance a dot of 1.00005e-12 reads parallel, while 1.01e-12 resolves a crossing even 2e14 mm away.
+  The decision still has a boundary at the edge of that margin;
 * queued packets, probe branches and scatter origins are taken strongest first by `optics.rays.scheduler.order_power`,
   their power on a binary grid of the run's launched power times 2^-40 (`order_quantum`: the largest power of two at most
   `power_ledger_fraction_resolution`), ties in queue order. Beams equal in exact arithmetic (the halves of

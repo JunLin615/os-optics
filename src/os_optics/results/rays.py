@@ -11,7 +11,7 @@ along the normal of the source's Gaussian phase front (curvature 1/R of the beam
 beam meet in the centre of curvature). Its optical path from that phase front to the observation plane is
 ``W0 + OPL``, where ``W0`` is the optical path from the phase front to its start point on the source plane
 (``n_source * (sigma . rho) / (sqrt(1 + |sigma|^2) + 1)`` for transverse launch offset ``rho`` and launch slope ``sigma``;
-exact for round beams). Each ray is then continued along its direction, in the medium at the plane, to the reference
+exact for round beams). A point pupil starts every ray at the same origin with W0 = 0. Each ray is then continued along its direction, in the medium at the plane, to the reference
 surface through the chief ray's hit point: the plane perpendicular to the chief ray, or a sphere about a centre. The
 optical path difference of a ray is its optical path to the reference surface minus the chief ray's, in vacuum
 wavelengths; the mean over the pupil rays (piston, equal power weights) is removed. Diffraction is not included: this
@@ -46,7 +46,7 @@ RAY_FOCUS_MIN_EIGEN_FRACTION = 1e-12
 FORWARD_COS_MIN = 1e-9
 
 WAVEFRONT_MODEL = (
-    "Geometric optics: optical path differences of the traced pupil rays from the source's Gaussian phase front to a "
+    "Geometric optics: optical path differences of the traced pupil rays from the source phase front (or point origin) to a "
     "reference surface through the chief ray's hit point (plane perpendicular to the chief ray, or a sphere about a "
     "centre), relative to the chief ray, in vacuum wavelengths, piston (equal-weight mean) removed. Diffraction is not "
     "included."

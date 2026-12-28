@@ -219,11 +219,11 @@ CONVENTIONS = {
              "at a monitor is OBSERVED, not a sink (a transparent monitor does not consume power). residual = input - sum of "
              "sinks.",
     "optical_path": "optical_path_length_mm / opl_mm: sum of n x geometric length from the source (a branch includes its "
-                    "ancestors). Every pupil ray starts on the source plane with 0. phase_rad is a plane-wave phase without the "
+                    "ancestors). Chief paths behind thin elements include their estimated path (value_basis). Every pupil ray starts on the source plane with 0. phase_rad is a plane-wave phase without the "
                     "Gaussian Gouy phase.",
-    "rays": "rays(): the chief ray (ray_index 0) and the pupil sample rays (equal-power Gaussian rings) at each plane crossing, "
+    "rays": "rays(): the chief ray (ray_index 0) and the pupil sample rays (equal-power rings) at each plane crossing, "
             "where the trace placed them; launch_offset_x/y label each pupil ray by its start offset at the source in units of "
-            "the source's 1/e^2 radii.",
+            "the source's 1/e^2 radii or, for a point pupil, their transverse direction cosines divided by point_pupil_sine.",
     "wavefront": WAVEFRONT_MODEL,
     "irradiance": IRRADIANCE_MODEL,
     "handoff": "handoff(monitor): the beams at an observation plane in its (u, v, n) frame -- q, waist, curvature, M^2, Jones vector, "
@@ -1041,7 +1041,7 @@ class RunResults:
         power delivered there (and by which sources), the absorbed share and quantum yield or the Raman conversion, and per line
         its photons per excitation photon, energy ratio, photon rate and power -- as the Engine input records it
         (``contracts/detection.py`` ``SampleEmission``; ``excitation_power_max_W`` and each line's ``power_max_W`` where the excitation lies
-        between two ends), with the emitter's collection at each plane (``sampled_light``). Empty
+        between two ends, ``excitation_unbounded_reason`` where the upper end is open), with the emitter's collection at each plane (``sampled_light``). Empty
         for a run without samples, or a bare Engine result without its request."""
 
         self._need("sample_emission")

@@ -404,7 +404,7 @@ class LightBeside:
                 f"the chief ray of beam {pk.path_id} meets {surf.owner_id} at an angle to its axis, and the rim of {', '.join(open_at)} "
                 "is not flat: the lens's outline along the beam is not computed, so the power passing beside the lens is not",
                 location=f"surface:{surf.surface_id}", path_id=child.path_id, surface_ids=open_at, obstructed_fraction=1.0 - share,
-                suggested_action="meet the element along its axis, or read the power at a plane before it"))
+                suggested_action="Read the incident power at a monitor before the element."))
         elif not self.accounting.negligible(pk, p_in * shadow.edge):
             child.take(shadow.edge_at, p_in * shadow.edge)
             self.accounting.issue(make_issue(
@@ -424,7 +424,6 @@ class LightBeside:
             location=f"surface:{surf.surface_id}", path_id=child.path_id, transmitted_fraction=share, obstructed_fraction=1.0 - share,
             transmitted_power_W=p_in * share, pupil_rays_continuing=int(child.alive[child.pupil_slice()].sum()),
             pupil_ray_count=pk.pupil_total,
-            suggested_action="read power_W and the ray data (spot size, per-ray paths) of the light beside the lens; Gaussian beam "
-                             "metrics are withheld there"))
+            suggested_action="Inspect power_W and the ray data beside the lens."))
         self.paths.enqueue(child)
         return share

@@ -139,8 +139,7 @@ class ThinElements:
             return
         self.table_reported.add(key)
         self.accounting.issue(make_issue(code, Status.OUT_OF_MODEL_SCOPE, message, location=f"surface:{surf.surface_id}", path_id=pk.path_id,
-                               suggested_action="keep the light inside the response model's validated domain, or use a response "
-                                                "model validated for these conditions", **context))
+                               suggested_action="Supply response data validated for the incident conditions.", **context))
 
     def check_table_domain(self, pk: _Packet, surf: SurfaceG, table: ThinLensTable, field_angle_deg: float) -> None:
         """The validity domain of a tabulated thin lens at the chief ray's arrival: field angle, beam size, polarization."""

@@ -153,6 +153,7 @@ from ..contracts.materials import MaterialOpticalModel
 from ..contracts.optics import CircularAperture, RectangularAperture
 from ..contracts.polarization import JonesVector
 from ..config import NumericalConfig
+from ..source_limits import source_budget_problem
 from ..contracts.project import Observation, ProjectSnapshot, Target, TargetNotAssessable
 from ..contracts.request import EngineConfiguration, ValidationRequest
 from ..manifest import hash_exact
@@ -510,6 +511,7 @@ def _source_component(component: OpticalComponentInstanceV1, model: GaussianBeam
         medium=medium,
         **emission,
         power_W=model.total_power_w,
+        point_pupil_sine=model.point_pupil_sine,
         waist_radius_x_mm=model.waist_radius_mm,
         waist_radius_y_mm=model.waist_radius_y_mm if model.waist_radius_y_mm is not None else model.waist_radius_mm,
         waist_position_z_mm=model.waist_position_mm,
@@ -552,7 +554,7 @@ def engine_power_ratings(ratings: Any, origin: str, surface_ids: tuple[str, ...]
         pulse_duration_s=_decimal_number(r.pulse_duration_s), repetition_rate_hz=_decimal_number(r.repetition_rate_hz),
         beam_diameter_mm=_decimal_number(r.beam_diameter_mm), beam_diameter_definition=r.beam_diameter_definition,
         pulse_count=r.pulse_count, test_protocol=r.test_protocol, value_definition=r.value_definition,
-        polarization_condition=r.polarization_condition,
+        polarization_condition=r.polarization_condition, unrestricted_conditions=r.unrestricted_conditions,
         polarization=rating_polarization(r.polarization_condition), status=r.status.value, basis=r.basis,
         origin=origin, surface_ids=surface_ids, surface_kind=surface_kind) for r in ratings or ())
 
@@ -1165,6 +1167,9 @@ def lower_project(project: Any, catalog: Any = None, *, model_kind: str | None =
                 elif component.source_model is None:
                     problems.append(LocalRunProblem(LocalRunErrorCode.SOURCE_MODEL_MISSING, "a source needs an explicit source_model (GAUSSIAN_BEAM: wavelength, power, waist, M^2, polarization; EXTENDED_EMITTER: wavelength, power, emitting surface, angular law, sampling; SAMPLED_INTENSITY: wavelength, power, intensity map, angular law, sampling; SAMPLED_FIELD: wavelength, grid, amplitude, phase, polarization, ray sampling; SPECKLE: wavelength, power, illumination, phase screen, grid, polarization, ray sampling)", where))
                 else:
+                    problem = source_budget_problem(component.source_model, configuration.numerical)
+                    if problem is not None:
+                        raise fail(LocalRunErrorCode.ENGINE_INPUT_INVALID, problem, where)
                     sources[component.instance_id] = component.source_model
                 continue
             if component.product is None:

@@ -31,7 +31,7 @@ from fixture_scenes import FIXTURES
 
 ENGINE_IDS = ("scene", "beam_trace", "secondary_rays", "plane_readings", "power_ledger", "untraced_light", "plane_bounds",
               "surface_exposures", "beam_pairs", "layout", "control", "requirements")
-LOCAL_IDS = ("solid_check", "ray_paths", "model_scope", "record", "view")
+LOCAL_IDS = ("solid_check", "ray_paths", "model_scope", "record", "primary_view", "view")
 READINGS = ("scene", "beam_trace", "secondary_rays", "plane_readings")
 
 

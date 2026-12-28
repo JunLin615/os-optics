@@ -6,8 +6,8 @@ and ``collection_fraction = power_W / emitted_W``. The estimate from the first h
 itself) stands next to it; their absolute difference is the sampling-error indication the results report.
 
 Accounting (``sampled_reach``): the ledger holds every emitted watt (``emitted = sum of its sinks``). Light a ray leaves
-behind at an interface whose reflection is not followed may still reach a plane: it is stated per plane as light that may
-reach it, so the plane's power is not complete. A plane that no ray of a line is counted on reads that line as a sampled zero
+behind at an interface whose reflection is not followed may still reach a plane. Only planes its outgoing cone may reach
+are charged for that light. A plane that no ray of a line is counted on reads that line as a sampled zero
 (``sampled_at_plane``: power 0.0, no counted crossing), whose resolution is one ray's weight: the plane's power is ``KNOWN``
 with ``power_sampling_resolution_W`` beside it (never ``KNOWN_ZERO``: a finite number of rays does not prove a plane dark).
 """
@@ -24,11 +24,9 @@ from ..contracts.request import ProjectSnapshot
 from ..contracts.results import PI_SR, SampledCrossings, SampledLightAtPlane, SampledSourceLine
 from ..optics.materials.library import MaterialLibrary
 from ..optics.rays.emitter_samples import SEQUENCE_ID
-from ..optics.rays.sampled import SampledRows, SampledTrace, SampleTracer
+from ..optics.rays.sampled import SampledLine, SampledRows, SampledTrace, SampleTracer
 from ..optics.rays.records import SINK_SOURCE_NOT_DERIVED
 from ..optics.rays.tracer import (
-    SINK_UNTRACED_REFLECTION,
-    SINK_UNTRACED_TRANSMISSION,
     PowerFlow,
     SourceInput,
     TraceObserver,
@@ -36,10 +34,10 @@ from ..optics.rays.tracer import (
 )
 from ..scene.model import EmitterG, Scene
 from .held import held_basis
+from .stopped_light import scattering_possible
+from .turned_light import TurnedLight
 from .untraced import SAMPLED_BRANCH, PlaneReach
 
-#: The ledger's sinks that hold light a ray left behind which goes on physically and is not followed.
-_LEFT_BEHIND = (SINK_UNTRACED_REFLECTION, SINK_UNTRACED_TRANSMISSION)
 _FULL_SPHERE_SR = 4.0 * PI_SR
 _MM2_PER_M2 = 1e6
 
@@ -70,23 +68,35 @@ def underived_lines(record: SampleEmission) -> list[SampleEmissionLine]:
     """The lines a sample emits or may emit, by source line: its emitter's first, in their order, then those only light that is
     not traced may excite."""
     emitted = [line for line in record.lines if line.power_W > 0.0]
-    return emitted + [line for line in record.lines if line.power_W == 0.0 and (line.power_max_W or 0.0) > 0.0]
+    possible = [line for line in record.lines if line.power_W == 0.0 and line.photons_per_excitation_photon > 0.0
+                and (record.excitation_unbounded_reason or (line.power_max_W or 0.0) > 0.0)]
+    return emitted + possible
 
 
 def book_underived_emission(project: ProjectSnapshot, trace: TraceOutput) -> None:
     """Add to ``trace`` what each sample may emit beyond its traced emission (``SampleEmission.excitation_power_max_W``), as power its
-    lines launch whose fate is not known (``SOURCE_NOT_DERIVED``). A sample whose excitation may be 0 traces no ray and has these lines alone."""
+    lines launch whose fate is not known (``SOURCE_NOT_DERIVED``). Where the upper end is open, mark the lines with the
+    reason instead. A sample whose excitation may be 0 traces no ray and has these lines alone."""
     rows = {(line.source_id, line.spectral_index): k for k, line in enumerate(trace.inputs)}
     for component in project.components:
         record = component.sample_emission
-        if record is None or record.excitation_power_max_W is None:
+        if record is None or (record.excitation_power_max_W is None and not record.excitation_unbounded_reason):
             continue
         for j, line in enumerate(underived_lines(record)):
+            source_id = component.instance_id
+            k = rows.get((source_id, j))
+            if record.excitation_unbounded_reason:
+                # No invented wattage in the ledger. Only the launched lower end enters the energy balance.
+                entry = SourceInput(source_id, source_id, j, line.wavelength_nm, 0.0) if k is None else trace.inputs[k]
+                marked = replace(entry, emission_unbounded_reason=record.excitation_unbounded_reason)
+                if k is None:
+                    trace.inputs.append(marked)
+                else:
+                    trace.inputs[k] = marked
+                continue
             added = (line.power_max_W or 0.0) - line.power_W
             if added <= 0.0:
                 continue
-            source_id = component.instance_id
-            k = rows.get((source_id, j))
             if k is None:
                 trace.inputs.append(SourceInput(source_id, source_id, j, line.wavelength_nm, added))
             else:
@@ -185,25 +195,32 @@ def sampled_sources(scene: Scene, sampled: SampledTrace | None) -> tuple[Sampled
     return tuple(_source_line(emitters[line.source_id], line) for line in sampled.lines)
 
 
-def sampled_reach(reach: PlaneReach, sampled: SampledTrace | None, trace: TraceOutput, observation_ids: list[str],
-                  cfg: NumericalConfig) -> PlaneReach:
-    """``reach`` with the light of the sampled lines that may reach each plane (module docstring)."""
-    if sampled is None:
+def sampled_reach(reach: PlaneReach, lines: list[SampledLine], observation_ids: list[str],
+                  cfg: NumericalConfig, turned: TurnedLight) -> PlaneReach:
+    """Add the emitter and scatter rays' untraced branches to the planes they can reach. The ledger still books
+    the light once at the surface. The cones affect only whether a plane may receive it, never its traced value."""
+    if not observation_ids or not any(line.branches for line in lines):
         return reach
-    left_behind: dict[tuple[str, int], float] = {}
-    for flow in trace.power_flows:
-        if flow.kind in _LEFT_BEHIND:
-            key = (flow.source_id, flow.spectral_index)
-            left_behind[key] = left_behind.get(key, 0.0) + flow.power_W
-    out = {oid: dict(lines) for oid, lines in reach.items()}
-    for oid in observation_ids:
-        for line in sampled.lines:
-            key = (line.source_id, line.spectral_index)
-            kinds = dict(out.get(oid, {}).get(key, {}))
-            if left_behind.get(key, 0.0) > cfg.negligible_power_fraction * line.emitted_W:
-                kinds[SAMPLED_BRANCH] = left_behind[key]
-            if kinds:
-                out.setdefault(oid, {})[key] = kinds
+    out = {oid: {key: dict(kinds) for key, kinds in entries.items()} for oid, entries in reach.items()}
+    # Origins of scattered light can share a beam's source line. Keep the whole line's original threshold
+    # test, including a sum of branches that are individually negligible.
+    levels: dict[tuple[str, int], float] = {}
+    totals: dict[tuple[str, int], float] = {}
+    for line in lines:
+        key = (line.source_id, line.spectral_index)
+        levels[key] = min(levels.get(key, line.emitted_W), line.emitted_W)
+        totals[key] = totals.get(key, 0.0) + sum(b.power_W for b in line.branches.values())
+    scatters = scattering_possible(turned.scene, turned.library, {medium for line in lines for _, _, medium in line.branches})
+    for line in lines:
+        key = (line.source_id, line.spectral_index)
+        if totals[key] <= levels[key] * cfg.negligible_power_fraction:
+            continue
+        for (surface, _, medium), branch in line.branches.items():
+            planes = None if scatters else turned.sampled_reach(line.wavelength_nm, surface, medium, branch)
+            for oid in observation_ids:
+                if planes is None or oid in planes:
+                    kinds = out.setdefault(oid, {}).setdefault(key, {})
+                    kinds[SAMPLED_BRANCH] = kinds.get(SAMPLED_BRANCH, 0.0) + branch.power_W
     return out
 
 

@@ -24,7 +24,7 @@ def mark(pk: _Packet, at: str, code: ErrorCode, read: float, low: float, high: f
                       location=f"source:{at}" if source else f"surface:{at}", path_id=pk.path_id,
                       wavelength_nm=pk.wavelength_nm, held_wavelength_nm=read, valid_min_nm=low, valid_max_nm=high,
                       **({"material": material} if material else {}),
-                      suggested_action="supply optical data covering the operating wavelength"))
+                      suggested_action="Supply optical data covering the operating wavelength."))
 
 
 def index_point(pk: _Packet, evaluator: MaterialEvaluator, at: str, report: Callable[[ValidationIssue], None],

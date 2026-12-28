@@ -185,9 +185,10 @@ def test_providers_are_asked_in_name_order_and_the_first_monitor_serves(provider
     assert len(first.asked) == 1 and len(second.given) == 1 and third.asked == []
 
 
-def test_the_environment_turns_every_provider_off(providers, monkeypatch):
+@pytest.mark.parametrize("value", ["0", " OFF ", "False", "nO"])
+def test_the_environment_turns_every_provider_off(providers, monkeypatch, value):
     provider = providers(live=Provider())["live"]
-    monkeypatch.setenv(DISABLE_ENV, "0")
+    monkeypatch.setenv(DISABLE_ENV, value)
     evaluate_project(_project())
     run_optical_project(_project())
     assert provider.asked == []
@@ -390,3 +391,57 @@ def test_a_run_its_own_monitor_stops_is_stopped(providers, tmp_path):
     (summary,) = monitor.summaries
     assert summary["status"] == "STOPPED" and summary["project_hash"] == stopped.value.stopped.project_hash
     assert summary["targets"] == {"declared": 1, "met": 0, "unmet": 0, "indeterminate": 0}
+
+
+def test_lookup_inside_host_monitor_skips_command_event(providers, capsys):
+    from os_optics import cli
+
+    provider = providers(live=Provider())["live"]
+    with monitored(RunMonitor(preflight=False)):
+        assert cli.main(["schema", "project"]) == 0
+    capsys.readouterr()
+    assert provider.asked == []
+
+
+def test_doctor_lists_entries_and_process_local_failures_even_when_disabled(providers, monkeypatch, capsys):
+    from os_optics import cli
+
+    broken, live = Provider(raises=True), Provider()
+    providers(a=broken, b=ImportError(), c=live)
+    assert all(not e["skipped"] for e in monitor_providers.provider_report()["entries"])
+    assert not broken.asked and not live.asked
+    evaluate_project(_project())
+    monkeypatch.setenv(DISABLE_ENV, "false")
+    assert cli.main(["doctor"]) == 0
+    report = json.loads(capsys.readouterr().out)["monitor_providers"]
+    assert report == {"group": GROUP, "enabled": False, "variable": DISABLE_ENV, "entries": [
+        {"name": "a", "value": "tests:a", "skipped": True}, {"name": "b", "value": "tests:b", "skipped": True},
+        {"name": "c", "value": "tests:c", "skipped": False}]}
+    assert len(live.asked) == 1
+
+
+def test_monitor_without_step_or_finished_avoids_checkpoints_and_summaries(providers, monkeypatch):
+    class Quiet(Recorder):
+        step = finished = None
+
+    provider = providers(live=Provider(Quiet))["live"]
+    monkeypatch.setattr(monitor_providers.Feed, "summary", lambda self: pytest.fail("unused summary"))
+    monkeypatch.setattr(monitor_providers._Guarded, "_checkpoint", lambda *a: pytest.fail("unused step"))
+    EvaluationSession().evaluate(_project())
+    assert provider.given[0].calls
+
+
+def test_summary_reuses_project_digest_and_skips_unused_projection(providers, monkeypatch):
+    from os_optics.local.evaluate import Evaluation
+
+    provider = providers(live=Provider())["live"]
+    session = EvaluationSession()
+    monkeypatch.setattr(Evaluation, "identity", property(lambda self: pytest.fail("unused identity")))
+    monkeypatch.setattr(Evaluation, "requirements", lambda self: pytest.fail("unused projection"))
+    evaluation = session.evaluate(_project())
+    assert provider.given[0].summaries[0]["project_hash"] == evaluation.project.content_hash()
+    monkeypatch.setattr(EvaluationSession, "_project_hash", lambda *a: pytest.fail("already recorded"))
+    complete = session.evaluate(_project(), outputs=("complete",))
+    summary = provider.given[1].summaries[0]
+    assert summary["project_hash"] == complete.local_validation.project.project_hash.digest
+    assert summary["targets"]["met"] == 1

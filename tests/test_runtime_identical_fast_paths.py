@@ -21,7 +21,7 @@ from os_optics.math.exact_linalg import power2
 from os_optics.math.vectors import dot, matmul, matvec
 from os_optics.optics.gaussian.truncation import LEGENDRE_NEWTON_MAX_STEPS, gauss_legendre_rule
 from os_optics.optics.surfaces.geometry import PlaneBatch, support_of
-from os_optics.scene.model import ApertureG
+from os_optics.scene.model import ApertureG, InteractionG
 
 
 def _bits(x) -> bytes:
@@ -144,6 +144,7 @@ class _Plane:
         self.v_axis = np.cross(self.normal, self.u_axis)
         p1, p2 = float(rng.uniform(1.0, 30.0)), float(rng.uniform(1.0, 30.0))
         self.aperture = ApertureG(shape, p1, p2, float(rng.uniform(-2.0, 2.0)), float(rng.uniform(-2.0, 2.0)), 0.0)
+        self.interaction = InteractionG(kind="mirror")
         self.outline = None
         self.mount_margin = float(rng.uniform(0.0, 3.0))
         self.profile_edge = None

@@ -220,8 +220,7 @@ def gradient_side(bounding: bool, accounting: TraceAccounting, pk: _Packet, reti
                 location=f"material:{pk.medium}", path_id=pk.path_id, material=pk.medium, surface_ids=[face.surface_id],
                 next_surface_id=face.surface_id, pupil_rays_left=0, pupil_rays_at_side=0, pupil_rays_live=n_live,
                 envelope_sigmas=envelope, radius_mm=radius_mm,
-                suggested_action="aim the beam closer to the rod's axis, narrow it, or use a rod of larger radius so the beam "
-                                 "stays inside the rod; or read the power at a plane before the rod"))
+                suggested_action="Read the incident power at a monitor before the rod."))
         return
     n_side = int((gone & side).sum())
     p_in = pk.chief_power()
@@ -253,8 +252,7 @@ def gradient_side(bounding: bool, accounting: TraceAccounting, pk: _Packet, reti
         location=f"material:{pk.medium}", path_id=pk.path_id, material=pk.medium, surface_ids=[face.surface_id],
         next_surface_id=face.surface_id, pupil_rays_left=n_gone, pupil_rays_at_side=n_side, pupil_rays_live=n_live,
         left_fraction=n_gone / n_live, radius_mm=radius_mm, **moved,
-        suggested_action="aim the beam closer to the rod's axis, narrow it, or use a rod of larger radius so the beam "
-                         "stays inside the rod; or read the power at a plane before the rod"))
+        suggested_action="Read the incident power at a monitor before the rod."))
 
 
 def gradient_segments(pk: _Packet, leg: gradient.Legs | gradient.AxialLegs | gradient.CombinedLegs, profile: RodProfile,
@@ -309,7 +307,7 @@ def gradient_gaussian(cfg: NumericalConfig, pk: _Packet, profile: RodProfile, gr
     bx_out = carried(g0.bx)
     transfer = gradient_transfer(profile, grin, p_in, d_in, g0.bx, g0.by, exit_point, exit_d, bx_out)
     if transfer is None:
-        return g0.invalidated(ErrorCode.GAUSSIAN_LARGE_AOI, "the beam meets a gradient-index rod's end face near grazing")
+        return g0.invalidated(ErrorCode.GAUSSIAN_LARGE_AOI, "the beam meets a gradient-index rod's end face near grazing", gaussian_check="GRIN_GRAZING")
     jac, bx, by, bx_out = transfer
     coupling = max(abs(jac[i, j]) for i, j in ((0, 1), (0, 3), (1, 0), (1, 2), (2, 1), (2, 3), (3, 0), (3, 2)))
     scale = max(1.0, float(np.max(np.abs(jac))))
@@ -329,7 +327,7 @@ def gradient_gaussian(cfg: NumericalConfig, pk: _Packet, profile: RodProfile, gr
         mx_out = carried(mx)
         transfer = gradient_transfer(profile, grin, p_in, d_in, mx, my, exit_point, exit_d, mx_out)
         if transfer is None:
-            return g0.invalidated(ErrorCode.GAUSSIAN_LARGE_AOI, "the beam meets a gradient-index rod's end face near grazing")
+            return g0.invalidated(ErrorCode.GAUSSIAN_LARGE_AOI, "the beam meets a gradient-index rod's end face near grazing", gaussian_check="GRIN_GRAZING")
         jac, bx, by, bx_out = transfer
         coupling = max(abs(jac[i, j]) for i, j in ((0, 1), (0, 3), (1, 0), (1, 2), (2, 1), (2, 3), (3, 0), (3, 2)))
         if coupling > cfg.gaussian_astig_align_tol * max(1.0, float(np.max(np.abs(jac)))):
@@ -349,7 +347,8 @@ def gradient_gaussian(cfg: NumericalConfig, pk: _Packet, profile: RodProfile, gr
         a, b, c, d = jac[k, k], jac[k, 2 + k] / n_in, n_out * jac[2 + k, k], n_out * jac[2 + k, 2 + k] / n_in
         if abs(a * d - b * c - 1.0) > GRADIENT_SYMPLECTIC_TOL:
             return g0.invalidated(ErrorCode.GAUSSIAN_LARGE_AOI, "the gradient-index rod's first-order transfer about the chief ray "
-                                  f"is not resolved (determinant {a * d - b * c:.6g})")
+                                  f"is not resolved (determinant {a * d - b * c:.6g})", gaussian_check="GRIN_TRANSFER",
+                                  transfer_determinant=a * d - b * c, determinant_tolerance=GRADIENT_SYMPLECTIC_TOL)
         reduced = q / n_in
         qs.append(n_out * (a * reduced + b) / (c * reduced + d))
     by_out = np.cross(exit_d, bx_out)
@@ -491,8 +490,7 @@ class GradientPropagation:
         if 0 in met:
             return gradient_refusal(self.paths, self.accounting,
                 pk, f"light travelling in the gradient-index medium {pk.medium} meets {met[0]} inside it: only the rod's end faces "
-                "are traced in a gradient-index medium, so the light stops there", f"surface:{met[0]}", surface_id=met[0],
-                suggested_action="place elements and observation planes outside the rod's volume")
+                "are traced in a gradient-index medium, so the light stops there", f"surface:{met[0]}", surface_id=met[0])
         for ray in met:
             retired[ray] = True
         if self.paths.recorder is not None and bool(retired.any()):

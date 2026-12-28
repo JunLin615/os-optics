@@ -94,10 +94,8 @@ def test_the_review_case_two_coherent_beams_at_plus_and_minus_2_deg_do_not_verif
     a = math.sqrt(surface.hits[0].peak_irradiance_W_per_cm2)
     worst = _worst_over_phase(a, a, math.sin(2.0 * THETA) ** 2)
     assert worst == pytest.approx(0.99878, abs=1e-5)
-    assert polarization.message == ("polarization: mutually coherent beams of A, B in different polarization states meet "
-                                    "M/face; their combined state depends on their relative phase, and up to "
-                                    f"{100.0 * worst:.3g} % of their light may be outside the rating's linear polarization "
-                                    "(tolerance 1 %)")
+    assert polarization.share == pytest.approx(worst)
+    assert polarization.quantity == "peak" and polarization.share_source_ids == ("A", "B")
     assert comparison.exposure_upper_bound is not None  # (the exposure itself is still reported)
     (target,) = result.targets
     assert (target.status.value, target.issue_codes) == ("UNKNOWN", ("POWER_RATING_CONDITIONS_NOT_VERIFIED",))
@@ -108,7 +106,9 @@ def test_the_relative_jones_phase_does_not_matter_the_model_leaves_it_open():
     not fix the relative phase of mutually coherent beams, so every phase counts."""
     with_phase = _compared(run(_mirror_project(_jones(THETA), _jones(-THETA, math.pi - 2.0 * THETA), "LINEAR")))[2]
     without = _compared(run(_mirror_project(_jones(THETA), _jones(-THETA), "LINEAR")))[2]
-    assert with_phase == without
+    assert with_phase.share == pytest.approx(without.share, abs=1e-12)
+    assert with_phase.beam_share == pytest.approx(without.beam_share, abs=1e-12)
+    assert with_phase.model_dump(exclude={"share", "beam_share"}) == without.model_dump(exclude={"share", "beam_share"})
 
 
 def test_the_same_beams_mutually_incoherent_still_verify_a_linear_rating():
@@ -117,8 +117,7 @@ def test_the_same_beams_mutually_incoherent_still_verify_a_linear_rating():
     result = run(_mirror_project(_jones(THETA), _jones(-THETA, math.pi - 2.0 * THETA), "LINEAR", group=None))
     _, comparison, polarization = _compared(result)
     assert polarization.state == "VERIFIED" and comparison.status == "WITHIN_RATING"
-    assert polarization.message == ("polarization: linear along one common axis at every beam here (largest share outside it "
-                                    f"{100.0 * math.sin(2.0 * THETA) ** 2:.3g} %)")
+    assert polarization.beam_share == pytest.approx(math.sin(2.0 * THETA) ** 2)
     assert result.targets[0].status.value == "PASS"
 
 
@@ -140,7 +139,7 @@ _GHOSTS = {
     "CIRCULAR": (JonesVector.elliptical(0.0, -30.0), 0.5 * (1.0 - math.sin(math.radians(60.0)))),
 }
 _TEXT = {"LINEAR": "linear along one common axis", "S": "s-polarized", "P": "p-polarized", "CIRCULAR": "circular"}
-_WANTED = {"LINEAR": "linear", "S": "s-polarized", "P": "p-polarized", "CIRCULAR": "circular"}
+
 
 
 @pytest.mark.parametrize("condition", ["LINEAR", "S", "P", "CIRCULAR"])
@@ -154,8 +153,7 @@ def test_equal_coherent_beams_in_slightly_different_states_are_not_verifiable(co
     assert (polarization.state, polarization.reason) == ("NOT_VERIFIABLE", "COHERENT_STATE_UNDETERMINED"), polarization.message
     a = math.sqrt(surface.hits[0].peak_irradiance_W_per_cm2)
     worst = _worst_over_phase(a, a, f)
-    assert f"up to {100.0 * worst:.3g} % of their light may be outside the rating's {_WANTED[condition]} polarization" in (
-        polarization.message)
+    assert polarization.beam_share == pytest.approx(worst)
     assert comparison.status == "CONDITIONS_NOT_VERIFIED" and result.targets[0].status.value == "UNKNOWN"
 
 
@@ -174,9 +172,7 @@ def test_a_dominant_beam_with_a_weak_coherent_ghost_of_another_state_is_verified
     a, b = (math.sqrt(h.peak_irradiance_W_per_cm2) for h in sorted(surface.hits, key=lambda h: -h.incident_power_W))
     worst = _worst_over_phase(a, b, f)
     assert worst < 1e-4
-    assert polarization.message == (f"polarization: {_TEXT[condition]} here: the mutually coherent beams of A, B, in different "
-                                    f"states, have at most {100.0 * worst:.3g} % of their light outside it whatever their "
-                                    "relative phase")
+    assert polarization.beam_share == pytest.approx(worst)
     assert (comparison.conditions_match, comparison.status, result.targets[0].status.value) == (True, "WITHIN_RATING", "PASS")
 
 
@@ -276,7 +272,7 @@ def test_coherent_beams_of_different_profiles_never_verify_a_polarization_their_
     assert comparison.status in ("CONDITIONS_MISMATCH", "CONDITIONS_NOT_VERIFIED")
     assert result.targets[0].status.value == "UNKNOWN"
     if rating_polarization == "S" and not wide:
-        assert polarization.state == "DIFFERS" and "at the centre of the beam of B" in polarization.message
+        assert polarization.state == "DIFFERS" and polarization.share_source_ids == ("B",)
     elif polarization.state == "NOT_VERIFIABLE" and polarization.reason == "COHERENT_STATE_UNDETERMINED":
         assert "with different footprints" in polarization.message
 

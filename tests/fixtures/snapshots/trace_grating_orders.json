@@ -17,7 +17,7 @@
     "worst_surface_id": null
    }
   ],
-  "model": "chief-ray packet power and paraxial Gaussian beam at each surface hit: peak irradiance 2P/(pi w_x w_y) in the transverse plane (x cos(AOI) on the surface; P the average power, so for a pulsed source the spatial peak of the average irradiance), P/d, peak fluence 2E/(pi w_x w_y) with E = P / repetition rate (one pulse's); light of different lines or coherence groups adds, in a peak fluence the lines of one source along one path (one pulse), while pulses of different sources or paths need not arrive together and the lower bound is the strongest pulse's; mutually coherent beams (one coherence group and line, from either side: a standing wave) add their fields with open phases: between max(0, sqrt(v_k) - sum sqrt(v_j))^2 and sum v + 2 sum gamma sqrt(v_i v_j) (gamma the largest degree of coherence over the surface from the declared coherence length, else 1; a pulse train coherent again at multiples of its period length); upper bounds at the beams' peaks, lower bounds at the traced beams' centres and a traced beam's mean over a window on its area, which light of unknown place lowers only by what its power can take away there (in P/d, as Gaussian beams crossing the surface from one side, by the strip each covers); incident power a flux (no cross term between the two sides); a J/cm2 or W/cm2 rated value is a threshold for the peak exposure as its stated definition gives it (a peak value: the value; the total over the 1/e^2 area of a Gaussian test beam: twice it) and no threshold when the rating does not state it, a typical value no threshold; with power ratings, light the trace does not follow is followed to the surfaces and bounds the exposure, and light left out as negligible or of unknown fate of known power adds a field of at most the amplitude of its diffraction limit 2 pi n^2 P / lambda^2 (P = (sum of the square roots of its pieces' powers)^2: they are mutually coherent) times the most its open paths' crossings bring onto a surface or across a plane, sqrt(2) m sum_{j=0}^{N} a_j, at least 2 (m the meetings after each number of reflections, from either side: 1 on a lens or a refracting surface between different media, on any other surface as often per straight leg between two reflections as a straight line meets it -- once a plane, twice a sphere or a conic, an asphere by the degree of its sag; a_j the most field of its pieces after j reflections, from different sequences of the N surfaces that may reflect it, added in phase: the smaller of the sum over those sequences of the products of m_s sqrt(R_s) and the square root of their number times the power they share), and times the factor of the returns between two surfaces facing each other, which leave them toward every surface (followed deeper where that decides a comparison; light at the interaction limit, and a pair whose gain bound is 1, bound nothing: a pair's surface and every other then has no upper bound and the run names each with EXPOSURE_BOUND_WITHHELD, which changes no bound, target or status; a coating whose record states an air-equivalent angle range is read, from a medium denser than air, at the air-equivalent angles asin(n sin(theta)) of the left-out light's own bounded extent on its way to its next reflection, and the surface and a pair that refusal leaves at a gain bound of 1 have no exposure upper bound where that extent leaves the record's range or has no real air-equivalent angle, a plane's power bound keeping the record's stated value); closed returns through three or more surfaces of separate elements (a ring, a folded or coupled cavity, a periscope's windows through its folds) and stacks of parallel planes are screened: a stack keeps an all-orders series of its returns where one converges, and a possible return without one leaves every surface it may reach without an upper bound (EXPOSURE_BOUND_WITHHELD); the internal folds of a plane-faced solid (a cube's diagonal and faces, a penta prism's mirrors, total internal reflection there) counted: its certified closed walks add to the open paths' count, and a solid without a certified sum of them is a closed return, as is a plane-faced solid the fold analysis does not take (two or more media, a crystal, faces that bound no one convex body) whose faces may close a fold; no bound on the faces of a curved lens body in which left-out light, followed as sampled rays through at most two reflections at lens faces, meets a face beyond its critical angle or passes a face twice before its next reflection (EXPOSURE_BOUND_WITHHELD); not counted: such light reflected more often, the parts below 1 % of a branch's power that mirrors, splitters and plane faces turn. A wedge that may return light by total internal reflection or a tilted stack without a certified sum is a closed return; coherence from the group delay; no thermal or damage model",
+  "model": "chief-ray packet power and paraxial Gaussian beam at each surface hit: peak irradiance 2P/(pi w_x w_y) in the transverse plane (x cos(AOI) on the surface; P the average power, so for a pulsed source the spatial peak of the average irradiance), P/d, peak fluence 2E/(pi w_x w_y) with E = P / repetition rate (one pulse's); light of different lines or coherence groups adds, in a peak fluence the lines of one source along one path (one pulse), while pulses of different sources or paths need not arrive together and the lower bound is the strongest pulse's; mutually coherent beams (one coherence group and line, from either side: a standing wave) add their fields with open phases: between max(0, sqrt(v_k) - sum sqrt(v_j))^2 and sum v + 2 sum gamma sqrt(v_i v_j) (gamma the largest degree of coherence over the surface from the declared coherence length, else 1; a pulse train coherent again at multiples of its period length); upper bounds at the beams' peaks, lower bounds at the traced beams' centres and a traced beam's mean over a window on its area, which light of unknown place lowers only by what its power can take away there (in P/d, as Gaussian beams crossing the surface from one side, by the strip each covers); incident power a flux (no cross term between the two sides); a J/cm2 or W/cm2 rated value is a threshold for the peak exposure as its stated definition gives it (a peak value: the value; the total over the 1/e^2 area of a Gaussian test beam: twice it) and no threshold when the rating does not state it, a typical value no threshold; with power ratings, light the trace does not follow is followed to the surfaces and bounds the exposure, and light left out as negligible or of unknown fate of known power adds a field of at most the amplitude of its diffraction limit 2 pi n^2 P / lambda^2 (P = (sum of the square roots of its pieces' powers)^2: they are mutually coherent) times the most its open paths' crossings bring onto a surface or across a plane, sqrt(2) m sum_{j=0}^{N} a_j, at least 2 (m the meetings after each number of reflections, from either side: 1 on a lens or a refracting surface between different media, on any other surface as often per straight leg between two reflections as a straight line meets it -- once a plane, twice a sphere or a conic, an asphere by the degree of its sag; a_j the most field of its pieces after j reflections, from different sequences of the N surfaces that may reflect it, added in phase: the smaller of the sum over those sequences of the products of m_s sqrt(R_s) and the square root of their number times the power they share), and times the factor of the returns between two surfaces facing each other, which leave them toward every surface (followed deeper where that decides a comparison; light at the interaction limit, and a pair whose gain bound is 1, bound nothing: a pair's surface and every other then has no upper bound and the run names each with EXPOSURE_BOUND_WITHHELD, which changes no bound, target or status; a coating whose record states an air-equivalent angle range is read, from a medium denser than air, at the air-equivalent angles asin(n sin(theta)) of the left-out light's own bounded extent on its way to its next reflection, and the surface and a pair that refusal leaves at a gain bound of 1 have no exposure upper bound where that extent leaves the record's range or has no real air-equivalent angle, a plane's power bound keeping the record's stated value); closed returns through three or more surfaces of separate elements (a ring, a folded or coupled cavity, a periscope's windows through its folds) and stacks of parallel planes are screened: a stack keeps an all-orders series of its returns where one converges, and a possible return without one leaves every surface it may reach without an upper bound (EXPOSURE_BOUND_WITHHELD); the internal folds of a plane-faced solid (a cube's diagonal and faces, a penta prism's mirrors, total internal reflection there) counted: its certified closed walks add to the open paths' count, and a solid without a certified sum of them is a closed return, as is a plane-faced solid the fold analysis does not take (two or more media, a crystal, faces that bound no one convex body) whose faces may close a fold; no bound on the faces of a curved lens body in which left-out light, followed as sampled rays through at most two reflections at lens faces, meets a face beyond its critical angle or passes a face twice before its next reflection (EXPOSURE_BOUND_WITHHELD); further lens reflections are outside the screen. Weak turns at mirrors, splitters and plane faces are followed. An unfinished walk withholds lens bounds. A wedge that may return light by total internal reflection or a tilted stack without a certified sum is a closed return; coherence from the group delay; no thermal or damage model",
   "surfaces": [
    {
     "complete": false,
@@ -1227,13 +1227,13 @@
     "wavelength_nm": 633.0
    },
    "status": "UNKNOWN",
-   "suggested_action": "send purely TE or purely TM light to the grating to keep the order's polarization known"
+   "suggested_action": null
   }
  ],
  "layout": null,
  "manifest": {
   "design_projection_hash": "bca2436208e75e035f54c3109d89e7885de89928d6605269503445e077fe6b72",
-  "input_hash_identity_masked": "0e166b7cfd704f26462b1ad8c5ef69463ed0cb3a21344b9e192ffbcefb972a41",
+  "input_hash_identity_masked": "60688183d2461728dca4895c1b823a986b1a58bc9e2f97e093b23a036a7ce21a",
   "manifest_version": "1.0.0",
   "model_scope": [
    "geometric_optics_3d: plane, sphere and sag surfaces (conic, even asphere, cylinder, off-axis sections), reflection, Snell refraction, TIR, ideal thin lens, apertures, grating order directions (vector grating equation)",
@@ -1289,7 +1289,7 @@
    "ray_geometry": "1.3",
    "surface_scatter": "1.0"
   },
-  "numerical_config_version": "1.7.0",
+  "numerical_config_version": "1.8.0",
   "numerical_tolerances": {
    "antiparallel_tol": 1e-12,
    "aperture_edge_tol_mm": 1e-09,
@@ -1356,12 +1356,22 @@
    "lm_residual_tol": 1e-06,
    "lm_scaling_floor": 1e-12,
    "lm_step_tol": 1e-12,
+   "max_deeper_passes": 4.0,
+   "max_density_lines": 256.0,
+   "max_density_rows": 4096.0,
+   "max_emitter_samples": 65536.0,
    "max_interactions_per_path": 64.0,
    "max_interference_pairs": 256.0,
+   "max_lower_boxes": 1500000.0,
    "max_mesh_patches": 1024.0,
+   "max_path_boxes": 96000000.0,
    "max_paths": 512.0,
+   "max_region_boxes": 600000.0,
    "max_return_analysis_work": 4000000.0,
    "max_scatter_origins": 64.0,
+   "max_source_grid_samples": 256.0,
+   "max_speckle_grid_samples": 1024.0,
+   "max_speckle_realizations": 256.0,
    "max_trace_steps": 2048.0,
    "moving_envelope_rotation_samples": 9.0,
    "negligible_power_fraction": 1e-09,
@@ -1399,7 +1409,7 @@
   "prng_id": null,
   "project_hash_identity_masked": "7ea36b0810f801eed0070ea5cb44125bb823835e3e8748510eb52784057f32ed",
   "random_seed": null,
-  "result_hash": "7428c8ed169381957edaf5f3f8c1a1fc461d3fa49f19960759d1e8567739a742",
+  "result_hash": "e7c8d2c172b08ab4788996de22512a6f65c66e064d79a7f370d3f282a0e271b6",
   "trace_hash": "b0292a3ff16c1fc795bfd73fd8bba1c477cf3b3e0629ca514470f3e4796622b4",
   "warnings": []
  },
@@ -1475,7 +1485,7 @@
        "wavelength_nm": 633.0
       },
       "geometric_length_mm": 130.5560144244644,
-      "optical_path_length_mm": null,
+      "optical_path_length_mm": 130.5560144244644,
       "path_id": "S#0.0",
       "phase_rad": null,
       "polarization": null,
@@ -1565,6 +1575,19 @@
       -5.802587139205789,
       0.0
      ],
+     "value_basis": {
+      "beam.optical_path_length_mm": {
+       "assumed": [
+        {
+         "at": [
+          "G/grating:grating_order_-1:-"
+         ],
+         "input": "THIN_ELEMENT_PATH"
+        }
+       ],
+       "kind": "ESTIMATE"
+      }
+     },
      "within_acceptance": null
     },
     {
@@ -1636,7 +1659,7 @@
        "wavelength_nm": 633.0
       },
       "geometric_length_mm": 130.0,
-      "optical_path_length_mm": null,
+      "optical_path_length_mm": 130.0,
       "path_id": "S#0.1",
       "phase_rad": null,
       "polarization": null,
@@ -1725,6 +1748,19 @@
       0.0,
       0.0
      ],
+     "value_basis": {
+      "beam.optical_path_length_mm": {
+       "assumed": [
+        {
+         "at": [
+          "G/grating:grating_order_+0:-"
+         ],
+         "input": "THIN_ELEMENT_PATH"
+        }
+       ],
+       "kind": "ESTIMATE"
+      }
+     },
      "within_acceptance": null
     },
     {
@@ -1796,7 +1832,7 @@
        "wavelength_nm": 633.0
       },
       "geometric_length_mm": 130.5560144244644,
-      "optical_path_length_mm": null,
+      "optical_path_length_mm": 130.5560144244644,
       "path_id": "S#0.2",
       "phase_rad": null,
       "polarization": null,
@@ -1885,6 +1921,19 @@
       5.802587139205789,
       0.0
      ],
+     "value_basis": {
+      "beam.optical_path_length_mm": {
+       "assumed": [
+        {
+         "at": [
+          "G/grating:grating_order_+1:-"
+         ],
+         "input": "THIN_ELEMENT_PATH"
+        }
+       ],
+       "kind": "ESTIMATE"
+      }
+     },
      "within_acceptance": null
     }
    ],
@@ -2031,7 +2080,7 @@
        "wavelength_nm": 633.0
       },
       "geometric_length_mm": 222.22405769785757,
-      "optical_path_length_mm": null,
+      "optical_path_length_mm": 222.22405769785757,
       "path_id": "S#0.0.0",
       "phase_rad": null,
       "polarization": null,
@@ -2127,6 +2176,20 @@
       -23.210348556823156,
       0.0
      ],
+     "value_basis": {
+      "beam.optical_path_length_mm": {
+       "assumed": [
+        {
+         "at": [
+          "G/grating:grating_order_-1:-",
+          "H/grating:grating_order_+0:-"
+         ],
+         "input": "THIN_ELEMENT_PATH"
+        }
+       ],
+       "kind": "ESTIMATE"
+      }
+     },
      "within_acceptance": null
     },
     {
@@ -2198,7 +2261,7 @@
        "wavelength_nm": 633.0
       },
       "geometric_length_mm": 220.0,
-      "optical_path_length_mm": null,
+      "optical_path_length_mm": 220.0,
       "path_id": "S#0.1.0",
       "phase_rad": null,
       "polarization": null,
@@ -2294,6 +2357,20 @@
       0.0,
       0.0
      ],
+     "value_basis": {
+      "beam.optical_path_length_mm": {
+       "assumed": [
+        {
+         "at": [
+          "G/grating:grating_order_+0:-",
+          "H/grating:grating_order_+0:-"
+         ],
+         "input": "THIN_ELEMENT_PATH"
+        }
+       ],
+       "kind": "ESTIMATE"
+      }
+     },
      "within_acceptance": null
     },
     {
@@ -2365,7 +2442,7 @@
        "wavelength_nm": 633.0
       },
       "geometric_length_mm": 222.22405769785757,
-      "optical_path_length_mm": null,
+      "optical_path_length_mm": 222.22405769785757,
       "path_id": "S#0.2.0",
       "phase_rad": null,
       "polarization": null,
@@ -2461,6 +2538,20 @@
       23.210348556823156,
       0.0
      ],
+     "value_basis": {
+      "beam.optical_path_length_mm": {
+       "assumed": [
+        {
+         "at": [
+          "G/grating:grating_order_+1:-",
+          "H/grating:grating_order_+0:-"
+         ],
+         "input": "THIN_ELEMENT_PATH"
+        }
+       ],
+       "kind": "ESTIMATE"
+      }
+     },
      "within_acceptance": null
     }
    ],

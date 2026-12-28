@@ -930,8 +930,94 @@ def write_report(args: argparse.Namespace, report: dict, text: str) -> None:
     print(text)
 
 
+def analysis_calls(gauss):
+    """Small analysis workloads, sharing the regression suite's explicit inputs. Setup is outside the timer."""
+    sys.path.insert(0, str(HERE.parents[1] / "tests"))
+    try:
+        import cold_stop_cases as cold
+        import sensor_imaging_cases as sensor
+        import test_cavity_analysis as cavity
+        import test_detector_response as detector
+        import test_focal_field as focus
+        import test_modulator_run as modulator
+        import test_pupil_field as pupil
+        import test_thermal_sweep as thermal
+        from through_focus_cases import COARSE
+    finally:
+        sys.path.pop(0)
+
+    from os_optics.results.cold_stop import cold_stop
+    from os_optics.results.sensor_imaging import sensor_imaging
+
+    field = identified_session().evaluate(coherent_field_project()).results()
+    dmd = modulator.native_project("modulator.dmd_tilt", modulator.DMD_PARAMETERS,
+                                   {"kind": "UNIFORM", "content": "BINARY", "value": "1"})
+    device = identified_session().evaluate(dmd).results()
+    singlet = thermal.singlet_project()
+    temperatures = thermal.request((0.0, 20.0, 60.0), "L", expansion={"material_cte_per_K": {thermal.CROWN: thermal.CTE[thermal.CROWN]},
+                                                                    "mount_cte_per_K": thermal.BARREL})
+    mirrors = cavity.two_mirror_cavity("100", "100", 50.0)
+    sensor_lens = sensor.asymmetric()
+    sensor_request = sensor.ask((0, 0), (5, 0), samples=(33, 65))
+    irradiance = detector.uniform_map(0.001)
+    return {
+        "imaging": lambda: gauss.imaging("image", COARSE),
+        "through_focus_imaging": lambda: gauss.through_focus_imaging("image", {"focus_offsets_mm": [-0.04, 0, 0.04], "imaging": COARSE}),
+        "sensor_imaging": lambda: sensor_imaging(sensor_lens, sensor_request),
+        "cold_stop": lambda: cold_stop(cold.dewar(), cold.ask()),
+        "ghosts": lambda: gauss.ghosts("image", {"convergence": False}),
+        "field": lambda: field.field("P"),
+        "focal_field": lambda: focus.focal_field(focus.request(output={"samples": 9})),
+        "modulator_field": lambda: device.modulator_field("M", {"output": {"kind": "ORDERS", "period_px": [1, 1], "max_order": 1}}),
+        "pupil_field": lambda: pupil.pupil_field(pupil.request(pixels=64, fft=256)),
+        "irradiance_map": lambda: field.irradiance_map("P", samples=41),
+        "detector_response": lambda: detector.detector_response(irradiance, detector.FULL),
+        "cavity": lambda: cavity.cavity_analysis(mirrors, {"components": ["M1", "M2"], "wavelength_nm": 1064.0}),
+        "paraxial": lambda: thermal.paraxial_analysis(singlet, {"components": ["L"], "wavelength_nm": thermal.WAVELENGTH}),
+        "thermal": lambda: thermal.thermal_sweep(singlet, temperatures),
+    }
+
+
+def descriptor_costs(repeats: int) -> dict:
+    """Wall milliseconds per selection (including required work), analysis on a prepared input, or write."""
+    from os_optics.evaluation.capabilities import LOCAL, PRESETS, level_capabilities
+    from os_optics.local import json_api
+
+    json_api.install_catalog((HERE.parents[1] / "tests/fixtures/catalog/test_optical_catalog.v2.json").read_bytes())
+    discovery = len(json.dumps(json_api.capabilities()).encode())
+    gauss = document("double_gauss")
+    project = identified_session().evaluate(gauss, outputs="complete")
+    rows = {}
+
+    def add(name, samples):
+        rows[name] = spread([1000 * s for s in samples])
+        print(name, rows[name]["median"], file=sys.stderr, flush=True)
+
+    for name, call in analysis_calls(project.results()).items():
+        samples = []
+        for _ in range(repeats):
+            seconds, value, _ = timed(call)
+            if isinstance(value, dict) and value.get("status") == "UNAVAILABLE":
+                raise MismatchError(f"{name} unavailable: {value.get('reason')}")
+            samples.append(seconds)
+        add(name, samples)
+    add("run_files", write_seconds(project.run(), repeats))
+    for name in (*[row.id for row in level_capabilities(LOCAL)], *PRESETS):
+        candidate = document("emitter") if name == "secondary_rays" else gauss
+        samples = []
+        for _ in range(repeats):
+            session = identified_session()
+            seconds, value, _ = timed(lambda: session.evaluate(candidate, outputs=(name,)))
+            if name not in PRESETS and name not in value.executed:
+                raise MismatchError(f"{name} did not execute")
+            samples.append(seconds)
+        add(name, samples)
+    return {"capabilities_bytes": discovery, "milliseconds": rows}
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    parser.add_argument("--costs", action="store_true", help="measure descriptor costs only (test extra required)")
     parser.add_argument("--repeats", type=int, default=5)
     parser.add_argument("--fixtures", default=",".join(FIXTURES))
     parser.add_argument("--candidates", default=str(CANDIDATES), help="the candidate sets (default: benchmarks/evaluation/candidates.json)")
@@ -957,6 +1043,12 @@ def main(argv: list[str] | None = None) -> int:
     fixtures = args.fixtures.split(",")
     if args.repeats < 1:
         parser.error("--repeats must be positive")
+    if args.costs:
+        report = descriptor_costs(args.repeats)
+        lines = [f"capabilities() bytes: {report['capabilities_bytes']}", "", "| selection | median ms |", "|---|---:|"]
+        lines.extend(f"| {name} | {s['median']:.3f} |" for name, s in report["milliseconds"].items())
+        write_report(args, report, "\n".join(lines))
+        return 0
     if args.compare:
         if args.analyses or args.analyses_only or args.before or args.exercise_stops:
             parser.error("--compare benchmarks fixture evaluations only")

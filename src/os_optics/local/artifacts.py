@@ -281,8 +281,8 @@ def ray_data_problems(ray_data: Any, result: ValidationResult) -> tuple[str, ...
 
     if not isinstance(ray_data, dict):
         return ("the ray data is not a JSON object",)
-    if ray_data.get("schema") != RAY_DATA_SCHEMA or ray_data.get("schema_version") != RAY_PATHS_VERSION:
-        return (f"the ray data is not an {RAY_DATA_SCHEMA} {RAY_PATHS_VERSION} document",)
+    if ray_data.get("schema") != RAY_DATA_SCHEMA or ray_data.get("schema_version") not in ("2.0", RAY_PATHS_VERSION):
+        return (f"the ray data is not an {RAY_DATA_SCHEMA} 2.0 or {RAY_PATHS_VERSION} document",)
     manifest = result.manifest
     problems = []
     if manifest is None:

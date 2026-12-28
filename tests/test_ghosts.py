@@ -287,9 +287,9 @@ def test_a1_like_double_gauss_lists_its_strongest_ghosts_with_focus_order_and_re
         assert bound.state is QuantityState.BOUNDED and bound.interval.kind.value == "PROVEN" and bound.interval.upper >= bound.value > 0.0
         completeness = doc.arrays[line + "completeness"]
         assert completeness["ghost_surface_meetings_with_sampled_angles"] == 0
-        # (light inside a lens starts on one face and ends on the next, so it is not said to meet the faces close behind and
-        # ahead of them: 0.20 and 0.21, against 0.25 and 0.39 while such cells were counted whole)
-        assert doc.quantity(line + "unlisted_power_upper_relative_to_line").interval.upper < 0.22
+        # The same cell can overlap several faces on its return. Charging it repeatedly gave
+        # 0.19822 on axis and 0.20533 at five degrees, even after limiting each branch to its birth power.
+        assert doc.quantity(line + "unlisted_power_upper_relative_to_line").interval.upper < (0.198 if field == "SRC" else 0.205)
     assert any(_q(doc, row, "waist_offset_x_mm", LINE).state is QuantityState.OUT_OF_MODEL_SCOPE for row in _rows(doc, LINE)
                if row["reaches_image_plane"])
     assert "PASS" not in json.dumps(doc.model_dump(mode="json", by_alias=True))
@@ -509,3 +509,10 @@ def test_a_ghost_that_bounces_at_an_element_a_finding_names_carries_its_check_on
     assert any(any(s.startswith("W2/") for s in row["bounce_surfaces"]) and row["reaches_image_plane"] for row in _rows(doc))
     assert any(not any(s.startswith("W2/") for s in row["bounce_surfaces"]) and row["reaches_image_plane"] for row in _rows(doc))
     assert {(f["code"], f["instance_id"]) for f in doc.arrays["model_scope"]} == {(AOI_OUTSIDE, "W1"), (AOI_OUTSIDE, "W2")}
+
+
+def test_raising_the_request_limit_allows_a_fifth_plate_reflection(plate):
+    report = plate.ghosts("image", {"max_bounce_order": 5, "work_limits": {"max_bounce_order": 5}})
+    (fifth,) = [row for row in _rows(report) if row["bounce_order"] == 5]
+    r = ((_nbk7(WL) - 1.0) / (_nbk7(WL) + 1.0)) ** 2
+    assert _value(report, fifth, "end_power_relative_to_line") == pytest.approx((1 - r) ** 2 * r ** 5, rel=1e-8)

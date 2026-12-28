@@ -8,6 +8,10 @@
 
 ## 阅读运行目录
 
+`project run --out-dir RUN` 完成后会替换该目录中的上一次运行。若要保留两次运行，请指定新目录。
+运行中断后，可用 `project verify RUN` 检查保存的文件，用 `results freshness RUN --project P` 与项目比对。
+详见[运行目录参考](../engine/RESULTS_AND_EXPORT.md#run-directory-replacement-and-recovery)。
+
 | 文件 | 内容 |
 | --- | --- |
 | `manifest.json` | 整体状态、目标结果、标识和文件哈希 |
@@ -116,6 +120,12 @@ os-optics results freshness run --project project.json
 针对单束光或一对光束的目标读取穿过透镜的光；若要读取透镜旁边的光，请指定其 `path_id`（光束对用 `path_id_a` 或 `path_id_b`）。
 `power_W` 和 `coherent_power_W` 目标则计入两束光。
 
+在 `ray_data.json` 中查找 `branch_kind` 为 `BESIDE` 的路径。`branch_surface_id` 标出它绕过的面。
+在完整记录中，可用该路径的 `parent_path_id` 和每条瞳面采样光线的 `ray_index` 匹配父路径中
+标记为 `NOT_FOLLOWED` 的光线。该标记仅表示父路径停止追迹，子路径继续追迹同一条采样光线。
+子路径的轴线仅作参考，因此每一步的 `chief.physical` 均为 `false`。统计表面入射光时请跳过这些点。
+旧版记录可能缺少分支信息和主光线标记。
+
 同一束光可能在多段光路上分别贡献上界。即使观测面吸收光，这些上界的合计也可能超过输入功率。
 请勿将诊断值与 `total_power_W` 相加或当作损耗。核对能量守恒请看 `results power-budget`。
 判断观测面功率时请看 `quantity_state` 和给出的上下界。功率超出模型范围，或
@@ -137,6 +147,12 @@ os-optics results freshness run --project project.json
 包括使其转向的表面（`turned_at`）以及它在该处可能产生的最大辐照度。这个上界较宽，因此即使到达的光很少，
 额定值也可能无法判定。将 `turned_at` 中的元件移出光束即可消除这部分光。
 
+表面额定值比较中的 `utilization_lower_bound` 和 `utilization_upper_bound` 分别为曝光量下界和上界除以标称额定值。
+请结合比较状态判断是否符合额定值。只有额定值明确覆盖所有光束直径和偏振态时，才能填写
+`"unrestricted_conditions": ["beam_diameter", "polarization"]`，并在 `basis` 中说明依据。
+此时，若仅有追迹中忽略的微弱光可能到达表面，且其他条件适用、曝光量上界不超过阈值，仍可判定符合额定值。
+未知条件请留空。若查表透镜后的曝光量缺少验证，`unvalidated_surfaces` 会列出相应表面。
+
 ## 退出码
 
 `project run`、`workspace run` 和 `validate` 通过 `--status-contract` 选择退出码规则；运行的
@@ -148,6 +164,9 @@ JSON 摘要在 `exit_contract` 中注明所用规则。无法修改命令行的�
 | `requirements`（默认） | 计算完成，所有已声明目标均为 `MET`（或未声明目标） | 有目标为 `UNMET` | 有目标为 `INDETERMINATE` 或 `NOT_APPLICABLE` | 计算未完成（`PARTIAL` 或 `FAILED`） |
 | `aggregate` | `PASS`、`WARNING` 或 `NOT_APPLICABLE` | `FAIL` | `UNKNOWN` | `OUT_OF_MODEL_SCOPE` |
 | `execution` | 计算完成 | 部分完成或失败 | | |
+
+如果一条光束谱线出现算术错误，引擎可保留其他谱线的结果，并报告 `PARTIAL` 和 `NUMERICAL_FAILURE`。
+被舍弃谱线的全部功率计入 `SOURCE_NOT_TRACED`，仍可能到达探测器。
 
 回返光分析达到 Project `compute_budget` 中的 `max_return_analysis_work` 时，运行报告
 `RETURN_ANALYSIS_BUDGET`：依赖该分析的上界保持 `UNKNOWN`，运行为 `PARTIAL`，因此在
@@ -161,6 +180,11 @@ JSON 摘要在 `exit_contract` 中注明所用规则。无法修改命令行的�
 `outcome.execution.budgets.exhausted_by_phase.untraced_light` 会写出探测预算所来自的 Project 限额，即
 `max_paths` 或 `max_trace_steps`。要进一步跟随鬼像光，请声明与之相关的功率目标，或使用
 `os-optics results ghosts`。
+
+Project 的 `compute_budget` 还控制光源采样。超出采样限额的输入会被拒绝。
+使用 `os-optics capabilities` 可查看每个设置的含义和预估计算开销。可调高 `max_lower_boxes`、
+`max_region_boxes` 或 `max_path_boxes`，以收紧光束到达观测面前被截获的功率界限。
+若微弱光导致功率额定值无法判定，可调高 `max_deeper_passes` 以允许更多轮探测追迹。
 
 有效请求若声明了追迹模型之外的内容，会以状态 `OUT_OF_MODEL_SCOPE` 被拒绝：在 `requirements` 和
 `aggregate` 下退出码为 3，在 `execution` 下为 1。对于不是有效请求的输入，`validate` 在任何规则下都以 1 退出。
@@ -199,6 +223,17 @@ os-optics view run
 os-optics view run --write-html view.html
 os-optics view run --snapshot shots
 ```
+
+运行 `os-optics project evaluate --describe` 可比较各项输出的计算开销，运行
+`os-optics project evaluate --describe untraced_light` 可查询单项说明。
+`description` 提供英文和简体中文说明，`cost` 列出实测耗时区间、参考毫秒数、监测阶段和基准测试命令。
+所选计算的参考耗时包含其依赖项，实际耗时会随设计和机器而变化。
+
+若只需显示光束路径及其在观测面上的光斑，可运行
+`os-optics project evaluate project.json --outputs primary_view --scene-out preview.json`。
+场景标有 `beam_scope: PRIMARY_ONLY`，不追迹扩展光源或散射光。若设计中只有扩展光源，预览中就没有光束。
+选择 `view` 可包含采样光线。两种模式下，`--glb-out` 均使用常规导出网格。
+如需较小的屏幕显示文件，可向 `json_api.optical_scene_glb(scene)` 传入 `display=True`。
 
 浏览器查看器提供预设视角、元件选择、光束显隐和中英文标签。它跟随系统的浅色或深色外观，3D 场景也一起切换；在页面地址后加 `?theme=light` 或 `?theme=dark` 可指定其一。浅色场景中每条光束保留其波长的颜色，只在需要保持清晰可读时加深。**保存 PNG** 和 `--snapshot` 始终按运行本身的图像配色绘制，与页面当前的主题无关。截图输出包含正交视图 PNG、`scene_summary.json` 和图例。
 
@@ -349,6 +384,13 @@ JSON 文档，包含各物理量的状态、区间和收敛依据、模型有效
 可用 `results rays` 查看投影后的光线。梯度折射率棒内的两轴发生耦合时，
 高斯模型没有可替代的算法。仍可查看已记录的观测面交点处的主光线和光瞳采样光线。
 
+对于有限距离的点物，在 `GAUSSIAN_BEAM` 光源模型中加入 `"point_pupil_sine": 0.4`。
+该值为物方 NA 除以物方介质折射率，须大于零且小于一。光线从光源原点沿局部 +Z 轴周围的锥内发出，
+包括边缘光线。Project 保留高斯束腰参数，但它们不决定光锥，高斯状态也不再有效。
+用 `results rays` 查看到达的光线。`launch_offset_x` 和 `launch_offset_y` 分别为横向方向余弦除以所声明的正弦值。
+光线在此坐标系下按等面积环带采样，每环取外缘。增加环数和方位采样数可检查截光结果。
+成像分析默认重新追迹整个光锥。要缩小光锥，可用 `launch_radius_beam_radii` 指定正弦半径的比例，上限为一。
+
 ```bash
 os-optics results geometric-psf run-focus --monitor focal_plane --source-id SRC \
   --wavelength-nm 780 --shape 400 600 --pixel-pitch-mm 0.015 --launch-grid 128 \
@@ -400,6 +442,23 @@ print(results.describe())
 print(results.power_budget())
 Path("arrivals.csv").write_bytes(results.export("arrivals", "csv"))
 ```
+
+## 分析计算量上限
+
+成像、离焦扫描、传感器成像、鬼像、光瞳场、焦场和采样光源场分析均接受可选的 `work_limits` 对象。各项填写正整数，只影响本次请求。
+例如，在成像请求中用 `{"launch_grid":300,"convergence":false,"work_limits":{"launch_grid":300}}` 计算一次每边 300 点的网格。
+单独提高上限不会要求发射更多光线。每个发射圆盘有 90,000 个候选点，启用收敛性检查后，加密网格另有 360,000 个候选点。
+离焦扫描须将这些选项置于 `imaging` 中，在顶层用 `work_limits.focus_offsets_mm` 指定位置数量上限。
+
+用 `os-optics schema imaging-request` 或相应请求的结构定义查看默认值与 `preflight_cost`。
+JSON API 的 `capabilities()["analysis_work_limits"]` 按请求列出这些信息。估算只针对单项操作，未计入其他缓冲区、重复计算和解释器开销。
+提高上限前请检查内存和采样要求。
+
+- 光瞳场的 `fft_size` 按轴检查，自动补零时也生效。仅一个 4098 × 16 的 complex128 平面就占 1,049,088 字节。
+  `output_points` 限制返回矩形的总点数。采样光源场分别用 `padding`、`map_points`、`field_points` 控制各项上限。
+- 焦场检查输出图的边长 `samples` 和请求的采样数 `grid_cells`、`quadrature_nodes`，自动增大采样数和加密可能使用更多点。
+  成像分析的点扩散函数加密到 `work_limits.psf_samples` 为止，该上限须为偶数。
+- 提高 `work_limits.max_bounce_order` 后可请求更多次反射。分支数可能随反射阶数呈指数增长。路径和步数预算及物理适用性检查仍生效。
 
 ## 单位与约定
 

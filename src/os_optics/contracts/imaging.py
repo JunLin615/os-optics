@@ -12,46 +12,68 @@ from typing import Annotated, Any, Literal
 
 from pydantic import Field, SerializerFunctionWrapHandler, model_serializer, model_validator
 
+from .._vendor.shared_contracts.common.work_limits import WorkLimits, limit
 from .base import StrictModel
 
 IMAGING_REQUEST_KIND = "imaging-request"
 MIN_LAUNCH_GRID = 16
-MAX_LAUNCH_GRID = 256
 MIN_PSF_SAMPLES = 16
-MAX_PSF_SAMPLES = 512
-MAX_FIELDS = 32
-MAX_FREQUENCIES = 128
 #: The search for the system's aperture grows the launch disc up to this many beam radii by default; a request states at least
 #: the disc the search starts from and at most ``LAUNCH_SEARCH_MAX_RADII``.
 LAUNCH_SEARCH_DEFAULT_RADII = 16.0
 LAUNCH_SEARCH_MIN_RADII = 2.0
 LAUNCH_SEARCH_MAX_RADII = 1024.0
 #: Options that a request names only when it uses them, so a request without them reads and hashes as it always has.
-_ADDED_OPTIONS = {"polychromatic_psf": False, "image_plane": "BEAM_NORMAL", "mtf_only": False}
+_ADDED_OPTIONS = {"work_limits": None, "polychromatic_psf": False, "image_plane": "BEAM_NORMAL", "mtf_only": False}
+
+
+class ImagingLimits(WorkLimits):
+    launch_grid: int = limit(256, "Initial rays across the launch disc.", "N² candidate sites per disc, 4N² for doubled sampling.")
+    psf_samples: int = limit(512, "Points per axis including automatic PSF refinement.", "N² map points per image.")
+    fields: int = limit(32, "Explicit source IDs.", "Repeat the trace for each selected field and line.")
+    frequencies: int = limit(128, "Explicit spatial frequencies.", "Two MTF directions per frequency and curve.")
+
+    @model_validator(mode="after")
+    def _even(self) -> ImagingLimits:
+        if self.psf_samples % 2:
+            raise ValueError("work_limits.psf_samples must be even")
+        return self
+
+
+# Keep the previous Python names as aliases of the default limits.
+MAX_LAUNCH_GRID = ImagingLimits().launch_grid
+MAX_FIELDS = ImagingLimits().fields
 
 
 class ImagingRequestV1(StrictModel):
     """The fields, sampling and output of an imaging analysis (module docstring)."""
 
-    fields: tuple[str, ...] | None = Field(None, min_length=1, max_length=MAX_FIELDS,
+    work_limits: ImagingLimits | None = Field(None, description="Override the default input size limits for this analysis.")
+
+    @property
+    def limits(self) -> ImagingLimits:
+        return self.work_limits or ImagingLimits()
+
+    fields: tuple[str, ...] | None = Field(None, min_length=1,
                                            description="Source ids of the fields. Omitted: every beam source whose light reaches the image plane.")
     wavelengths_nm: tuple[float, ...] | None = Field(None, min_length=1, description="Only these spectral lines. Omitted: every line of each field.")
     crossing_index: int | None = Field(None, ge=0, description="Which crossing of the image plane by the light (0 = first). Omitted: the last one.")
-    launch_grid: int = Field(64, ge=MIN_LAUNCH_GRID, le=MAX_LAUNCH_GRID,
+    launch_grid: int = Field(64, ge=MIN_LAUNCH_GRID,
                              description="Rays across the launch disc; the convergence check also runs twice as many per axis.")
     launch_radius_beam_radii: float | None = Field(
         None, gt=0, description="Radius of the launch disc in the source's beam radii: the pupil, when stated. Omitted: grown from 2 beam radii "
         "until the outermost grid pitch has no arrivals, then fitted to the light that passes. A partially vignetted pupil still touching "
         "the rim at max_launch_radius_beam_radii or after fitting gives PUPIL_UNDERSAMPLED. With no clipping, the analysis uses a disc "
-        "of 2 beam radii, stated as a stand-in pupil on every quantity.")
+        "of 2 beam radii, stated as a stand-in pupil on every quantity. For a point pupil the radius is a fraction "
+        "of the declared direction-cosine radius, up to one. The default covers the full cone.")
     max_launch_radius_beam_radii: float = Field(
         LAUNCH_SEARCH_DEFAULT_RADII, ge=LAUNCH_SEARCH_MIN_RADII, le=LAUNCH_SEARCH_MAX_RADII,
         description="How far the search for the system's aperture grows the launch disc, in the source's beam radii (not read when launch_radius_beam_radii is stated).")
-    psf_samples: int = Field(64, ge=MIN_PSF_SAMPLES, le=MAX_PSF_SAMPLES, description="Points per axis of the point spread function map.")
+    psf_samples: int = Field(64, ge=MIN_PSF_SAMPLES, description="Points per axis of the point spread function map.")
     psf_half_width_um: float | None = Field(
         None, gt=0, description="Half width of the point spread function map in micrometres. Omitted: sixteen Airy radii, or twice the geometric spot when that is larger.")
     frequencies_cyc_per_mm: tuple[float, ...] | None = Field(
-        None, min_length=1, max_length=MAX_FREQUENCIES, description="Spatial frequencies in cycles/mm. Omitted: 33 samples from 0 to the cut-off 2 NA / lambda (largest selected cut-off for the combined curve).")
+        None, min_length=1, description="Spatial frequencies in cycles/mm. Omitted: 33 samples from 0 to the cut-off 2 NA / lambda (largest selected cut-off for the combined curve).")
     reference: Literal["CENTROID", "CHIEF"] = Field(
         "CENTROID", description="Centre of the reference sphere and of the maps: the centroid of the traced rays on the image plane, or the source axis's ray (where that ray fell beside a clear aperture, the passing pupil ray that carries the beam's reference from there).")
     include_psf_map: bool = Field(False, description="Also return the point spread function map of every field.")
@@ -89,6 +111,8 @@ class ImagingRequestV1(StrictModel):
 
     @model_validator(mode="after")
     def _values(self) -> ImagingRequestV1:
+        self.limits.check(launch_grid=self.launch_grid, psf_samples=self.psf_samples, fields=len(self.fields or ()),
+                          frequencies=len(self.frequencies_cyc_per_mm or ()))
         if self.psf_samples % 2:
             raise ValueError("psf_samples must be even")
         if self.mtf_only and (not self.diffraction or self.include_psf_map or self.polychromatic_psf):

@@ -80,7 +80,6 @@ from .._vendor.shared_contracts.optical_design.pupil_field import (
     FileMaskV1,
     GaussianIlluminationV1,
     HandoffBeamsIlluminationV1,
-    MAX_FFT_SAMPLES,
     PupilBeamV1,
     PupilCircleV1,
     PupilFieldRequestV1,
@@ -91,7 +90,6 @@ from .._vendor.shared_contracts.optical_design.pupil_field import (
 from ..units import NM_TO_MM
 from .export import arrays_of
 from .handoff import handoff_scope, mark_document
-from .irradiance import MAX_SAMPLES
 from .quantity import (BEAM_POWER_UNKNOWN, PARAMETER_NOT_STATED, POWER_OUT_OF_MODEL_SCOPE, POWER_TAKEN_BEFORE_PLANE, UNAVAILABLE, modeled,
                        power_scope_message, stated, taken_before_message,
                        unavailable)
@@ -110,9 +108,6 @@ AIR_INDEX_TOLERANCE = 1e-3
 WAVELENGTH_TOLERANCE_NM = 1e-6
 #: Share of the window's power the default output grid holds.
 DEFAULT_ENCLOSED_FRACTION = 0.99
-#: Most points of the default output grid without target spots; with them, and of any output grid, ``MAX_OUTPUT_POINTS``.
-DEFAULT_MAX_OUTPUT_POINTS = 251001
-MAX_OUTPUT_POINTS = MAX_SAMPLES * MAX_SAMPLES
 #: Rounding step of the focal maps, relative to their peak: below it is the transform's rounding noise.
 MAP_ROUNDING = 1e-12
 #: Airy radius in units of lambda f / D (the first zero of 2 J1(x) / x).
@@ -405,7 +400,7 @@ def _file_mask(mask: FileMaskV1, mask_files: Any, shape: tuple[int, int]) -> tup
     return phase.astype(np.float64), None if amplitude is None else amplitude.astype(np.float64)
 
 
-def _field_file(illumination: FieldIlluminationV1, files: Any, shape: tuple[int, int]) -> tuple[np.ndarray, list[dict[str, Any]]]:
+def _field_file(illumination: FieldIlluminationV1, files: Any, shape: tuple[int, int]) -> tuple[np.ndarray, list[dict[str, Any]], str | None]:
     """The complex field of a ``FIELD`` illumination's file (``field_re`` + i ``field_im``, sqrt(W/mm^2)), checked like a mask file,
     and the model-scope findings of its light the file states (``model_scope_json``: ``results.field.field_npz``)."""
 
@@ -425,7 +420,11 @@ def _field_file(illumination: FieldIlluminationV1, files: Any, shape: tuple[int,
     for part, array in zip(("field_re", "field_im"), parts):
         if array is None or array.shape != shape or array.dtype.kind not in "fiu" or not np.isfinite(array).all():
             raise _Unavailable(MASK_FILE_INVALID, f"field file {name!r}: {part} must be finite numbers of shape {list(shape)} (rows, columns)")
-    return parts[0].astype(np.float64) + 1j * parts[1].astype(np.float64), _file_scope(arrays.get("model_scope_json"), name)
+    reference = arrays.get("phase_reference")
+    if reference is not None and (reference.shape != (1,) or reference[0] != UNDETERMINED_CONSTANT):
+        raise _Unavailable(MASK_FILE_INVALID, f"field file {name!r}: invalid phase_reference")
+    return (parts[0].astype(np.float64) + 1j * parts[1].astype(np.float64), _file_scope(arrays.get("model_scope_json"), name),
+            None if reference is None else UNDETERMINED_CONSTANT)
 
 
 def _file_scope(text: Any, name: str) -> list[dict[str, Any]]:
@@ -527,7 +526,7 @@ def _rounded(values: np.ndarray, largest: float | None = None) -> np.ndarray:
 
 
 def _default_half_widths(irradiance: np.ndarray, u: np.ndarray, v: np.ndarray, center: tuple[float, float], spots: list[tuple[float, float]],
-                         spot_radius: float) -> tuple[float, float]:
+                         spot_radius: float, limit: int) -> tuple[float, float]:
     """The centred box holding ``DEFAULT_ENCLOSED_FRACTION`` of the power on each axis and every spot, shrunk in both axes to the most points a default grid holds."""
 
     widths = []
@@ -542,7 +541,6 @@ def _default_half_widths(irradiance: np.ndarray, u: np.ndarray, v: np.ndarray, c
             chosen = max(chosen, abs(spot[along] - c) + SPOT_MARGIN_RADII * spot_radius)
         widths.append(chosen)
     points = (2.0 * widths[0] / float(u[1] - u[0]) + 1.0) * (2.0 * widths[1] / float(v[1] - v[0]) + 1.0)
-    limit = MAX_OUTPUT_POINTS if spots else DEFAULT_MAX_OUTPUT_POINTS
     shrink = 1.0 if points <= limit else math.sqrt(limit / points)
     return shrink * widths[0], shrink * widths[1]
 
@@ -606,6 +604,7 @@ def _pupil_field(request: PupilFieldRequestV1, mask_files: Any, handoff: Any) ->
     k = 2.0 * math.pi / wavelength_mm
     scale = wavelength_mm * f
     sampling = request.sampling
+    limits = request.limits
     nx, ny = sampling.pixel_count
     dx, dy = sampling.pitch_mm
     x = (np.arange(nx) - 0.5 * (nx - 1)) * dx
@@ -639,7 +638,7 @@ def _pupil_field(request: PupilFieldRequestV1, mask_files: Any, handoff: Any) ->
         fields = [np.where(inside, amplitude, 0.0).astype(np.complex128)]
         gaussian_radius = min(illumination.radius_mm)
     elif isinstance(illumination, FieldIlluminationV1):
-        given, scope = _field_file(illumination, mask_files, (ny, nx))
+        given, scope, phase_reference = _field_file(illumination, mask_files, (ny, nx))
         incident = float(np.sum(np.abs(given) ** 2)) * cell
         fields = [np.where(inside, given, 0.0).astype(np.complex128)]
     else:
@@ -677,8 +676,8 @@ def _pupil_field(request: PupilFieldRequestV1, mask_files: Any, handoff: Any) ->
     columns, rows = np.nonzero(lit.any(axis=0))[0], np.nonzero(lit.any(axis=1))[0]
     spans = (int(columns[-1] - columns[0]) + 1, int(rows[-1] - rows[0]) + 1)
     fft_x, fft_y = sampling.fft_size or (_next_power_of_two(2 * nx), _next_power_of_two(2 * ny))
-    if fft_x > MAX_FFT_SAMPLES or fft_y > MAX_FFT_SAMPLES:
-        raise _Unavailable(GRID_INVALID, f"pixel_count {nx} x {ny} needs a transform of {fft_x} x {fft_y} points; the most is {MAX_FFT_SAMPLES} per axis: "
+    if fft_x > limits.fft_size or fft_y > limits.fft_size:
+        raise _Unavailable(GRID_INVALID, f"pixel_count {nx} x {ny} needs a transform of {fft_x} x {fft_y} points; the most is {limits.fft_size} per axis: "
                                          "state fft_size with at least twice the illuminated span, or use a smaller grid")
     if fft_x < 2 * spans[0] or fft_y < 2 * spans[1]:
         raise _Unavailable(GRID_INVALID, f"fft_size {fft_x} x {fft_y} does not sample the focal irradiance fully: the illuminated span is {spans[0]} x "
@@ -741,7 +740,8 @@ def _pupil_field(request: PupilFieldRequestV1, mask_files: Any, handoff: Any) ->
     center = request.output.center_uv_mm
     half = request.output.half_extent_mm
     if half is None:
-        half = _default_half_widths(focal_irradiance, u, v, center, [(t["u_mm"], t["v_mm"]) for t in spot_targets], spot_radius)
+        limit = limits.output_points if spot_targets else min(limits.auto_output_points, limits.output_points)
+        half = _default_half_widths(focal_irradiance, u, v, center, [(t["u_mm"], t["v_mm"]) for t in spot_targets], spot_radius, limit)
     elif not all(h > 0.0 for h in half):
         raise _Unavailable(GRID_INVALID, "output.half_extent_mm must be two positive numbers")
     first_u, last_u = _crop_window(u, center[0], half[0])
@@ -749,8 +749,8 @@ def _pupil_field(request: PupilFieldRequestV1, mask_files: Any, handoff: Any) ->
     if last_u - first_u < 2 or last_v - first_v < 2:
         raise _Unavailable(GRID_INVALID, f"the output grid holds fewer than 2 points per axis: the focal step is {du} x {dv} mm and the window's half "
                                          f"widths are {0.5 * scale / dx} x {0.5 * scale / dy} mm")
-    if (last_u - first_u) * (last_v - first_v) > MAX_OUTPUT_POINTS:
-        raise _Unavailable(GRID_INVALID, f"the output grid holds {last_u - first_u} x {last_v - first_v} points; the most is {MAX_OUTPUT_POINTS} in all: use a smaller half_extent_mm")
+    if (last_u - first_u) * (last_v - first_v) > limits.output_points:
+        raise _Unavailable(GRID_INVALID, f"the output grid holds {last_u - first_u} x {last_v - first_v} points; the most is {limits.output_points} in all: use a smaller half_extent_mm")
     grid_u, grid_v = u[first_u:last_u], v[first_v:last_v]
     pupil_na = rim_mm / f
     field_sine = math.hypot(max(abs(float(grid_u[0])), abs(float(grid_u[-1]))), max(abs(float(grid_v[0])), abs(float(grid_v[-1])))) / f
@@ -774,6 +774,8 @@ def _pupil_field(request: PupilFieldRequestV1, mask_files: Any, handoff: Any) ->
                   "x_mm": [float(x[0]), float(x[-1])], "y_mm": [float(y[0]), float(y[-1])]},
         "mask": mask_doc, "power": ledger, "validity": validity, "quantities": quantities,
     }
+    if request.work_limits is not None:
+        doc["work_limits"] = request.work_limits.model_dump(mode="json")
     if request.output.include_mask and phase is not None:
         doc["mask"] = {**doc["mask"], "phase_rad": np.broadcast_to(phase, (ny, nx)).tolist()}
     if phase_reference is not None:

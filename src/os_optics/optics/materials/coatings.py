@@ -211,5 +211,5 @@ def _range_issue(location: str, wavelength_nm: float, aoi: Array, wl_band: tuple
         aoi_max_deg=float(np.max(aoi)) if aoi.size else 0.0,
         valid_wavelength_nm=list(wl_band),
         valid_aoi_deg=list(aoi_band),
-        suggested_action="restrict the operating wavelength/AOI or provide a coating table covering them",
+        suggested_action="Supply coating data covering the incident wavelength and angle.",
     )

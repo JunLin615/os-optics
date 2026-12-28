@@ -119,7 +119,7 @@ from .path_ids import child_path_id, root_path_id
 from .propagation import straight
 from .propagation.grin import GradientPropagation
 from .propagation.straight import StraightPropagation
-from .pupil import pupil_offsets
+from .pupil import point_pupil, pupil_offsets
 from .records import (
     BLOCKED_BACK as BLOCKED_BACK,
 )
@@ -311,6 +311,9 @@ class Tracer:
         self.include_pupil = include_pupil
         self.recorder = recorder
         self.out = TraceOutput()
+        # Only a validation beam trace can restart after a line fails. A probe or auxiliary trace still raises.
+        self.failed_line: tuple[str, int] | None = None
+        self.omitted_lines: dict[tuple[str, int], str] = {}
         # the packets waiting to be traced and the trace budget: every scheduling decision and its accounting
         # (``scheduler.py``); the tracer books the power the budget leaves untraced
         # the resolution at which beams are ordered by power, one grid for the whole run (``scheduler.order_quantum``): a
@@ -480,6 +483,16 @@ class Tracer:
         lines = [(src, j, wl, weight) for src in self.scene.sources for j, (wl, weight) in enumerate(src.spectrum)]
         for src, j, wl, weight in lines:
             self.out.inputs.append(SourceInput(src.source_id, src.owner_id, j, wl, src.power_W * weight))
+            error = self.omitted_lines.get((src.source_id, j))
+            if error is not None:
+                self._issue(make_issue(ErrorCode.NUMERICAL_FAILURE, Status.UNKNOWN,
+                                       f"source line {src.source_id}#{j} could not be traced ({error}). Its power is untraced.",
+                                       location=f"source:{src.source_id}", spectral_index=j, wavelength_nm=wl,
+                                       error=error, discarded_line=True))
+                self.out.power_flows.append(PowerFlow(SINK_SOURCE_NOT_TRACED, src.power_W * weight, src.source_id,
+                                                      j, wl, None, None, src.owner_id, ErrorCode.NUMERICAL_FAILURE.value))
+        if self.omitted_lines:
+            lines = [line for line in lines if (line[0].source_id, line[1]) not in self.omitted_lines]
         # what each line launches: one root, or one per polarization component of a partially polarized source (each with its
         # share of the line's power: ``optics/polarization/partial.py``); a fully polarized line's share is 1.0 (exact)
         launches = [(src_k, j, wl, weight * share) for src, j, wl, weight in lines for src_k, share in source_components(src)]
@@ -489,7 +502,11 @@ class Tracer:
             if not self.schedule.paths_left():
                 break
             src, j, wl, weight = launches[i]
-            roots[i] = self._root_packet(src, j, wl, weight)
+            try:
+                roots[i] = self._root_packet(src, j, wl, weight)
+            except ArithmeticError:
+                self.failed_line = (src.source_id, j)
+                raise
             if roots[i] is not None:
                 self.schedule.admit_root()
         for i, (src, j, wl, weight) in enumerate(launches):
@@ -522,7 +539,12 @@ class Tracer:
                 if self.recorder is not None:
                     self.recorder.path_dropped(pk)
                 continue
-            self._trace(pk)
+            try:
+                self._trace(pk)
+            except ArithmeticError:
+                # A generated second harmonic has the same source and an index offset by its spectrum length.
+                self.failed_line = (pk.src.source_id, pk.spectral_index % len(pk.src.spectrum))
+                raise
             if held is not None and pk.held:
                 held.update(dict.fromkeys(pk.held))
             checkpoint()  # (one more beam path traced: the run's monitor may stop it here, os_optics/run_control.py)
@@ -608,13 +630,23 @@ class Tracer:
             wavelength_nm=wavelength_nm, n=n_src, w0x=src.w0x, w0y=src.w0y, z_waist=src.z_waist,
             m2x=src.m2x, m2y=src.m2y, bx=src.e1, by=src.e2, cfg=cfg,
         ).located(src.source_id)
+        if src.point_pupil_sine is not None and gstate.valid:
+            gstate = gstate.invalidated(ErrorCode.GAUSSIAN_POINT_PUPIL, "a point pupil has no paraxial Gaussian envelope")
         if gstate.reason is not None and gstate.status is not Status.PASS:
             self._issue(make_issue(gstate.reason, gstate.status, gstate.reason_text, location=f"source:{src.source_id}",
-                                   wavelength_nm=wavelength_nm))
+                                   wavelength_nm=wavelength_nm, **gstate.issue_facts(src.source_id)))
         origin, direction = src.position, src.direction
         n_pupil = 0
         launch_spread = None
-        if self.include_pupil and gstate.valid:
+        if self.include_pupil and src.point_pupil_sine is not None:
+            offsets = point_pupil(src.ring_count, src.points_per_ring) if src.pupil_layout is None else src.pupil_layout
+            # Uniform in projected solid angle. The origin and local axes come from the composed source pose.
+            xy = offsets * src.point_pupil_sine
+            z = np.sqrt(np.maximum(0., 1. - (xy * xy).sum(axis=1, keepdims=True)))
+            n_pupil = len(xy)
+            o = np.repeat(origin[None, :], 1 + n_pupil, axis=0)
+            d = np.vstack([direction, z * direction + xy[:, :1] * src.e1 + xy[:, 1:] * src.e2])
+        elif self.include_pupil and gstate.valid:
             offs = (pupil_offsets(src.w0x, src.w0y, src.ring_count, src.points_per_ring) if src.pupil_layout is None
                     else src.pupil_layout * np.array([src.w0x, src.w0y]))  # an analysis-only layout (SourceG.pupil_layout)
             # actual beam radius at the source plane (waist may not sit at the origin)
@@ -1285,8 +1317,7 @@ class Tracer:
                                    f"{pk.wavelength_nm!r} nm light from a grating order of mixed TE and TM meets {surf.surface_id}, whose share "
                                    "depends on the polarization: the response states powers, not the relative phase of the two "
                                    "components, so its power is not known from here on and its direction is",
-                                   location=f"surface:{surf.surface_id}", path_id=pk.path_id, wavelength_nm=pk.wavelength_nm, incident_power_W=power, reason="POLARIZATION",
-                                   suggested_action="send purely TE or purely TM light to the grating to keep the order's polarization known"))
+                                   location=f"surface:{surf.surface_id}", path_id=pk.path_id, wavelength_nm=pk.wavelength_nm, incident_power_W=power, reason="POLARIZATION"))
         self._flow(pk, SINK_UNMODELLED_RESPONSE, power, surf, "grating order of unknown polarization")
         pk.jones = np.zeros_like(pk.jones)
         pk.power_bound_W, pk.polarization_open = power, False
@@ -1407,10 +1438,8 @@ class Tracer:
             reason, Status.OUT_OF_MODEL_SCOPE,
             f"the power of beam {pk.path_id} behind {surf.surface_id} is not computed, at most {power:.4g} W: {why}",
             location=f"surface:{surf.surface_id}", path_id=pk.path_id, power_upper_bound_W=power, untraced_power_W=power,
-            reason_code=reason.value, **pk.gstate.alignment_facts(surf.surface_id), **ctx,
-            suggested_action="Read numerical_context.power_upper_bound_W as a bound. For geometry at monitor crossings, "
-                             "use 'os-optics results rays RUN --path PATH_ID' on a saved run with full ray data. "
-                             "The transmitted power remains unknown."))
+            reason_code=reason.value, **pk.gstate.issue_facts(surf.surface_id), **ctx,
+            suggested_action="Read numerical_context.power_upper_bound_W and inspect the geometry with os-optics results rays RUN --path PATH_ID."))
         self._power_not_computed(pk, surf, TRUNCATED_NOT_FOLLOWED)
         return None
 
@@ -1431,7 +1460,7 @@ class Tracer:
             key = (pk.path_id, g.reason.value)
             if key not in self.power.gaussian_reported:
                 self.power.gaussian_reported.add(key)
-                details = g.alignment_facts(surf.surface_id)
+                details = g.issue_facts(surf.surface_id)
                 if g.failed_alignment is not None:
                     pk.gstate = g.located(surf.surface_id)
                     details["suggested_action"] = g.failed_alignment.suggested_action

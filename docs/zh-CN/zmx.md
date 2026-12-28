@@ -40,6 +40,10 @@ Project 取镜片两面中较大的面形终止半径作为玻璃外缘。两面
 
 ## 核对光阑与侧壁
 
+空气中的曲面光阑保留原面形，光线在与光阑边缘相交处被挡住。
+空气中的平面或曲面若有可解析的镀膜，导入时保留镀膜，不添加基底，只追迹透射支路。
+若该面是光阑，开口也用于确定入瞳。文件未给出更大的外缘时，请核对 `STOP_PLATE_SIZED` 提示的尺寸。
+
 一份处方只能标记一个 `STOP`。同一胶合界面若拆成两行且间距为零，可在任一行标记光阑。
 导入时保留标记所在行的面号，取两行中较小的清孔半径。
 
@@ -109,3 +113,15 @@ os-optics surface sag project.json --surface S1 --at 0,3,6,9,12,13.8,14.2
 
 有效项缺失、求解方式不受支持或阶次超出表达范围时，错误信息会给出原始位置。
 详见[读取规则](../engine/PRESCRIPTION_IMPORT.md#reading-zmx)与[导出报告](../engine/PRESCRIPTION_EXPORT.md)。
+
+## 导出含位姿的面表或玻璃目录
+
+运行 `os-optics project export-prescription design.json --format surface-table-json --out table.json`
+可保留偏心元件和单面反射镜的位姿。折叠系统需要各视场探测光线以相同顺序经过所有表面。
+用 `--format agf --out glasses.agf` 导出面表使用的玻璃，支持以 20 °C、101325 Pa
+空气为基准的 AGF 公式 1 至 3。详见[导出限制](../engine/PRESCRIPTION_EXPORT.md#what-is-exported)。
+
+## 读取楔形平板
+
+在两个圆形平面之间用坐标变换设置楔形平板的后表面。对于背镀反射镜，将后表面写为反射面，
+并在回程中重复入口面，保持几何与镀膜一致。详见[位置与方向](../engine/PRESCRIPTION_IMPORT.md#reading-zmx)。

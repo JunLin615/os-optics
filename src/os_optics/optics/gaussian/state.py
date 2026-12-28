@@ -79,6 +79,8 @@ class GState:
     failed_alignment_at: str | None = None
     # A valid q may still describe a clipped beam. Its magnitude and spectrum need not be Gaussian.
     truncated: bool = False
+    # Evidence for the reason travels with the beam, including forks and later power refusals.
+    reason_facts: tuple[tuple[str, float | str | None], ...] = ()
 
     # --- derived quantities (mm, rad) ------------------------------------------------------------
     def _lam_mm(self) -> float:
@@ -131,11 +133,11 @@ class GState:
         return replace(self, **changes)  # type: ignore[arg-type]
 
     def invalidated(self, code: ErrorCode, text: str, status: Status = Status.OUT_OF_MODEL_SCOPE, *,
-                    failed_alignment: GaussianAlignment | None = None) -> GState:
+                    failed_alignment: GaussianAlignment | None = None, **facts: float | str | None) -> GState:
         """No first-order state exists from here on (twisted astigmatism, a surface without usable curvature, an
         anisotropic medium, a profile that is not a beam's)."""
         return replace(self, valid=False, status=status, reason=code, reason_text=text, limit=None, passed=(),
-                       failed_alignment=failed_alignment, failed_alignment_at=None)
+                       failed_alignment=failed_alignment, failed_alignment_at=None, reason_facts=tuple(facts.items()))
 
     def twisted(self, alignment: GaussianAlignment) -> GState:
         """Keep the first refusal while the packet continues along its geometric path."""
@@ -145,12 +147,13 @@ class GState:
                                 "twisted astigmatism is outside the x/y-independent Gaussian model",
                                 failed_alignment=alignment)
 
-    def limited(self, limit: Limit, text: str) -> GState:
+    def limited(self, limit: Limit, text: str, **facts: float | str | None) -> GState:
         """An accuracy limit of the first-order model is exceeded: the state leaves the model's scope with the limit's code and
         records the failed check. A state that is already not valid keeps its own reason."""
         if not self.valid:
             return self
-        return replace(self, valid=False, status=Status.OUT_OF_MODEL_SCOPE, reason=limit.code, reason_text=text, limit=limit, passed=())
+        return replace(self, valid=False, status=Status.OUT_OF_MODEL_SCOPE, reason=limit.code, reason_text=text, limit=limit, passed=(),
+                       reason_facts=tuple(facts.items()))
 
     def located(self, at: str) -> GState:
         """Keep the first surface of a limit or a loss of alignment, also when the path branches."""
@@ -160,11 +163,24 @@ class GState:
             return self
         return replace(self, limit=replace(self.limit, at=at))
 
-    def alignment_facts(self, surface_id: str) -> dict[str, str]:
-        """A later failure to measure power can reuse the original Gaussian refusal code."""
-        if self.failed_alignment is None:
-            return {}
-        return {"failed_alignment": self.failed_alignment.value, "failed_alignment_surface_id": self.failed_alignment_at or surface_id}
+    def issue_facts(self, surface_id: str) -> dict[str, float | str | None]:
+        """Original evidence, even when a later failure to measure power reuses the refusal code."""
+        facts = dict(self.reason_facts)
+        if self.failed_alignment is not None:
+            facts.update(failed_alignment=self.failed_alignment.value,
+                         failed_alignment_surface_id=self.failed_alignment_at or surface_id)
+        if self.reason is ErrorCode.GAUSSIAN_LARGE_AOI:
+            # The same code also covers a grazing exit or an unresolved rod transfer.
+            facts.setdefault("gaussian_check", "INCIDENCE" if self.limit else "GRAZING_EXIT")
+            for key in ("aoi_deg", "gaussian_max_aoi_deg", "transfer_determinant", "determinant_tolerance"):
+                facts.setdefault(key, None)
+        if self.limit is not None:
+            if self.reason is ErrorCode.GAUSSIAN_SEVERE_TRUNCATION:
+                facts["loss_fraction"] = self.limit.observed
+            else:
+                facts[self.limit.parameter] = self.limit.observed
+                facts[self.limit.setting] = self.limit.maximum
+        return facts
 
     def within(self, limit: Limit, cfg: NumericalConfig) -> GState:
         """Note a check the valid state passed against a limit the caller set (not the Engine default)."""
@@ -251,5 +267,6 @@ def check_divergence(state: GState, cfg: NumericalConfig) -> GState:
     state = state.within(limit, cfg)
     if theta > cfg.gaussian_warn_divergence_rad and state.status is Status.PASS:
         return state.with_(status=Status.WARNING, reason=ErrorCode.GAUSSIAN_NEAR_HIGH_NA,
-                           reason_text=f"far-field half angle {theta:.4g} rad is above the warning limit")
+                           reason_text=f"far-field half angle {theta:.4g} rad is above the warning limit",
+                           reason_facts=(("far_field_half_angle_rad", theta), ("gaussian_warn_divergence_rad", cfg.gaussian_warn_divergence_rad)))
     return state

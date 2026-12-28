@@ -132,7 +132,7 @@ def _fringe_path(arrival: ArrivalResult) -> float:
     """The length whose difference between two beams gives their fringes: the optical path, or behind an element that states none
     its stand-in, which means something only against a beam that crossed the same passes (``phase_open`` decides that)."""
     length = arrival.beam.optical_path_length_mm
-    return arrival.relative_path_mm if length is None else length  # type: ignore[return-value]
+    return arrival.relative_path_mm if not arrival.ray_opl_defined else length  # type: ignore[return-value]
 
 
 def same_direction(a: ArrivalResult, b: ArrivalResult, normal: Array) -> bool:
@@ -307,7 +307,8 @@ def _phase_statement(ids: set[str], path_known: bool) -> str:
         f"The phase between beams on this plane is open: the passes {listed_passes(sorted(ids))} state no phase at this wavelength. ",
         "total_power_min_W and total_power_max_W give the coherent power's range over every phase. ",
         "The change of a beam's optical_path_length_mm between two positions of an arm gives the change of the phase. " if path_known else "",
-        "To obtain the value, state the coating's phases."))
+        "To obtain the value, state the coating's phases." if path_known else
+        "To obtain the value, model the element with its thickness and material."))
 
 
 def superpose(members: list[ArrivalResult], plane: ObservationPlaneFrame, cfg: NumericalConfig,
@@ -396,6 +397,12 @@ def superpose(members: list[ArrivalResult], plane: ObservationPlaneFrame, cfg: N
                 open_passes.update(open_pass_ids(a.group_delay_unknown_at, b.group_delay_unknown_at))
                 continue
             interference += term
+            if any(x.input is AssumedInput.UNSTATED_GROUP_DELAY_ZERO for x in pair_assumed):
+                # With no bound on delay even a stated carrier phase leaves the full complex coherence disk open.
+                reach = 2.0 * _share(a, b, sources) * abs(cross) * flux
+                below += term + reach
+                above += reach - term
+                continue
             if full and isinstance(gamma, complex) and delta == 0.0:
                 # (the other line's stated length through different group-delay dispersions: a shorter length of the
                 # unstated line moves the phase of the degree of coherence as well as its magnitude, up to ``top``, so the
@@ -421,7 +428,7 @@ def superpose(members: list[ArrivalResult], plane: ObservationPlaneFrame, cfg: N
     ranged = added + below + above + open_terms
     least = cancelled_power_W(total - below - open_terms, ranged)
     most = cancelled_power_W(total + above + open_terms, ranged)
-    path_known = all(m.beam.optical_path_length_mm is not None for m in members)
+    path_known = all(m.ray_opl_defined for m in members)
     if open_terms > 0.0 and not path_known:
         # (a cross term of open phase behind an element that states no optical path: no phase is formed, so no value; the
         # power's range over every phase)

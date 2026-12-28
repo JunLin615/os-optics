@@ -57,7 +57,7 @@ for row in report["positions"][0]["fields"]:
 
 ## 选择采样
 
-`pupil_samples` 可以填一档，也可以填最多六档，每档从 16 到 1025。在 `convergence` 中给出容差后，程序会逐档加密，数值稳定后才给出 `value`。
+默认情况下，`pupil_samples` 可以填一档，也可以填最多六档，每档从 16 到 1025。用 `work_limits.levels` 和 `work_limits.pupil_samples` 调整这两项上限。在 `convergence` 中给出容差后，程序会逐档加密，数值稳定后才给出 `value`。
 
 若只想在固定的采样密度下测量，省略 `convergence` 即可：
 
@@ -69,7 +69,7 @@ for row in report["positions"][0]["fields"]:
 若多档密度中有一档得不到读数，该档的值为 `null`，`numerical.missing` 给出原因，命令的退出码为 2。
 也可以只给出 `mtf_absolute` 或只给出 `relative_illumination_absolute`。
 
-视场方向可以任意选取，每次请求最多 512 个。不需要的计算可将 `mtf` 或 `relative_illumination` 设为 `false`。
+视场方向可以任意选取，默认每次请求最多 512 个（`work_limits.fields`）。不需要的计算可将 `mtf` 或 `relative_illumination` 设为 `false`。
 `interface_loss` 和 `bulk_loss` 决定计入哪些损耗。
 
 ## 读取结果

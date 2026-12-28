@@ -98,6 +98,7 @@ CHECK_STATUS_RGB = {
     "UNKNOWN": (0.55, 0.56, 0.6),  # grey (UNKNOWN / OUT_OF_MODEL_SCOPE check, UNKNOWN finding: not evaluated)
 }
 HIGHLIGHT_RGB = (0.98, 0.2, 0.62)
+FINDING_OUTLINE_RGB = (1.0, 0.92, 0.15)
 
 BACKGROUND_RGB = (0.965, 0.972, 0.98)
 EDGE_DARKEN = 0.38  # outline colour = class colour x this

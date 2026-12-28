@@ -125,7 +125,7 @@ class ExecutionRecord(StrictModel):
     """Did the requested calculation complete, and what does that mean for the results?
 
     ``complete`` is the direct answer for the reader who only needs one: true exactly for ``COMPLETED``.
-    ``PARTIAL``: the primary trace exhausted a budget (``budgets.exhausted_by_phase["primary"]``). A budget an auxiliary
+    ``PARTIAL``: the primary trace lost a line to arithmetic or exhausted a budget (``budgets.exhausted_by_phase["primary"]``). A budget an auxiliary
     analysis exhausted (untraced-light probes, return-light analysis, pair listing) is listed in ``budgets`` and leaves the
     execution ``COMPLETED``. A ``PARTIAL`` run still carries every value it did calculate -- a budget that ran out never
     makes a calculated quantity zero or invalid.

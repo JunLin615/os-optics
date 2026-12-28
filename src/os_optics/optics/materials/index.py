@@ -176,7 +176,7 @@ class MaterialEvaluator:
                 wavelength_nm=wavelength_nm,
                 valid_min_nm=lo,
                 valid_max_nm=hi,
-                suggested_action="use a material valid at this wavelength or supply a model covering it",
+                suggested_action="Supply dispersion data covering the incident wavelength.",
             )
         if self._refusal is not None:
             code, message, context = self._refusal

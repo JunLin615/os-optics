@@ -164,7 +164,6 @@ def test_a_customer_declares_it_without_a_product():
 
 
 @pytest.mark.parametrize("change, message", [
-    ({"plane_z_mm": "1"}, "plane_z_mm is 0"),
     ({"clear_radius_mm": "6"}, "clear_radius_mm cannot exceed"),
     ({"valid_aoi_deg": {"min_deg": "0", "max_deg": "90", "status": "SPECIFIED"}}, "below 90"),
     ({"rows": [{"wavelength_nm": "1064", "rotation_deg": "45", "transmittance": "1.2"}]}, "transmittance must lie"),

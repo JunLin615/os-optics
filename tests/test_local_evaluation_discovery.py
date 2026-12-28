@@ -267,11 +267,11 @@ def test_a_preset_is_described_by_what_it_selects_and_what_it_leaves_out():
         assert preset["leaves_out"] == [c for c in every if c not in preset["members"]]
     readings = json_api.evaluation_capabilities("readings")["preset"]
     assert readings["leaves_out"] == ["solid_check", "power_ledger", "untraced_light", "plane_bounds", "surface_exposures",
-                                      "beam_pairs", "requirements", "record", "view"]
-    assert json_api.evaluation_capabilities("complete")["preset"]["leaves_out"] == []
-    # (what the preset leaves out is what its default reply lists as not computed, and its summary names the requirements)
+                                      "beam_pairs", "requirements", "record", "primary_view", "view"]
+    assert json_api.evaluation_capabilities("complete")["preset"]["leaves_out"] == ["primary_view"]
+    # The optional primary preview is outside the scope of a complete run.
     reply = json_api.evaluate_project(_focus(), ["readings"])
-    assert [row["capability"] for row in reply["evaluation"]["not_computed"]] == readings["leaves_out"]
+    assert [row["capability"] for row in reply["evaluation"]["not_computed"]] == [c for c in readings["leaves_out"] if c != "primary_view"]
     assert "the requirements (no declared target is assessed)" in readings["summary"]
 
 
@@ -336,3 +336,27 @@ def test_a_candidate_loop_written_from_discovery_finds_the_best_lens_position():
     radius = spot(best)
     assert -6.0 < best < 6.0 and radius < spot(-6.0) and radius < spot(6.0)
     assert radius <= min(spot(best - 0.5), spot(best + 0.5))
+
+
+
+def test_discovery_includes_localized_descriptions_and_reference_costs():
+    from os_optics.evaluation.reference_costs import REFERENCE_MS, ZH_CN, cost_class
+
+    index = json_api.evaluation_capabilities()
+    rows = {row["id"]: row for group in ("capabilities", "analyses", "exports") for row in index[group]}
+    rows.update(index["presets"])
+    assert set(rows) == set(REFERENCE_MS) == set(ZH_CN)
+    for name, brief in rows.items():
+        key = "preset" if name in index["presets"] else "capability"
+        full = json_api.evaluation_capabilities(name)[key]
+        assert brief["description"] == full["description"]
+        assert full["description"]["en"] == full["summary"]
+        assert any("一" <= c <= "龥" for c in full["description"]["zh-CN"])
+        cost = full["cost"]
+        assert cost == brief["cost"]
+        assert cost["reference_ms"] > 0
+        assert cost["class"] == cost_class(cost["reference_ms"])
+        assert "bench_evaluation.py --costs" in cost["benchmark"]
+        if key == "capability":
+            assert cost["phases"] == full["phases"]
+    assert rows["untraced_light"]["cost"]["phases"] == ["untraced_light"]

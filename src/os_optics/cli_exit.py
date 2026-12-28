@@ -9,7 +9,7 @@ Under ``requirements`` it reads ``outcome.execution`` and the lists of the requi
   ``UNMET``, ``INDETERMINATE`` or ``NOT_APPLICABLE``: every assessed target is met, or the Project declares no targets;
   1 an assessed target is not met (``UNMET``); 2 an assessed target is undetermined
   (``INDETERMINATE``) or does not apply to the light it names (``NOT_APPLICABLE``), none unmet; 3 the calculation did not
-  complete (execution ``PARTIAL``: a budget stopped the beam trace; ``FAILED`` or ``CANCELLED``), a result that states
+  complete (execution ``PARTIAL``: a budget or arithmetic stopped part of the beam trace; ``FAILED`` or ``CANCELLED``), a result that states
   no execution (no ``outcome``), or a run a memory or run-file limit stopped. A budget an auxiliary analysis ran out of
   (the untraced-light probes, the return-light analysis, the beam pairs) is recorded in ``outcome.execution.budgets`` and
   on the quantities it leaves without a bound, and does not make the execution ``PARTIAL``;
@@ -72,7 +72,7 @@ STATUS_CONTRACT_HELP = (
     "requirements -- 0 the calculation completed and every declared target is met (a Project with no targets: the "
     "calculation completed), 1 a declared target is not met, 2 a declared target is undetermined or does not apply to the "
     "light it names (NOT_APPLICABLE, such as a two-beam metric on beams of different wavelengths) and none is unmet, 3 the "
-    "calculation did not complete (PARTIAL: a budget stopped the beam trace; FAILED; CANCELLED; a run a memory or run-file "
+    "calculation did not complete (PARTIAL: a budget or arithmetic stopped part of the beam trace; FAILED; CANCELLED; a run a memory or run-file "
     "limit stopped; or a result that states no execution; a budget an auxiliary analysis ran out of -- untraced-light "
     "probes, return-light analysis, beam pairs -- is recorded in outcome.execution.budgets and on the quantities it "
     "leaves without a bound, and does not make a run PARTIAL); execution -- 0 the calculation completed, 1 anything "
@@ -87,7 +87,7 @@ EXIT_CONTRACT_EPILOG = (
     "Exit codes of 'project run', 'workspace run', 'validate' and 'project evaluate' follow --status-contract (default "
     "requirements): 0 = the calculation completed and every declared target is met (or none is declared), 1 = a declared "
     "target is not met, 2 = a declared target is undetermined or does not apply, 3 = the calculation did not complete "
-    "(PARTIAL: a budget stopped the beam trace; FAILED; CANCELLED; or a run a memory or run-file limit stopped); "
+    "(PARTIAL: a budget or arithmetic stopped part of the beam trace; FAILED; CANCELLED; or a run a memory or run-file limit stopped); "
     "'project evaluate' reads the targets it "
     "assessed, and with no contract named takes execution when it assesses none; --status-contract execution: 0 = completed, 1 = anything else; "
     "--status-contract aggregate: 0 = PASS / WARNING / NOT_APPLICABLE, 1 = FAIL, 2 = UNKNOWN or a stopped run, 3 = "

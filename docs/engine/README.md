@@ -232,7 +232,7 @@ render_snapshots(run.artifacts.directory, "shots")           # iso / top / front
 ### Read the result
 
 A run answers four questions in four places. **Did the calculation complete?** `outcome.execution` (`COMPLETED`, or
-`PARTIAL` when a budget stopped the beam trace, `FAILED`, `CANCELLED`). **Are the targets met?** Each target's
+`PARTIAL` when arithmetic prevented tracing a line or a budget stopped the beam trace, `FAILED`, `CANCELLED`). **Are the targets met?** Each target's
 `assessment` (`MET`, `UNMET`, `INDETERMINATE`, `NOT_APPLICABLE`) and `outcome.requirements`, which lists them; the exit
 code reads these two. **Is a number usable?** The quantity's state and its `value_basis`. **How severe are the findings
 together?** The diagnostic summary `status`, which sorts and flags and decides nothing.
@@ -305,6 +305,43 @@ rays, and `max_mesh_patches` (default 1024), the traced patches one faceted surf
 its memory and run-file limits (`--max-memory-mib`, `resource_limits`), whose estimate before the trace refuses a run that
 would exceed them, not by these fields.
 
+The same block controls source sampling and refinement. `capabilities` gives the `meaning` and
+`preflight_cost` of each field under `compute_budget.fields` and `numerical_settings.fields`.
+These describe work counts and scaling. The actual cost depends on the design and machine.
+
+* [Source checks](../../src/os_optics/source_limits.py) apply before generating a grid or expanding a density.
+  The defaults are `max_emitter_samples` 65536 rays per line, `max_density_lines` 256 bins, `max_density_rows` 4096
+  input rows, `max_source_grid_samples` 256 points per axis for supplied arrays, `max_speckle_grid_samples` 1024
+  points per axis for generated screens and `max_speckle_realizations` 256 screens. Exceeding one refuses that
+  source. The [spectrum](../../tests/test_continuous_spectrum.py) and [sampling](../../tests/test_sampled_sources.py)
+  tests raise each limit independently.
+* A box pairs a beam profile cell with an interval along the ray. [Crossing bounds](../../src/os_optics/optics/rays/lower_share.py)
+  refine possible crossings while the next level over the whole leg fits `max_lower_boxes` (1500000).
+  A [sag region](../../src/os_optics/optics/rays/footprint/bounds.py) examines up to `max_region_boxes` (600000).
+  Both draw from `max_path_boxes` for each path (96000000, one default refinement allowance per default physical
+  interaction). When a batch cannot fit, only previously proved minima count and an unresolved crossing can take
+  the whole beam. This can [leave a target indeterminate](../../tests/test_start_and_certain_shares.py).
+* The [exposure calculation](../../src/os_optics/validation/pipeline.py) runs up to `max_deeper_passes` (4)
+  extra traces when faint light alone leaves a power rating undecided. The last supported bound stands.
+
+For a finite point object, set `source_model.point_pupil_sine` on a `GAUSSIAN_BEAM` source (or
+`builders.laser(point_pupil_sine=...)`). This is the sine of the forward cone half-angle, strictly between 0 and 1.
+At wavelength λ the object NA is n(λ) times this sine. The [tracer](../../src/os_optics/optics/rays/tracer.py)
+starts every pupil ray at the source origin about local +Z. The [rings](../../src/os_optics/optics/rays/pupil.py)
+sample uniform projected solid angle, one equal-weight sample per azimuth sector of each equal-area annulus in
+transverse direction cosines. Ring k (1 through K) samples its outer radius sqrt(k/K) times the declared sine,
+including the rim. This one-sided quadrature can overestimate clipping at a stop. Increase both sampling counts
+to check resolution. In `ray_data.json`, `pupil.point_pupil_sine` marks this layout and `launch_offset` gives local
+transverse direction cosines divided by the declared sine. The geometric wavefront has zero launch path correction.
+
+The waist and M² fields still describe the Gaussian template, independent of the cone. No Gaussian state represents
+this point pupil, even when that template alone would be in scope (`GAUSSIAN_POINT_PUPIL`). A failed divergence
+check remains `GAUSSIAN_HIGH_NA`. Clipping uses geometric sample shares. The ghost bound counts the unbounded
+source cells whole. Imaging uses the declared direction-cosine disc, or a fraction of its radius selected with
+`launch_radius_beam_radii` (capped at one), without a beam-radius search. The effective sine is in the field's
+`rays` record. A point has no spatial launch area for `TRANSMITTED_FLUX` normalization. See the
+[point pupil tests](../../tests/test_point_pupil.py).
+
 Use the same edit operation in Python, the CLI or a workspace:
 
 ```python
@@ -345,41 +382,12 @@ with the default `--ray-data full`; `ray_data.json` and the manifest state the l
 return-light analysis, bounds, exposures, beam pairs, targets, result, ray paths, model scope, record, scene, writing) with counts, elapsed
 time and memory: `--progress text|json|none` (default: text when stderr is a terminal). Ctrl-C stops the run: it prints
 the run's record -- execution `CANCELLED`, the phase it stopped in, every observation and target unevaluated -- and exits
-130; `--out-dir` then holds that record, `run_stopped.json`, beside whatever was there. The run directory follows one
-rule: a run that completes replaces the run there (its files are written to temporary names and moved into place once all
-are written; files of the earlier run the new one does not write are removed by name), and an attempt that does not
-complete -- a usage error, a refused Project, a stop, `--max-artifact-mib`, a failure or Ctrl-C before the run is moved
-into place -- leaves the directory as it found it, so an earlier run there still verifies and `project verify` and
-`results` name the later attempt (`later_attempt`). A failure or Ctrl-C while the run is moved into place (a file held
-open elsewhere) leaves what a process killed there leaves: past the move's first step, no `manifest.json`, so no run that
-verifies and none that `project verify` or `results` can read, and the records below. The first step removes the run
-files of each configuration that did not run this time, then the stop records, then the configurations' manifests, then
-the directory's own. Stopped while those run files are removed (one held open elsewhere), it leaves the directory's
-`manifest.json` and that configuration's, without the run files removed before: `project verify` then reports
-`INCONSISTENT` (exit 66) and names them as missing. Stopped while the configurations' manifests are removed (a
-configuration's `manifest.json` held open elsewhere), it leaves the directory's `manifest.json` beside a configuration
-whose manifest is gone, recorded by its copy (`configurations/<id>/.manifest.json.earlier`): `project verify` then
-reports `INCONSISTENT` (exit 66) and names the missing configuration manifest. `results freshness RUN --project P` says whether a kept run is current for a Project. A run replaces
-only what the Engine wrote: a file at a run-file name is replaced only when the Engine manifest there, the copy of it
-(`.manifest.json.earlier`) or a staged manifest an interrupted commit left (`.manifest.json.partial`, kept as
-`.manifest.json.interrupted-<n>` by the next run that stages its own there, so a second interruption loses no record)
-lists it by name;
-otherwise the run names the file, exits 64 and leaves it untouched. A run killed, failing or stopped by Ctrl-C while it
-moves its files into place leaves those records (also where it leaves the directory's `manifest.json` at the move's
-first step), so the next run there, the same one or the earlier design, completes and
-removes by name what the earlier run left. Files at other
-names are never touched. A file of the earlier run a completed run could not remove (held open by another program)
-stays, recorded by name in `.manifest.json.leftover`, and the next run there removes it. `run_stopped.json`, the copy,
-the kept staged manifests, that record and the temporary names are the Engine's own. `project.json` is also the name of a design file, so one holding another design that no run manifest there lists
-with its bytes is named and the run exits 64 (one holding the Project being run, `project run project.json --out-dir .`,
-is written again in the canonical form its manifest records). Under `configurations/` a run of configurations replaces
-the `configurations/<id>/` folders whose run the directory's manifest (or its staged manifest) names; a
-`configurations/<id>/` it would write or remove that holds a run the manifest does not name is named, the run exits 64,
-and that folder stays. It removes the folders the earlier manifest names that it does not write (a configuration that
-failed included, by the same rule for each file); another `configurations/<x>/` stays. A run never
-writes through a link: if `--out-dir` itself, `configurations/`, a `configurations/<id>/` it writes or a run file name
-under `--out-dir` is a symbolic link or a junction, it refuses (exit 64), and the link and its
-target stay as they were. `--max-memory-mib N` stops a
+130. With `--out-dir`, look for `run_stopped.json`. A completed run replaces the previous run in that
+directory. To keep both, choose a different directory. After an interruption use `project verify RUN`
+to check the saved files and `results freshness RUN --project P` to compare them with the Project.
+See [run directory replacement and recovery](RESULTS_AND_EXPORT.md#run-directory-replacement-and-recovery).
+
+`--max-memory-mib N` stops a
 run when the process's memory is found at or above N MiB (read at the run's checkpoints, at most every 0.1 s, so a short
 allocation between two reads can pass it) and `--max-artifact-mib N` before its run files exceed N MiB (cause
 `MEMORY_LIMIT` / `ARTIFACT_LIMIT`, exit 3); a run whose estimate from its beams already exceeds a limit is refused before
@@ -531,6 +539,17 @@ sweeps, run comparisons, plots and reports --, engine-reproducible cases and the
 os-optics-kit package (<https://github.com/JunLin615/os-optics-kit>). Install and use a kit release only when its
 declared `os-optics` dependency includes the Engine version on your machine; its own guide gives the compatible
 installation and commands.
+
+**From an edit to a run.** The next `json_api.run_project` in the same execution context consumes the
+latest `update_project` check. Python callers can instead pass the same `session=EvaluationSession()`
+object to both calls or to `json_api.check_project` and the run. The session counts completed lowerings
+under `statistics()["prepared"]`. The [handoff](../../src/os_optics/local/checked.py) compares the full
+normalized Project, resolves the catalog again and checks the model selection and external pattern bytes.
+Configurations share that binding and reuse their own lowerings. A matching refusal returns the same problems.
+The run reply's `lowering` reports `reused`, `reason` (null on reuse, otherwise `PROJECT_CHANGED`,
+`CATALOG_CHANGED`, `MODEL_KIND_CHANGED`, `PATTERN_CHANGED`, `PATTERN_RECHECK` or `NO_CHECK`)
+and the completed run's `engine_input_hash`. These cache facts stay outside scientific hashes and saved files.
+See the [edit and run tests](../../tests/test_project_update.py). Separate CLI processes share no session.
 
 **Any value by its stable-id address.** An address is a `/`-separated path into the Project whose list segments are
 the items' ids, never their positions, so inserting a surface, a member or a component leaves every other address as
@@ -720,6 +739,19 @@ read it, its numerical controls and phases (for a preset: the capabilities it ru
 `json_api.evaluate_project(document, outputs, exclude, targets, view_settings)`, `json_api.evaluation_capabilities(capability_id)` (a
 capability, analysis, export or preset id) and `capabilities()["evaluation"]`.
 
+The [capability index](../../src/os_optics/local/evaluate.py) and each descriptor retain the English
+`summary` and give `description` in `en` and `zh-CN`. Their [reference costs](../../src/os_optics/evaluation/reference_costs.py)
+report `reference_ms`, `class` (decade bands with inclusive lower bounds), `scope`, `phases` and `benchmark`.
+An empty phase list means no dedicated monitored phase. Selection timing includes dependencies and lowering
+in a fresh session with the build already identified. The [benchmark](../../benchmarks/bench_evaluation.py)
+uses the double Gauss Project except for `secondary_rays`, which uses an extended emitter. Analysis rows
+time individual queries on prepared inputs. The write row times writing a complete run. These Linux medians
+over three samples describe the fixtures and machine used. They are unsuitable for estimating a time limit.
+Run `uv run --no-sync python benchmarks/bench_evaluation.py --costs --repeats 3` with the test extra
+to measure locally. The compact `capabilities()` reply still lists ids only for this index and measured
+35,876 bytes with the fixture catalog and Python's default JSON encoding, below
+the 39,000-byte bound. [Discovery tests](../../tests/test_local_evaluation_discovery.py) cover every descriptor.
+
 Parametric candidates: an optimizer's candidates differ from one Project in a few numbers. `ParametricSession(project,
 variables, outputs, targets, catalog)` resolves each variable once -- an address of a number the Project holds
 (`os_optics.local.project_address`: list items by their id, such as
@@ -771,6 +803,25 @@ as `optical_scene`; `os-optics project evaluate project.json --outputs view` pri
 --glb-out scene.glb` writes the scene JSON and its glTF binary (the view computed beside the other outputs), with
 `--pupil-rays` choosing the pupil rays it draws. A JSON host turns that `optical_scene` into its glTF binary with
 `json_api.optical_scene_glb(scene)` (`files["optical_scene.glb"]`: the bytes a run directory holds for that scene).
+
+For a beam preview, `outputs=("primary_view",)` draws the retained primary trace, including split beam branches,
+and builds footprints from its arrivals. It skips the secondary trace unless another requested output needs it.
+The [evaluation](../../src/os_optics/local/evaluate.py) returns `ev.primary_view` (JSON `primary_optical_scene`).
+Its `beam_scope` is `PRIMARY_ONLY`. An extended emitter alone therefore gives an empty beam list.
+Requesting both scenes keeps them separate. Scene file options then write the full view. Run files always use
+the full view and the 0.002 mm optical mesh tolerance. For screen display,
+`scene_glb_bytes(scene, display=True)` uses 0.02 mm and writes `mesh_chord_tolerance_mm` in the root extras.
+See the [preview tests](../../tests/test_primary_view.py).
+
+The [view benchmark](../../benchmarks/bench_primary_view.py) measures three fresh sessions per row.
+These medians on Linux with CPython 3.14 show the cost of each view and the cost of meshing the same full scene.
+
+| Design | Full view (ms) | Primary (ms) | Paths full / primary | Export (ms) | Display (ms) | Export / display bytes |
+| --- | ---: | ---: | --- | ---: | ---: | --- |
+| Emitter with 8192 samples | 4687 | 10.1 | 32 / 0 | 19.2 | 9.0 | 356204 / 144212 |
+| Double Gauss with two fields | 275 | 298 | 2 / 2 | 122 | 35.5 | 2045624 / 511200 |
+
+The Double Gauss has no sampled emitter to skip. A primary preview need not be faster on a beam-only design.
 
 A JSON host's candidate loop keeps its session between calls through a prepared handle:
 `json_api.prepare_evaluation(document)` lowers the Project in a session this runtime keeps and returns `handle`;
@@ -1019,7 +1070,7 @@ function (its quantities are `NOT_COMPUTED`), for a candidate loop that reads th
 wavefront states it as the full analysis does. A request with `"mtf_only": true` computes the MTF alone, from pairs of pupil points
 with no point spread function map, for a field scan at a short list of `frequencies_cyc_per_mm`: the curves equal the full
 analysis' and the Strehl ratio and the encircled-energy radii are `NOT_COMPUTED`. Outside a model's domain a quantity is `OUT_OF_MODEL_SCOPE` with
-a reason (`RAY_OPL_UNDEFINED` behind an ideal thin lens, `PUPIL_UNDERSAMPLED`, `PSF_WINDOW_TOO_SMALL`, `PSF_UNDERSAMPLED` for a map coarser than the cut-off allows at 512 samples, `GEOMETRIC_REGIME_NOT_MET`; the
+a reason (`RAY_OPL_UNDEFINED` behind an ideal thin lens, `PUPIL_UNDERSAMPLED`, `PSF_WINDOW_TOO_SMALL`, `PSF_UNDERSAMPLED` for a map coarser than the cut-off allows at the `work_limits.psf_samples` limit (default 512), `GEOMETRIC_REGIME_NOT_MET`; the
 geometric MTF is `UNKNOWN`, `GEOMETRIC_REGIME_UNKNOWN`, where no wavefront is defined; in both regime states its curve is stated with a
 `value_basis` of kind `ESTIMATE` that carries the regime check) and
 the geometric quantities stay. With `"image_plane": "OBSERVATION"` the spot, point spread function and MTF lie on the observation plane itself, such as a tilted
@@ -1635,7 +1686,7 @@ os-optics catalog material CDGM:F5                                              
   sampled map) sits in an `APERTURE_STOP`'s opening (`sample`): rays take its optical path and phase gradient, the beam its
   Gaussian-weighted transmittance. Triangle-facet surfaces (`MeshSurface` in an Engine request, `FACET_SOLID` in a
   Project) are traced facet by facet: coplanar edge-connected facets of one interaction form one planar face whose clear
-  aperture is its outline, less its holes for a face around holes (up to 1024 corners: a round face of a tessellated window
+  aperture is its outline, less its holes for a face around holes (a round face of a tessellated window
   or rod, and the annular face of a ring mount, is one face), so a polyhedral
   part (a prism, a corner cube, a penta prism with mirrored faces) is traced exactly. Rounded or single-precision CAD
   coordinates keep a flat face whole: facets are coplanar when their corners lie within a tolerance read from the
@@ -1645,7 +1696,7 @@ os-optics catalog material CDGM:F5                                              
   curved surface (`TESSELLATED_FROM_CAD`) are traced as the facets, with no Gaussian beam
   behind them (`GAUSSIAN_UNDEFINED_AFTER_FACETS`). The share of a beam beyond a face's edge is not followed by that beam
   (`FACET_EDGE_DIVIDES_BEAM`, booked with an unknown fate). An open facet sheet between two different media, a uniaxial
-  crystal on a side of the facets, more than 1024 planar faces and a closed surface that does not bound consistent solids
+  crystal on a side of the facets, more than `max_mesh_patches` planar faces and a closed surface that does not bound consistent solids
   (shells that cross, overlap or touch, a corner where the surface touches itself, a shell facing the wrong way for its nesting)
   are refused as out of the model's scope (`FACET_SURFACE_NOT_TRACED`, termination `OUT_OF_MODEL_SCOPE`, with the reason);
   separate solids, hollow solids (the cavity's facets facing into it) and solids in cavities are traced. The faces are found
@@ -1804,8 +1855,7 @@ the 3D view as its real body. A Project made only of declared models needs no ca
     of `vertices_mm`), at least 1e-10 mm and at most 1e-4 of the part's size; a face is traced as the plane fitted to its
     corners, and the run summary's `element_models` row states the tolerance (`facets.coplanar_tolerance_mm`) and the
     largest distance of a corner from its face's plane (`facets.max_face_deviation_mm`). A face around holes (the annular
-    face of a ring mount or a tube) is one face with its holes as openings; a face's outlines have up to 1024 corners
-    together (more: its facets are traced one by one). A face whose corners lie farther from its plane than 1e-5 of the part's
+    face of a ring mount or a tube) is one face with its holes as openings. The mesh vertices bound its corner count. A face whose corners lie farther from its plane than 1e-5 of the part's
     size is stated in a notice (`FACET_FACE_FITTED`): a bend that small is traced flat. As a member of a `COMPOUND` unit the part
     has the faces it has placed directly (the member pose moves the faces found from `vertices_mm` as written). Several separate
     shells, a hollow solid (its cavity's triangles counter-clockwise seen from the cavity) and a solid in a cavity are traced;
@@ -1813,12 +1863,13 @@ the 3D view as its real body. A Project made only of declared models needs no ca
     separate components. Behind a tessellated surface
     the Gaussian beam metrics are out of model scope (`GAUSSIAN_UNDEFINED_AFTER_FACETS`; rays and powers are traced on
     the facets), and the part of a beam beyond a face's edge is not followed by that beam
-    (`FACET_EDGE_DIVIDES_BEAM`: its share is booked with an unknown fate). A part with more than 1024 planar faces is
+    (`FACET_EDGE_DIVIDES_BEAM`: its share is booked with an unknown fate). A part with more than `max_mesh_patches` planar faces is
     refused (`FACET_SURFACE_NOT_TRACED`). Inside a glass solid every pair of faces may return light by total internal
     reflection, so the return-light analysis of the light left out of the trace examines every pair of faces within its
     work limit (`compute_budget.max_return_analysis_work`, 4,000,000 units by default for the whole run, about 15 s on a
     desktop CPU); a part of many faces reaches it and the planes' power upper bounds are withheld (`RETURN_ANALYSIS_BUDGET`).
-    One beam through a rod of 50 / 191 / 284 faces runs in 4 / 15 / 18 s (native, one thread). Its body in the views and
+    For n reflecting faces the pair screen needs at least `1000 n(n−1)/2` units. If this exceeds the remaining budget,
+    the screen stops before examining any pair. The body in the views and
     in the optical-solid check is its facets (a lens may sit inside a ring mount of facets); its design geometry, when not
     stated, is the box around them (the layout's reservation).
   * `NONLINEAR_CRYSTAL`: a rectangular slab (`length_mm`, `width_mm`, `height_mm`; entrance face at z = 0, light along +Z) of a
@@ -1910,10 +1961,16 @@ the 3D view as its real body. A Project made only of declared models needs no ca
   an aperture stop is an `aperture`, a thin lens a `lens`, a retarder a `waveplate`, a polarizer a `polarizer`, an attenuator a `filter`, a Faraday rotator or a diffraction grating
   `other_optical`; surface
   models and compound units may play any optical role; `other_optical` fits every model.
-* `frame` and `design_geometry` are optional. Without a frame, a transmissive element has its first surface vertex at
-  the origin and a reflector or plate splitter its coated face (the last surface, at z = 0); an element placed by its
-  ports states its frame. Without a design geometry, the body is the outline between the surfaces' extreme z
-  (`NOMINAL`); thin elements (stops, thin lenses, polarization elements, a single plane) have zero thickness.
+* A component pose places the origin of its supplied coordinates. The [compiler](../../src/os_optics/local/compile.py)
+  infers `frame.origin` from a first vertex or coated face at zero. Offset surfaces and nonzero `plane_z_mm` use
+  `MODEL_ORIGIN`. A named ports frame can use that origin even on a round lens. Its symmetry is `NONE` because
+  the port locations and directions also rotate with the frame. Catalog products keep their mounting conventions.
+* Without a `design_geometry`, the default envelope spans the outline and axial range of a surface sequence.
+  Thin elements have zero thickness. If a declared polyhedron misses the glass, the compiler takes the convex hull
+  of its vertices and the model body vertices. Round and curved bodies use their axial bounding prism so a chord
+  cannot cut inside the rim. The new body is `NOMINAL`. A hull exceeding 64 corners or unresolved at the contract’s
+  decimal tolerance uses the outer box corners. `DESIGN_GEOMETRY_EXTENDED` shows the supplied and used vertices.
+  See the [placement and hull tests](../../tests/test_declared_models.py).
 * `design_intent`: `LAB_ASSEMBLY` (the meaning when absent: a layout built from individually mounted components) or
   `OPTICAL_SYSTEM` (an optical design simulated, inspected and exported without laboratory mechanics). The run summary
   records it; physics does not depend on it.
@@ -2168,6 +2225,13 @@ section) without a token: each part on the board with the beam through it, colou
 parts of a finding highlighted (`--finding ID` frames them, `--revision N` shows an earlier revision); `--snapshot` works
 as for a run. From Python: `view_plan(revision, context)`, `view_assembly(preview)`.
 
+The [viewer page](../../src/os_optics/viewer/assets/viewer.js) and [snapshot renderer](../../src/os_optics/viewer/raster.py)
+outline the highlighted parts using mesh creases and view-dependent silhouettes over occluding geometry.
+The [browser test](../../tests/test_viewer_browser_pose.py) checks visibility with ordinary outlines disabled.
+The preview manifest’s `LOCAL_PLAN` terms are advisory. The package content hash does not establish provenance.
+The [CLI](../../src/os_optics/cli.py) verifies the four drawing outputs and recognizes the
+[plan's two input files](../../tests/test_plan_detail_drawing.py) alongside them without verifying those inputs.
+
 ## From design to hardware: local assembly plan, purchase BOM, Order
 
 Designing, simulating, planning the assembly, checking it and drawing it need no account and no network: `os-optics
@@ -2314,6 +2378,23 @@ The PLAN_OPTICS check reports it (`_declared_exit_finding` in
 either value does not load in 0.15.0 to 0.19.0: they refuse the plan with `PLAN_DIR_INCONSISTENT` (exit 66), the problem
 naming the revision file and the field.
 
+Each derived placement has an `insertion` step in `assembly_order` (`assembly_plan/contract.py`,
+`assembly_plan/insertion.py`, `tests/test_plan_insertion.py`). Earlier placements may omit it and retain their
+digests. For progress `t` from 0 to 1, final pose `(p, R)`, direction `d = direction_lab`, travel `s` and signed
+rotation `a` degrees, the pose is `(p + (t-1) s d, Rot(d, (t-1) a) R)`. This preserves multiple turns.
+A compound unit has ordered `member_steps` after its own step. Compose `pose_in_unit` with the unit's placed pose
+to obtain each final pose. Resolve member IDs, including array cells, through the bound Project.
+Keep each member separate from the enclosing reference volume when testing internal sweeps. Only actual material
+geometry can establish contact with a barrel wall. A compound unit remains one item on both BOMs.
+
+The default trial translates down one longer board dimension (the board itself starts in place).
+Catalog optics approach along their local +Z instead. Compound members advance along unit +Z by the envelope's
+axial length, in descending local origin Z, stable at ties. These are preview assumptions, including zero turn,
+without evidence of tool access, threads, bore geometry, separable members or clear travel. `set_insertion`
+sets a user motion per step or a complete member order. Motions stay in lab axes on edits and rederive
+for the same item and SKU or design instance, and the same member IDs within it. A user order carries
+only across unchanged sets of member IDs. These decisions enter the digest and leave static checks independent.
+
 A plan puts the Project's design +Z axis along lab height. Design items the plan does not mount are checked against the
 board (`_placement_findings` in `assembly_plan/interfaces.py`, `tests/test_plan_placement.py`).
 `PLACEMENT_BELOW_BOARD`, an error, judges the body of an item that reserves an envelope: the corners of its box or
@@ -2340,8 +2421,8 @@ contract keeps perpendicular to design Z and centered on it, so no rigid turn ca
 Project), and `configuration_ids`, the configurations that state component or observation poses of their own. A turned
 Project that keeps its system aperture gets the check warning `SYSTEM_APERTURE_AXIS_MISMATCH`. The
 finding carries no op list because finding details are limited to `FINDING_DETAILS_MAX_BYTES` and
-`FINDING_DETAILS_MAX_DEPTH`. The messages of the finding rules are fixed: a stored revision with another message does not
-load, so new guidance comes as a new code with its own message. With no optic
+`FINDING_DETAILS_MAX_DEPTH`. Finding messages are fixed by code. `assembly_plan/findings.py` also accepts the exact earlier
+`CONFIGURATION_NOT_SELECTED` text so saved plans with that advice reopen unchanged. With no optic
 to mount, `derive` sizes and centres the board on the XY span of the non-source origins, using all origins only when
 every part is a light source. On the anchor-only path, an explicit `--beam-height-mm` outside the mechanical policy's
 inclusive range is refused before writing a revision (`PROJECT_REJECTED`, with the requested and supported heights).
@@ -2360,23 +2441,35 @@ BOM body does not. Every printed command comes as `next`, `next_argv` and `next_
 `--catalog` and `--mechanical` files given and repeats the plan's recorded settings. Plan outputs give `next_commands`
 as `{shell: [text, ...]}`, one text per command; `order quote` gives `{shell: text}` for its one command.
 
+For plan refusals the commands are in `error.details`, including `draw` and
+`local.json_api.assembly_plan_drawing` when there is nothing to dimension. The JSON API uses `PLAN`
+as a placeholder and checks the edit against the supplied in-memory revision. On `RUN_HAS_CONFIGURATIONS`,
+`error.details.configuration_prefixes` follows `run_configurations` in order and includes trailing slashes.
+The `show` and `check` summaries of a base geometry offer direct `derive --configuration` commands using
+the bound Project. A historical revision omits `--from` to avoid inheriting settings from another revision.
+See `cli_plan_recovery.py`, `tests/test_plan_configurations.py` and `tests/test_plan_recovery_commands.py`.
+
 Each finding names its part or pair of parts, the interface when it is about one, the check that found it and its
-basis (`CONSERVATIVE_PROFILE` when the hardware rests on a conservative profile of the mechanical catalog). The status and
-exit code of every `assembly plan` command: 0 `READY` or `READY_WITH_WARNINGS`, 1 `HAS_ERRORS` (written), 2 `INCOMPLETE`
-(written: a check could not be evaluated; `draw`: a diagnostic sheet), 64 usage or file error, 65 refused (no new
-revision or drawing files, though opening a plan can restore `plan.json`), 66 inconsistent plan directory,
-70 internal error. `preview --out preview.zip` writes the plan's Assembly
-Preview Package (manifest 3.1, bound to the revision and its design BOM), `draw` the Detailed drawing 4.2 (title
+basis (`CONSERVATIVE_PROFILE` when the hardware rests on a conservative profile of the mechanical catalog). For plan status and failures see
+[exit codes and exceptions](RESULTS_AND_EXPORT.md#exit-codes-and-exceptions). `preview --out preview.zip` writes the plan's Assembly
+Preview Package (manifest 3.1, bound to the revision and its design BOM), `draw` the Detailed drawing 4.3 (title
 "Assembly drawing of your design", its parts legend from the design BOM with who supplies each row); neither is ever
 uploaded. `bom --design` lists every item of the plan; `bom --purchase` writes one `PLAN` line per part number you buy
 and one `SPARE` line per part number with spare units, and leaves out what you own or did not select (listed in its
-report). A plan with your own `USER-MECH` hardware is checked at plan level, but has no preview package or drawing yet.
+report). The [local projector](../../src/os_optics/assembly_plan/projection.py) writes scene 3.2 with `USER_MECH`
+identities, mate diameters and depths, and declared boxes in the anchor frame. The [layout check](../../src/os_optics/assembly/checks.py)
+tests mesh vertices and the axial line through the box centre with overlap tolerance. This sampling can miss edge-only
+intersections. The [CLI tests](../../tests/test_plan_cli.py) exercise customer hardware and invalid fixation.
+The [local detail supplement](../../src/os_optics/assembly_plan/detail.py) binds plan findings into its content hash
+so redrawing from files retains their severity and scope. Earlier supplements omit this field.
+Drawing 4.3 keeps layout status independent of `validation.plan_findings`. An error in either makes the diagnostic
+sheet failed, while an unknown without an error makes it incomplete. Neither sheet is delivery-ready.
 
 The `derive` summary, `check`, `derive_assembly_plan` and `check_assembly_plan` report `drawable` for an ordinary
 drawing of the checked revision. Only a drawable revision gets a `draw` command in the derive summary.
 If false, `drawing_refusal` gives the code. Missing dimensions also give `drawing_reason` and `remedy`.
 The check reuses the projection and lays out the default-language sheet in memory, including dimension lines,
-part numbers and assembly steps. It generates no SVG or PDF. If only layout validation blocks delivery,
+part numbers and assembly steps. It generates no SVG or PDF. If plan or layout findings block delivery and the diagnostic sheet fits,
 `diagnostic_available` is true.
 The revision schema and `derive --json` stay unchanged.
 
@@ -2537,20 +2630,8 @@ looked up or anything is sent:
   Editing its decisions and lines is how a person changes a quantity or substitutes a part number. A quantity change
   does not resolve a line that cannot be supplied, and a `QUANTITY_CHANGED` or `SUBSTITUTED` quantity on an
   `ABOVE_LIMIT` line is at most the line's `limit` in the review (`DOES_NOT_RESOLVE` with that `limit` otherwise);
-- a `--review-out` that is the BOM or the `--confirm` file, under any spelling (relative or absolute, `./`, `..`, case,
-  a symbolic or hard link), or a directory: `REVIEW_OUT_COLLISION`, exit 64. The review file is written to a
-  temporary name beside it first (`.<name>.partial`); an input under that name is refused the same way
-  (`details.staged_path`);
-- a `--review-out` that cannot be written: its directory is missing (`PARENT_MISSING`) or is not a directory
-  (`PARENT_NOT_A_DIRECTORY`); on Windows an existing file there is read-only, so it cannot be replaced (`READ_ONLY`;
-  elsewhere a read-only file is replaced); or the file system cannot create the name there (`NOT_CREATABLE`, with
-  `details.error`). On Windows a name it cannot hold as a file is refused by the name alone, before anything is
-  created: a path in the device namespace (`\\.\NUL`; `DEVICE_NAMESPACE`), an alternate data stream (`bom.json:rev`;
-  `ALTERNATE_DATA_STREAM`) and a reserved name (`os.path.isreserved`: `NUL`, `CON`, `aux.review.json`, `COM1` to `COM9`
-  and `LPT1` to `LPT9` with any extension, a name ending in a dot or space, a character such as `?`;
-  `RESERVED_NAME`). Every other name is checked by creating and removing the temporary name; a temporary file that
-  an earlier attempt left is removed first, and one that cannot be removed is `NOT_CREATABLE` too. All of these are
-  `REVIEW_OUT_UNWRITABLE`, exit 64, and nothing is sent.
+- the review output must be writable and separate from the BOM and confirmation. See
+  [review output checks](RESULTS_AND_EXPORT.md#review-output-checks) for refusal codes and file handling.
 
 The default review location beside the BOM must also be writable, even when the quote is `ORDERABLE` and no review
 file is needed. Use `--review-out FILE` to choose another location in an existing directory.
@@ -2667,16 +2748,18 @@ client.report_bank_transfer(order["order_id"])
 drawing = ap.plan_drawing("plan", "drawing")           # the drawing stays on this computer
 ```
 
+The client automatically retries connection failures, requests still being processed and temporary resolution
+capacity limits. Unknown service codes and responses with no service code retry on HTTP 502, 503 and 504.
+Known permanent refusals and rate limits suppress automatic retries even at these statuses. For a rate limit
+the caller can wait for the advised time before trying again.
+
 Repeating a call is safe: BOM quotes, Orders and payment reports carry an idempotency key derived from their input, so
 a repeat returns the first result (`replayed: true`). Every failure is an `OpenSciApiError` with `code`, `message`,
 `details`, `recovery` (what to do next), `http_status` and `request_id`. Keep your token out of chats, logs and shared
 files; if it leaks, `os-optics account logout` revokes it. The engine writes only what you ask for: the plan directory,
 run directories, drawings, BOM and review files, snapshot images and your token file (`--save`, readable only by you).
 
-Exit codes of the commercial commands: 0 done, 1 `order quote` answered `CHANGES_REQUIRED`, 64 usage / file error, 65
-unusable local input (nothing is sent), 67 refused by OpenSci (also a retired route or option), 69 OpenSci unreachable,
-busy or rate-limited (recovery `RETRY_LATER`: send the same request again after `retry_after_seconds`), 75 not available
-yet, 77 token missing, expired, revoked or without the needed scope, 78 `OPENSCI_API_URL` missing.
+For commercial command failures see [exit codes and exceptions](RESULTS_AND_EXPORT.md#exit-codes-and-exceptions).
 
 ### Send feedback to OpenSci
 
@@ -2762,66 +2845,9 @@ print(result.status.value, result.targets[0].value)    # the focused 1/e² beam 
 
 Status vocabulary: `PASS`, `WARNING`, `FAIL`, `UNKNOWN`, `NOT_APPLICABLE`, `OUT_OF_MODEL_SCOPE`.
 
-Exit codes of `project run`, `workspace run`, `validate` and `project evaluate` follow `--status-contract` (default
-`requirements`, for `project evaluate` by its selection as below; the environment variable `OS_OPTICS_STATUS_CONTRACT` sets it for scripts that cannot change their
-command line). The JSON summary of `project run` and `workspace run` and the reply of `project evaluate` name the
-contract used as `exit_contract`; `validate` prints the Engine result itself. Under `requirements` the code reads the
-execution and the lists of the requirement record, nothing else.
-
-| Contract | 0 | 1 | 2 | 3 |
-|---|---|---|---|---|
-| `requirements` (default) | the calculation completed and no assessed target is `UNMET`, `INDETERMINATE` or `NOT_APPLICABLE`: every assessed target is `MET`, or the Project declares no targets | an assessed target is `UNMET` | an assessed target is `INDETERMINATE` or `NOT_APPLICABLE`, none `UNMET` | the calculation did not complete (`PARTIAL` / `FAILED` / `CANCELLED`), a result that states no execution, or a run a memory or run-file limit stopped |
-| `execution` | the calculation completed | anything else, a stopped run included | | |
-| `aggregate` | `PASS` / `WARNING` / `NOT_APPLICABLE` | `FAIL` | `UNKNOWN`; a stopped run | `OUT_OF_MODEL_SCOPE` |
-
-| Command | Targets assessed | Requirement record | Status under `aggregate` |
-|---|---|---|---|
-| `validate` | every declared target of the request | the Engine result's | `ValidationResult.status` |
-| `project run`, `workspace run` | every declared target | the Local Validation record's (a target a model-scope finding affects is `INDETERMINATE`) | the run's validation status |
-| `project run`, Project with configurations | every declared target of each configuration that ran | per configuration; combined 3 before 1 before 2 before 0 | per configuration; `FAIL` before `OUT_OF_MODEL_SCOPE` before `UNKNOWN`; a configuration without a result is not completed |
-| `project evaluate` | the targets named by `--targets`, every declared target when `requirements` is among the outputs, none otherwise (the default `readings`) | the reply's | of what was computed |
-
-`project evaluate` takes, when neither `--status-contract` nor the environment names a contract, `requirements` when it
-assesses targets and `execution` when it assesses none (the default `readings`): its exit 0 then says that the
-calculation completed, nothing about a target. `requirements` named for an evaluation that assesses none of the
-declared targets is refused before anything is computed (64, `REQUIREMENTS_NOT_SELECTED`, naming the targets: add
-`requirements` to `--outputs`, name them with `--targets`, or use `--status-contract execution`); a Project that
-declares no targets exits 0 under it once the calculation completed. The declared targets it did not assess are in
-the reply's `requirements.not_assessed` (and `evaluation.targets_not_evaluated`) and take no part; when it assessed
-none, its `status` is `NOT_APPLICABLE` where it would read `PASS`. A target left undetermined because a capability was
-outside the evaluation (`CAPABILITY_NOT_COMPUTED`) is `INDETERMINATE`: 2.
-
-Under `requirements` a quantity out of the model's scope changes the exit code only through the targets that depend on
-it; `aggregate` (the worst-of diagnostic severity, `ValidationResult.status`) reports any of them. Input that is not a
-valid request keeps its code under every contract: `validate` exits 1 (a structured `FAIL` with `INVALID_INPUT`). A valid
-request that states something outside the traced model (an open facet sheet between two media) is refused with status `OUT_OF_MODEL_SCOPE` and
-termination `OUT_OF_MODEL_SCOPE`: exit 3 under `requirements` and `aggregate`, 1 under `execution`. The execution is
-`PARTIAL` only when the primary trace exhausted a budget. An auxiliary analysis that reached its budget -- the probes of
-untraced light (without a power rating or a target that reads their bound, the run's `max_paths` / `max_trace_steps`,
-each at most the Engine default: a stop at that allowance is listed under the run limit it is taken from, and the notice
-states its value), the pair listing, a return-light analysis that reached `max_return_analysis_work`
-(`RETURN_ANALYSIS_BUDGET`) -- reports a notice, is listed in `outcome.execution.budgets.exhausted_by_phase` and leaves
-the execution `COMPLETED`: the exit code is then the targets' under `requirements`, and the quantities that lost a bound
-say so themselves (a plane's `power_upper_bound_W` null, a rating status `UNKNOWN`).
-`assembly validate` exits by its status (0 PASS/WARNING/NOT_APPLICABLE, 1 FAIL, 2 UNKNOWN, 3 OUT_OF_MODEL_SCOPE). Every
-command: 64 usage error (also an `OS_OPTICS_STATUS_CONTRACT` that names no contract; for `project evaluate` also an empty
-`--outputs` / `--targets`, a selection that cannot be planned or a `--scene-out` / `--glb-out` file that cannot be
-written), 65 a Project or catalog that cannot be simulated as
-given (for `project evaluate` also a Project that declares configurations), or an assembly package that does not verify,
-66 `project verify` found an inconsistent run directory / `assembly verify` an invalid package, 70 an internal error of
-os-optics (an exception no command documents, on input that is good: JSON `{"status": "ERROR", "error": {"code":
-"INTERNAL_ERROR", "type", "message"}}` on stdout with the exception's class as `type`, the traceback on stderr), 130
-Ctrl-C. A `results` / `export` command that fails on a run directory that does not verify answers `RUN_NOT_READABLE`
-(64) with the `project verify` command to run; `json_api.run_results` with `verify` true answers `INTERNAL_ERROR` for a
-failure on files that verify, and refuses a query value of the wrong JSON type by name (`RESULTS_QUERY_INVALID`); an
-exception no query documents answers `INTERNAL_ERROR` on files verified or not.
-
-The "never raises" guarantee above applies to the `validate()` / `validate_json()` entry points: physical and
-contract-validation outcomes are always represented by the `ValidationResult` model, never raised as exceptions.
-Direct construction of the frozen Pydantic contract models (e.g. `builders.laser(wavelength_nm=float("nan"))` or
-`SourceSpec(...)`) can still raise a Pydantic `ValidationError` *before* those entry points are called, because the
-contract models deliberately set `allow_inf_nan=False`. Pass such input through `validate_json` (or the CLI) to receive
-it as a structured `FAIL` / `INVALID_INPUT` result instead.
+For automation, choose the exit contract with `--status-contract`. Read
+[exit codes and exceptions](RESULTS_AND_EXPORT.md#exit-codes-and-exceptions) for the command defaults,
+target selection, error replies and Python validation behavior.
 
 ## Conventions
 
