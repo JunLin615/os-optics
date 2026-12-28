@@ -37,6 +37,7 @@ from numpy.typing import NDArray
 
 from ...config import DEFAULT_NUMERICAL_CONFIG, NumericalConfig
 from ...math.exact_trig import atan2, cos_sin
+from ...run_control import checkpoint
 from ...scene.model import GradientFaceG
 from ..gaussian.truncation import gauss_legendre_rule
 
@@ -277,6 +278,8 @@ def transported(points: Array, tangents: Array, r0: Array) -> Array:
 
     r = r0
     for i in range(points.shape[0] - 1):
+        if i % POINTS_PER_PERIOD == 0:
+            checkpoint(0)
         v1 = points[i + 1] - points[i]
         c1 = np.sum(v1 * v1, axis=-1, keepdims=True)
         c1 = np.where(c1 > 0.0, c1, 1.0)
@@ -431,6 +434,7 @@ class AxialLegs:
         k = np.sqrt(self._k2())
         at, left = np.array(t0, dtype=np.float64), np.asarray(t1 - t0, dtype=np.float64)
         for _ in range(most):
+            checkpoint(0)
             z = self.z0 + self.sign * at
             n = self.profile.index_z(z)
             with np.errstate(invalid="ignore", divide="ignore"):
@@ -538,8 +542,6 @@ def _axial_legs(profile: AxialProfile, x0: Array, y0: Array, z0: Array, d_local:
 
 
 # --------------------------------------------------------------------------- combined radial and axial gradient-index media
-
-
 
 @dataclass(frozen=True)
 class CombinedProfile:

@@ -850,7 +850,7 @@ skew, is exactly
   crossing names the limit as `AXIAL_TURN`, `TRANSVERSE_RAY`, `END_FACE_CROSSING`, `INTERNAL_SURFACE` or `MISSED_END_FACE`.
   `INDEX_BELOW_MINIMUM` gives the minimum index in the rod and the model's lower bound.
 * polarization carried along the ray without turning about it (the Rytov law, parallel transport), by the double-reflection
-  rotation-minimizing frame on 256 points per period;
+  rotation-minimizing frame on 256 chords per period, subject to the sampling budget below;
 * faces: Snell's law and the Fresnel coefficients with each ray's own index `n(r)` where it meets the face;
 * the Gaussian beam: its first-order transfer about the chief ray (central differences of the closed form, the beam's axes
   carried along the chief ray), `q'/n_out = (A q/n_in + B/n_in)/(n_out C q/n_in + n_out D/n_in)` per axis; on the axis this is
@@ -860,7 +860,14 @@ skew, is exactly
 * the paraxial analysis uses the same GRIN matrix for the rod's gap (`paraxial_matrix`): effective focal length
   `1 / (n0 g sin gL)`, back focal distance `cos gL / (n0 g sin gL)` from the exit face.
 
-The chief ray's leg is recorded as 16 straight pieces per period of its path, each with its own exact length and optical
+The Project's `compute_budget.max_gradient_points` caps the number of chords per ray used for polarization
+transport and crossing checks. The radial rule uses at least 16 chords and the combined rule at least 32.
+A purely axial rod uses 32 and transports polarization in closed form. Reducing the cap coarsens the
+polyline and can affect polarization and the detection of crossings inside a rod. At P chords, a frame's
+positions and tangents together take `48 × (P+1)` bytes per ray. The local and scene frames each keep a copy.
+
+The chief ray's leg is recorded as 16 straight pieces per period of its path, up to `max_gradient_segments`.
+An axial leg uses eight pieces and a combined leg at least eight. Each has its own integrated length and optical
 path (every piece but the last ends inside the medium where the next begins: the local runtime's edge check reads them as one
 run from end face to end face, so a beam that leaves through the exit face is within scope); the ray-path export keeps each
 pupil ray's end-face points. References (`tests/test_gradient_index.py`): the ray
@@ -895,6 +902,15 @@ own error -- and exact `∫ n dz` on the axis to 1e-14); the closed form of a li
 to 0.0101 of the axis (1e-12 plus the closed form's own rounding), and a cubic profile with its least index inside the leg; the Project rod's chief ray, power (s and p Fresnel with the field
 carried along), Gaussian `q` against `i z_R + ∫ dz / n + δ` (1e-9) and the paraxial matrix of a lens with curved faces
 (1e-12).
+
+The Project's `compute_budget.max_axial_panels` limits each axial integral. For a combined rod,
+`max_combined_panels` limits the outer length and dispersion integrals, each of whose nodes also needs
+an axial integral. Each panel uses eight nodes per ray. The panel width rules still apply at the limit.
+If a panel cannot finish the integral, the Engine reports `NUMERICAL_FAILURE` with
+`stage=gradient_integral`, `reason=PANEL_BUDGET_EXHAUSTED`, `setting` and `limit`. Independent source
+lines can still be traced. If no line remains the run fails. The nominal axis stops at an unresolved leg.
+The [GRIN budget tests](../../tests/test_gradient_work_limits.py) measure panel node counts and the
+storage per ray, and compare the lengths recorded at two segment limits against a straight on-axis ray.
 
 ### Combined radial and axial gradient-index media (`AxialGradientIndexMaterial.gradient`, `optics/rays/gradient.py` `CombinedLegs`)
 
