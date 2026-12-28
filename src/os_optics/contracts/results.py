@@ -89,7 +89,8 @@ class PolarizationStateSummary(StrictModel):
     ``S0 = |Ex|^2 + |Ey|^2``, ``S1 = |Ex|^2 - |Ey|^2``, ``S2 = 2 Re(conj(Ex) Ey)``, ``S3 = 2 Im(conj(Ex) Ey)``; ``s1..s3`` are
     normalized by ``S0``. ``s3 = -1`` is right circular (``JonesVector.right_circular``: clockwise viewed facing the source),
     ``+1`` left circular. ``ellipticity_deg = asin(s3) / 2`` (0 linear, -45 right circular). The major axis is given as a 3D
-    unit vector (``major_axis``, design frame; sign arbitrary) and as its angle in the observation plane
+    unit vector (``major_axis``, design frame). The first component in x, y, z order whose magnitude is within
+    1e-9 relative of the largest magnitude is positive. Its angle in the observation plane is also reported
     (``azimuth_in_plane_deg``: from the plane's u axis toward v, in [0, 180); ``None`` for circular light)."""
 
     s1: float
