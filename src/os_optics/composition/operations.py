@@ -537,6 +537,23 @@ class _Rigid:
         return self.point(position), rot.normalize_quaternion(rot.multiply(self.q, q))
 
 
+def _move_axial_design(project: ProjectDocumentV2, doc: dict[str, Any], rigid: _Rigid) -> None:
+    """Carry absolute pupil coordinates and configured component poses on a whole, centered +Z move."""
+    from ..local.advisories import misaligned_fields
+
+    # A turned prescription can still have its old upright pupil. Leave it with the axis mismatch warning.
+    if rigid.q is not None and rot.rotate(rigid.q, (0.0, 0.0, 1.0)) != (0.0, 0.0, 1.0):
+        return
+    if rigid.point((0.0, 0.0, 0.0))[:2] != (0.0, 0.0) or misaligned_fields(project):
+        return
+    for state in (doc, *doc.get("configurations", [])):
+        aperture = state.get("system_aperture")
+        if aperture and aperture.get("entrance_pupil_z_mm") is not None and rigid.d[2]:
+            aperture["entrance_pupil_z_mm"] += rigid.d[2]
+        for override in state.get("component_poses", []):
+            override["nominal_pose"] = pose_dict(*rigid.pose(*pose_tuple(override["nominal_pose"])))
+
+
 def _do_transform(ws: OpticalWorkspaceV1, request: dict[str, Any], _module: Any, _catalog: Any
                   ) -> tuple[dict[str, Any], dict[str, Any], list[CompositionProblem]]:
     if "selector" not in request:
@@ -594,6 +611,8 @@ def _do_transform(ws: OpticalWorkspaceV1, request: dict[str, Any], _module: Any,
                   if obs.get("device_instance_id") in moved_components and oid not in selected_observations]
     moved = {("COMPONENT", c) for c in selection.components} | {("OBSERVATION", o) for o in selection.observations}
     moved |= {("OBSERVATION", f["observation_id"]) for f in followers}
+    if components and len(moved) == len(components) + len(observations):
+        _move_axial_design(project, payload["project"], rigid)
     placements, frames = [], []
     members_of = {}
     for instance in payload.get("instances", []):
@@ -1663,7 +1682,8 @@ def transform(workspace: Any, request: Any, *, catalog: Any = None, pattern_file
     ``{component}``, ``{instance}``), rotating about ``pivot`` (``"frame_origin"`` (default), ``"selection_centroid"``,
     ``{point_mm}`` in the frame, ``{component}``): ``x -> R (x - pivot) + pivot + t``. Each selected object moves once;
     an observation plane attached to a moved device moves with it (``result.followers``, ``selected``: whether the
-    selector named it); nothing else moves. An instance's placement and a
+    selector named it). When the whole design moves along or rotates about design Z and all field sources point
+    towards +Z, configured poses and stated entrance pupil planes follow too. An instance's placement and a
     group's frame move with it when all their members moved. ``result.affected`` lists every moved object's pose before
     and after (design frame)."""
 

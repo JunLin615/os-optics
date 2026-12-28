@@ -122,3 +122,28 @@ def test_float_by_stop_and_located_invalid_combinations():
         SystemApertureV1.model_validate(aperture("FLOAT_BY_STOP", 1))
     with pytest.raises(ValueError, match="refractive index"):
         system_aperture_analysis(project(aperture("OBJECT_NA", 1.1, "FINITE")), source_id=FIELD)
+
+
+def test_whole_design_move_preserves_pupil_geometry_in_every_configuration():
+    from os_optics.local import apply_project_ops
+
+    doc = project(aperture("OBJECT_NA", .4, "FINITE", z=3))
+    doc["configurations"] = [
+        {"configuration_id": "inherited"},
+        {"configuration_id": "other", "system_aperture": aperture("OBJECT_NA", .3, "FINITE", z=-15),
+         "component_poses": [{"instance_id": FIELD, "nominal_pose": {"position_mm": [1, 0, -12], "quaternion_wxyz": IDENTITY}}]},
+    ]
+    op = {"op": "transform", "selector": {"ids": [FIELD, "IRIS", "image"]}, "translation_mm": [0, 0, 10]}
+    moved = apply_project_ops(doc, [op])
+    for state in ("inherited", "other"):
+        before, after = [trace_system_pupil(item, source_id=FIELD, configuration_id=state, pupil_coordinates=[(1, 0)])
+                         for item in (doc, moved)]
+        assert after["entrance_pupil_z_mm"] == before["entrance_pupil_z_mm"] + 10
+        assert after["entrance_pupil_radius_mm"] == before["entrance_pupil_radius_mm"]
+        assert after["rays"][0]["direction"] == before["rays"][0]["direction"]
+
+    for modification in ({"selector": {"ids": [FIELD, "IRIS"]}}, {"translation_mm": [1, 0, 10]},
+                         {"rotation": {"axis": [1, 0, 0], "angle_deg": 90}}):
+        partial = load_project(apply_project_ops(doc, [{**op, **modification}]))
+        assert partial.system_aperture == load_project(doc).system_aperture
+        assert partial.configurations == load_project(doc).configurations
