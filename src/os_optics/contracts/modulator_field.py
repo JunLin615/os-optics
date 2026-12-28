@@ -29,11 +29,12 @@ Outputs (``output.kind``):
 
 from __future__ import annotations
 
-from typing import Annotated, Literal
+from typing import Annotated, ClassVar, Literal
 
-from pydantic import Field
+from pydantic import Field, model_validator
 
-from .base import Id, StrictModel
+from .._vendor.shared_contracts.common.work_limits import WorkLimits, limit
+from .base import Id, OmitAbsentFields, StrictModel
 
 MODULATOR_FIELD_REQUEST_KIND = "modulator-field-request"
 #: The illuminated region holds every pixel within this many beam radii (1/e^2 intensity) of a beam's centre by default.
@@ -48,7 +49,7 @@ MAX_ORDER = 64
 MAX_PERIOD_PX = 8192
 
 PositiveExtent = Annotated[float, Field(gt=0)]
-Samples = Annotated[int, Field(ge=MIN_OUTPUT_SAMPLES, le=MAX_OUTPUT_SAMPLES)]
+Samples = Annotated[int, Field(ge=MIN_OUTPUT_SAMPLES)]
 
 
 class FourierLensOutputV1(StrictModel):
@@ -75,9 +76,9 @@ class OrdersOutputV1(StrictModel):
     """The diffraction orders of a pattern of a stated period."""
 
     kind: Literal["ORDERS"]
-    period_px: tuple[Annotated[int, Field(ge=1, le=MAX_PERIOD_PX)], Annotated[int, Field(ge=1, le=MAX_PERIOD_PX)]] = Field(
+    period_px: tuple[Annotated[int, Field(ge=1)], Annotated[int, Field(ge=1)]] = Field(
         description="Pattern period in pixels [columns, rows] (1: the pixel lattice alone along that axis).")
-    max_order: Annotated[int, Field(ge=0, le=MAX_ORDER)] | tuple[Annotated[int, Field(ge=0, le=MAX_ORDER)], Annotated[int, Field(ge=0, le=MAX_ORDER)]] = Field(
+    max_order: Annotated[int, Field(ge=0)] | tuple[Annotated[int, Field(ge=0)], Annotated[int, Field(ge=0)]] = Field(
         description="Largest |p| and |q| of the table: one value or [p, q].")
 
 
@@ -98,16 +99,63 @@ ModulatorFieldOutputV1 = Annotated[
     FourierLensOutputV1 | DirectionsOutputV1 | OrdersOutputV1 | CollectionOutputV1 | DevicePlaneOutputV1, Field(discriminator="kind")]
 
 
-class ModulatorFieldRequestV1(StrictModel):
+class ModulatorFieldLimits(WorkLimits):
+    samples: int = limit(MAX_OUTPUT_SAMPLES, "Requested output samples per axis.", "X × Y samples take 8XY bytes per float64 density map.")
+    period_px: int = limit(MAX_PERIOD_PX, "Order period in pixels per axis.", "At least four bins per order per axis, or ceil(ROI pixels / period) if larger.")
+    max_order: int = limit(MAX_ORDER, "Absolute order index per axis.", "Indices P, Q give (2P + 1)(2Q + 1) output rows.")
+    roi_beam_radii: float = Field(MAX_ROI_BEAM_RADII, ge=MIN_ROI_BEAM_RADII, strict=True, description="Region radius in beam radii.",
+                                  json_schema_extra={"preflight_cost": "Doubling the radius can quadruple the pixel count before device clipping."})
+    grid_points: int = limit(4194304, "Collection bins or narrow-beam samples per beam, and target order tile size.",
+                             "8 bytes per float64 bin. Tiling takes at least one row of one period.")
+    order_table_points: int = limit(1 << 28, "Direction bins of one order table.", "Rows × bins per order, including tiled evaluations.")
+    order_fine_points: int = limit(1 << 20, "Bins permitting fine sampling near a horizon.",
+                                   "Fine tables use at least ceil(256 / period) bins per order along each axis.")
+    zone_samples: int = limit(1024, "Normalization samples per lattice period per axis, rounded down to a power of two.",
+                              "A square N × N real weight takes 8N² bytes.")
+    zone_evaluations: int = limit(1 << 24, "Envelope evaluation budget above the 64 × 64 minimum normalization grid.",
+                                  "Each doubling per axis multiplies evaluations by four.")
+    polarization_cells: int = limit(4096, "New cells per polarization refinement after the initial 128.",
+                                    "Four cells per selected parent. Each stored cell takes five float64 values.")
+    polarization_rounds: int = limit(40, "Rounds of polarization bounding, including the initial partition.",
+                                     "At most 128 + (rounds - 1) × polarization_cells cells per extreme.")
+
+    @model_validator(mode="after")
+    def _minimum_sizes(self) -> ModulatorFieldLimits:
+        if self.zone_samples < 64 or self.polarization_cells < 4:
+            raise ValueError("zone_samples must be at least 64 and polarization_cells at least 4")
+        return self
+
+
+class ModulatorFieldRequestV1(OmitAbsentFields, StrictModel):
     """The field a placed modulator returns (module docstring)."""
+
+    absent_omitted: ClassVar[tuple[str, ...]] = ("work_limits",)
+    work_limits: ModulatorFieldLimits | None = Field(None, description="Override work budgets for this analysis.")
+
+    @property
+    def limits(self) -> ModulatorFieldLimits:
+        return self.work_limits or ModulatorFieldLimits()
 
     wavelength_nm: float | None = Field(
         None, gt=0, description="Vacuum wavelength in nm of the light analysed. Omitted: the only wavelength reaching the device.")
     roi_beam_radii: float = Field(
-        DEFAULT_ROI_BEAM_RADII, ge=MIN_ROI_BEAM_RADII, le=MAX_ROI_BEAM_RADII,
+        DEFAULT_ROI_BEAM_RADII, ge=MIN_ROI_BEAM_RADII,
         description="The illuminated region holds the pixels within this many beam radii (1/e^2 intensity) of a beam's centre.")
     output: ModulatorFieldOutputV1 = Field(description="What to compute.")
     include_complex_field: bool = Field(False, description="Also return the complex field of each beam (FOURIER_LENS, DIRECTIONS).")
+
+    @model_validator(mode="after")
+    def _check_size(self) -> ModulatorFieldRequestV1:
+        limits = self.limits
+        if self.roi_beam_radii > limits.roi_beam_radii:
+            raise ValueError(f"roi_beam_radii exceeds work_limits.roi_beam_radii ({limits.roi_beam_radii})")
+        if isinstance(self.output, (FourierLensOutputV1, DirectionsOutputV1)):
+            samples = self.output.samples
+            limits.check(samples=max(samples) if isinstance(samples, tuple) else samples)
+        if isinstance(self.output, OrdersOutputV1):
+            order = self.output.max_order
+            limits.check(period_px=max(self.output.period_px), max_order=max(order) if isinstance(order, tuple) else order)
+        return self
 
 
 __all__ = [

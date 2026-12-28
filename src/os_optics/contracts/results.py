@@ -10,7 +10,7 @@ from typing import ClassVar, Literal
 
 from pydantic import model_serializer, Field, model_validator
 
-from ..errors.issues import ValidationIssue
+from ..errors.issues import ContextValue, ValidationIssue
 from ..errors.status import QuantityState, RequirementAssessment, Status, assessment_of
 from .base import OmitAbsentFields, StrictModel, Vector2, Vector3, schema_description
 from .basis import BasisCarrier, ValidityCheck, ValueBasisField
@@ -24,7 +24,7 @@ from .outcome import ResultOutcome
 
 
 class TargetResult(BasisCarrier, OmitAbsentFields, StrictModel):
-    absent_omitted: ClassVar[tuple[str, ...]] = ("value_basis", "validity", "unvalidated_surfaces")
+    absent_omitted: ClassVar[tuple[str, ...]] = ("value_basis", "validity", "unvalidated_surfaces", "numerical_context")
 
     unvalidated_surfaces: tuple[str, ...] = ()
 
@@ -50,6 +50,7 @@ class TargetResult(BasisCarrier, OmitAbsentFields, StrictModel):
     source_revision: str | None = None
     message: str = ""
     issue_codes: tuple[str, ...] = ()
+    numerical_context: dict[str, ContextValue] | None = Field(None, description="Target diagnostic facts in the metric unit unless marked.")
     value_basis: ValueBasisField = None
     validity: tuple[ValidityCheck, ...] = Field(
         (), description="The validity checks of the model the metric needs that failed or stay open for this case: a Gaussian "
@@ -75,6 +76,9 @@ class TargetResult(BasisCarrier, OmitAbsentFields, StrictModel):
         # validators, so a status refinement must update its derived assessment too.
         if update is not None and "status" in update:
             update = {**update, "assessment": assessment_of(Status(update["status"]))}
+        if update and "issue_codes" in update and "TARGET_NOT_MET" not in update["issue_codes"] and "TARGET_NOT_MET" in self.issue_codes:
+            facts = update.get("numerical_context", self.numerical_context) or {}
+            update = {**update, "numerical_context": {k: v for k, v in facts.items() if k not in ("comparison_end", "compared_value")} or None}
         return super().model_copy(update=update, deep=deep)
 
 
@@ -1668,13 +1672,20 @@ class ExposureReport(OmitAbsentFields, StrictModel):
 # ------------------------------------------------------------------------------------------- layout
 
 
-class LayoutIssue(StrictModel):
+class LayoutIssue(OmitAbsentFields, StrictModel):
+    absent_omitted: ClassVar[tuple[str, ...]] = ("overlap_area_mm2", "region_id", "path_id", "beam_envelope_k", "height_offset_mm")
+
     kind: str
     status: Status
     device_ids: tuple[str, ...]
     clearance_mm: float | None = None
     required_clearance_mm: float | None = None
     deficit_mm: float | None = None
+    overlap_area_mm2: float | None = None
+    region_id: str | None = None
+    path_id: str | None = None
+    beam_envelope_k: float | None = None
+    height_offset_mm: float | None = None
     contact_or_nearest_points: tuple[Vector2, ...] = ()
     rotated_bounds: dict[str, tuple[float, float, float, float]] = Field(
         default_factory=dict, description="Per device (minx, miny, maxx, maxy) of the rotated footprint."

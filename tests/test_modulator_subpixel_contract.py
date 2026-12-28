@@ -54,8 +54,10 @@ def test_the_lowering_refuses_an_a_a_field_beside_a_stated_matrix():
     face_, patterns = surface(a_a_field(), STATED)
     cfg = NumericalConfig()
     snap = snapshot(face_)
-    with pytest.raises(EngineInputError, match="states the a-a element alone.*state each sample's whole matrix"):
+    with pytest.raises(EngineInputError) as caught:
         lower_scene(snap, cfg, MaterialLibrary(snap.materials, cfg), patterns=patterns)
+    assert caught.value.context["reason"] == "MODULATOR_MATRIX_REQUIRED"
+    assert caught.value.context["wavelength_nm"] == 532.0
 
 
 def test_a_run_refuses_it_instead_of_tracing_the_ideal_b_row():
@@ -63,7 +65,8 @@ def test_a_run_refuses_it_instead_of_tracing_the_ideal_b_row():
     face_, patterns = surface(a_a_field(), STATED)
     result = mirror_run(face_, patterns)
     refusals = [issue for issue in result.issues if issue.code == "INVALID_INPUT"]
-    assert refusals and "state each sample's whole matrix" in refusals[0].message
+    assert refusals and refusals[0].numerical_context["reason"] == "MODULATOR_MATRIX_REQUIRED"
+    assert refusals[0].numerical_context["sha256"] == hashlib.sha256(npy(a_a_field())).hexdigest()
     assert not result.observations or not any(a.detected_power_W for o in result.observations for a in o.arrivals)
 
 

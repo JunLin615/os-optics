@@ -27,7 +27,6 @@ from local_helpers import AGAINST_X, ALONG_X, plane, project, source
 from os_optics.cli import main as cli_main
 from os_optics.local import json_api
 from os_optics.local.cavity import CavityError, cavity_analysis
-from os_optics.local.errors import LocalRunError
 from os_optics.local.cavity_build_up import lg_fractions, one_section_fractions
 from os_optics.local.lowering import lower_project
 from os_optics.local.run import run_optical_project
@@ -503,15 +502,15 @@ def test_a_source_behind_the_first_mirror_feeds_the_cavity_with_its_power_and_li
     # a source that does not feed the cavity through its first mirror: the cavity's own quantities stand, the injection's say why
     plain = cavity_analysis(_fed(), {"components": ["M1", "M2"], "wavelength_nm": LAMBDA_NM})
     beside = _analyse(_fed((-80.0, 1.0, 0.0)), {"source_id": "S", "beam": "SOURCE"})  # (1 mm off the axis, behind the mirror)
-    assert "1 mm off the cavity's axis" in beside.arrays["injection"]["source_problem"]["message"]
+    assert beside.arrays["injection"]["source_problem"]["lateral_offset_mm"] == pytest.approx(1.0)
     assert _value(beside, "injected_power_W") == POWER  # (its light still arrives at the mirror: the trace carries its power)
     slab = {"model_id": "slab", "model": sequence([surface(1, "0", clear="10"), surface(2, "10", clear="10")], ["N-BK7"], edge="12")}
     inside = {**source("S", (-80.0, 0.0, 0.0), wavelength_nm=LAMBDA_NM, waist_mm=0.3, power_w=POWER), "medium": "N-BK7"}
     immersed = cavity("500", "500", 300.0, extra=(inside, declared_component("G", "window", "slab", (-85.0, 0.0, 0.0), ALONG_X)), models=(slab,),
                       materials=[nbk7()])
-    assert "starts inside an element" in _analyse(immersed, {"source_id": "S", "beam": "SOURCE"}).arrays["injection"]["source_problem"]["message"]
+    assert _analyse(immersed, {"source_id": "S", "beam": "SOURCE"}).arrays["injection"]["source_problem"]["medium"] == "N-BK7"
     within = _analyse(_fed((80.0, 0.0, 0.0)), {"source_id": "S", "beam": "SOURCE"})  # (between the mirrors)
-    assert within.quantity("injected_power_W").state.value == "OUT_OF_MODEL_SCOPE" and "inside the cavity" in within.quantity("injected_power_W").message
+    assert within.quantity("injected_power_W").state.value == "OUT_OF_MODEL_SCOPE" and within.arrays["injection"]["source_problem"]["axial_offset_mm"] > 0
     assert within.arrays["injection"]["traced_arrival"]["not_arriving"] and within.arrays["injection"]["traced_arrival"]["arriving_W"] == 0.0
     for document, state in ((beside, "BOUNDED"), (within, "OUT_OF_MODEL_SCOPE")):
         assert document.arrays["injection"]["source_problem"]["code"] == "CAVITY_SOURCE_UNSUPPORTED"
@@ -783,7 +782,7 @@ def test_capabilities_and_metric_routes_name_the_cavity_targets():
     assert "TARGET_INVALID" in {p.code.value for p in unknown.target_problems}
 
 
-# ------------------------------------------------------------------------------------------------ the two-mirror probe geometry 
+# ------------------------------------------------------------------------------------------------ the two-mirror probe geometry
 
 PROBE = Path(__file__).parent / "fixtures" / "cavity" / "two_mirror_cavity_probe.json"
 PROBE_NM = 632.8
@@ -819,7 +818,8 @@ def test_the_probe_cavity_s_modes_and_resonances_equal_the_confocal_closed_forms
     # its source is inside the cavity: it does not feed it through a mirror. The injection quantities say so; the cavity's stand.
     fed = cavity_analysis(_probe(), {"components": ["M1", "M2"], "wavelength_nm": PROBE_NM, "injection": {"source_id": "SRC", "beam": "SOURCE"}})
     injected = fed.quantity("injected_power_W")
-    assert injected.state.value == "OUT_OF_MODEL_SCOPE" and injected.reason == "CAVITY_SOURCE_UNSUPPORTED" and "inside the cavity" in injected.message
+    assert injected.state.value == "OUT_OF_MODEL_SCOPE" and injected.reason == "CAVITY_SOURCE_UNSUPPORTED"
+    assert fed.arrays["injection"]["source_problem"]["axial_offset_mm"] > 0
     assert fed.quantity("circulating_power_W").state.value == "OUT_OF_MODEL_SCOPE" and fed.quantity("circulating_power_W").value is None
     for quantity_id in ("gap_1.waist_radius_mm", "free_spectral_range_Hz", "transverse_mode_spacing_Hz", "finesse"):
         assert fed.quantity(quantity_id) == analysis.quantity(quantity_id)
@@ -885,3 +885,34 @@ def test_a_target_inside_the_bound_of_the_light_left_out_is_not_decided_by_the_t
     assert rows["inside"]["value_basis"]["omitted"][0]["part"] == "BELOW_NEGLIGIBLE_LEVEL"
     assert "negligible_power_fraction" in rows["inside"]["message"]
     assert rows["above"]["assessment"] == "MET" and rows["below"]["assessment"] == "UNMET"
+
+
+def test_cavity_work_limits_raise_the_requested_order_and_scan_size_independently():
+    doc = cavity("500", "500", 300.0)
+    injection = {"beam": "EIGENMODE", "power_w": POWER, "detuning_Hz": 0.0,
+                 "scan": {"from_Hz": -2e8, "to_Hz": 2e8, "points": 4003}}
+    with pytest.raises(CavityError) as caught:
+        _analyse(doc, injection)
+    assert "work_limits.scan_points" in caught.value.problems[0]["message"]
+    scan = _analyse(doc, injection, work_limits={"scan_points": 4003})
+    tx = scan.arrays["injection"]["scan"]["transmitted_W"]
+    assert len(tx) == 4003 and tx[2001] == pytest.approx(_value(scan, "transmitted_power_W"))
+    assert scan.settings["work_limits"]["scan_points"] == 4003
+
+    mode = _g_mode(500.0, 500.0, 300.0)
+    order = _analyse(doc, {"power_w": POWER, "beam": "INPUT_BEAM", "detuning_Hz": 0.0, "mode_order_max": 62},
+                     input_beam={"waist_radius_mm": mode["w0"] * 2, "waist_after_reference_mm": mode["z1"]},
+                     work_limits={"mode_order_max": 62})
+    rows = order.arrays["injection"]["modes"]
+    assert len(rows) == 528 and max(row["order"] for row in rows) == 62
+    assert math.fsum(row["power_fraction"] for row in rows) + _value(order, "unresolved_mode_power_fraction") == pytest.approx(1.0, abs=1e-14)
+    assert order.settings["work_limits"]["scan_points"] == 4001
+
+
+def test_cavity_work_limits_have_costs_and_reject_invalid_counts():
+    limits = json_api.capabilities()["analysis_work_limits"]["cavity-work-limits"]
+    assert all(row["default"] > 0 and row["meaning"] and row["preflight_cost"] for row in limits.values())
+    for bad in ({"tail_terms": False}, {"sweep_intervals": -1}, {"screen_nodes": 0}, {"unknown": 1}):
+        with pytest.raises(CavityError) as caught:
+            _analyse(cavity("500", "500", 300.0), {"beam": "EIGENMODE", "power_w": POWER}, work_limits=bad)
+        assert caught.value.problems[0]["location"] == "work_limits." + next(iter(bad))

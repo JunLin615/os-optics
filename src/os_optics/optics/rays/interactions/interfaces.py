@@ -86,7 +86,8 @@ def local_curvature(surf: SurfaceG, h: Hits, d_in: Array, convention: str) -> Lo
             ErrorCode.GAUSSIAN_UNDEFINED_AFTER_FACETS,
             f"the beam meets {surf.surface_id}, a flat facet of {surf.facet.mesh_id}, whose facets approximate a curved surface "
             f"(TESSELLATED_FROM_CAD, chord deviation {chord:g} mm): flat facets carry none of its curvature, so behind them the "
-            "Gaussian beam metrics are out of model scope (rays and powers are traced on the facets)"))
+            "Gaussian beam metrics are out of model scope (rays and powers are traced on the facets)"),
+            undefined_facts=(("facet_surface", surf.facet.mesh_id), ("max_chord_deviation_mm", chord)))
     if surf.geometry != "sag":
         return None
     if surf.linear != 0.0:  # a cone has no curvature the Gaussian model can use (its apex is a point, its sides a cone)
@@ -298,7 +299,8 @@ class Interfaces:
             f"{int(outside.sum())} pupil rays meet {surf.surface_id} outside the coating's angles {lo:g}-{hi:g} deg; they go on "
             "with the coefficient at the nearest stated angle", location=location, path_id=pk.path_id, wavelength_nm=pk.wavelength_nm,
             pupil_rays_held=int(outside.sum()), aoi_max_deg=float(np.max(aoi[outside])), aoi_min_deg=float(np.min(aoi[outside])),
-            valid_aoi_deg=[lo, hi], suggested_action="state the coating's data over the angles the beam meets it at"))
+            valid_aoi_deg=[lo, hi], valid_wavelength_nm=list(coating.wavelength_range()),
+            suggested_action="Supply coating data covering the angles of incidence."))
         return coating.coefficients_held(pk.wavelength_nm, aoi, location=location)
 
     def pass_not_computed(self, pk: _Packet, surf: SurfaceG, event: str, aoi_deg: float, detail: str) -> None:
@@ -320,7 +322,7 @@ class Interfaces:
         if pk.medium != med_from:
             self.accounting.issue(make_issue(ErrorCode.MEDIUM_MISMATCH, Status.FAIL,
                                    f"ray is in medium {pk.medium!r} but the surface expects {med_from!r} on this side",
-                                   location=f"surface:{surf.surface_id}", tracked_medium=pk.medium, expected_medium=med_from,
+                                   location=f"surface:{surf.surface_id}", path_ids=[pk.path_id], tracked_medium=pk.medium, expected_medium=med_from,
                                    suggested_action=MEDIA_ACTION if any(not step.startswith("observation/") for step in pk.lineage) else START_MEDIUM_ACTION))
             self.paths.end_event(pk, "medium_mismatch")
             pk.alive[:] = False
@@ -493,7 +495,7 @@ class Interfaces:
             else:
                 self.accounting.issue(make_issue(ErrorCode.BLOCKED_BY_BACK_SIDE, Status.WARNING,
                                        "the beam hits the non-reflective side of a mirror and is blocked",
-                                       location=f"surface:{surf.surface_id}", reflective_side=inter.reflective_side,
+                                       location=f"surface:{surf.surface_id}", path_id=pk.path_id, reflective_side=inter.reflective_side,
                                        suggested_action="Compare reflective_side with the incident direction in the ray data."))
             self.paths.end_event(pk, "blocked_back_side")
             pk.alive[:] = False

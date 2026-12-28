@@ -14,6 +14,8 @@ import numpy as np
 import pytest
 from scipy.special import erfc
 
+from surface_fact_helpers import assert_facts
+
 from os_optics import EngineConfiguration, ValidationRequest
 from os_optics import builders as B
 from os_optics.contracts import (EngineeringComponentSnapshot, JonesVector, ModulatorInteraction, ModulatorLinearResponse,
@@ -174,6 +176,12 @@ def test_a_half_on_dmd_splits_the_power_by_the_beams_share_on_each_side_of_the_e
     assert np.allclose(found["off"].beam.direction, law_of_reflection((0.0, 0.0, -1.0), OFF_NORMAL), atol=1e-12)
     # (two mirror states across the beam: neither state's light is a Gaussian beam, nor has an optical path)
     assert not found["on"].ray_opl_defined and not found["off"].ray_opl_defined
+    shares = {}
+    for issue in result.issues:
+        if issue.code == "TRANSMISSION_MAP_VARIES_ACROSS_BEAM":
+            assert_facts(issue, variation_basis="MIRROR_STATES")
+            shares[issue.numerical_context["mirror_state"]] = issue.numerical_context["state_share"]
+    assert shares == pytest.approx({"on": on_share, "off": 1.0 - on_share}, abs=4e-4)
     assert diffraction_bounded(result)
     assert_ledger_closes(result)
     (line,) = result.power_budget.lines

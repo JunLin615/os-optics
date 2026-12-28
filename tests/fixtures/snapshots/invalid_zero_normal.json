@@ -7,7 +7,11 @@
    "code": "ZERO_LENGTH_VECTOR",
    "location": "component:X/surface:s",
    "message": "surface normal is a zero-length vector",
-   "numerical_context": {},
+   "numerical_context": {
+    "vector_name": "surface normal",
+    "vector_norm": 0.0,
+    "zero_vector_tol": 1e-12
+   },
    "status": "FAIL",
    "suggested_action": null
   }
@@ -206,7 +210,7 @@
   "prng_id": null,
   "project_hash_identity_masked": "",
   "random_seed": null,
-  "result_hash": "38fe4a3074cee29975aa36cbd3c765dcc081d3bd7893421016c5fa9c4ffa3c00",
+  "result_hash": "c0ee360be9793aba48939141cbd0a64e1effcd08be8444286d567fba150c89ce",
   "trace_hash": null,
   "warnings": []
  },

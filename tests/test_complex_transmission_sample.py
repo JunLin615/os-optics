@@ -23,6 +23,8 @@ from declared_helpers import declared_component, stop_model, with_models
 from local_helpers import plane, project, run, source
 from pydantic import ValidationError
 
+from surface_fact_helpers import assert_facts
+
 from os_optics import EngineConfiguration, ValidationRequest, validate
 from os_optics import builders as B
 from os_optics.contracts import (ComplexTransmissionInteraction, EngineeringComponentSnapshot, LinearPhaseRamp, PhaseStep, PlaneSurface,
@@ -100,6 +102,7 @@ def test_an_evanescent_phase_gradient_ends_the_path_out_of_model_scope():
     assert not _arrival_result.observations[0].arrivals
     issue = next(i for i in _arrival_result.issues if i.code == "TRANSMISSION_MAP_EVANESCENT")
     assert issue.status == "OUT_OF_MODEL_SCOPE"
+    assert_facts(issue, wavelength_nm=WL)
     (line,) = _arrival_result.power_budget.lines
     assert line.sinks["TERMINATED_OUT_OF_MODEL"] == pytest.approx(1.0)
 
@@ -134,6 +137,9 @@ def test_a_sample_that_turns_the_beam_s_outer_part_beyond_grazing_books_the_evan
         resolutions.append(arrival.power_sampling_resolution_W)
         issue = next(i for i in result.issues if i.code == "TRANSMISSION_MAP_EVANESCENT")
         assert issue.status == "OUT_OF_MODEL_SCOPE"
+        for notice in result.issues:
+            if notice.code == issue.code:
+                assert_facts(notice, wavelength_nm=WL)
         (line,) = result.power_budget.lines
         assert line.conserved
         # the turned samples' share leaves the beam as light of unknown fate (a phase-only sample loses nothing else)
@@ -204,8 +210,12 @@ def test_a_zernike_defocus_focuses_the_rays_and_the_beam_is_no_longer_gaussian()
     arrival, result = _arrival(_scene(ComplexTransmissionInteraction(phase_terms=(zernike,)), det_z=focal))
     assert arrival.beam.power_W == pytest.approx(1.0, rel=1e-12)  # (a phase-only sample)
     assert not arrival.beam.gaussian.valid
-    assert any(i.code == "TRANSMISSION_MAP_PHASE_STRUCTURE" and i.status == "OUT_OF_MODEL_SCOPE" for i in result.issues)
+    issue = next(i for i in result.issues if i.code == "TRANSMISSION_MAP_PHASE_STRUCTURE")
+    assert issue.status == "OUT_OF_MODEL_SCOPE"
     w = _beam_radius_at_sample()
+    # At normal incidence the best plane removes only the mean. The standard deviation of r² is w²/2.
+    residual = math.sqrt(3.0) * abs(coefficient) * (w / radius) ** 2
+    assert_facts(issue, phase_residual_rad=pytest.approx(residual, rel=1e-6), tolerance_rad=0.01)
     assert arrival.pupil_rms_radius_mm < 1e-6 * w  # (the rays meet at the thin-lens focus; sin vs tan at NA ~ 2e-4)
 
 

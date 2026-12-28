@@ -342,6 +342,9 @@ How a finding of a wrong value is resolved, and what a review checks, in the Eng
   listed there in the change that makes its producers carry the keys. A test asserts the code, the location and those
   keys; it asserts a message only to pin the one sentence template of a code. Existing substring assertions are
   converted when their test file is next changed, not in bulk.
+  For layout findings, read the registered keys directly on `LayoutIssue`, using `kind` as the code. For optical
+  solids, read them on `SolidIssue` or in `LocalRunProblem.details` when lowering fails. The layout, control and
+  optical solids tests compare these fields with the geometry, controller inputs and expected outcomes.
 * **A rewritten pin.** When a change of specification replaces a refusal, a withheld value or a status by a computed or
   qualified value, the tests that pinned the old behaviour are rewritten in the same commit as the behaviour: the scene
   and the independent reference stay, the new assertion pins the value and its entry, and the PR lists each one (test,

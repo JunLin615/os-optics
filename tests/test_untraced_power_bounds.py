@@ -54,9 +54,13 @@ def test_power_w_on_an_absorbing_plane_is_graded_on_traced_to_traced_plus_untrac
     for result in t.values():
         assert result.value == pytest.approx(A_W, rel=1e-12)  # the traced light's value
         assert "MAX_PATHS" in result.issue_codes
-    assert t["min_missed"].issue_codes == ("MAX_PATHS", "TARGET_NOT_MET") and "upper end" in t["min_missed"].message
-    assert t["max_exceeded"].issue_codes == ("MAX_PATHS", "TARGET_NOT_MET") and "lower end" in t["max_exceeded"].message
-    assert "between 0.001 W and 0.0015 W" in t["min_open"].message and "not decided" in t["min_open"].message
+    assert t["min_missed"].issue_codes == ("MAX_PATHS", "TARGET_NOT_MET")
+    assert t["min_missed"].numerical_context["comparison_end"] == "upper"
+    assert t["min_missed"].numerical_context["compared_value"] == pytest.approx(1.5e-3)
+    assert t["max_exceeded"].issue_codes == ("MAX_PATHS", "TARGET_NOT_MET")
+    assert t["max_exceeded"].numerical_context["comparison_end"] == "lower"
+    assert t["max_exceeded"].numerical_context["compared_value"] == pytest.approx(1e-3)
+    assert t["min_open"].numerical_context == pytest.approx({"interval_lower": 0.001, "interval_upper": 0.0015})
     assert not [r for r in t.values() if r.status is Status.WARNING]
 
 
@@ -66,7 +70,8 @@ def test_a_transparent_plane_has_no_upper_bound():
                      _power("max_exceeded", maximum=0.9e-3), absorbing=False)
     assert {k: v.status for k, v in t.items()} == {"min_met": Status.PASS, "min_high": Status.UNKNOWN,
                                                      "max_huge": Status.UNKNOWN, "max_exceeded": Status.FAIL}
-    assert "at least 0.001 W" in t["max_huge"].message
+    assert t["max_huge"].numerical_context["interval_lower"] == pytest.approx(0.001)
+    assert t["max_huge"].numerical_context["interval_upper"] is None
 
 
 def test_coherent_power_with_untraced_power_of_unknown_fate_is_not_decided():

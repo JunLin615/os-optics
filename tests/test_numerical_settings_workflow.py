@@ -148,7 +148,8 @@ def test_an_engine_request_whose_rule_the_machine_cannot_hold_is_a_named_invalid
         assert result["status"] == "FAIL"
         (issue,) = result["issues"]
         assert issue["code"] == "INVALID_INPUT" and issue["location"] == QUADRATURE_SETTING
-        assert issue["message"].startswith(f"{QUADRATURE_SETTING} is {2**53 - 1}: ")
+        assert issue["numerical_context"]["reason"] == "QUADRATURE_MEMORY"
+        assert issue["numerical_context"]["nodes"] == 2**53 - 1
         assert result["outcome"]["execution"]["outcome"] == "FAILED"
 
 

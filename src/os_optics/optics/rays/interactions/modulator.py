@@ -145,21 +145,17 @@ class ModulatorInteractions:
         assert m is not None
         if m.pattern.sha256 is not None and m.pattern.values is None:
             # (a scene lowered without its pattern store: the trace never guesses the pixels of a pattern it was not given)
-            raise EngineInputError(ErrorCode.INVALID_INPUT, (
-                f"the modulator {surf.owner_id} shows the pattern file {m.pattern.sha256}, whose array this trace was not given: "
-                "trace a scene lowered with the pattern store (lower_scene(patterns=), os_optics.evaluate(patterns=), a run's "
-                "RunResults.patterns)"), location=f"surface:{surf.surface_id}", reason=MODULATOR_PATTERN_NOT_SUPPLIED,
-                sha256=m.pattern.sha256)
+            raise EngineInputError(ErrorCode.INVALID_INPUT, "the trace was not given the modulator pattern array",
+                                   location=f"surface:{surf.surface_id}", reason=MODULATOR_PATTERN_NOT_SUPPLIED,
+                                   sha256=m.pattern.sha256)
         unread = next((f for f in m.pattern.subpixel_fields if f.values is None), None)
         if unread is not None:
-            raise EngineInputError(ErrorCode.INVALID_INPUT, (
-                f"the modulator {surf.owner_id} shows a pattern whose sub-pixel field file {unread.sha256} this trace was not given: "
-                "trace a scene lowered with the pattern store"), location=f"surface:{surf.surface_id}",
-                reason=MODULATOR_PATTERN_NOT_SUPPLIED, sha256=unread.sha256)
+            raise EngineInputError(ErrorCode.INVALID_INPUT, "the trace was not given the modulator sub-pixel field array",
+                                   location=f"surface:{surf.surface_id}", reason=MODULATOR_PATTERN_NOT_SUPPLIED, sha256=unread.sha256)
         from_pos, same_side = interfaces.side(pk, surf, h)
         if not from_pos:
             self.accounting.issue(make_issue(ErrorCode.BLOCKED_BY_BACK_SIDE, Status.WARNING, "the beam hits the back of a modulator and is blocked",
-                                   location=f"surface:{surf.surface_id}"))
+                                   location=f"surface:{surf.surface_id}", path_id=pk.path_id))
             self.paths.end_event(pk, "blocked_back_side")
             pk.alive[:] = False
             return BLOCKED_BACK
@@ -356,7 +352,8 @@ class ModulatorInteractions:
                 steered = steered.invalidated(ErrorCode.TRANSMISSION_MAP_PHASE_STRUCTURE, (
                     f"the modulator's pattern, less its best-fitting phase ramp, varies by {ramp.residual:.4g} rad RMS across the beam's "
                     f"spot (tolerance {PHASE_RESIDUAL_TOL_RAD:g} rad): the modulated light is not a Gaussian beam and its optical path is not "
-                    "defined; its direction is the mean ramp's"))
+                    "defined; its direction is the mean ramp's"),
+                    phase_residual_rad=ramp.residual, tolerance_rad=PHASE_RESIDUAL_TOL_RAD)
         why_a = open_split if pk.polarization_open else PATTERN_DIFFRACTION_WHY if trace is None else SUBPIXEL_WHY
         coupled_a = (shown_jones is not None and bool(np.any(shown_jones.ab != 0.0))) or (trace is not None and trace.ab_max > 0.0)
         if coupled_a:
@@ -487,7 +484,7 @@ class ModulatorInteractions:
                 gstate = gstate.invalidated(ErrorCode.TRANSMISSION_MAP_VARIES_ACROSS_BEAM, (
                     f"the modulator's mirrors show both states across the beam's spot ({state} share "
                     f"{'not known' if share is None else format(share, '.6g')}): the light each state reflects is not a Gaussian beam "
-                    "and its optical path is not defined"))
+                    "and its optical path is not defined"), variation_basis="MIRROR_STATES", mirror_state=state, state_share=share)
             beams.append(_DeviceBeam(state, d_out, e1, e2, jones, pk.alive & leaves, gstate, False, fraction,
                                      None if patterned else np.zeros_like(pk.opl), why, float(incidence_deg(float(cos_m[0]), d_in[0], normals[0])), True))
         return beams

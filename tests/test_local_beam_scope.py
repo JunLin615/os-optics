@@ -76,7 +76,8 @@ def test_a_beam_half_over_an_element_its_chief_ray_misses_is_out_of_model_scope(
     (issue,) = result.model_scope_issues
     intercepted = [r for p in result.ray_paths.paths for r in p.pupil_rays if r.end == NOT_FOLLOWED and r.next_surface_id == "W/S1"]
     assert intercepted and all(r.counted_with_chief for r in intercepted)
-    assert f"{len(intercepted)} of {arrival.pupil_ray_count} pupil rays of beam SRC#0 (780.0 nm)" in issue.message
+    assert issue.numerical_context["paths"] == [{"path_id": "SRC#0", "wavelength_nm": 780.0,
+                                                 "intercepted_pupil_rays": len(intercepted), "pupil_ray_count": arrival.pupil_ray_count}]
     assert len(intercepted) + arrival.pupil_rays_arrived == arrival.pupil_ray_count
     assert 0.3 < len(intercepted) / arrival.pupil_ray_count < 0.6
 
@@ -146,8 +147,9 @@ def test_light_leaving_a_window_through_its_side_wall_is_out_of_model_scope():
     assert ("W", "RAY_LEFT_ELEMENT_THROUGH_EDGE", "S1") in codes
     assert ("W", "BEAM_PARTIALLY_INTERCEPTED", "S2") in codes  # the part of the beam that does reach S2
     assert result.status is LocalValidationStatusV1.OUT_OF_MODEL_SCOPE
-    message = next(i.message for i in result.model_scope_issues if i.code == "RAY_LEFT_ELEMENT_THROUGH_EDGE")
-    assert "beam SRC#0 (633.0 nm) reaches observation/D" in message and "through its edge or a face that is not a traced surface" in message
+    issue = next(i for i in result.model_scope_issues if i.code == "RAY_LEFT_ELEMENT_THROUGH_EDGE")
+    (exit_row,) = issue.numerical_context["paths"]
+    assert (exit_row["path_id"], exit_row["wavelength_nm"], exit_row["crossed_observation_surfaces"]) == ("SRC#0", 633, ["observation/D"])
 
 
 def test_a_tilted_window_the_beam_crosses_face_to_face_stays_in_scope():
@@ -169,7 +171,7 @@ def test_a_beam_crossing_an_element_body_sideways_is_out_of_model_scope():
     assert result.engine_status.value == "PASS"
     assert result.status is LocalValidationStatusV1.OUT_OF_MODEL_SCOPE
     assert scope_codes(result) == [("W", "RAY_CROSSES_ELEMENT_BODY", None)]
-    assert "through its edge or a face that is not a traced surface" in result.model_scope_issues[0].message
+    assert result.model_scope_issues[0].numerical_context["paths"] == [{"path_id": "SRC#0", "wavelength_nm": 780.0}]
     beside = project([source(waist_mm=0.2), element("W", "window", WINDOW, (0.0, 1.0, 0.0), ALONG_Y)], [plane("D", (100.0, 0.0, 0.0))])
     assert run(beside).model_scope_issues == ()
 

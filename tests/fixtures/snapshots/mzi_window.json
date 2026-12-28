@@ -424,7 +424,7 @@
    "affected_targets": [],
    "code": "EXPOSURE_BOUND_WITHHELD",
    "location": "observation:port_x",
-   "message": "The power upper bound on the plane port_x is withheld at 532 nm because MA/face and MB/face return left-out light with a round-trip gain bound of 1.",
+   "message": "At port_x, a round-trip gain bound of unity prevents an upper bound on plane power.",
    "numerical_context": {
     "cause": "RETURN_PAIR_GAIN_BOUND_1",
     "observation_id": "port_x",
@@ -450,7 +450,7 @@
    "affected_targets": [],
    "code": "EXPOSURE_BOUND_WITHHELD",
    "location": "observation:port_y",
-   "message": "The power upper bound on the plane port_y is withheld at 532 nm because MA/face and MB/face return left-out light with a round-trip gain bound of 1.",
+   "message": "At port_y, a round-trip gain bound of unity prevents an upper bound on plane power.",
    "numerical_context": {
     "cause": "RETURN_PAIR_GAIN_BOUND_1",
     "observation_id": "port_y",
@@ -667,11 +667,11 @@
   "prng_id": null,
   "project_hash_identity_masked": "52e496c6f4eddab769c2d61c96fb58a536f69937d5e2eac304436917d33df42c",
   "random_seed": null,
-  "result_hash": "0f9596ba0333afad45b5deb2ad391f32f5f72d00bbc2e50cb7579ed1d0cd3579",
+  "result_hash": "e1286358ea9ac403dafde0b5541bc94dceaaee4ae9d325e7af4ed0a405a3a247",
   "trace_hash": "ca26a5a870529b3c43cfcaf71ccdf427b850cab5227c40761e0cff03c7f590de",
   "warnings": [
-   "EXPOSURE_BOUND_WITHHELD: The power upper bound on the plane port_x is withheld at 532 nm because MA/face and MB/face return left-out light with a round-trip gain bound of 1.",
-   "EXPOSURE_BOUND_WITHHELD: The power upper bound on the plane port_y is withheld at 532 nm because MA/face and MB/face return left-out light with a round-trip gain bound of 1."
+   "EXPOSURE_BOUND_WITHHELD: At port_x, a round-trip gain bound of unity prevents an upper bound on plane power.",
+   "EXPOSURE_BOUND_WITHHELD: At port_y, a round-trip gain bound of unity prevents an upper bound on plane power."
   ]
  },
  "observations": [

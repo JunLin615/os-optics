@@ -313,7 +313,7 @@ class Observations:
         if inter.observation_medium is not None and inter.observation_medium != pk.medium:
             self.accounting.issue(make_issue(ErrorCode.MEDIUM_MISMATCH, Status.WARNING,
                                    "the beam medium at the observation plane differs from the declared plane medium",
-                                   location=f"observation:{inter.observation_id}", tracked_medium=pk.medium,
+                                   location=f"observation:{inter.observation_id}", path_ids=[pk.path_id], tracked_medium=pk.medium,
                                    declared_medium=inter.observation_medium))
         oid = inter.observation_id or ""
         if pk.chief_obstructed:
@@ -341,11 +341,15 @@ class Observations:
                 whole, beside = True, 0.0  # (the plane takes part of it: the arrival is recorded, its power not known)
             annulus = AnnulusOnArea(whole, area_fraction, beside)
             if beside > 0.0:
+                assert inter.active_aperture is not None
+                inside = aperture_inside(inter.active_aperture, h.u[:1], h.v[:1], self.cfg.aperture_edge_tol_mm)
                 self.accounting.issue(make_issue(
                     ErrorCode.INCOMPLETE_ENVELOPE, Status.WARNING,
                     f"at most {beside:.3g} of the annular beam's power ({beside * pk.chief_power():.4g} W) may fall beside the "
-                    f"active area of observation {oid!r} (less than capture_min_power_fraction); its whole power is counted",
-                    location=f"observation:{oid}", path_id=pk.path_id, annulus_power_beside_bound=beside))
+                    "active area, within the tolerance for counting its whole power.",
+                    location=f"observation:{oid}", path_id=pk.path_id, annulus_power_beside_bound=beside,
+                    annulus_power_beside_upper_W=beside * pk.chief_power(), capture_min_power_fraction=self.cfg.capture_min_power_fraction,
+                    capture_margin_mm=None, active_area_power_fraction=None, chief_ray_inside=bool(inside[0])))
         else:
             annulus = None
         area_share, sampling = None, pk.sampling

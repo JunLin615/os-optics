@@ -409,8 +409,7 @@ class LightBeside:
             child.take(shadow.edge_at, p_in * shadow.edge)
             self.accounting.issue(make_issue(
                 ErrorCode.POWER_TAKEN_BEFORE_PLANE, Status.WARNING,
-                f"at most {p_in * shadow.edge:.4g} W of the light beside {surf.surface_id} may meet the edge of {surf.owner_id} "
-                f"({shadow.edge_at}) behind it",
+                f"Up to {p_in * shadow.edge:.4g} W of the beam can reach the lens edge beyond this face.",
                 location=f"surface:{shadow.edge_at}", path_id=child.path_id, surface_ids=[shadow.edge_at], next_surface_id=surf.surface_id,
                 tail_fraction_upper=shadow.edge, tail_power_upper_W=p_in * shadow.edge,
                 suggested_action="read the power at a plane behind the lens as the stated interval"))

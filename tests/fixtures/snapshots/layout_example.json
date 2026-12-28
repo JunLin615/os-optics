@@ -118,6 +118,7 @@
   ],
   "issues": [
    {
+    "beam_envelope_k": 2.0,
     "clearance_mm": 0.0,
     "contact_or_nearest_points": [],
     "deficit_mm": 2.000103232111828,
@@ -126,6 +127,7 @@
     ],
     "kind": "BEAM_ENVELOPE_BLOCKED",
     "message": "beam envelope of path 'L#0' (2 x beam radius) intersects 'Post'",
+    "path_id": "L#0",
     "required_clearance_mm": 2.000103232111828,
     "rotated_bounds": {
      "Post": [
@@ -365,7 +367,7 @@
   "prng_id": null,
   "project_hash_identity_masked": "f40a2bf024d982414c6d6fc65e332e6c9d5fafd01e201238e98a0a43b5f011dc",
   "random_seed": null,
-  "result_hash": "9a0783b693356f192d9a60ba5743b6924f950871d2eb851fdf0cc2d9bc0cd899",
+  "result_hash": "e9dc2c3c1790aa6594d21b959800266d34136d205e5c8a46a5c2d0ad16a7c64c",
   "trace_hash": "1f6083a3c100e0870d2735597717f237803ae35537d524857560d7e890e244d9",
   "warnings": []
  },

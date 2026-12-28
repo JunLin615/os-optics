@@ -153,7 +153,10 @@ Ray `r(t) = o + t d̂`, `|d̂| = 1`, `t > t_min`.
     The contract refuses a mismatch between indexing and normalization
     (`SAG_NORMALIZATION_MISMATCH`), any shape with `cylinder_axis` or an axicon term
     (`SAG_SHAPE_COMBINATION_NOT_SUPPORTED`) and a profile undefined somewhere in the
-    clear aperture (`SAG_OUTSIDE_DOMAIN`).
+    clear aperture (`SAG_OUTSIDE_DOMAIN`). Engine issues identify conflicting surface fields, stated
+    and required normalization, or the offending index or powers with their inclusive bounds.
+    Undefined profiles report the local sample (`u_mm`, `v_mm`) and whether it lies in the
+    clear aperture or on the profile edge.
   - Numerics: each Zernike term is expanded once into integer monomials of
     `(a/R, b/R)`, so no trigonometric function is evaluated and one Cartesian evaluator
     serves every polynomial shape. The intersection is the bracketed solver of the
@@ -169,7 +172,8 @@ Ray `r(t) = o + t d̂`, `|d̂| = 1`, `t > t_min`.
     normalization, radius, units, vertex sag, the rays solved, the most iterations,
     the largest residual `|z − sag|` and the rays that did not converge. A ray that does
     not converge within `sag_max_iterations` continues as if it missed the surface,
-    and the run says so: `SAG_INTERSECTION_NOT_CONVERGED`, status `UNKNOWN`.
+    and the run reports `SAG_INTERSECTION_NOT_CONVERGED` with status `UNKNOWN`. Its
+    `numerical_context` gives `non_converged_rays` and `max_iterations` for that surface.
   - An element with a Zernike or XY polynomial surface has no paraxial matrix
     (`PARAXIAL_SURFACE_NOT_SUPPORTED`: its low-order terms move, tilt and bend the
     surface at the vertex); a biconic or a toroid has one per section along local X
@@ -835,7 +839,11 @@ skew, is exactly
   (its rays at `K` beam radii, beyond which its share past any line is negligible, from its waist's position and angle
   spread, followed in closed form), the same holds. Reference (`tests/test_gradient_index.py`, the ray equation integrated by
   RK4 over 12 000 rays sampled from the beam's Wigner distribution): the 0.02 mm beam tilted 0.5 rad in a 1 mm rod leaves
-  44 % through the side (the samples: 40 of 96), 0.49 rad 1.7 % (no sample; the envelope), 0.45 rad none (nothing flagged);
+  44 % through the side (the samples: 40 of 96), 0.49 rad 1.7 % (no sample; the envelope), 0.45 rad none (nothing flagged).
+  The propagation issue's `grin_limit` distinguishes retired pupil rays (`PUPIL_RETIRED`), a possible loss outside the
+  sampled pupil (`ENVELOPE_AT_SIDE`) and a chief ray reaching the side (`ROD_SIDE`). A chief ray without a supported
+  crossing names the limit as `AXIAL_TURN`, `TRANSVERSE_RAY`, `END_FACE_CROSSING`, `INTERNAL_SURFACE` or `MISSED_END_FACE`.
+  `INDEX_BELOW_MINIMUM` gives the minimum index in the rod and the model's lower bound.
 * polarization carried along the ray without turning about it (the Rytov law, parallel transport), by the double-reflection
   rotation-minimizing frame on 256 points per period;
 * faces: Snell's law and the Fresnel coefficients with each ray's own index `n(r)` where it meets the face;
@@ -1393,6 +1401,7 @@ isotropic media of indices `1/D₁`, `1/D₂` (`D₁ = B/|MK|`, `D₂ = (B + (A 
 `2/(D₁ + D₂)`; the footprint maps across each face as for a grating order (`apply_grating`, twisted astigmatism refused);
 the accumulated `|D₁ − D₂|/2 × L` (reduced mm) beyond `birefringent_gaussian_rel_tol` (1 %) of the reduced Rayleigh range
 puts the Gaussian state out of model scope (`GAUSSIAN_ANISOTROPIC_MEDIUM`; rays and powers stay traced).
+The issue reports `reduced_path_error_mm`, `reduced_rayleigh_range_mm` and the active `birefringent_gaussian_rel_tol`.
 
 Refused before tracing (`BIREFRINGENT_MEDIUM_UNSUPPORTED`): a curved surface bounding a crystal, a crystal face that does
 not refract (a mirror, splitter or thin element on it), a source or emitter in a crystal, an observation plane declared in
@@ -3125,6 +3134,12 @@ resonance (`local/cavity_build_up.py`):
   q_b*|` into `HG_0`, `η C(2k, k) 4^-k (1 - η²)^k` into `HG_2k` and nothing into odd orders (the overlap integral of `H_2k` with a
   Gaussian; completeness gives `|μ|² = 1 - η²`); `HG_mn` takes the product of the sections and resonates at `δ00 - m θx - n θy`; a
   round beam in a round cavity has `LG_p0` fractions `η2 (1 - η2)^p` (`η2 = ηx ηy`), the sum of its `HG` group of order `2p`.
+* Cavity requests accept an optional top-level `work_limits` object. The `mode_order_max` and `scan_points` budgets
+  default to 60 and 4001. A coaxial input without clipping produced 528 even-index mode pairs through order 62.
+  A scan evaluates every retained mode at each point. `sweep_levels` (48) and `sweep_intervals` (256) limit detuning
+  bound refinement when detuning is unknown. `tail_terms` (1,000,000 per series) limits direct summation before the
+  geometric remainder bound. `screen_nodes` (4096 per axis) limits screen quadrature. Exhaustion can leave higher
+  orders unresolved or the injected power bounded. Explicit budgets appear in `settings.work_limits`.
 * Resolved orders: `N = m + n ≤ mode_order_max` and every element's clear radius at least `3 √(N + 1)` mode radii (three classical
   radii `w √(N + 1)` of the order), its far-field angle `√(N + 1) θ0` and its radius over a mirror's radius of curvature inside the
   paraxial limits. The rest is bounded for any phase and any extra loss: circulating `[T1/(1 + a)², T1/(1 - a)²]`, transmitted
@@ -3607,11 +3622,15 @@ Gauss-Legendre rule in the radius (3 panels to `aperture_quad_extent_sigmas` bea
 along the chief ray onto the plane; the same mean from half the nodes per axis must agree within 1e-9, else the power behind is out of
 model scope (`TRANSMISSION_MAP_VARIES_ACROSS_BEAM`). Without a Gaussian footprint the chief ray's `A²` is used and the power is out of
 scope where `A²` varies across the live pupil rays. Pupil rays carry their own `A`.
+The issue's `variation_basis` identifies the comparison. `QUADRATURE` gives the full and coarse estimates in
+`power_factor` and `coarse_power_factor`. `PUPIL_RAYS` gives the range of sampled values in `power_spread`.
+A patterned mirror array uses `MIRROR_STATES`, with `mirror_state` and its `state_share` (null when unknown).
 
 **Gaussian beam.** A phase that is a plane across the footprint (uniform phase, linear ramp) steers the beam (`apply_grating`: the
 anamorphic map of a constant tangential wavevector) and keeps it Gaussian. When the phase less its best-fitting plane varies by more
 than 0.01 rad RMS over the footprint, the beam behind the element is not a Gaussian beam: its Gaussian quantities are unavailable
-(`TRANSMISSION_MAP_PHASE_STRUCTURE`) and it goes on as rays with its power.
+(`TRANSMISSION_MAP_PHASE_STRUCTURE`) and it goes on as rays with its power. The notice carries
+`phase_residual_rad` and `tolerance_rad` through any later report of that Gaussian failure.
 
 **Diffraction.** The element turns rays by the local phase gradient; diffraction by structure finer than the beam is not computed in the
 run. The imaging analysis (P10h) and the wavefront read the rays' optical paths, which carry `φ`; its sampling checks (`PUPIL_UNDERSAMPLED`)
@@ -3678,6 +3697,9 @@ flat facets, not the curved surface, which lies within `max_chord_deviation_mm` 
 and the direction error this makes is not bounded by the chord deviation alone. Flat facets carry none of the surface's curvature, so a
 beam's Gaussian state ends at the first one (`GAUSSIAN_UNDEFINED_AFTER_FACETS`, with the chord deviation) and the first-order ray-transfer
 matrix is not reported behind it; rays, powers and polarization are traced on.
+
+Mesh refusals identify the cause in `refusal` (`OPEN_REFRACTING_SHEET`, `CRYSTAL`, `PATCH_BUDGET` or `TOPOLOGY`).
+They include `triangle_count` and `approximation`. Tessellated surfaces also give `max_chord_deviation_mm`.
 
 Domain. Refused as out of the model's scope (status `OUT_OF_MODEL_SCOPE`, termination `OUT_OF_MODEL_SCOPE`, issue
 `FACET_SURFACE_NOT_TRACED` naming the surface, its approximation and the reason): an open sheet (`closed` false) that refracts between two

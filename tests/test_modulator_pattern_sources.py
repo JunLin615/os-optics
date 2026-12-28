@@ -173,7 +173,7 @@ def test_a_cavity_fed_by_a_source_of_a_project_with_a_file_pattern_reads_the_arr
     assert given["ok"] and given["arrays"]["injection"]["traced_arrival"] == json.loads(json.dumps(without))
     untraced = json_api.cavity_analysis(document, body)["arrays"]["injection"]
     assert untraced["traced_arrival"]["arriving_W"] is None and untraced["power_W"] is None
-    assert "was not traced" in untraced["source_problem"]["message"] and "does not reach" not in untraced["source_problem"]["message"]
+    assert untraced["source_problem"]["code"] == "CAVITY_SOURCE_UNSUPPORTED" and untraced["traced_arrival"]["path_ids"] == []
 
 
 @pytest.mark.parametrize("sample", [fluorescence(), RAMAN], ids=["fluorescence", "raman"])

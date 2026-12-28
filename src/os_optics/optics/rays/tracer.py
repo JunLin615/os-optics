@@ -486,9 +486,9 @@ class Tracer:
             error = self.omitted_lines.get((src.source_id, j))
             if error is not None:
                 self._issue(make_issue(ErrorCode.NUMERICAL_FAILURE, Status.UNKNOWN,
-                                       f"source line {src.source_id}#{j} could not be traced ({error}). Its power is untraced.",
+                                       "A numerical error left the source line untraced.",
                                        location=f"source:{src.source_id}", spectral_index=j, wavelength_nm=wl,
-                                       error=error, discarded_line=True))
+                                       stage="source_line", error=error, discarded_line=True))
                 self.out.power_flows.append(PowerFlow(SINK_SOURCE_NOT_TRACED, src.power_W * weight, src.source_id,
                                                       j, wl, None, None, src.owner_id, ErrorCode.NUMERICAL_FAILURE.value))
         if self.omitted_lines:
@@ -1314,9 +1314,8 @@ class Tracer:
         if key not in self._grating_reported:
             self._grating_reported.add(key)
             self._issue(make_issue(ErrorCode.GRATING_RESPONSE_UNAVAILABLE, Status.UNKNOWN,
-                                   f"{pk.wavelength_nm!r} nm light from a grating order of mixed TE and TM meets {surf.surface_id}, whose share "
-                                   "depends on the polarization: the response states powers, not the relative phase of the two "
-                                   "components, so its power is not known from here on and its direction is",
+                                   "Power after this polarization-dependent surface is unknown because the grating response "
+                                   "omits the relative phase of the TE and TM components.",
                                    location=f"surface:{surf.surface_id}", path_id=pk.path_id, wavelength_nm=pk.wavelength_nm, incident_power_W=power, reason="POLARIZATION"))
         self._flow(pk, SINK_UNMODELLED_RESPONSE, power, surf, "grating order of unknown polarization")
         pk.jones = np.zeros_like(pk.jones)

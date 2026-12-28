@@ -173,7 +173,6 @@ def test_the_scatter_origin_budget_of_the_run_decides_how_many_events_are_traced
     context = issue.numerical_context
     assert (context["max_scatter_origins"], context["origins_beyond_budget"]) == (1, 1)
     assert context["power_beyond_budget_W"] == context["scattered_power_W"] == pytest.approx(0.05, rel=1e-12)
-    assert "1 of its scatter events lie beyond the 1 strongest of the run" in issue.message
     assert "raise compute_budget.max_scatter_origins (set_compute_budget)" in issue.suggested_action
     two, default = _with_origin_budget(_two_rough_dumps(), 2), _with_origin_budget(_two_rough_dumps(), None)
     for result in (two, default):
@@ -367,7 +366,7 @@ def test_scatter_sampling_is_checked_at_lowering_before_launch():
     project = _dump_scene(AbsorberInteraction(scatter=scatter))
     refused = _validate(project)
     (issue,) = refused.issues
-    assert issue.numerical_context == {"limit": 65_536, "sample_count": 65_537, "setting": "max_scatter_samples"}
+    assert issue.numerical_context == {"reason": "SCATTER_BUDGET", "limit": 65_536, "sample_count": 65_537, "setting": "max_scatter_samples"}
     cfg = NumericalConfig(max_scatter_samples=65_537)
     scene, _ = lower_scene(project, cfg, MaterialLibrary(project.materials, cfg))
     assert any(s.interaction.scatter and s.interaction.scatter.sample_count == 65_537 for s in scene.surfaces)

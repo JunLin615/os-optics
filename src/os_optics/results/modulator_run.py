@@ -371,28 +371,21 @@ def _absolute(quantity_id: str, name: str, relative: float, normalization: dict[
                     message="the power of a beam on the device is not known and no bound of it is", basis=MODEL_ID)
 
 
-POLARIZATION_MESSAGE = ("the polarization of a beam on the LCOS is not known (the run follows it with its power only bounded, or with an "
-                        "open relative phase): the value lies between that beam all modulated and all orthogonal")
+POLARIZATION_MESSAGE = ("The LCOS receives a beam of unknown polarization, so the result spans the cases of "
+                        "fully modulated and orthogonal light.")
 
 
 def _scope_message(check: ValidityCheck) -> str:
+    """The numerical limit and measurement stay on the model and the estimate's validity check."""
     if check.code == kernel.COLLECTION_NOT_FAR_FIELD:
-        return (f"the observation plane lies in the near field of a beam on the device: projecting each direction straight to it may be off "
-                f"by {check.observed} of the delivered light, above the model's {check.maximum} (move the plane farther, beyond about "
-                f"{kernel.COLLECTION_FAR_FIELD_RAYLEIGH_RANGES:g} Rayleigh ranges of the beam on the device, or use a FOURIER_LENS output)")
+        return "The observation plane is too close to the device for the far-field projection to meet its error limit."
     if check.code == kernel.NORMALIZATION_UNRESOLVED:
-        return ("The propagating integral is unresolved or the integrated output violates the device power budget. "
-                "Treat the reported value as an estimate. See arrays.summary.validity.normalization_unresolved.")
+        return "The propagating integral is unresolved or the integrated output violates the device power budget."
     if check.code == kernel.APERTURE_MOMENTS_UNRESOLVED:
-        return (f"a beam's wavefront is too strongly curved for the aperture moments: they omit {check.observed} of its power on the "
-                f"pixel apertures, above the model's {check.maximum}, and the absolute error may exceed "
-                f"{kernel.APERTURE_MOMENT_MAX_ERROR:g} of incident power. The value is the scalar model's estimate (see "
-                "arrays.summary.validity.aperture_moments_unresolved)")
+        return "The wavefront curvature causes the aperture moments to omit more power than the model allows."
     if check.code == kernel.BEAM_BELOW_PIXEL_SCALE:
-        return (f"a beam's radius along a pixel axis is {check.observed} pitches, below the model's {check.minimum}: the field varies "
-                "within a pixel and the value is the scalar model's estimate (widen the beam on the device)")
-    return (f"the marginal sine {check.observed} exceeds the scalar model's {check.maximum}: the map and its power are the scalar "
-            "model's estimates (use a longer focal length or a smaller extent)")
+        return "The beam radius along a pixel axis falls below the model's minimum for resolving variations within a pixel."
+    return "The marginal ray sine exceeds the scalar model's limit."
 
 
 def _analysis(results: Any, device_id: str, surf: SurfaceG, request: Any, out: kernel.ModulatorFieldResult, medium_index: float | None,

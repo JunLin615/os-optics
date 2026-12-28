@@ -382,6 +382,9 @@ def test_a_spectrum_through_a_gap_states_one_range_for_all_its_lines() -> None:
     laser = B.laser("L", spectrum=tuple((620.0 + 5.0 * k, 0.25) for k in range(4)), waist_radius_mm=0.3, position=(-30.0, 0.0, 0.0),
                     direction=X, power_W=POWER)
     (issue,) = _layer_issues(run(project(materials, [laser, *bodies])))
+    assert issue.numerical_context["wavelength_count"] == 4
+    assert issue.numerical_context["material"] == "air"
+    assert len(issue.message) <= 220
     assert issue.numerical_context["wavelength_min_nm"] == 620.0 and issue.numerical_context["wavelength_max_nm"] == 635.0
 
 
