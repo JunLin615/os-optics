@@ -361,6 +361,7 @@ def test_line_arithmetic_failure_discards_all_partial_state(monkeypatch, method)
     execution = ExecutionRecordV1.model_validate(result.outcome.execution.model_dump(mode="json"))
     assert (execution.outcome, execution.termination, execution.complete) == ("PARTIAL", "NUMERICAL_FAILURE", False)
     assert _issue(result, "NUMERICAL_FAILURE", "source:bad").status == Status.UNKNOWN
+    assert _issue(result, "NUMERICAL_FAILURE", "source:bad").numerical_context["stage"] == "source_line"
     assert result.power_budget.conserved
     lines = {line.source_id: line for line in result.power_budget.lines}
     assert lines["bad"].sinks == {"SOURCE_NOT_TRACED": P_W}

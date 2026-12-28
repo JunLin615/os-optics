@@ -374,7 +374,7 @@
    "affected_targets": [],
    "code": "MAX_INTERACTIONS",
    "location": "path:SRC#0.1.0.0",
-   "message": "the path met 4 surfaces (the per-path interaction limit, a guard against endless cavity loops; observation planes do not count): its remaining 1.89e-05 W is not followed",
+   "message": "The path reached its limit of 4 surface interactions and its remaining 1.89e-05 W is not followed.",
    "numerical_context": {
     "affected_path_ids": [
      "SRC#0.1.0.0"
@@ -585,7 +585,7 @@
   "prng_id": null,
   "project_hash_identity_masked": "edc5ad67cc010b94968aa040defa8844779e07c1bbc2b9108c2c05211d86b9e5",
   "random_seed": null,
-  "result_hash": "65cfd97f9b31c9d10b0d841a1413c979e38ad764311eca9bbab5f4290d590c4c",
+  "result_hash": "b80c43bff9e95206458f0e0be3b7885cbb683b04d2aa1890150988ff0c434b00",
   "trace_hash": "0a707a6164b07b6a107cfc1471b386878bfbf7944f2d17abd23128812f6ff934",
   "warnings": []
  },

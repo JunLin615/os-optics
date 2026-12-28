@@ -313,7 +313,7 @@ class Observations:
         if inter.observation_medium is not None and inter.observation_medium != pk.medium:
             self.accounting.issue(make_issue(ErrorCode.MEDIUM_MISMATCH, Status.WARNING,
                                    "the beam medium at the observation plane differs from the declared plane medium",
-                                   location=f"observation:{inter.observation_id}", tracked_medium=pk.medium,
+                                   location=f"observation:{inter.observation_id}", path_ids=[pk.path_id], tracked_medium=pk.medium,
                                    declared_medium=inter.observation_medium))
         oid = inter.observation_id or ""
         if pk.chief_obstructed:

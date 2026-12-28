@@ -80,7 +80,6 @@ SAMPLES_NOT_LAUNCHED = "emitter samples not launched (ray-step budget)"
 SAMPLE_NOT_GAUSSIAN = "a sampled ray of an extended emitter is not a Gaussian beam"
 _PATH_PREFIX = "path:"
 _NO_PATH_LIMIT = 2 ** 62
-_PERCENT = 100.0
 #: The kinds of ``SampledScope.places``.
 PLANE, SURFACE = "plane", "surface"
 #: Below this length the emitter's x projected off a ray is taken as lying along the ray (its y is used instead).
@@ -340,9 +339,9 @@ class SampleTracer(Tracer):
         fraction = untraced_W / launched_W if launched_W > 0.0 else 0.0
         self.out.issues.append(make_issue(
             ErrorCode.MAX_PATHS, Status.WARNING,
-            f"the sampled rays reached their budget of {self.sampled.step_budget} ray steps ({self.cfg.max_interactions_per_path} "
-            f"per declared sample): {untraced_W:.4g} W ({_PERCENT * fraction:.4g} % of the emitted power) was not traced, which the "
-            "results do not include", budget=["max_interactions_per_path"], untraced_power_W=untraced_W,
+            f"The sampled rays reached their limit of {self.sampled.step_budget} steps and left {untraced_W:.4g} W untraced.",
+            budget=["max_interactions_per_path"], untraced_power_W=untraced_W, step_budget=self.sampled.step_budget,
+            max_interactions_per_path=self.cfg.max_interactions_per_path,
             untraced_power_fraction=fraction, phase="primary", affected_source_ids=sorted({i.source_id for i in self.out.inputs}),
             suggested_action="Raise max_interactions_per_path to increase the sample step budget."))
 
@@ -490,7 +489,7 @@ class SampleTracer(Tracer):
         if inter.observation_medium is not None and inter.observation_medium != pk.medium:
             self._issue(make_issue(ErrorCode.MEDIUM_MISMATCH, Status.WARNING,
                                    "the beam medium at the observation plane differs from the declared plane medium",
-                                   location=f"observation:{inter.observation_id}", tracked_medium=pk.medium,
+                                   location=f"observation:{inter.observation_id}", path_ids=[pk.path_id], tracked_medium=pk.medium,
                                    declared_medium=inter.observation_medium))
         half = inter.acceptance_half_angle_deg
         accepted = None if half is None else float(incidence_deg(cos_i, pk.d[0], surf.normal)) <= half
