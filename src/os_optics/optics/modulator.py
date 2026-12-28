@@ -670,9 +670,9 @@ class PhaseRamp:
     g_v: float
     phase0: float
     residual: float
-    spot_pixels: int
-    samples: int
-    stride: int
+    spot_pixels: int = 0
+    samples: int = 0
+    stride: int = 1
 
     def at(self, u: Array, v: Array) -> Array:
         """The ramp's phase at the plane points ``(u, v)``."""
