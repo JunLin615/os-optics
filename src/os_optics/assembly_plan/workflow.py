@@ -126,11 +126,12 @@ def _completed_configurations(read: Callable[[str], bytes]) -> list[str]:
 
 
 def _configurations_run_refusal(run: Any, completed: list[str], message: str, **extra: Any) -> AssemblyPlanError:
-    from ..local.configurations import CONFIGURATIONS_DIRECTORY
+    from ..local.configurations import CONFIGURATIONS_DIRECTORY, configuration_directory
     from .interfaces import CONFIGURATION_LIST_MAX
 
     details: dict[str, Any] = {"run": str(run)} if isinstance(run, (str, Path)) else {}
     details.update(run_configurations=completed[:CONFIGURATION_LIST_MAX], run_configurations_total=len(completed),
+                   configuration_prefixes=[configuration_directory(cid) + "/" for cid in completed[:CONFIGURATION_LIST_MAX]],
                    layout=f"{CONFIGURATIONS_DIRECTORY}/<id>", **extra)
     return AssemblyPlanError(AssemblyPlanErrorCode.RUN_HAS_CONFIGURATIONS, message, details)
 

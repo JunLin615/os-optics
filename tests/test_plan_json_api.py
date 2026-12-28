@@ -199,6 +199,10 @@ def test_a_drawing_with_nothing_to_dimension_is_refused_with_its_own_code():
         assert reply["drawing_reason"] == details["reason"] and reply["remedy"] == details["remedy"]
     assert details["mountable"][0] == {"item_id": "opt-1", "ops": [{"op": "set_supply", "item_id": "opt-1", "supply": "OPENSCI"}]}
     assert "next" not in drawing["error"] and "findings" not in details
+    assert details["next_argv"][0][:5] == ["os-optics", "assembly", "plan", "edit", "PLAN"]
+    assert derived["plan"]["content_digest"] in details["next_argv"][0]
+    assert details["next_argv"][1][3] == "draw" and details["next_commands"]["posix"]
+    assert "PLAN" in details["next_note"]
     # the ops are plan ops as they stand: apply_assembly_plan_ops takes them unchanged
     edited = json_api.apply_assembly_plan_ops(derived["plan"], derived["project"], details["mountable"][0]["ops"], mechanical,
                                               catalog=cat)

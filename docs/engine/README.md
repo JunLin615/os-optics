@@ -2357,8 +2357,8 @@ contract keeps perpendicular to design Z and centered on it, so no rigid turn ca
 Project), and `configuration_ids`, the configurations that state component or observation poses of their own. A turned
 Project that keeps its system aperture gets the check warning `SYSTEM_APERTURE_AXIS_MISMATCH`. The
 finding carries no op list because finding details are limited to `FINDING_DETAILS_MAX_BYTES` and
-`FINDING_DETAILS_MAX_DEPTH`. The messages of the finding rules are fixed: a stored revision with another message does not
-load, so new guidance comes as a new code with its own message. With no optic
+`FINDING_DETAILS_MAX_DEPTH`. Finding messages are fixed by code. `assembly_plan/findings.py` also accepts the exact earlier
+`CONFIGURATION_NOT_SELECTED` text so saved plans with that advice reopen unchanged. With no optic
 to mount, `derive` sizes and centres the board on the XY span of the non-source origins, using all origins only when
 every part is a light source. On the anchor-only path, an explicit `--beam-height-mm` outside the mechanical policy's
 inclusive range is refused before writing a revision (`PROJECT_REJECTED`, with the requested and supported heights).
@@ -2376,6 +2376,14 @@ summaries, `check --json`'s `plan`, the design BOM's `plan` and the purchase BOM
 BOM body does not. Every printed command comes as `next`, `next_argv` and `next_commands` (per shell), names the
 `--catalog` and `--mechanical` files given and repeats the plan's recorded settings. Plan outputs give `next_commands`
 as `{shell: [text, ...]}`, one text per command; `order quote` gives `{shell: text}` for its one command.
+
+For plan refusals the commands are in `error.details`, including `draw` and
+`local.json_api.assembly_plan_drawing` when there is nothing to dimension. The JSON API uses `PLAN`
+as a placeholder and checks the edit against the supplied in-memory revision. On `RUN_HAS_CONFIGURATIONS`,
+`error.details.configuration_prefixes` follows `run_configurations` in order and includes trailing slashes.
+The `show` and `check` summaries of a base geometry offer direct `derive --configuration` commands using
+the bound Project. A historical revision omits `--from` to avoid inheriting settings from another revision.
+See `cli_plan_recovery.py`, `tests/test_plan_configurations.py` and `tests/test_plan_recovery_commands.py`.
 
 Each finding names its part or pair of parts, the interface when it is about one, the check that found it and its
 basis (`CONSERVATIVE_PROFILE` when the hardware rests on a conservative profile of the mechanical catalog). The status and

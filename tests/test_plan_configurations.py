@@ -205,7 +205,17 @@ def test_derive_of_a_project_with_configurations_reports_its_base_geometry(zoom)
     assert finding["severity"] == "WARNING" and finding["item_ids"] == [] and finding["check"] == "PLAN_OPTICS"
     assert finding["source"] == "CHECK"
     assert finding["details"] == {"configurations": CONFIGURATIONS, "configurations_total": 3, "geometry_matches": ["config-2"]}
-    assert len(finding["message"]) <= 400 and "--configuration" not in finding["message"]
+    assert "PLAN/projects/<hash>.json --configuration ID --from PLAN" in finding["message"]
+    # Keep exact historic finding messages readable while rejecting arbitrary text.
+    from os_optics.assembly_plan.contract import AssemblyPlanRevisionV1
+    from os_optics.assembly_plan.findings import _LEGACY_CONFIGURATION_MESSAGE
+
+    document = plan_document(zoom.plan)
+    finding_of(document)["message"] = _LEGACY_CONFIGURATION_MESSAGE
+    assert AssemblyPlanRevisionV1.model_validate(document).payload() == document
+    finding_of(document)["message"] += "!"
+    with pytest.raises(ValueError, match="fixed message"):
+        AssemblyPlanRevisionV1.model_validate(document)
     nxt = zoom.derived["next_argv"]
     assert nxt[:4] == recovery_next(zoom.plan_dir, zoom.project_hash)
     assert nxt[4:] == expected_next(zoom.plan_dir, ZOOM_CATALOG, drawable=False)
@@ -220,11 +230,19 @@ def test_derive_of_a_project_with_configurations_reports_its_base_geometry(zoom)
 def test_reopen_show_and_check_agree_on_the_configuration_finding(zoom):
     recorded = finding_of(plan_document(zoom.plan))
     code, shown = run("assembly", "plan", "show", zoom.plan, catalog=ZOOM_CATALOG)
-    assert code == 0 and "next" not in shown
+    assert code == 0 and shown["next"]
     code, checked = run("assembly", "plan", "check", zoom.plan, catalog=ZOOM_CATALOG)
-    assert code == 0 and "next" not in checked and checked["recorded_status"] == checked["status"] == "READY_WITH_WARNINGS"
+    assert code == 0 and checked["next"] and checked["recorded_status"] == checked["status"] == "READY_WITH_WARNINGS"
     assert checked["drawable"] is False and checked["remedy"] == zoom.derived["remedy"]
+    stored = command_path(Path(zoom.plan) / "projects" / f"{zoom.project_hash}.json")
+    code, full = run("assembly", "plan", "check", zoom.plan, "--json", catalog=ZOOM_CATALOG)
+    assert code == 0 and full["next_argv"] == checked["next_argv"]
+    code, result = run_command(checked["next_argv"][0], **{"NEW_PLAN_DIR_config-1": str(zoom.tmp / "reopened")})
+    assert code == 0 and result["configuration_id"] == "config-1"
     for summary in (shown, checked):
+        assert summary["next_argv"] == [
+            [*PLAN, "derive", stored, "--configuration", cid, "--from", command_path(zoom.plan), "--out",
+             f"NEW_PLAN_DIR_{cid}", *inputs(ZOOM_CATALOG)] for cid in CONFIGURATIONS]
         assert [f["finding_id"] for f in summary["findings"] if f["code"] == FINDING] == [recorded["finding_id"]]
         assert summary["status"] == "READY_WITH_WARNINGS"
     outcome = ap.open_plan(zoom.plan, catalog=ZOOM_CATALOG, mechanical=MECHANICAL).check()
@@ -367,12 +385,17 @@ def test_projects_without_configurations_keep_their_identities_except_for_source
                             "--mechanical", original.as_posix(), mechanical=False, catalog=case.catalog)
         assert code == 0, derived
         assert derived["plan_id"] == expected[0]
+        plan = plan_document(tmp_path / name)
+        assert plan_content_digest(plan) == derived["content_digest"]
+        # #399 adds a motion to each placement. Compare every earlier field to the frozen decision digest.
+        for item in plan["items"]:
+            if placement := item.get("placement"):
+                assert placement.pop("insertion")["path"]["basis"] == "PREVIEW_ASSUMPTION"
         if name == "kingslake":
             # #142 centres L1..L4 and STOP at y=75. The old centre included the off-axis source SRC2.
             # Reversing just this translation must recover the exact original decision digest.
-            plan = plan_document(tmp_path / name)
             assert plan["frame"]["translation_mm"] == [75, 75, 125]
-            assert derived["content_digest"] == "54ea29bd739398934a02d6708349b3747fb3d217ad4243ae1faa1587665ba798"
+            assert plan_content_digest(plan) == "54ea29bd739398934a02d6708349b3747fb3d217ad4243ae1faa1587665ba798"
             plan["frame"]["translation_mm"][1] = 77.059044
             for item in plan["items"]:
                 if item.get("design_instance_id") is not None:
@@ -380,7 +403,7 @@ def test_projects_without_configurations_keep_their_identities_except_for_source
                     xyz[1] = round(xyz[1] + 2.059044, 6)
             assert plan_content_digest(plan) == expected[1]
         else:
-            assert derived["content_digest"] == expected[1]
+            assert plan_content_digest(plan) == expected[1]
 
 
 def test_projects_without_configurations_and_ordinary_plans_are_unchanged(ordinary):
@@ -433,6 +456,7 @@ def test_json_api_refuses_a_configurations_run_and_reports_the_base_geometry(zoo
     for reply in (refused, checked):
         assert reply["ok"] is False and reply["error"]["code"] == "RUN_HAS_CONFIGURATIONS"
         assert reply["error"]["details"]["run_configurations"] == CONFIGURATIONS and "next" not in reply["error"]["details"]
+        assert reply["error"]["details"]["configuration_prefixes"] == [f"configurations/{c}/" for c in CONFIGURATIONS]
         assert "run" not in reply["error"]["details"]
     replied = json_api.derive_assembly_plan(zoom.project.payload(), mechanical, run={"files": files}, catalog=ZOOM_CATALOG)
     assert replied["ok"] is False and replied["error"]["code"] == "RUN_HAS_CONFIGURATIONS"
