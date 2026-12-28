@@ -4397,7 +4397,11 @@ numerical Fourier integral of the relief (2e-9), the matrix and the Abbe number,
   whose assessment reads this light's bound, otherwise each at most the Engine default of 512 paths and 2048 steps;
   KNOWN_LIMITATIONS). The probe's own untraced light (a ghost of
   the ghost, and so on) is followed the same way, recursively and strongest first, to every order above the negligible
-  level; a branch at or below it is not followed. The branch reaches the plane when its probe (or a descendant) arrives
+  level; a branch at or below it is not followed. Probes inherit the optical history of the beam they leave.
+  For example, when a grating gives TE and TM powers but leaves their relative phase open, light passing
+  beside a mirror retains that uncertainty. A downstream analyzer whose share depends on that phase
+  can pass up to the probe's incident power for purposes of the bound (`tests/test_diffraction_grating.py`).
+  The branch reaches the plane when its probe (or a descendant) arrives
   there (what the plane receives from it) or crosses it beside the active area with a non-negligible Gaussian tail on
   it; probe light whose fate is not known (the probes' budget -- then a `MAX_PATHS` issue at `untraced_light` --, an
   interaction limit, a path ended out of model scope, light at the power floor) may reach every plane, so a design
