@@ -78,7 +78,7 @@ class NumericalConfig(BaseModel):
         2048, strict=True, ge=1, le=MAX_EXACT_JSON_INTEGER, description="Trace budget: chief-ray steps over all paths of a run (a path takes one step to each surface it reaches "
         "and one to leave the scene; a source line through N surfaces takes N + 1: 512 lines through one lens to a monitor plane). Once "
         "spent, the path being traced stops there and the weaker queued branches are not traced (one MAX_PATHS issue); with max_paths "
-        "it bounds a run's time, memory and run files (about 150 MB) in a local process."
+        "it bounds a run's time, memory and run files (about 150 MB) in a laptop process or a browser tab."
     )
     retarder_warn_aoi_deg: float = Field(
         20.0, gt=0, description="Retarder/polarizer AOI above which RETARDER_OBLIQUE_INCIDENCE warns."
