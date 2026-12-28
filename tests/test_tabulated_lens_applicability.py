@@ -201,7 +201,7 @@ def test_an_ideal_thin_lens_outside_its_band_has_the_same_dependency_specific_ap
 
 
 def test_the_browser_json_api_reports_the_same_applicability() -> None:
-    """The json_api (the Designer's runtime, same code in Pyodide) gives the same assessment as the native run."""
+    """The local JSON API gives the same assessment as the native run."""
 
     document = ttl_project(((450.0, 0.001),), model=_model(), targets=[_waist()])
     reply = json_api.run_project(document)

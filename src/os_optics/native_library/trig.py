@@ -1,5 +1,4 @@
-"""Trigonometry in exact decimal arithmetic for the native library (no binary float, no libm: the same digits in CPython
-and Pyodide).
+"""Trigonometry in exact decimal arithmetic for the native library (no binary float, no libm).
 
 Every function works in ``WORK_CONTEXT`` (40 significant digits) with a few guard digits: ``pi`` by Machin's formula,
 ``sin`` / ``cos`` by their Taylor series after reduction to ``|x| <= pi / 4``, ``atan`` by its series after halving the

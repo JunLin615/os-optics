@@ -26,8 +26,7 @@ Policy (offline-first):
   release this Engine reads the active one (``active_basis`` ``NEWEST_STORED``), announces it once on stderr, and the
   next successful check replaces it with the service's current release as always. A fetch of a pinned release never
   chooses. When this Engine reads none of the stored releases the run stops with ``CATALOG_ACTIVE_UNKNOWN`` naming them
-  and ``os-optics catalog sync`` / ``catalog use <catalog_version>`` / ``catalog import <file>``;
-* the browser runtime (Pyodide) never uses the network: its host installs the catalog (``json_api.install_catalog``).
+  and ``os-optics catalog sync`` / ``catalog use <catalog_version>`` / ``catalog import <file>``.
 
 The public mechanical catalog (``opensci.public_mechanical_catalog``, ``catalog.mechanical``) is synchronized only
 by an explicit request. An ordinary ``catalog sync`` activates the current release. A named mechanical release is
@@ -117,9 +116,9 @@ def _environ(environ: Any) -> Any:
 
 
 def network_available() -> bool:
-    """False inside the browser runtime (Pyodide), whose host installs the catalog instead."""
+    """All supported runtimes can request catalog releases. This compatibility API does not probe connectivity."""
 
-    return sys.platform != "emscripten"
+    return True
 
 
 def check_interval(environ: Any = None) -> int:
@@ -134,7 +133,7 @@ def check_interval(environ: Any = None) -> int:
 
 
 def automatic_access(environ: Any = None) -> bool:
-    return network_available() and check_interval(environ) > 0
+    return check_interval(environ) > 0
 
 
 def _entry_dict(entry: CatalogReleaseEntryV1) -> dict[str, Any]:
@@ -256,7 +255,7 @@ class CatalogStatus:
             "up_to_date": self.up_to_date,
             "upgrade_required": self.upgrade_required,
             "automatic_check_interval_s": self.automatic_check_interval,
-            "automatic_checks": self.automatic_check_interval > 0 and network_available(),
+            "automatic_checks": self.automatic_check_interval > 0,
             "notes": list(self.notes),
             "problems": list(self.problems),
         }
@@ -347,12 +346,6 @@ def status(*, environ: Any = None) -> CatalogStatus:
 
     store = CatalogStore.from_environment(environ)
     return _status(store, store.read_state(), environ)
-
-
-def _require_network() -> None:
-    if not network_available():
-        raise CatalogError(CatalogErrorCode.CATALOG_SYNC_UNAVAILABLE,
-                           "this runtime has no network access for the catalog; the host installs it (json_api.install_catalog)")
 
 
 @dataclass(frozen=True)
@@ -500,7 +493,6 @@ def check(*, environ: Any = None, timeout: float = EXPLICIT_TIMEOUT_SECONDS) -> 
     """Ask the service which release is current (nothing is downloaded): ``up_to_date``, ``upgrade_required`` and the
     service's current release in the returned status. A service that cannot be reached is reported, not raised."""
 
-    _require_network()
     store = CatalogStore.from_environment(environ)
     state = store.read_state()
     try:
@@ -521,7 +513,6 @@ def sync(catalog_version: str | None = None, *, environ: Any = None, timeout: fl
     fetched one (``catalog use``). Raises ``CatalogError`` when the service cannot be reached or refuses (the store is
     left as it was)."""
 
-    _require_network()
     store = CatalogStore.from_environment(environ)
     if catalog_version is None:
         state = _refresh(store, environ, timeout, conditional=False)
@@ -720,14 +711,12 @@ def _not_available(state: StoreState, catalog_version: str | None, environ: Any)
         return active_unknown_error(state)
     reason = state.last_check_error or {}
     why = f" (last attempt: {reason.get('code')}: {reason.get('message')})" if reason else ""
-    if not network_available():
-        how = "install one with json_api.install_catalog"
-    elif check_interval(environ) == 0:
+    if check_interval(environ) == 0:
         how = f"automatic catalog access is off ({ENV_CHECK_INTERVAL}=0); {GET_CATALOG_HELP}"
     else:
         how = GET_CATALOG_HELP
     if catalog_version is not None:
-        if network_available() and check_interval(environ) == 0:
+        if check_interval(environ) == 0:
             why = f" (automatic catalog access is off: {ENV_CHECK_INTERVAL}=0)"
         return _pinned_not_available(state, catalog_version, why)
     return CatalogError(CatalogErrorCode.CATALOG_NOT_AVAILABLE, f"no public optical catalog is available on this device{why}; {how}")
@@ -898,7 +887,6 @@ def check_mechanical(*, environ: Any = None, timeout: float = EXPLICIT_TIMEOUT_S
     """Ask the service for its mechanical manifest (nothing downloaded): ``outcome`` ``CHECKED`` (``current``,
     ``up_to_date``), ``NOT_OFFERED``, ``UNAVAILABLE`` or ``FAILED`` (``error``). Never raises for the service's answer."""
 
-    _require_network()
     store = _mechanical_store(environ)
     active = store.active_version()
     block: dict[str, Any] = {"offered": None, "manifest_url": None, "active": active, "current": None, "up_to_date": None}
@@ -940,7 +928,6 @@ def sync_mechanical(mechanical_version: str | None = None, *, environ: Any = Non
     download leaves the previous release in place. The service's answer is reported in the block.
     """
 
-    _require_network()
     store = _mechanical_store(environ)
     previous = store.state()
     block: dict[str, Any] = {"offered": None, "mechanical_version": mechanical_version, "sha256": None,

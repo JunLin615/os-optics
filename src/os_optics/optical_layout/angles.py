@@ -1,6 +1,6 @@
 """Deterministic angles for the Optical Layout Drawing: atan2 from ``+ - * /`` and ``sqrt`` only.
 
-``math.atan2`` comes from the platform's libm, whose last bit may differ between CPython on Windows, Linux and Pyodide;
+``math.atan2`` comes from the platform's libm, whose last bit may differ between CPython builds on Windows and Linux;
 a printed 0.1 deg could then differ in a rounding tie. ``atan2_deg`` reduces the argument to |t| <= 1, halves the angle
 twice (``atan t = 2 atan(t / (1 + sqrt(1 + t^2)))``, |t| <= tan(pi/16)) and sums the alternating series to full double
 precision: every operation is a correctly rounded IEEE 754 operation, so every runtime gets the same bits.

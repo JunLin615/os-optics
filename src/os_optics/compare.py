@@ -1,4 +1,4 @@
-"""Cross-runtime result comparison (native CPython vs Pyodide vs a reference runtime).
+"""Compare results across Python builds and against a reference result.
 
 Rules: canonical input hash identical; every status / code / string / integer / boolean identical; floats equal
 within ``cross_runtime_rel_tol`` / ``cross_runtime_abs_tol``; timestamps, runtime descriptors and JSON key order are not compared.

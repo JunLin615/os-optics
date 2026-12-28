@@ -19,7 +19,6 @@ published model's validity (``validity.py``) is at least ``OUT_OF_MODEL_SCOPE`` 
 
 from __future__ import annotations
 
-import sys
 
 from .._vendor.shared_contracts.common.hashes import HashProfile, HashRef
 from .._vendor.shared_contracts.design_catalog.optical_catalog import parse_query_decimal
@@ -45,13 +44,10 @@ from ..errors import QuantityState, assessment_of
 from .errors import LocalRunErrorCode, fail
 from .lowering import LoweredProject
 
-BROWSER_PLATFORM = "emscripten"
-
-
 def detect_runtime_kind() -> LocalRuntimeKindV1:
-    """``BROWSER_PYTHON`` inside Pyodide (Emscripten), ``PYTHON_LOCAL`` otherwise."""
+    """Identity recorded by this engine for every new local validation."""
 
-    return LocalRuntimeKindV1.BROWSER_PYTHON if sys.platform == BROWSER_PLATFORM else LocalRuntimeKindV1.PYTHON_LOCAL
+    return LocalRuntimeKindV1.PYTHON_LOCAL
 
 
 def _plain_decimal(value: float) -> str:
@@ -179,6 +175,8 @@ def local_validation_record(
     outside_model_scope: bool = False,
     scope_issues=(),
 ) -> LocalValidationRecordV1:
+    if runtime_kind is not None and runtime_kind != detect_runtime_kind():
+        raise fail(LocalRunErrorCode.BINDING_INCONSISTENT, "new Local Validation records require runtime_kind PYTHON_LOCAL")
     if result.evaluation is not None:
         raise fail(LocalRunErrorCode.BINDING_INCONSISTENT, "a Local Validation record is made of a complete evaluation; this "
                    "result states a narrowed scope (result.evaluation): complete it with Evaluation.run()")
@@ -194,7 +192,7 @@ def local_validation_record(
         schema_version="1.0",
         project=validated_project_ref(project),
         runtime=LocalRuntimeIdentityV1(
-            runtime_kind=LocalRuntimeKindV1(runtime_kind) if runtime_kind is not None else detect_runtime_kind(),
+            runtime_kind=detect_runtime_kind(),
             engine_package=DISTRIBUTION_NAME,
             engine_version=manifest.engine_version,
             engine_build_id=manifest.engine_build_id,

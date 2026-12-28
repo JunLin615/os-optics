@@ -42,7 +42,7 @@ Python::
 Shell: ``os-optics catalog status|check|sync [--release V] [--mechanical-release M]|verify|import FILE|use V`` and ``os-optics catalog
 mechanical list|show|status``. Failures raise
 ``CatalogError`` with a stable ``CatalogErrorCode`` (``CATALOG_NOT_AVAILABLE``, ``ENGINE_UPGRADE_REQUIRED``,
-``CATALOG_INTEGRITY_FAILED``, ...). The browser runtime never uses the network: its host installs the catalog with
+``CATALOG_INTEGRITY_FAILED``, ...). Hosts that already have the release bytes can install them in memory with
 ``os_optics.local.json_api.install_catalog``.
 """
 

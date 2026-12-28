@@ -5,7 +5,7 @@ the failing rows; callers decide how to report it.
 
 Same bits in every runtime: ``dot``, ``matvec`` and ``matmul`` sum separately rounded elementwise products in index order.
 NumPy's ``einsum`` and ``matmul`` (``@`` on stacked or 2-D operands) may fuse a product and a sum into one fused
-multiply-add, or use another summation order, in a native build on a CPU with FMA, and do not in WebAssembly (Pyodide), so
+multiply-add, or use another summation order, depending on the CPU and the NumPy build, so
 their last bit differs between runtimes; geometry that reaches a result (intersections, path lengths, directions, frames)
 uses these helpers instead.
 """

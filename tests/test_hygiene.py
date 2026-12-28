@@ -28,7 +28,7 @@ FORBIDDEN_IMPORTS = {
     "socket", "ssl", "urllib", "http", "asyncio", "threading", "concurrent", "subprocess", "sched", "signal",
     # wall-clock and non-reproducible randomness
     "time", "datetime", "random", "uuid", "secrets",
-    # dependency policy (docs/PYODIDE_COMPATIBILITY.md): not adopted
+    # dependency policy (docs/engine/ENGINE_ARCHITECTURE.md): not adopted
     "trimesh", "networkx", "rtree", "matplotlib",
 }
 # cli.py is the only module that touches stdio / process exit codes. Besides it, only the local workflow touches files, and only
@@ -137,7 +137,7 @@ MONITOR_PROVIDERS_IMPORTS = {"os", "time", "contextlib", "contextvars"}
 CLI_EXIT_MODULE = "cli_exit.py"
 CLI_EXIT_STDLIB = {"traceback"}
 # ``local/prepared.py`` keeps the prepared evaluation handles of the JSON API: a lock (``threading``) orders the calls a
-# threaded host makes on them (no thread is started; the browser worker runs one call at a time), and a handle id is random
+# threaded host makes on them, and a handle id is random
 # (``secrets``) so a handle issued before the runtime started again is never taken for a new one. Neither enters a number.
 PREPARED_MODULE = "local/prepared.py"
 PREPARED_IMPORTS = {"threading", "secrets"}
@@ -491,7 +491,7 @@ def test_config_documents_every_tolerance():
 
 def test_the_result_path_adds_floats_with_correctly_rounded_sum():
     """The built-in ``sum`` compensates floats from Python 3.12, so a value it adds differs in its last bits between Python 3.11 and
-    the Pyodide line (NUMERICAL_CONVENTIONS section 4). The trace, the validation and the result queries use
+    later releases (NUMERICAL_CONVENTIONS section 4). The trace, the validation and the result queries use
     ``correctly_rounded_sum`` or ``math.fsum``; counts may stay, and so may arrays, which add elementwise with ``+`` on every Python."""
     integer_elements = {"1", "outcome.not_followed", "e.sample_count * len(e.spectrum)"}
     array_arguments = {"per_beam[1:]"}

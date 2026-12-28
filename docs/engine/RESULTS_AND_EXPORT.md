@@ -1429,7 +1429,7 @@ Handoff beams: a beam's radii and curvatures lie along its own two Gaussian axes
 ## Modulator field
 
 `RunResults.modulator_field(device_id, request=None)`, `os-optics results modulator RUN --device ID [--request R.json]` and `json_api.run_results`
-kind `modulator` (`device`, `request`: a JSON object, as in Pyodide) analyse the light a spatial light modulator of a run (a component whose model is a
+kind `modulator` (`device`, `request`: a JSON object) analyse the light a spatial light modulator of a run (a component whose model is a
 `MODULATOR`: an LCOS phase modulator or a digital micromirror device, declared or a catalog product) returns from its pixels. The method (each
 beam integrated over every pixel's active aperture by its Legendre moments, to `1e-10` of its power), its power normalization and its
 validation are in `PHYSICS_SCOPE.md`, P10n; the request schema is `os-optics schema modulator-field-request`.
@@ -2052,11 +2052,10 @@ exceeds a limit: the run would write at least that much, or already used that mu
 after it), `reference` (the measured runs its costs come from, a key of `os_optics.local.resources.REFERENCES`),
 `measured_ratio_low` / `measured_ratio_high` (the run files measured runs wrote, as multiples of their estimate's
 `artifact_bytes`: 0.57 to 234 before the trace, where the estimate is a bound in neither direction; 0.66 to 1.42 after
-it), `memory_platform` (whose memory costs it uses: `CPYTHON` or `BROWSER_WASM`; null without a memory estimate) and
+it), `memory_platform` (`CPYTHON` for process memory costs, null without a memory estimate) and
 `lower_bounds` (the fields that are counted, not fitted: the run needs at least that much). `artifact_bytes_low` is
-counted only for a monitor with a run-file limit that refuses on its estimates, and is null otherwise. In a browser the memory
-is the Engine's WebAssembly memory and the per-beam cost before the trace the one measured there (625 such beams in
-Chrome). A stopped run has no result: `RunStopped.stopped` (`StoppedRun`) states
+counted only for a monitor with a run-file limit that refuses on its estimates, and is null otherwise.
+A stopped run has no result: `RunStopped.stopped` (`StoppedRun`) states
 execution `CANCELLED` (termination `CANCELLED`), `stop` (`cause` `CALLER` / `MEMORY_LIMIT` / `ARTIFACT_LIMIT`, `phase`,
 `phases`, `completed_phases`, `done` / `total` / `unit`, the limit and the measured or estimated bytes), every observation
 and target in `affected_observation_ids` / `affected_target_ids`, and the monitor's `progress` (seconds per phase, peak

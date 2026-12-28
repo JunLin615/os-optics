@@ -5,7 +5,7 @@
     python tests/generate_fixtures.py --freeze --unreleased   # re-record it within a SCHEMA_VERSION no release has published
     python tests/generate_fixtures.py mechanical # only tests/fixtures/mechanical/*.json (mechanical_fixture.py)
 
-The request files are the shared inputs of the native tests, the CLI test and the Pyodide parity harness. The snapshot files are
+The request files are the shared inputs of the Python and CLI tests. The snapshot files are
 regression snapshots of the engine's own output (independent physical verification lives in the golden tests, not here).
 
 Neither holds the identity of the build that wrote it (``identity_mask.py``), so regenerating changes a file only where content

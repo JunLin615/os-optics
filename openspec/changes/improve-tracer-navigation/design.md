@@ -21,7 +21,7 @@
 
 ## Risks / Trade-offs
 
-- **结果相同但重复记账。** 对照缺少效率的现有用例，验证每级功率为未知且带上界，父光束只记一次 `UNMODELLED_RESPONSE`。用冻结快照和受影响的 CPython/Pyodide 用例核对路径及事件顺序、功率账本、科学输出和 `trace_hash`。`engine_build_id` 源自打包源码，跨提交对照沿用仓库已有的身份字段处理。[快照比较](../../../tests/test_fixtures_cli_freeze.py) · [跨运行时用例](../../../tests/test_packaging_and_pyodide.py)
+- **结果相同但重复记账。** 对照缺少效率的现有用例，验证每级功率为未知且带上界，父光束只记一次 `UNMODELLED_RESPONSE`。用冻结快照和受影响的 CPython/Pyodide 用例核对路径及事件顺序、功率账本、科学输出和 `trace_hash`。`engine_build_id` 源自打包源码，跨提交对照沿用仓库已有的身份字段处理。[快照比较](../../../tests/test_fixtures_cli_freeze.py) · [保留的光学回归用例](../../../tests/test_json_api_scenarios.py)
 - **移动实现后，检查仍指向旧文件。** 将新数值模块纳入现有确定性算术检查。检查 `power_scope` 赋值审计的扫描范围和 `test_tracer_batch_shares.py` 实际拦截的两个函数，若调用点迁移，一起更新审计或插桩位置。通过真实追迹和固定数值断言验证覆盖。[算术检查](../../../tests/test_runtime_identical_arithmetic.py) · [范围审计](../../../tests/test_containment_register.py) · [调用插桩](../../../tests/test_tracer_batch_shares.py)
 - **与 #157 重叠。** 该 PR 在基线上改到了 `_trace` 和 `_gradient_leg`。实现按最新 `main` 核对这两处及子类分派，若 #157 先合并，在同一分支重新对照新基线并复跑。光栅功率规则与区间函数可分别评审。[PR #157](https://github.com/JunLin615/os-optics/pull/157)
 

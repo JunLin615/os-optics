@@ -32,8 +32,7 @@ when it is a valid Project, else the JSON object as given.
 Refusals (``AddressError``, code ``AddressErrorCode``): ``ADDRESS_INVALID`` (not a path, an empty segment, ``null``
 for a list item), ``ADDRESS_NOT_FOUND`` (a segment that names nothing; ``candidates`` lists what the container holds:
 its field names, its item ids or its index range) and ``ADDRESS_READ_ONLY`` (a write through
-``components/<id>/model``; the message names where to write instead). Pure Python on JSON values, usable from CPython
-or a local Pyodide host.
+``components/<id>/model``; the message names where to write instead). Pure Python on JSON values.
 """
 
 from __future__ import annotations

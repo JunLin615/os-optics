@@ -3,7 +3,7 @@
 OS Optics is a deterministic Python engine for optical design and simulation. It turns a native optical
 Project into a simulation request, traces light through the design and reports scientific results and model
 limits. This repository owns the Python package, its CLI and read-only 3D viewer, its tests and its releases.
-The numerical core runs on CPython and on Pyodide in a browser.
+The numerical core runs on native CPython. The local browser viewer displays results using JavaScript.
 
 For a first optical design, start with the [quickstart](README.md#quick-start) or the
 [agent guide to the installed CLI](AGENT_GUIDE.md). Worked designs, tools and reusable agent skills live in

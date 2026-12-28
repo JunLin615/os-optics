@@ -180,8 +180,8 @@ class EvaluationSession:
     Another catalog is read on each evaluation by the identity of the object: assigning another catalog to
     ``session.catalog`` takes effect at the next evaluation (its elements are compiled anew), while a catalog document
     edited in place after its first use is not read again -- pass a new object. ``model_kind``: the simulation
-    model of catalog products that publish several; ``runtime_kind``: the runtime the Local Validation record of a
-    complete run names (default: detected). ``pattern_files`` (``{file name: bytes}``) and ``pattern_dir``: where the
+    model of catalog products that publish several. New Local Validation records use ``PYTHON_LOCAL``. An explicit
+    ``runtime_kind`` must match it. ``pattern_files`` (``{file name: bytes}``) and ``pattern_dir``: where the
     ``FILE`` modulator patterns of the Projects it evaluates are read from (``local/patterns.py``); without ``pattern_dir``,
     the directory of a Project given as a file path. ``compiled_cache_size``: how many compiled elements (components and
     compound members) the session keeps between lowerings, least recently used first out (``CompiledElementCache``):

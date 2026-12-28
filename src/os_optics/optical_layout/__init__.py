@@ -19,7 +19,7 @@ Usage::
 
 Shell: ``os-optics layout draw optical-layout.json --out layout [--locale zh-CN]`` (offline), or
 ``os-optics order layout ORDER_ID --out layout`` / ``os-optics resolution layout RESOLUTION_ID --out layout``
-(fetched with your Account token). Browser: ``os_optics.local.json_api.generate_optical_layout(package, locale)``.
+(fetched with your Account token). Local JSON API: ``os_optics.local.json_api.generate_optical_layout(package, locale)``.
 """
 
 from __future__ import annotations

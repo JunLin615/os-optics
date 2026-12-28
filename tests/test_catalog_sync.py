@@ -3,7 +3,7 @@
 Against a local stand-in of ``GET /api/v1/catalog`` + ``GET /api/v1/catalog/releases/<v>`` (``catalog_service_stub``):
 first-use sync, heartbeat throttling and conditional requests (304), gzip downloads, refusal of bytes that differ from
 the manifest, a newer catalog schema (``ENGINE_UPGRADE_REQUIRED``), offline fallback, pinned-release fetch, the
-never-overwrite rule, origin resolution, verify / repair, import, the browser runtime (no network) and the CLI.
+never-overwrite rule, origin resolution, verify / repair, import, in-memory catalog isolation and the CLI.
 """
 
 from __future__ import annotations
@@ -12,7 +12,6 @@ import contextlib
 import io
 import json
 import socket
-import sys
 from dataclasses import replace
 from pathlib import Path
 
@@ -707,7 +706,7 @@ def test_a_removed_store_recovers_with_the_advised_commands(online, stub):
     assert load_public_catalog().catalog_version == TEST_CATALOG_VERSION
 
 
-# ---- origin, import, browser runtime -------------------------------------------------------------------------------------
+# ---- origin, import, in-memory catalogs -------------------------------------------------------------------------------------
 
 
 def test_the_service_origin_resolution_order():
@@ -737,15 +736,14 @@ def test_import_makes_a_file_the_active_release_for_an_offline_device(empty_cata
     assert upgrade.value.code is CatalogErrorCode.ENGINE_UPGRADE_REQUIRED
 
 
-def test_the_browser_runtime_never_uses_the_network(online, stub, monkeypatch):
+def test_an_installed_catalog_takes_precedence_even_with_automatic_checks_enabled(online, stub):
+    from os_optics.local import json_api
+    from os_optics.local.catalog import exact_catalog_lookup
+
     stub.state.publish(FIXTURE_BYTES)
-    monkeypatch.setattr(sys, "platform", "emscripten")
-    with pytest.raises(LocalRunError) as exc:
-        load_public_catalog()
-    assert exc.value.codes[0].value == "CATALOG_NOT_AVAILABLE" and "install_catalog" in str(exc.value)
-    with pytest.raises(CatalogError) as sync_refused:
-        catalog_api.sync()
-    assert sync_refused.value.code is CatalogErrorCode.CATALOG_SYNC_UNAVAILABLE
+    assert json_api.install_catalog(FIXTURE_BYTES)["ok"] is True
+    assert load_public_catalog().catalog_version == TEST_CATALOG_VERSION
+    assert exact_catalog_lookup("absent") == (None, "CATALOG_NOT_AVAILABLE")
     assert stub.state.requests == []
 
 

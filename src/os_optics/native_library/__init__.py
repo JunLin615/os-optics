@@ -45,7 +45,7 @@ Every class description states its ``availability`` -- ``LOCAL_SIMULATION`` (it 
 product) -- and ``catalog_equivalents``: the public catalog category, forms and summary values to search for a comparable
 catalog product (``os-optics catalog list --category C --form F --wavelength-nm W``); empty when the catalog has none.
 
-Every value is exact decimal arithmetic (identical in CPython and Pyodide). A request that cannot be built raises
+Every value is exact decimal arithmetic. A request that cannot be built raises
 ``NativeComponentError`` listing every problem (``code``, ``parameter``, ``message``).
 """
 

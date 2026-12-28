@@ -68,7 +68,7 @@ def test_a_test_belongs_to_the_most_specific_unit_the_weights_name():
 
 
 def test_weights_can_run_a_test_function_or_one_parametrized_test_apart_from_its_file(tmp_path):
-    """The engine-pyodide shards: one file whose parts each run apart; every selected test still runs exactly once."""
+    """A weighted file can split across shards while every selected test still runs exactly once."""
     root = suite(tmp_path)
     (root / "tests" / "test_parts.py").write_text(
         "import pytest\n\n@pytest.mark.parametrize('part', range(4))\ndef test_part(part):\n    pass\n\n"
@@ -129,16 +129,3 @@ def test_the_engine_weights_are_seconds_per_engine_test_file_or_heavy_test():
     for name in weights:
         if "::" in name:
             assert name.split("::")[0] in weights, name  # the rest of its file stays a unit of its own
-
-
-def test_the_pyodide_weights_name_the_rest_of_the_file_and_each_part_of_the_semantic_comparison():
-    """engine-pyodide (.github/workflows/ci.yml): its one Pyodide file runs as the rest of the file plus one unit per part
-    (tests/test_packaging_and_pyodide.py, JSON_API_PARTS) of the json_api comparison."""
-    weights = json.loads((REPO / ".github" / "ci-shard-weights" / "engine-pyodide.json").read_text(encoding="utf-8"))
-    module = (REPO / "tests" / "test_packaging_and_pyodide.py").read_text(encoding="utf-8")
-    parts = int(re.search(r"^JSON_API_PARTS = (\d+)$", module, re.M)[1])
-    test = "tests/test_packaging_and_pyodide.py::test_the_browser_json_api_is_semantically_identical_to_native"
-    assert f"def {test.split('::')[1]}(pyodide_run, tmp_path, part)" in module
-    assert set(weights) == {"tests/test_packaging_and_pyodide.py",
-                            *(f"{test}[part{part}of{parts}]" for part in range(1, parts + 1))}
-    assert all(value > 0 for value in weights.values())

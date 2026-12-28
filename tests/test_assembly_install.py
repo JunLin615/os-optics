@@ -5,7 +5,7 @@ venv outside the repository, copies the reference Assembly Preview Package archi
 directory outside the repository with a scrubbed environment (no ``PYTHONPATH``, no user site), where
 the unvendored ``shared_contracts`` package is not importable:
 
-* Python: ``load_assembly_preview`` -> ``validate_assembly_layout`` -> ``result_file_bytes`` (and the browser (Pyodide) runtime entry point
+* Python: ``load_assembly_preview`` -> ``validate_assembly_layout`` -> ``result_file_bytes`` (and the local JSON entry point
   ``json_api.validate_assembly_package`` on the archive bytes and on the file map);
 * the console script: ``os-optics assembly verify`` and ``os-optics assembly validate --out``.
 
@@ -202,7 +202,7 @@ def test_installed_check_of_the_reference_package(installed, outside_dir):
     assert installed["claim"] == "NO_INTERFERENCE"
     assert installed["checks"] == EXPECTED_CHECKS
     assert installed["reparsed_hash"] == installed["result_hash"]
-    # the browser runtime's entry point gives the same document for the archive bytes and for the file map
+    # the local JSON entry point gives the same document for the archive bytes and for the file map
     assert installed["envelopes"] == {label: {"ok": True, "status": "PASS", "same_file": True, "same_result": True}
                                       for label in ("bytes", "file_map")}
     result = AssemblyLocalValidationV1.model_validate_json((outside_dir / "py_result.json").read_bytes())  # vendored contract

@@ -29,8 +29,7 @@ class CatalogErrorCode(StrEnum):
     * ``CATALOG_STORE_ERROR``: the local catalog store cannot be read or written.
     * ``CATALOG_STORE_BUSY``: another os-optics operation kept the local catalog store locked for longer than the
       bounded wait; nothing was changed, try again.
-    * ``CATALOG_SYNC_UNAVAILABLE``: this runtime has no network access for catalog synchronization (the browser
-      runtime: the host installs the catalog instead).
+    * ``CATALOG_SYNC_UNAVAILABLE``: retained for clients reading errors from earlier releases.
     """
 
     CATALOG_NOT_AVAILABLE = "CATALOG_NOT_AVAILABLE"

@@ -16,7 +16,7 @@ aperture stops (``APERTURE_STOP``), with the ``model_materials`` / ``model_coati
 The imported models are ordinary Project-native models: the local runtime compiles them with the same code as every
 other optic, so the imported optics are traced, inspected and reported like natively authored ones. An import is
 complete or refused (``PrescriptionImportError`` with every problem located by row, column and surface); a partial model
-is never returned. Pure Python: it runs unchanged in the browser (Pyodide).
+is never returned. The reader uses pure Python.
 """
 
 from __future__ import annotations

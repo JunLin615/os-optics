@@ -454,7 +454,7 @@ behind it. Section letters are kept so that references to them stay valid.
   the run writes for certain (the Project and Engine request files, and each path and step of the result at no fewer bytes
   than its shortest record) to 1.5 times the estimate (measured runs wrote 0.66 to 1.42 times it). A run is refused there
   only when those certain bytes, or the memory read then, exceed a limit; the certain bytes are far below what a run
-  writes, so mostly the checks during the run hold the limits. The memory costs after the trace were measured natively, not in a browser. A
+  writes, so mostly the checks during the run hold the limits. The memory costs after the trace were measured on CPython. A
   cancelled or stopped run reports nothing of what it computed.
 
 * **Configurations** (`ProjectDocumentV2.configurations`): a configuration changes component poses, observation plane poses,
@@ -472,9 +472,7 @@ behind it. Section letters are kept so that references to them stay valid.
 * Control: sensors are `centroid_u`, `centroid_v`, `power` at an observation plane; Jacobian by central finite differences (no analytic sensitivity); LM is local
   (no global optimization); capture scan covers at most two DOFs on a regular serpentine grid; disturbances are modelled as offsets of the same DOFs. There is no
   separate API for parameter sweeps, randomized disturbances or resets (sweeps are repeated `validate` calls).
-* **Performance**: every control evaluation re-lowers and re-traces the whole scene (no incremental cache). Standard local validation meets the 2 s target for the standard 100-component benchmark (native 0.57 s,
-  Pyodide 1.31 s warm median, 1.43 s max), but the control fixture (sensitivity + capture scan + 2 disturbances + 6 Monte Carlo samples) takes 1.2 s natively and
-  2.2 s in Pyodide.
+* **Performance**: every control evaluation re-lowers and re-traces the whole scene (no incremental cache). The reference run took 0.57 s for the standard 100-component benchmark and 1.2 s for the control fixture (sensitivity, capture scan, two disturbances and six Monte Carlo samples).
 
 ## C2. Scattered light, thin samples and facet surfaces
 

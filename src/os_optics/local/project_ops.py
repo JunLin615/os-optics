@@ -69,7 +69,7 @@ again to its own result, the add meets the changed item (or the removed id is ab
 ``PROJECT_CHANGED`` with its current hash, which equals the ``project_hash`` the lost reply would have carried when the
 first application took effect.
 
-The operations are pure Python on JSON values, usable from CPython or a local Pyodide host.
+The operations are pure Python on JSON values.
 A document that does not follow the Project contract where an operation reads it is refused (``BAD_ARGUMENT`` at that
 operation, or ``PROJECT_REJECTED`` when the edited document is no Project), never with an exception.
 """

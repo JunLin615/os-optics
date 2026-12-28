@@ -313,7 +313,7 @@ def test_line_focus_capture_fractions_match_the_references():
     an oblique axis captures the same fractions."""
     from catalog_store_helpers import REAL_CATALOG
     from os_optics.local import load_public_catalog, run_optical_project
-    from test_packaging_and_pyodide import _turned
+    from json_api_projects import _turned
 
     catalog = load_public_catalog(REAL_CATALOG)
     document = line_focus_project()

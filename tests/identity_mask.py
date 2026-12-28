@@ -22,7 +22,7 @@ How a binding is tested: the real hash is recomputed from its parts and is shown
 masked digest. Keep the two together so neither a drifting lowering nor a broken binding gets through.
 
 A request file leaves ``project.project_schema_version`` out: ``ProjectSnapshot`` defaults it to the current
-``SCHEMA_VERSION``, so every reader (pydantic, the ``validate`` command, ``validate_json``, the Pyodide harness) stamps the
+``SCHEMA_VERSION``, so every reader (pydantic, the ``validate`` command, ``validate_json``) stamps the
 schema of the Engine reading it. ``_schema_ok`` in ``validation/pipeline.py`` compares the major version only, so a stored stamp
 would pass silently across a minor bump (with a stale hash) and be refused at the next major one.
 """

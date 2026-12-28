@@ -1,15 +1,13 @@
-"""PV-F1: the arithmetic behind a run's files has the same bits in every runtime (native CPython / NumPy and Pyodide).
+"""PV-F1: deterministic arithmetic in run files across supported CPython and NumPy builds.
 
-A native NumPy fuses products and sums (fused multiply-add) in ``einsum``, ``matmul`` and complex multiplication on a CPU
-with FMA; WebAssembly does not, and libm differs between the two. The geometry therefore uses ``math.vectors.dot`` /
+NumPy can fuse products and sums (fused multiply-add) in ``einsum``, ``matmul`` and complex multiplication, and libm
+can round differently between platforms. The geometry therefore uses ``math.vectors.dot`` /
 ``matvec`` / ``matmul`` (separately rounded products summed in index order), and wrapped phases are reported at the
-resolution the optical path length determines (``math.phase``). The byte-for-byte comparison with Pyodide itself is in
-``test_packaging_and_pyodide.py``; these tests pin the building blocks and keep the hazards out of the modules that need
-them.
+resolution the optical path length determines (``math.phase``). These tests protect those operations on result paths.
 
 Not on the list, by design: the on-demand analyses that read a run's files and are not part of them, such as the field
 analysis of ``results/field.py`` (its transforms, ``@`` and least-squares fit of the rays' aberration). Their documents
-agree between runtimes to rounding (the Pyodide comparison reads them with a relative tolerance of 1e-9), not bit for bit.
+are compared to numerical tolerances.
 """
 
 from __future__ import annotations
@@ -134,7 +132,7 @@ def test_matvec_and_matmul_are_rows_of_dots():
 
 def test_the_d_tensor_contraction_is_rows_of_dots_in_a_turned_crystal_frame():
     """``shg.d_eff_from_tensor`` turns the fields into the crystal frame with ``matvec`` (a NumPy ``frame @ v`` differs from it in
-    the last bit for most turned frames natively, and differently in Pyodide) and sums the contraction in index order."""
+    the last bit for most turned frames on builds that use FMA) and sums the contraction in index order."""
     from os_optics.math.rotation import quat_normalize, quat_to_matrix
     from os_optics.optics.nonlinear.shg import d_eff_from_tensor
 
@@ -204,7 +202,7 @@ def _integer_power(node: ast.AST) -> bool:
 
 @pytest.mark.parametrize("module", LIBM_FREE_MODULES)
 def test_the_left_out_light_and_coherence_bounds_use_no_library_transcendentals(module):
-    """libm (CPython's, Pyodide's) may round ``exp``, ``log``, ``cos``, ``atan2``, ``pow``, ... differently in the last place;
+    """Different libm builds may round ``exp``, ``log``, ``cos``, ``atan2``, ``pow``, ... differently in the last place;
     these modules use the libm-free ``math.exact_trig`` and only integer powers."""
     tree = ast.parse((SRC / module).read_text(encoding="utf-8"))
     found = []

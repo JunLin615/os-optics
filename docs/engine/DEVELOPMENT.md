@@ -25,7 +25,6 @@ Repository-only notes for working on the package source. The package's reference
   [A design at stated temperatures](THERMAL.md) covers thermal expansion, focus shift and requirements over temperature.
   [Exit pupil and cold stop](COLD_STOP.md) defines the match with a cooled infrared detector.
   [Through-focus imaging](THROUGH_FOCUS.md) repeats the imaging analysis at several positions of the image plane.
-* [Pyodide compatibility](PYODIDE_COMPATIBILITY.md) covers the browser runtime and its parity tests.
 
 Every low-level example request is an [executable fixture](../../tests/fixtures/requests), built by
 [the fixture scenes](../../tests/fixture_scenes.py).
@@ -44,19 +43,19 @@ For example, run `uv run --no-sync pytest tests/test_ghosts.py::test_an_uncoated
 Changes to shared segment handling also reach [`SampleTracer`](../../src/os_optics/optics/rays/sampled.py) through
 overrides such as `_segment`. For broader verification, the [trace fixture checks](../../tests/test_trace_regression_fixtures.py)
 identify the decisions the stored scenes cover. The [snapshot tests](../../tests/test_fixtures_cli_freeze.py) compare a fresh
-run with the stored result. Use the [Pyodide parity checks](PYODIDE_COMPATIBILITY.md) for cross-runtime arithmetic.
+run with the stored result. For numerical regressions, run `tests/test_runtime_identical_arithmetic.py` and
+`tests/test_json_api_scenarios.py` on the supported Python versions.
 
 ## Working on the source
 
 ```bash
-uv sync --locked --extra test            # any supported Python (3.11+); 3.14 is the Pyodide line
+uv sync --locked --extra test            # native CPython 3.11+
 uv pip install --require-hashes -r scripts/build-requirements.txt   # the install tests build the wheel
 uv run --no-sync pytest                  # native tests (golden physics, robustness, layout, control, determinism, hygiene)
 python tests/generate_fixtures.py        # regenerate fixtures / snapshots
 python benchmarks/bench_validation.py    # standard local-validation benchmark
 python benchmarks/bench_scale.py core-625 --ray-data summary --out-dir run   # large-run time, memory and file sizes
-cd tests/pyodide && npm ci && cd ../..
-pytest -m pyodide                        # real Pyodide install + native/Pyodide parity (needs node + network on a cold cache)
+uv run --no-sync pytest tests/test_json_api_contracts.py tests/test_json_api_scenarios.py
 pytest -m install                        # build the wheel, install into a clean venv, run the local design workflow
 ```
 
@@ -359,7 +358,7 @@ request is written in its per-item form; when that is not yet possible it is add
 ## Supported Python
 
 `requires-python` is `>=3.11` and `MIN_PYTHON` in `src/os_optics/_version.py` states the same minimum (a test keeps
-them in step, `tests/test_python_support.py`). The floor is empirical: the whole non-Pyodide suite passes on 3.11, 3.12,
+them in step, `tests/test_python_support.py`). The floor is empirical: the native suite passes on 3.11, 3.12,
 3.13 and 3.14, and every CLI output (catalog, all reference designs run with `--out-dir`, every low-level request,
 assembly validation and drawing of every fixture, schemas) is byte-identical across them apart from the descriptive
 `runtime` record. numpy 2.5 / scipy 1.18 need Python 3.12+, so `uv.lock` forks: 3.11 resolves numpy 2.4 / scipy 1.17.

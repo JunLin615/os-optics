@@ -10,7 +10,7 @@
   zeros stripped), the form ``DrawingDimensionV1.value_mm`` carries;
 * ``mm`` / ``deg`` format a value as the sheet prints it: one decimal (0.1 mm, 0.1 deg), trailing zero stripped.
 
-Python's float formatting is correctly rounded (the same digits on CPython for Windows, Linux and Pyodide).
+Python's float formatting is correctly rounded across supported CPython platforms.
 """
 
 from __future__ import annotations

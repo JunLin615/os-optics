@@ -81,8 +81,8 @@ class _PublicCatalogModule(pytest.Module):
     """Load the release just before collecting a selected module. Pytest also creates nodes for unselected siblings.
 
     If the release is unavailable, report failing items without importing the module.
-    They carry the module's registered markers (``install``, ``pyodide``, ``golden``), so ``-m install`` or
-    ``-m pyodide`` selects and fails them instead of deselecting the module's tests silently."""
+    They carry the module's registered markers (e.g. ``install`` and ``golden``), so marker selection still
+    reports the missing catalog instead of silently omitting the affected tests."""
 
     def collect(self):
         try:

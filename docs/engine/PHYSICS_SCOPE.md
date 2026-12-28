@@ -712,7 +712,7 @@ the gamma difference falling by about four per doubling of the lines.
 * Coatings: `R_s, R_p, T_s, T_p` on a `(λ, AOI)` regular grid, the AOI being the
   physical angle of incidence in the medium the light arrives from; bilinear
   interpolation written out (`v₀₀(1−u)(1−v) + v₀₁(1−u)v + v₁₀u(1−v) + v₁₁uv`, only
-  `+ − × ÷`: the same bits in CPython and Pyodide, and the same values as SciPy's
+  `+ − × ÷`: the same bits across CPython builds, and the same values as SciPy's
   linear `RegularGridInterpolator`). Power conservation is checked:
   `R+T ≤ 1 + tol` for each polarization. A table whose values do not depend on the
   AOI (every AOI column of a wavelength row equal) is evaluated as a 1-D linear

@@ -50,7 +50,7 @@ REPO = {
     ".github/ci-shard-weights/engine.json": json.dumps({
         "tests/test_leaf.py": 10, "tests/test_mid.py": 10, "tests/test_core.py": 100, "tests/test_big.py": 400,
         "tests/test_docs.py": 5, "tests/test_fixture.py": 5, "tests/test_install.py": 30,
-        "tests/test_packaging_and_pyodide.py": 20, "tests/test_scan.py": 5, "tests/test_viewer_browser_pose.py": 1}),
+        "tests/test_packaging.py": 20, "tests/test_scan.py": 5, "tests/test_viewer_browser_pose.py": 1}),
     "scripts/run_browser_tests.py": 'BROWSER_TESTS = ("tests/test_viewer_browser_pose.py",)\n',
     "scripts/check_docs.py": "print('docs')\n",
     "benchmarks/bench_evaluation.py": "from os_optics.core import compute\n",
@@ -79,14 +79,13 @@ REPO = {
     "tests/test_fixture.py": ("from pathlib import Path\nDESIGNS = Path(__file__).parent / 'fixtures' / 'designs'\n\n"
                               "def test_designs():\n    assert list(DESIGNS.glob('*.json'))\n"),
     "tests/test_install.py": "import pytest\npytestmark = pytest.mark.install\n\ndef test_wheel():\n    pass\n",
-    "tests/test_packaging_and_pyodide.py": ("import pytest\nfrom os_optics._version import __version__\n\n"
-                                            "@pytest.mark.install\ndef test_build():\n    pass\n\n"
-                                            "@pytest.mark.pyodide\ndef test_parity():\n    pass\n"),
+    "tests/test_packaging.py": ("import pytest\nfrom os_optics._version import __version__\n\n"
+                                "@pytest.mark.install\ndef test_build():\n    pass\n\n"
+                                "def test_metadata():\n    pass\n"),
     "tests/test_scan.py": ("from pathlib import Path\nSRC = Path(__file__).parents[1] / 'src' / 'os_optics'\n\n"
                            "def test_no_prints():\n"
                            "    assert all('print(' not in p.read_text() for p in SRC.rglob('*.py'))\n"),
     "tests/test_viewer_browser_pose.py": "from os_optics.viewer.page import PAGE\n\ndef test_pose():\n    pass\n",
-    "tests/pyodide/run_parity.mjs": "await py.runPythonAsync('from os_optics.core import compute');\n",
     "src/os_optics/client/__init__.py": "",
     "src/os_optics/client/shell_words.py": "def command_line(words):\n    return ' '.join(words)\n",
     "src/os_optics/client/credentials.py": "from . import shell_words\n\ndef handoff():\n    return shell_words\n",
@@ -269,7 +268,7 @@ def test_wrapped_and_continued_commands_run_their_check(repo):
     wrapped = change(repo, {"docs/en/guide.md": "# Guide\n\nRun `uv run --no-sync os-optics project run p.json`.\n"})
     assert wrapped["focused"] == ["tests/test_cli_run.py"]
     # a step named in guidance is not an example: ``pip install`` without a target, a marker run of the suite
-    named = change(repo, {"docs/en/guide.md": "# Guide\n\nRun `pip install` and `pytest -m pyodide`.\n"})
+    named = change(repo, {"docs/en/guide.md": "# Guide\n\nRun `pip install` and `pytest -m golden`.\n"})
     assert named["selected"] == ["plan"]
     # another package's install line is not what the candidate installs; this package with an extra is
     other = change(repo, {"docs/en/guide.md": "# Guide\n\nRun `python -m pip install os-optics-lc`.\n"})
@@ -304,7 +303,7 @@ def test_a_leaf_module_runs_its_tests_and_the_baseline_and_the_floor_leg_only_th
     assert plan["selected"] == ["plan", "public-catalog", "engine", "repository"]
     outputs = plan["outputs"]
     assert outputs["engine_tests"].split() == plan["focused"] and outputs["engine_floor_tests"].split() == QUICK
-    assert outputs["engine_markers"] == "not pyodide and not install"
+    assert outputs["engine_markers"] == "not install"
     matrix = json.loads(outputs["engine_matrix"])["include"]
     assert {(entry["python"], entry["scope"], entry["shard"], entry["total"]) for entry in matrix} == {
         ("3.11-lowest", "focused", 1, 1), ("3.14", "focused", 1, 1)}
@@ -317,10 +316,7 @@ def test_a_module_most_of_the_suite_imports_directly_runs_the_whole_suite_on_the
     matrix = json.loads(plan["outputs"]["engine_matrix"])["include"]
     assert [entry["scope"] for entry in matrix if entry["python"] == "3.14"] == ["full"] * 10
     assert plan["outputs"]["engine_tests"] == ""
-    assert plan["outputs"]["engine_markers"] == "not pyodide and not install"  # the floor leg's: a full leg has none
-    # in the parity closure, not the browser JSON interface: the reduced parity on one shard
-    assert "engine-pyodide" in plan["selected"] and plan["outputs"]["pyodide_tests"]
-    assert json.loads(plan["outputs"]["pyodide_matrix"])["include"] == [{"shard": 1, "total": 1}]
+    assert plan["outputs"]["engine_markers"] == "not install"  # the floor leg's: a full leg has none
 
 
 def test_the_importers_of_a_module_are_taken_nearest_first_and_the_direct_ones_always():
@@ -385,7 +381,7 @@ def test_every_numerical_module_is_in_the_shared_core_or_in_a_physics_domain():
 def test_contract_models_and_the_path_of_every_project_run_everything(this_repository, module):
     plan = this_repository(module)
     assert {info["mode"] for info in plan.legs.values()} == {"full"}
-    assert {"engine-pyodide", "evaluation"} <= set(plan.selected) and not plan.pyodide_reduced
+    assert "evaluation" in plan.selected
 
 
 @pytest.mark.parametrize("module, test", [
@@ -422,16 +418,14 @@ def test_the_anchors_and_domains_name_tests_and_sources_of_this_repository():
     for name, prefixes, pattern in ci_plan.DOMAINS:
         assert any(re.search(pattern, test) for test in tests), name
         assert not [p for p in prefixes if not any(source.startswith(p) for source in sources)], name
-    for path in (*ci_plan.SHARED_CORE, *ci_plan.EVALUATION_INPUTS, *ci_plan.BROWSER_INTERFACE):
+    for path in (*ci_plan.SHARED_CORE, *ci_plan.EVALUATION_INPUTS):
         assert (root / path).exists(), path
 
 
-def test_a_shared_core_file_runs_both_legs_in_full_with_pyodide_and_evaluation(repo):
+def test_a_shared_core_file_runs_both_legs_in_full_with_evaluation(repo):
     plan = change(repo, {"src/os_optics/config.py": "TOLERANCE = 1e-10\n"})
     assert modes(plan) == FULL
-    assert {"engine", "engine-pyodide", "evaluation", "public-catalog"} <= set(plan["selected"])
-    assert plan["outputs"]["pyodide_tests"] == "" and not plan["pyodide_reduced"]
-    assert len(json.loads(plan["outputs"]["pyodide_matrix"])["include"]) == ci_plan.PYODIDE_SHARDS
+    assert {"engine", "evaluation", "public-catalog"} <= set(plan["selected"])
     assert "candidate" not in plan["selected"]
     version = change(repo, {"src/os_optics/_version.py": '__version__ = "1.1"\n'})
     assert modes(version) == FULL and "candidate" in version["selected"]
@@ -466,8 +460,8 @@ def test_a_changed_test_file_runs_itself_and_its_marked_jobs(repo):
     assert modes(plan) == FOCUSED and plan["floor"] == ["tests/test_leaf.py"]
     assert plan["focused"] == ["tests/test_leaf.py"] and plan["selected"] == ["plan", "public-catalog", "engine",
                                                                                "repository"]
-    marked = change(repo, {"tests/test_packaging_and_pyodide.py": REPO["tests/test_packaging_and_pyodide.py"] + "\n"})
-    assert "engine-pyodide" in marked["selected"] and marked["engine_markers"] == "not pyodide"
+    marked = change(repo, {"tests/test_packaging.py": REPO["tests/test_packaging.py"] + "\n"})
+    assert "tests/test_packaging.py" in marked["focused"] and marked["engine_markers"] == ""
     browser = change(repo, {"tests/test_viewer_browser_pose.py": REPO["tests/test_viewer_browser_pose.py"] + "\n"})
     assert "engine-browser" in browser["selected"]
     assert modes(browser) == NO_ENGINE  # the engine legs skip the real-browser test
@@ -482,7 +476,7 @@ def test_a_fixture_runs_the_tests_that_name_it_or_its_directory(repo):
 
 def test_a_file_nobody_names_runs_the_whole_suite(repo):
     plan = change(repo, {"tests/fixtures/orphan.bin": "y\n"})
-    assert modes(plan) == FULL and "engine-pyodide" in plan["selected"]
+    assert modes(plan) == FULL and "engine" in plan["selected"]
 
 
 def test_the_candidate_smoke_fixture_and_package_data_run_the_candidate(repo):
@@ -508,7 +502,6 @@ def test_a_document_named_in_a_package_docstring_does_not_run_the_package_s_test
     commit(repo)
     plan = change(repo, {"docs/engine/GUIDE.md": "# Guide\n\nProse.\n\n| tolerance | 1e-9 |\n"})
     assert plan["focused"] == ["tests/test_docs.py"]
-    assert "engine-pyodide" not in plan["selected"]
 
 
 def test_a_test_reading_a_fixture_that_names_a_module_runs_for_that_module_s_imports(repo):
@@ -524,7 +517,7 @@ def test_a_test_reading_a_fixture_that_names_a_module_runs_for_that_module_s_imp
 def test_the_workflow_and_the_planner_run_everything(repo):
     plan = change(repo, {".github/workflows/ci.yml": "jobs: {changed: 1}\n"})
     assert plan["selected"] == ALL_JOBS and modes(plan) == FULL
-    assert plan["outputs"]["engine_markers"] == "not pyodide"
+    assert plan["outputs"]["engine_markers"] == ""
     assert plan["outputs"]["windows"] == "true" and plan["outputs"]["windows_tests"] == WINDOWS_TESTS
 
 
@@ -618,7 +611,7 @@ def test_the_lock_runs_every_job_that_installs_from_it(repo):
     # both legs run ``uv sync --locked`` (the oldest one then lowers only the direct dependency floors)
     plan = change(repo, {"uv.lock": "version = 2\n"})
     assert modes(plan) == FULL
-    assert {"evaluation", "repository", "engine", "engine-pyodide", "engine-browser"} <= set(plan["selected"])
+    assert {"evaluation", "repository", "engine", "engine-browser"} <= set(plan["selected"])
     assert "candidate" not in plan["selected"]
 
 
@@ -626,19 +619,19 @@ def test_pyproject_dependencies_and_metadata_select_differently(repo):
     bumped = PYPROJECT.replace('["numpy>=2"]', '["numpy>=2.1"]')
     dependencies = change(repo, {"pyproject.toml": bumped})
     assert modes(dependencies) == FULL
-    assert {"engine-pyodide", "candidate", "evaluation"} <= set(dependencies["selected"])
+    assert {"candidate", "evaluation"} <= set(dependencies["selected"])
     described = bumped.replace("a small engine", "a smaller engine")
     shown = change(repo, {"pyproject.toml": described})  # what an index shows: the built metadata only
     assert shown["selected"] == ["plan", "candidate"]
     classified = change(repo, {"pyproject.toml": described.replace(
         'requires-python', 'classifiers = ["Programming Language :: Python :: 3.14"]\nrequires-python')})
-    assert classified["selected"] == ["plan", "candidate"] and "engine-pyodide" not in classified["selected"]
+    assert classified["selected"] == ["plan", "candidate"]
     entry = described.replace('os-optics = "os_optics.cli:main"', 'os-optics = "os_optics.cli:run"')
     metadata = change(repo, {"pyproject.toml": entry})
     assert modes(metadata) == FOCUSED and "candidate" in metadata["selected"]
-    assert set(metadata["focused"]) == {"tests/test_install.py", "tests/test_packaging_and_pyodide.py"}
-    assert metadata["engine_markers"] == "not pyodide"
-    assert "evaluation" not in metadata["selected"] and "engine-pyodide" not in metadata["selected"]
+    assert set(metadata["focused"]) == {"tests/test_install.py", "tests/test_packaging.py"}
+    assert metadata["engine_markers"] == ""
+    assert "evaluation" not in metadata["selected"]
     ruff = change(repo, {"pyproject.toml": entry.replace("line-length = 120", "line-length = 100")})
     assert ruff["selected"] == ["plan", "repository"]
 
@@ -660,9 +653,9 @@ def test_the_github_outputs_are_written(repo, tmp_path_factory):
     run_plan(repo, "--base", base, "--head", head, env={"GITHUB_OUTPUT": str(out / "o"),
                                                         "GITHUB_STEP_SUMMARY": str(out / "s")})
     outputs = dict(line.split("=", 1) for line in (out / "o").read_text(encoding="utf-8").splitlines())
-    assert set(outputs) == {"selected", "public_catalog", "engine", "pyodide", "browser", "repository", "candidate",
+    assert set(outputs) == {"selected", "public_catalog", "engine", "browser", "repository", "candidate",
                             "evaluation", "windows", "docs", "engine_matrix", "engine_tests", "engine_floor_tests",
-                            "engine_markers", "pyodide_matrix", "pyodide_tests", "windows_tests"}
+                            "engine_markers", "windows_tests"}
     assert json.loads(outputs["selected"]) == ["plan", "public-catalog", "engine", "repository"]
     assert outputs["engine"] == "true" and outputs["docs"] == "false"
     assert (out / "s").read_text(encoding="utf-8").strip()
@@ -750,7 +743,7 @@ def test_a_licence_file_runs_its_readers_with_the_install_tests_and_the_tooling_
                "def test_dist():\n    assert (ROOT / 'LICENSE').read_bytes()\n")
     plan = small_plan([("M", "LICENSE")], {"LICENSE": "MIT\n", "tests/test_licence.py": reader,
                                            "scripts/tests/test_tools.py": tooling})
-    assert "tests/test_licence.py" in plan.focused and plan.markers == "not pyodide"
+    assert "tests/test_licence.py" in plan.focused and plan.markers == ""
     assert {"candidate", "repository", "engine"} <= set(plan.selected)
 
 
@@ -762,9 +755,9 @@ def test_a_focused_file_whose_every_test_is_install_marked_is_left_out_without_i
     plain = "from helper import make\n\ndef test_plain():\n    assert make()\n"
     files = {"tests/helper.py": helper, "tests/test_decorated.py": decorated, "tests/test_plain.py": plain}
     plan = small_plan([("M", "tests/helper.py")], files)
-    assert plan.focused == ["tests/test_plain.py"] and plan.markers == "not pyodide and not install"
+    assert plan.focused == ["tests/test_plain.py"] and plan.markers == "not install"
     changed = small_plan([("M", "tests/test_decorated.py")], files)
-    assert changed.focused == ["tests/test_decorated.py"] and changed.markers == "not pyodide"
+    assert changed.focused == ["tests/test_decorated.py"] and changed.markers == ""
 
 
 def test_an_added_module_runs_the_tests_that_list_the_modules_of_its_package():

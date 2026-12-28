@@ -13,7 +13,7 @@ customer-supplied.
 
 ## Using them
 
-From Python or a browser host (JSON API):
+Through the local JSON API:
 
 ```python
 from os_optics.local import json_api

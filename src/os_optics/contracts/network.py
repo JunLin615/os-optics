@@ -5,7 +5,7 @@ The export (``os_optics.network``) describes, for ONE vacuum wavelength, how the
 plane, in its own lab H / V): ``b_out = T a_in``. Every number comes from the Engine's own trace (optical path lengths,
 Jones matrices of the interactions, coating powers, Fresnel amplitudes, losses). The document states its conventions
 (``conventions``) and its provenance, and carries a ``contract_hash`` over its canonical, quantized body, so the same Project
-exported by the Python Engine and by the browser runtime gives the same hash.
+exported on different platforms gives the same hash.
 
 Numbers are plain JSON: lengths in mm, wavelengths in nm, angles in rad unless named ``_deg``, powers as fractions of the
 source line's power. A complex number is ``[re, im]``; a 2 x 2 complex matrix is ``[[m00, m01], [m10, m11]]`` (rows: output

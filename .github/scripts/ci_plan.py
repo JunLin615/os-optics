@@ -42,7 +42,7 @@ from collections import defaultdict
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 
-JOBS = ("plan", "public-catalog", "engine", "engine-pyodide", "engine-browser", "repository", "candidate",
+JOBS = ("plan", "public-catalog", "engine", "engine-browser", "repository", "candidate",
         "evaluation", "windows", "docs")
 #: The Engine legs: the oldest supported Python at the declared dependency floors, and 3.14 with uv.lock.
 LEGS = ("3.11-lowest", "3.14")
@@ -74,7 +74,7 @@ ZERO = re.compile(r"^0+$")
 
 #: Inputs most results pass through (tolerances, hashing, the contract models with their vendored bundle, shared
 #: mathematics, ray transport and surface geometry, the path of every Project from its lowering through the scene to the
-#: evaluated metrics, the suite's setup): a change runs both legs in full, the whole Pyodide parity and the evaluation comparison.
+#: evaluated metrics, the suite's setup): a change runs both legs in full and the evaluation comparison.
 #: A release changes ``_version.py``, so its pull request runs all of them.
 SHARED_CORE = ("src/os_optics/config.py", "src/os_optics/units.py", "src/os_optics/manifest/",
                "src/os_optics/contracts/", "src/os_optics/_vendor/", "src/os_optics/__init__.py",
@@ -147,11 +147,6 @@ DOMAINS = (
 EVALUATION_INPUTS = ("src/os_optics/optics/", "src/os_optics/validation/", "src/os_optics/evaluation/",
                      "src/os_optics/diffraction/", "src/os_optics/results/", "src/os_optics/optical_solids/",
                      "src/os_optics/scene/", "src/os_optics/local/")
-#: The browser JSON interface: a change runs the whole Pyodide parity. Other modules in its import closure run the
-#: ``reduced`` one: everything but the full JSON comparison of every case.
-BROWSER_INTERFACE = ("src/os_optics/local/json_api.py", "src/os_optics/local/api_registry.py")
-PYODIDE_SHARDS = 3
-PYODIDE_REDUCED = "not semantically_identical"
 #: The scripts a job runs, so a changed script, or a documented command that runs it, selects that job.
 SCRIPT_JOBS = {"scripts/check_docs.py": "docs", "scripts/build_dist.py": "candidate", "scripts/check_dist.py": "candidate",
                "scripts/release_guard.py": "candidate", "scripts/check_quickstart.py": "candidate",
@@ -188,7 +183,6 @@ WHEEL_BUILD = re.compile(r"""["']--wheel["']|["']-m["']\s*,\s*["']build["']|\bbu
 DOTTED = re.compile(r"\b(os_optics(?:\.[A-Za-z_]\w*)*)")
 CODE_IMPORT = re.compile(r"(?:^|;)[ \t]*(from[ \t]+[\w.]+[ \t]+import[ \t]+[\w \t,]+|import[ \t]+[\w. \t,]+)",
                          re.M)
-FROM_IMPORT = re.compile(r"\bfrom\s+(os_optics(?:\.[A-Za-z_]\w*)*)\s+import\s+([\w\s,()]+)")
 
 
 # ---------------------------------------------------------------------------------------------------------- the tree
@@ -371,11 +365,8 @@ class Index:
         self.suite_seconds = sum(self.weights.values())
         self.browser_tests = self._browser_tests()
         self.install_tests = {p for p in self.tests if "pytest.mark.install" in self._text(p)}
-        self.pyodide_tests = {p for p in self.tests if "pytest.mark.pyodide" in self._text(p)}
         self.install_only = {p for p in self.tests if self._only(p, "install")}
-        self.pyodide_only = {p for p in self.tests if self._only(p, "pyodide")}
         self.unparsed = sorted(p for p, s in self.sources.items() if not s.parsed)
-        self.pyodide_closure = self.closure(self._pyodide_roots())
         self.evaluation_closure = self.closure([node_of("benchmarks/bench_evaluation.py")])
         self.browser_closure = self.closure([node_of(p) for p in self.browser_tests])
         conftest = self.closure([node_of("tests/conftest.py")])
@@ -719,22 +710,6 @@ class Index:
         return {path for path in (self.node_paths.get(n) for n in nodes) if path and TEST_FILE.match(path)
                 and path in self.paths}
 
-    def _pyodide_roots(self) -> set[str]:
-        roots = {node_of(p) for p in self.pyodide_tests}
-        harness = [p for p in self.paths if p.startswith("tests/pyodide/") and "node_modules/" not in p
-                   and p.rsplit(".", 1)[-1] in {"mjs", "js", "cjs", "py"}]
-        for text in self.tree.read_heads(harness).values():
-            for module, names in FROM_IMPORT.findall(text or ""):
-                for name in re.findall(r"\w+", names):
-                    roots.add(f"{module}.{name}" if f"{module}.{name}" in self.modules else module)
-            for module in DOTTED.findall(text or ""):
-                parts = module.split(".")
-                for end in range(len(parts), 0, -1):
-                    if ".".join(parts[:end]) in self.modules:
-                        roots.add(".".join(parts[:end]))
-                        break
-        return roots
-
     def _package_scanners(self) -> set[str]:
         """Test modules that read every source file of a package (hygiene and text scans, and the tests that scan the
         wheel they build), found by what they scan."""
@@ -861,7 +836,6 @@ class Selection:
     focused: set[str] = field(default_factory=set)
     floor: set[str] = field(default_factory=set)  # the tests of the floor leg besides the quick files
     package: bool = False  # the package changed: the baseline runs
-    pyodide_full: bool = False
     install: bool = False
     reasons: dict[str, list[str]] = field(default_factory=dict)
     windows_tests: set[str] = field(default_factory=set)  # changed harness tests beyond WINDOWS_TESTS
@@ -872,17 +846,12 @@ class Selection:
         self.full_legs.update(full)
         self.focused.update(focused)
         self.install |= install
-        self.pyodide_full |= "engine-pyodide" in jobs  # the reduced parity is selected with ``reduced_parity``
         self.reasons.setdefault(path, [])
         if reason not in self.reasons[path]:
             self.reasons[path].append(reason)
 
-    def reduced_parity(self, path: str, reason: str) -> None:
-        self.add(path, reason)
-        self.jobs.add("engine-pyodide")
-
     def everything(self, path: str, reason: str, browser: bool = True) -> None:
-        jobs = {"engine-pyodide", "candidate", "evaluation", "repository", "docs"}
+        jobs = {"candidate", "evaluation", "repository", "docs"}
         jobs |= {"engine-browser"} if browser else set()
         self.add(path, reason, *jobs, full=LEGS, install=True)
 
@@ -899,16 +868,13 @@ class Plan:
     everything: bool = False
     windows_tests: list[str] = field(default_factory=lambda: list(WINDOWS_TESTS))
     floor: list[str] = field(default_factory=list)
-    pyodide_reduced: bool = False
 
     def outputs(self) -> dict[str, str]:
         include = []
         for leg in LEGS:
             mode, shards = self.legs[leg]["mode"], self.legs[leg]["shards"]
             include += [{"python": leg, "shard": k, "total": shards, "scope": mode} for k in range(1, shards + 1)]
-        shards = 1 if self.pyodide_reduced else PYODIDE_SHARDS
-        parity = [{"shard": k, "total": shards} for k in range(1, shards + 1)]
-        flags = {"public_catalog": "public-catalog", "engine": "engine", "pyodide": "engine-pyodide",
+        flags = {"public_catalog": "public-catalog", "engine": "engine",
                  "browser": "engine-browser", "repository": "repository", "candidate": "candidate",
                  "evaluation": "evaluation", "windows": "windows", "docs": "docs"}
         result = {"selected": json.dumps(self.selected, separators=(",", ":"))}
@@ -916,15 +882,13 @@ class Plan:
         result["engine_matrix"] = json.dumps({"include": include}, separators=(",", ":"))
         result["engine_tests"] = " ".join(self.focused)
         result["engine_floor_tests"] = " ".join(self.floor)
-        result["pyodide_matrix"] = json.dumps({"include": parity}, separators=(",", ":"))
-        result["pyodide_tests"] = PYODIDE_REDUCED if self.pyodide_reduced else ""
         result["engine_markers"] = self.markers
         result["windows_tests"] = " ".join(self.windows_tests) if "windows" in self.selected else ""
         return result
 
     def as_json(self) -> dict:
         return {"selected": self.selected, "everything": self.everything, "legs": self.legs, "focused": self.focused,
-                "floor": self.floor, "pyodide_reduced": self.pyodide_reduced,
+                "floor": self.floor,
                 "focused_seconds": round(self.focused_seconds, 1), "suite_seconds": round(self.suite_seconds, 1),
                 "engine_markers": self.markers, "outputs": self.outputs(),
                 "reasons": [{"path": p, "reason": r} for p, r in self.reasons]}
@@ -937,11 +901,9 @@ class Plan:
             lines.append(f"- Engine Python {leg}: {info['mode']}{shards}")
         if self.focused:
             lines.append(f"- Focused: {len(self.focused)} test file(s), estimated {self.focused_seconds:.0f} s of "
-                         f"{self.suite_seconds:.0f} s; markers `{self.markers}`")
+                         f"{self.suite_seconds:.0f} s; markers `{self.markers or 'all'}`")
         if self.floor:
             lines.append(f"- Python {FLOOR}: {len(self.floor)} test file(s)")
-        if "engine-pyodide" in self.selected:
-            lines.append(f"- Pyodide parity: {'reduced' if self.pyodide_reduced else 'whole'}")
         lines += ["", "| path | selection |", "| --- | --- |"]
         rows = [f"| `{path}` | {reason} |" for path, reason in self.reasons]
         if len(rows) > SUMMARY_LINES:
@@ -957,7 +919,7 @@ def _evaluation_allowed(event: str) -> bool:
 def plan_everything(reason: str, event: str = "pull_request") -> Plan:
     jobs = set(JOBS) - (set() if _evaluation_allowed(event) else {"evaluation"})
     legs = {leg: {"mode": "full", "shards": FULL_SHARDS} for leg in LEGS}
-    return Plan([job for job in JOBS if job in jobs], legs, [], 0.0, 0.0, "not pyodide", [("*", reason)], True)
+    return Plan([job for job in JOBS if job in jobs], legs, [], 0.0, 0.0, "", [("*", reason)], True)
 
 
 def _under(path: str, prefixes: Iterable[str]) -> bool:
@@ -1093,8 +1055,7 @@ class _Planner:
                 or index.node_paths.get(n) in index.conftest_helpers]
         if core:
             where = "" if core == [node_of(path)] else f" ({index.node_paths.get(core[0], core[0])})"
-            self.sel.add(path, f"shared core{where}: both legs full, Pyodide, evaluation", "engine-pyodide",
-                         "evaluation", full=LEGS)
+            self.sel.add(path, f"shared core{where}: both legs full, evaluation", "evaluation", full=LEGS)
             if any(_under(index.node_paths.get(n, n), SHARED_CORE_IN_WHEEL_IDENTITY) for n in core):
                 self.sel.add(path, "version and package identity: candidate", "candidate")
             if any(index.node_paths.get(n, n).startswith("tests/") for n in core):
@@ -1122,10 +1083,6 @@ class _Planner:
             self.sel.add(path, f"{more} test file(s) that reach it from further away are not selected for it")
         if scanning:
             self.sel.add(path, f"{len(scanning)} test file(s) read every packaged file", focused=scanning)
-        if _under(path, BROWSER_INTERFACE):
-            self.sel.add(path, "the browser JSON interface: Pyodide", "engine-pyodide")
-        elif any(n in index.pyodide_closure for n in nodes):
-            self.sel.reduced_parity(path, "in the Pyodide parity closure: reduced parity")
         if (not path.startswith("src/") or _under(path, EVALUATION_INPUTS)) and any(
                 n in index.evaluation_closure for n in nodes):
             self.sel.add(path, "in the evaluation benchmark closure", "evaluation")
@@ -1185,7 +1142,7 @@ class _Planner:
             more = f" and {len(consumers) - 3} more" if len(consumers) > 3 else ""
             self._modules(path, consumers, f"{why} {shown}{more}")
         elif fallback_full:  # a directory listing does not stand in for a reader by name: the name may be built
-            self.sel.add(path, "no consumer found by name: both legs full, Pyodide", "engine-pyodide", full=LEGS)
+            self.sel.add(path, "no consumer found by name: both legs full", full=LEGS)
         if listers:
             self._modules(path, listers, f"a directory holding it is listed by {self.index.node_paths.get(listers[0])}")
         return bool(consumers)
@@ -1225,8 +1182,8 @@ class _Planner:
         elif path.endswith(".md"):
             self._markdown(path, status)
         elif path == "uv.lock":  # every job that runs ``uv sync --locked``; the oldest leg then lowers the floors only
-            sel.add(path, "lock: both legs full, Pyodide (its native side), browser, evaluation, lint environment",
-                    "engine-pyodide", "engine-browser", "evaluation", "repository", full=LEGS)
+            sel.add(path, "lock: both legs full, browser, evaluation, lint environment",
+                    "engine-browser", "evaluation", "repository", full=LEGS)
         elif path == "pyproject.toml":
             self._pyproject(path)
         elif path.startswith("scripts/"):
@@ -1310,11 +1267,9 @@ class _Planner:
         if path.startswith(".github/workflows/"):
             sel.add(path, "other workflow (not run on pull requests): repository", "repository")
         elif path == ".github/scripts/ci_pytest_shard.py":
-            sel.add(path, "shard runner: both legs full, Pyodide", "repository", "engine-pyodide", full=LEGS)
+            sel.add(path, "shard runner: both legs full", "repository", full=LEGS)
         elif path == WEIGHTS:
             sel.add(path, "Engine shard weights: both legs full", "repository", full=LEGS)
-        elif path == ".github/ci-shard-weights/engine-pyodide.json":
-            sel.add(path, "Pyodide shard weights", "repository", "engine-pyodide")
         elif path == ".github/scripts/ci_evaluation_comparison.sh":
             sel.add(path, "evaluation comparison script", "repository", "evaluation")
         elif path.startswith(".github/scripts/tests/"):
@@ -1423,10 +1378,10 @@ class _Planner:
             if head.get(key) == base.get(key):
                 continue
             if key == "project.dependencies":
-                sel.add(path, f"{key}: both legs full, Pyodide, candidate, evaluation", "engine-pyodide", "candidate",
+                sel.add(path, f"{key}: both legs full, candidate, evaluation", "candidate",
                         "evaluation", full=LEGS)
             elif key == "project.requires-python":
-                sel.add(path, f"{key}: both legs full, Pyodide, candidate, evaluation", "engine-pyodide", "candidate",
+                sel.add(path, f"{key}: both legs full, candidate, evaluation", "candidate",
                         "evaluation", full=LEGS)
             elif key in DESCRIPTIVE_METADATA:  # what an index shows: the built metadata and what reads the file
                 sel.add(path, f"{key}: descriptive metadata: candidate", "candidate")
@@ -1434,8 +1389,7 @@ class _Planner:
             elif key == "project.optional-dependencies":
                 sel.add(path, f"{key}: both legs full, candidate", "candidate", full=LEGS)
             elif key.startswith("tool.pytest"):  # every job that runs pytest on the suite reads it
-                sel.add(path, f"{key}: both legs full, Pyodide, browser, evaluation", "engine-pyodide",
-                        "engine-browser", "evaluation", full=LEGS)
+                sel.add(path, f"{key}: both legs full, browser, evaluation", "engine-browser", "evaluation", full=LEGS)
             elif key == "dependency-groups" or key.startswith(("tool.ruff", "tool.coverage")):
                 sel.add(path, f"{key}: repository", "repository")
             elif key == "build-system" or key.startswith(("tool.hatch", "project.")):
@@ -1490,8 +1444,6 @@ class _Planner:
             elif TEST_FILE.match(path) and not deleted:
                 sel.add(path, "changed test file", focused={path})
                 sel.floor.add(path)
-                if path in index.pyodide_tests:
-                    sel.add(path, "has Pyodide tests", "engine-pyodide")
                 if path in index.install_tests:
                     sel.add(path, "has install tests", install=True)
                 if path in index.browser_tests:
@@ -1504,8 +1456,6 @@ class _Planner:
             self._modules(path, [], "packaged with every source file read by", packaged=True)
             if path.startswith("src/os_optics/viewer/"):
                 sel.add(path, "viewer asset: browser", "engine-browser")
-        if path.startswith("tests/pyodide/"):
-            sel.add(path, "Pyodide harness", "engine-pyodide")
         workflow = self.tree.read_head(".github/workflows/ci.yml") or ""
         if path.startswith("tests/fixtures/") and path in workflow:
             sel.add(path, "fixture of the candidate assembly smoke", "candidate")
@@ -1518,7 +1468,7 @@ class _Planner:
         if not _evaluation_allowed(self.event):
             jobs.discard("evaluation")
         install = sel.install or FLOOR in sel.full_legs  # a full leg runs the install tests whatever the markers
-        excluded = set(index.browser_tests) | index.pyodide_only | (set() if install else index.install_only)
+        excluded = set(index.browser_tests) | (set() if install else index.install_only)
         quick = {t for t in index.tests if index.weights[t] <= QUICK_FILE_SECONDS} if sel.package else set()
         anchors = set(ANCHOR_TESTS) if sel.package else set()
         wanted = {PRIMARY: sel.focused | quick | anchors, FLOOR: sel.floor | quick}
@@ -1541,16 +1491,15 @@ class _Planner:
                 legs[leg] = {"mode": "none", "shards": 0}
         if any(legs[leg]["mode"] != "none" for leg in LEGS):
             jobs.add("engine")
-        if jobs & {"engine", "engine-pyodide", "engine-browser"}:
+        if jobs & {"engine", "engine-browser"}:
             jobs.add("public-catalog")
         jobs.add("plan")
-        markers = "not pyodide" if install else "not pyodide and not install"
+        markers = "" if install else "not install"
         reasons = [(path, "; ".join(why) if why else "no job") for path, why in sel.reasons.items()]
         covered = {test.split("::", 1)[0] for test in WINDOWS_TESTS}
         windows = [*WINDOWS_TESTS, *sorted(t for t in sel.windows_tests if t in index.paths and t not in covered)]
         return Plan([job for job in JOBS if job in jobs], legs, files[PRIMARY], self._seconds(files[PRIMARY]),
-                    index.suite_seconds, markers, reasons, windows_tests=windows, floor=files[FLOOR],
-                    pyodide_reduced="engine-pyodide" in jobs and not sel.pyodide_full)
+                    index.suite_seconds, markers, reasons, windows_tests=windows, floor=files[FLOOR])
 
 
 def plan_changes(changes: Sequence[tuple[str, str]], tree: Tree, event: str = "pull_request") -> Plan:
@@ -1617,7 +1566,7 @@ def landing_smoke(plan: Plan, tree: Tree, topic: str) -> Plan:
     seconds = 0.0
     if set(plan.selected) - {"plan", "docs", "repository"}:
         index = Index(tree)
-        excluded = set(index.browser_tests) | index.pyodide_only | index.install_only
+        excluded = set(index.browser_tests) | index.install_only
         tests = sorted(t for t in index.tests if t not in excluded
                        and (t in ANCHOR_TESTS or index.weights[t] <= QUICK_FILE_SECONDS))
         seconds = sum(index.weights[t] for t in tests)
@@ -1627,7 +1576,7 @@ def landing_smoke(plan: Plan, tree: Tree, topic: str) -> Plan:
             legs[PRIMARY] = {"mode": "focused", "shards": max(math.ceil(seconds / SECONDS_PER_SHARD), 1)}
     reason = f"this tree passed CI result at the pull request's head {topic}: landing smoke"
     return Plan([job for job in JOBS if job in jobs], legs, tests, seconds, plan.suite_seconds,
-                "not pyodide and not install", [("*", reason)])
+                "not install", [("*", reason)])
 
 
 # ------------------------------------------------------------------------------------------------------------- verify

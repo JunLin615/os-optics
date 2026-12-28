@@ -147,7 +147,7 @@ file in, see [Units](#units)), `--wavelength-min-nm` / `--wavelength-max-nm`, `-
 
 Exit codes: 0 imported, 65 refused (the problems are printed as JSON), 64 unreadable file or wrong arguments.
 
-**JSON API** (Python and JSON hosts such as a browser running Pyodide)
+**Local JSON API**
 
 ```python
 from os_optics.local import json_api

@@ -1,7 +1,7 @@
 """A headless JSON host can reuse a run directory after stops and refusals.
 
 A failed attempt preserves the previous valid run; a successful new run replaces it.
-The host owns its directory and needs no browser worker or special cleanup.
+The local host owns its directory and needs no special cleanup.
 """
 
 from __future__ import annotations

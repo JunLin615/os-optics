@@ -30,7 +30,7 @@ def _tool(name: str, role: str, url: str, computes: str, license: str | None = N
 
 RUN_PY = E(kind="PYTHON", name="os_optics.local.run_optical_project", purpose="simulate an edited Project in memory (one Engine run)")
 RUN_CLI = E(kind="CLI", name="os-optics project run", purpose="simulate a Project file and write the run directory")
-RUN_JSON = E(kind="JSON_API", name="run_project", purpose="the same run from a local JSON host (including Pyodide or another language)")
+RUN_JSON = E(kind="JSON_API", name="run_project", purpose="the same run through the local Python JSON API")
 LOAD_RUN = E(kind="PYTHON", name="os_optics.results.load_run", purpose="read every result of a run: monitors, beams, paths, rays")
 METRICS_CLI = E(kind="CLI", name="os-optics results metrics", purpose="what every target metric means, with its result field")
 EXPORT_CLI = E(kind="CLI", name="os-optics export", purpose="one kind of result as CSV / JSON Lines / JSON")

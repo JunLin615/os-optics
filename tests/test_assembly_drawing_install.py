@@ -6,7 +6,7 @@ directory outside the repository with a scrubbed environment (no ``PYTHONPATH``,
 the unvendored ``shared_contracts`` package is not importable:
 
 * Python: ``load_assembly_detail_package`` -> ``generate_assembly_drawing`` -> ``write`` -> ``verify_assembly_drawing``
-  (and the browser (Pyodide) runtime entry points ``json_api.verify_assembly_detail_package`` / ``json_api.generate_assembly_drawing``);
+  (and the local JSON entry points ``json_api.verify_assembly_detail_package`` / ``json_api.generate_assembly_drawing``);
 * the console script: ``os-optics assembly draw`` and ``os-optics assembly verify-drawing``.
 
 The installed outputs must equal the in-repo outputs byte for byte (the wheel carries the same ``engine_build_id``).

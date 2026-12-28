@@ -4,7 +4,7 @@
 
 Workload = tests/fixtures/requests/benchmark_standard.json: <=100 component instances, <=20 optical paths, <=500 deterministic pupil
 samples, <=30 targets, single process, no GPU. Cold (first call in the process) and warm (median / P95 of the repeated calls) times
-are reported separately; Pyodide start-up is measured by tests/pyodide/run_parity.mjs, never mixed into these numbers."""
+are reported separately."""
 
 from __future__ import annotations
 

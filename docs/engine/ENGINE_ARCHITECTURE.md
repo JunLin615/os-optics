@@ -3,8 +3,7 @@
 Status: describes the Engine at the contract version `SCHEMA_VERSION` of `src/os_optics/_version.py`; a change that moves a
 boundary stated here updates it in the same change. This document is normative for module
 boundaries, public contracts and dependency choices. Physics scope is in
-`PHYSICS_SCOPE.md`; numeric conventions in `NUMERICAL_CONVENTIONS.md`; Pyodide
-constraints in `PYODIDE_COMPATIBILITY.md`.
+`PHYSICS_SCOPE.md` and numerical conventions in `NUMERICAL_CONVENTIONS.md`.
 
 ## 1. What the engine is
 
@@ -85,7 +84,7 @@ src/os_optics/
   manifest/            canonical JSON, hashing, ValidationManifest assembly
   catalog/             the local public optical catalog store (verified releases, state.json) and its synchronization with
                        the catalog service (manifest + conditional GET, sha256-verified downloads, heartbeat, import);
-                       the only place besides client/ with network access (remote.py), never inside Pyodide
+                       the only place besides client/ with network access (remote.py)
   local/               local design workflow: catalog resolution (explicit > installed in memory > local store, pinned
                        release first), ProjectDocumentV2 -> Engine lowering, compile.py (the one optical model -> Engine
                        element compiler: catalog products through a catalog resolver, Project-declared models through a
@@ -94,7 +93,7 @@ src/os_optics/
                        run.py composed by evaluate.py: EvaluationSession, selective evaluation), parametric.py
                        (ParametricSession: candidates that differ in a few numbers; a pose-only candidate lowered by
                        moving poses, lowering.reposed_lowering), run directory (artifacts.py),
-                       json_api.py (JSON-in/JSON-out entry points for non-Python hosts, e.g. a browser's Pyodide worker),
+                       json_api.py (JSON-in/JSON-out entry points for local hosts),
                        prepared.py (the JSON API's prepared evaluation handles: EvaluationSession objects kept by handle,
                        bounded, least recently used evicted),
                        submission.py (the transport-free commercial submission body + idempotency keys; re-exported by client/)
@@ -109,7 +108,7 @@ src/os_optics/
                        Project for it
   assembly/            local assembly layout / gross-collision check of a verified Assembly Preview Package (stage six):
                        GLB -> closed welded meshes, winding-number ray-column overlap, interface engagement zones,
-                       AssemblyLocalValidationV1 (pure Python floats, no NumPy: bit-identical native / Pyodide)
+                       AssemblyLocalValidationV1 (pure Python floats, deterministic across CPython builds)
   assembly_plan/       local assembly plans, including chain placement, derivation, edits and checks
   _vendor/             the vendored contract bundle shared with the OpenSci service (design, catalog, optical
                        view, assembly preview package + local validation result, catalog release manifest); no catalog data
@@ -370,12 +369,12 @@ snapshots (`Database model -> adapter -> Engineering*Snapshot -> engine`).
 
 | Package | Decision | Reason |
 |---|---|---|
-| numpy | required, `>=2.3,<3` | vector math; shipped by Pyodide 314 (2.4.6) |
-| scipy | required, `>=1.16,<2` | interpolation (`PchipInterpolator`, `RegularGridInterpolator`); shipped by Pyodide (1.18.0) |
-| pydantic | required, `>=2.11,<3` | public contracts; Pyodide ships 2.12.5 + pydantic-core wasm |
-| shapely | required, `>=2.1,<3` | `layout/` handles footprints, keepouts and planar sections. Pyodide ships 2.1.2 |
-| networkx | not adopted | Pyodide's build depends on matplotlib; graph needs here are trees |
-| trimesh | not adopted | not in the Pyodide lock; the Engine's surfaces (analytic, and planar facets stated as vertices) are intersected with NumPy, so no Rtree/Embree question arises |
+| numpy | required, `>=2.3,<3` | vector math |
+| scipy | required, `>=1.16,<2` | interpolation (`PchipInterpolator`, `RegularGridInterpolator`) |
+| pydantic | required, `>=2.11,<3` | public contracts |
+| shapely | required, `>=2.1,<3` | `layout/` handles footprints, keepouts and planar sections |
+| networkx | not adopted | the graph operations here only need trees |
+| trimesh | not adopted | the Engine intersects analytic surfaces and planar facets directly with NumPy |
 
 Shapely does 2D/2.5D footprint booleans, distances and buffering. It does
 not replace 3D physics: beam/ray propagation, apertures and surface
@@ -383,15 +382,14 @@ intersection are NumPy.
 
 ## 6. Runtime targets
 
-Native CPython 3.11 to 3.14 (`requires-python = ">=3.11"`, `MIN_PYTHON` in
-`src/os_optics/_version.py`), Pyodide 314.0.x in a Web Worker, CI,
-controlled server verification. Results do not depend on the interpreter
-version: every run artifact, golden case, determinism hash and drawing is
-identical on 3.11, 3.12, 3.13 and 3.14 (only the descriptive `runtime` record
-differs); CI runs the suite on 3.11 with the exact dependency floors and on
-3.14. The package is pure Python (`py3-none-any` wheel); all binary
-dependencies come from the target's own distribution (PyPI wheels / Pyodide
-lock). No compiler, CMake, CUDA or system shared library.
+The engine runs on native CPython (`requires-python = ">=3.11"`, `MIN_PYTHON` in
+`src/os_optics/_version.py`). CI exercises Python 3.11 with the declared dependency floors and 3.14 with the
+lock. Install the pure Python wheel (`py3-none-any`) and the binary wheels of its dependencies from PyPI.
+The numerical conventions keep scientific results and hashes reproducible across Python builds.
+
+The CLI, Python API and local JSON API use the same engine. New local validation and assembly records identify
+the runtime as `PYTHON_LOCAL`. Existing records keep the runtime identity supplied by their original producer.
+The local viewer renders the engine's scene with JavaScript in a browser. It does not load a Python interpreter.
 
 ## 7. Statefulness
 
@@ -481,7 +479,7 @@ arrivals), not new physics in the tracer. The imaging, ghost and field analyses 
 the exception: they trace the run's own request again with their own pupil or field
 sampling (`results/imaging_trace.py`, `results/ghost_trace.py`, `results/field.py`). A
 query of a part an evaluation did not compute is refused with `NOT_COMPUTED`. `json_api.run_results` exposes the same queries to
-the browser runtime. See `docs/engine/RESULTS_AND_EXPORT.md`.
+local JSON callers. See `docs/engine/RESULTS_AND_EXPORT.md`.
 
 ## 8. Extension points
 

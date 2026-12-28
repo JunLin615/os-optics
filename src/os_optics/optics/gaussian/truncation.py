@@ -89,7 +89,7 @@ def gauss_legendre_rule(nodes: int) -> tuple[Array, Array]:
     Its work grows with ``nodes`` squared: each step of the recurrence is a checkpoint (``run_control``, no count), where the
     run's monitor may stop a long build; a rule the machine cannot hold raises ``QuadratureRuleTooLarge``."""
     n = int(nodes)
-    if n > np.iinfo(np.intp).max:  # (no array of this platform indexes that many nodes: a 32-bit or WebAssembly build)
+    if n > np.iinfo(np.intp).max:  # (no array of this platform indexes that many nodes: a 32-bit build)
         raise QuadratureRuleTooLarge(n)
     try:
         return _gauss_legendre_rule(n)
