@@ -436,7 +436,8 @@ from .prepared import DEFAULT_MAX_HANDLES, MAX_HANDLES_LIMIT, PREPARED_EVALUATIO
 from .prepared import ERROR_CODES as PREPARED_ERROR_CODES
 from .prepared import NOTICE_CODES as PREPARED_NOTICE_CODES
 from .record import detect_runtime_kind, scientific_projection, target_row_bases
-from .run import LocalOpticalRun, outcome_lead, requirements_coverage, run_optical_project, stop_run
+from .run import LocalOpticalRun, outcome_lead, requirements_coverage, run_optical_project, session_run, stop_run
+from . import checked as checked_project
 from ..monitor_providers import EVALUATE, providing
 from ..run_control import RunStopped, active_monitor, begin_attempt, end_attempt, monitored, phase
 from ..run_monitor import RunMonitor
@@ -1046,7 +1047,7 @@ def _effective(numerical: Any, names: tuple[str, ...]) -> dict[str, Any]:
 
 @api_method("project", file_map="pattern_files")
 def check_project(document: Any, pattern_files: Any = None, *, catalog: Any = None, edge_review_ratio: float | None = None,
-                  pattern_dir: Any = None) -> dict[str, Any]:
+                  pattern_dir: Any = None, session: EvaluationSession | None = None) -> dict[str, Any]:
     """Validate a Project without running the Engine: the ``ProjectDocumentV2`` contract, then the same fail-closed
     lowering a run performs (catalog binding, declared models, source physics, metrics). On success returns the normalized
     document (``payload()``), its osc1 ``project_hash``, the Engine ``input_hash`` a run would use, the catalog binding
@@ -1082,9 +1083,15 @@ def check_project(document: Any, pattern_files: Any = None, *, catalog: Any = No
         band = _edge_band(edge_review_ratio)
         files, pattern_dir = _pattern_sources(pattern_files, document, pattern_dir)
         project = load_project(document)
-        if project.configurations:
-            return _check_configurations(project, catalog, files, pattern_dir)
-        lowered = lower_project(project, catalog, pattern_files=files, pattern_dir=pattern_dir)
+        if session is not None:
+            lowered = checked_project.check(session, project, files, pattern_dir, catalog)
+            if project.configurations:
+                return _check_configurations(project, lowered)
+        elif project.configurations:
+            host = EvaluationSession(catalog=catalog, pattern_files=files, pattern_dir=pattern_dir)
+            return _check_configurations(project, lower_configurations(project, session=host))
+        else:
+            lowered = lower_project(project, catalog, pattern_files=files, pattern_dir=pattern_dir)
     except LocalRunError as exc:
         refused = _error(exc.problems)
         if exc.optical_solids is not None:  # the whole solid report, as for an accepted Project
@@ -1126,7 +1133,7 @@ def _pattern_sources(pattern_files: Any, document: Any, pattern_dir: Any = None)
     return files, pattern_dir if pattern_dir is not None else project_directory(document)
 
 
-def _check_configurations(project: ProjectDocumentV2, catalog: Any, pattern_files: Any = None, pattern_dir: Any = None) -> dict[str, Any]:
+def _check_configurations(project: ProjectDocumentV2, lowerings: Any) -> dict[str, Any]:
     """``check_project`` of a Project with configurations: every configuration lowered on its own
     (``lower_configurations``). ``configurations`` lists per configuration ``ok``, its ``project_hash`` (of
     ``configured(id)``) and, when it can be lowered, its ``engine_input_hash``, ``compute_budget``,
@@ -1137,8 +1144,6 @@ def _check_configurations(project: ProjectDocumentV2, catalog: Any, pattern_file
     that lowers (configurations change poses, sources and budgets, never which models the components use);
     ``warnings`` collects every configuration's, each with its ``configuration_id``."""
 
-    lowerings = lower_configurations(project, catalog, session=EvaluationSession(catalog=catalog, pattern_files=pattern_files,
-                                                                                pattern_dir=pattern_dir))
     rows, warnings = [], []
     for item in lowerings:
         cid, low = item.configuration_id, item.lowered
@@ -1180,7 +1185,8 @@ UPDATE_OPTIONS = ("expected_project_hash", "require_check")
 
 
 @api_method("project", file_map="pattern_files")
-def update_project(document: Any, ops: Any, options: Any = None, pattern_files: Any = None, *, pattern_dir: Any = None) -> dict[str, Any]:
+def update_project(document: Any, ops: Any, options: Any = None, pattern_files: Any = None, *, pattern_dir: Any = None,
+                   session: EvaluationSession | None = None) -> dict[str, Any]:
     """Apply field-level Project edit operations (``os_optics.local.project_ops``) to a Project and report the check of the result (``check_project``) -- atomically.
 
     ``document``: the Project; ``ops``: a non-empty list of ``{"op": NAME, ...}``; ``options``: ``{"expected_project_hash":
@@ -1212,7 +1218,7 @@ def update_project(document: Any, ops: Any, options: Any = None, pattern_files: 
         return {"ok": False, "error": {"code": "PROJECT_OP_INVALID", "message": message, "op_index": -1, "op_code": "BAD_ARGUMENT",
                                        "problems": [{"code": "BAD_ARGUMENT", "message": message}]}}
     try:
-        update = _update_project(document, ops, expected_project_hash=options.get("expected_project_hash"),
+        update = _update_project(document, ops, session=session, expected_project_hash=options.get("expected_project_hash"),
                                  require_check=options.get("require_check", False), pattern_files=pattern_files,
                                  pattern_dir=pattern_dir)
     except ProjectUpdateError as exc:
@@ -1452,7 +1458,8 @@ def stopped_reply(stopped: RunStopped) -> dict[str, Any]:
 
 @api_method("run", file_map="pattern_files")
 def run_project(document: Any, view_settings: Any = None, output_dir: str | None = None, ray_data: str = "full",
-                configuration_ids: Any = None, resource_limits: Any = None, pattern_files: Any = None) -> dict[str, Any]:
+                configuration_ids: Any = None, resource_limits: Any = None, pattern_files: Any = None, *,
+                session: EvaluationSession | None = None) -> dict[str, Any]:
     """One local run (``run_optical_project``): the Engine result, the Local Validation record and the Optical
     Simulation View from one Engine execution.
 
@@ -1498,11 +1505,14 @@ def run_project(document: Any, view_settings: Any = None, output_dir: str | None
     bytes, the estimate and the limits).
 
     ``pattern_files``: ``{file name: bytes}`` of the Project's ``FILE`` modulator patterns (``check_project``); ``files``
-    then also holds each, beside ``project.json``.
+    then also holds each, beside ``project.json``. The next run after an edit consumes its check in the same
+    context or explicit Python ``session``. The reply includes ``lowering`` with whether the check was reused,
+    the reason on a miss and, for a completed run, the actual Engine input hash.
     """
 
     monitor = active_monitor()
     project = None
+    lowering: dict[str, Any] = {}
     held: dict[str, Any] = {}  # (a run being written: what a stop after its move into place answers with)
     attempt = begin_attempt()
     try:
@@ -1521,26 +1531,43 @@ def run_project(document: Any, view_settings: Any = None, output_dir: str | None
         patterns, pattern_dir = _pattern_sources(pattern_files, document)
         project = load_project(document)
         with monitored(monitor):
+            if session is None and checked_project.PENDING.get() is not None:
+                session = EvaluationSession()
+                session._checked = checked_project.PENDING.get()
+                checked_project.PENDING.set(None)
+            bound = lowered = None
+            if session is not None:
+                bound, lowered = checked_project.prepare_run(session, project, patterns, pattern_dir, lowering)
             if project.configurations or configuration_ids is not None:
-                configured = run_configured_project(project, view_settings=settings, ray_data=ray_data,
-                                                    configuration_ids=configuration_ids, pattern_files=patterns, pattern_dir=pattern_dir)
+                if bound is None:
+                    configured = run_configured_project(project, view_settings=settings, ray_data=ray_data,
+                                                        configuration_ids=configuration_ids, pattern_files=patterns, pattern_dir=pattern_dir)
+                else:
+                    from .configurations import checked_configuration_run
+
+                    configured = checked_configuration_run(project, bound, lowered, configuration_ids, settings, ray_data)
                 files = configurations_run_files(configured)
                 verify = None
                 if output_dir is not None:
-                    held.update(configured=configured, files=files)
+                    held.update(configured=configured, files=files, lowering=lowering)
                     refused = _write_refused(lambda: write_configurations_files(files, output_dir))
                     if refused is not None:
                         return refused
                     verify = []
-                return _configured_reply(configured, files, verify)
-            run = run_optical_project(project, view_settings=settings, ray_data=ray_data, pattern_files=patterns,
-                                      pattern_dir=pattern_dir)
+                return _configured_reply(configured, files, verify, lowering)
+            if bound is None:
+                run = run_optical_project(project, view_settings=settings, ray_data=ray_data, pattern_files=patterns,
+                                          pattern_dir=pattern_dir)
+            else:
+                run = session_run(bound, project, lowered=lowered, view_settings=settings, ray_data=ray_data)
             files = run_artifact_files(run)  # a view the run's coordinates cannot draw is a refusal too
             with phase("reply"):  # (the run's summary and documents: a monitored caller sees this step too)
                 reply = {**outcome_lead(run.local_validation.simulation.outcome, run.status.value),
                          "status": run.status.value, "summary": run_summary(run),
                          "local_validation": run.local_validation.payload(), "optical_scene": run.optical_view.payload(),
                          "manifest": json.loads(files[MANIFEST_FILE])}
+                if lowering:
+                    reply["lowering"] = {**lowering, "engine_input_hash": run.engine_input_hash}
         verify = None
         if output_dir is not None:  # (in the attempt: a stop or an interrupt once its manifest is in place answers with it)
             held.update(files=files, reply=reply)
@@ -1549,7 +1576,7 @@ def run_project(document: Any, view_settings: Any = None, output_dir: str | None
                 return refused
             verify = []
     except LocalRunError as exc:
-        return _error(exc.problems)
+        return {**_error(exc.problems), **({"lowering": lowering} if lowering else {})}
     except RunStopped as stopped:
         if held and committed_run(output_dir) is not None:  # (the stop came once the run was in place: it completed)
             return _completed_reply(held, monitor)
@@ -1580,7 +1607,7 @@ def _completed_reply(held: dict[str, Any], monitor: Any) -> dict[str, Any]:
     """The reply of a run whose move into ``output_dir`` completed before a stop or an interrupt (``held``: what it wrote)."""
     verify: list[str] = []
     if "configured" in held:
-        return _configured_reply(held["configured"], held["files"], verify)
+        return _configured_reply(held["configured"], held["files"], verify, held["lowering"])
     return _run_reply(held["reply"], held["files"], verify, monitor)
 
 
@@ -1654,6 +1681,7 @@ def _evaluation_reply(evaluation: Any) -> dict[str, Any]:
         "model_scope_issues": None if evaluation.model_scope_issues is None else [i.as_dict() for i in evaluation.model_scope_issues],
         "identity": evaluation.identity,
         **({} if evaluation.optical_solids is None else {"optical_solids": evaluation.optical_solids.as_dict()}),
+        **({} if evaluation.primary_view is None else {"primary_optical_scene": evaluation.primary_view.payload()}),
         **({} if evaluation.optical_view is None else {"optical_scene": evaluation.optical_view.payload()}),
         **({} if evaluation.readings is None else
            {"readings": [quantize(json.loads(r.model_dump_json(by_alias=True)), sig, floor) for r in evaluation.readings]}),
@@ -1874,6 +1902,7 @@ def _evaluate_prepared(handle: Any, outputs: Any, exclude: Any, targets: Any, vi
     if isinstance(entry, dict):
         return entry
     project, facts, evaluated = entry.project, {}, False
+    before = entry.session.cache_evictions()
     try:
         # (after the handle: an unknown one is refused as such whatever the selection; a malformed selection is refused
         # with the handle, which stays usable)
@@ -1908,7 +1937,12 @@ def _evaluate_prepared(handle: Any, outputs: Any, exclude: Any, targets: Any, vi
                 reply = stopped_reply(stop_run(monitor.stopped_by_interrupt(), project, monitor,
                                                engine_input_hash=facts.get("engine_input_hash")))
     finally:
+        after = entry.session.cache_evictions()
         notices = PREPARED_EVALUATIONS.finish(entry, evaluated=evaluated)
+    for cache, count in after.items():
+        if count > before[cache]:
+            notices.append({"code": "EVALUATION_CACHE_EVICTED", "handle": entry.handle,
+                            "cache": cache, "count": count - before[cache]})
     if evaluated:
         reply = {**reply, "reuse": {"executed": list(evaluation.executed), "reused": list(evaluation.reused)},
                  **({"progress": host.summary()} if host is not None and hasattr(host, "summary") else {})}
@@ -1973,7 +2007,7 @@ def evaluation_handles(max_handles: Any = None) -> dict[str, Any]:
             "handles": PREPARED_EVALUATIONS.listing(), "notices": notices}
 
 
-def _configured_reply(run: ConfiguredProjectRun, files: dict[str, bytes], verify: list[str] | None) -> dict[str, Any]:
+def _configured_reply(run: ConfiguredProjectRun, files: dict[str, bytes], verify: list[str] | None, lowering: dict) -> dict[str, Any]:
     configurations = []
     for c in run.configurations:
         row: dict[str, Any] = {"configuration_id": c.configuration_id, "label": c.label, "directory": c.directory,
@@ -1986,6 +2020,7 @@ def _configured_reply(run: ConfiguredProjectRun, files: dict[str, bytes], verify
     return {
         "ok": True,
         "project_hash": run.project.content_hash(),
+        **({"lowering": {**lowering, "engine_input_hash": run.engine_input_hash}} if lowering else {}),
         "engine_input_hash": run.engine_input_hash,
         "execution": run.summary()["execution"],
         "configurations": configurations,
@@ -2973,11 +3008,12 @@ def project_layout(document: Any, view_settings: Any = None, grating_orders: Any
 
 
 @api_method("analysis")
-def optical_scene_glb(scene: Any) -> dict[str, Any]:
+def optical_scene_glb(scene: Any, *, display: bool = False) -> dict[str, Any]:
     """The glTF 2.0 binary of an Optical Simulation View scene (``OpticalSimulationSceneV1``): the ``optical_scene`` that
     ``evaluate_project`` and ``evaluate_prepared`` return when ``view`` is computed, or that ``run_project`` returns.
     ``{"ok": True, "files": {"optical_scene.glb": bytes}}``: the bytes a run directory holds for that scene. A document
-    that is not such a scene: ``INPUT_INVALID``, naming what does not fit."""
+    that is not such a scene: ``INPUT_INVALID``, naming what does not fit. With ``display=True``, use the coarser
+    screen mesh and report its chord tolerance in the GLB extras."""
 
     from ..optical_view.artifacts import GLB_FILE
     from ..optical_view.glb import scene_glb_bytes
@@ -2989,7 +3025,9 @@ def optical_scene_glb(scene: Any) -> dict[str, Any]:
         where = ".".join(str(part) for part in first["loc"]) or "the document"
         return _input_invalid(f"scene is not an optical scene (opensci.optical_simulation_scene): {where}: {first['msg']}; "
                               "give the optical_scene of an evaluation that computed view, or of a run")
-    return {"ok": True, "files": {GLB_FILE: scene_glb_bytes(document)}}
+    if not isinstance(display, bool):
+        return _input_invalid("display must be a boolean")
+    return {"ok": True, "files": {GLB_FILE: scene_glb_bytes(document, display=display)}}
 
 
 #: A layout whose drawing fails at the design's positions and sizes (e.g. parts so far apart that its numbers overflow).
@@ -3017,9 +3055,9 @@ def import_prescription(text: Any, options: Any = None) -> dict[str, Any]:
 
 @api_method("modelling")
 def export_prescription(document: Any, options: Any = None) -> dict[str, Any]:
-    """Export a coaxial Project's optics as a sequential prescription (``os_optics.prescription.export``): ``{"ok",
+    """Export a Project's optics as a sequential prescription (``os_optics.prescription.export``): ``{"ok",
     "format", "text", "report"}``; the report states per feature EXACT / DEGRADED / REFUSED with a stable code, and a
-    refused artifact has no text. Options: ``format`` (``zemax-zmx/1``, ``surface-table-json/1``, ``codev-seq/1`` or
+    refused artifact has no text. Options: ``format`` (``zemax-zmx/1``, ``surface-table-json/1``, ``zemax-agf/1``, ``codev-seq/1`` or
     ``csv-surface-table/1``, or a short name), ``configuration_id``, ``glass`` (``name`` or ``model``), ``read_back``. Glass names are looked up in the active public optical catalog."""
 
     return export_prescription_json(document, options, catalog=load_public_catalog)

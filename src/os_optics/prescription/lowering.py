@@ -9,6 +9,7 @@ Grouping (in surface order; ``spaces.enclosed`` has closed an object or image sp
   separate compound members cannot be represented by the native model, whose inter-member space is Project air;
 * a mirror in air becomes a one-face sequence that traces the reflected branch. Its local +Z axis faces the incident
   light. An explicit circular aperture or stop on an air plane becomes an opaque plate with the prescribed opening;
+* a coated plane in air becomes a single transmitting face without any glass;
 * any other surface with air on both sides (a dummy or reference surface) has no optical effect and is not a member: its
   spacing simply continues to the next surface (reported);
 * a stop on a refracting surface is that surface's clear aperture (reported).
@@ -118,7 +119,7 @@ EDGE_BASIS_CLEAR_SEMI_DIAMETER = "CLEAR_SEMI_DIAMETER"
 class _Group:
     """A member in the making: a lens element (``surfaces`` with their media) or an aperture stop (one surface)."""
 
-    kind: str  # "LENS" | "STOP"
+    kind: str  # "LENS" | "STOP" | "MIRROR" | "SHEET"
     surfaces: list[IrSurface]
     z: list[Decimal]
     media: list[str] = field(default_factory=list)
@@ -142,7 +143,7 @@ class _Group:
     def is_section(self) -> bool:
         """A mirror or an aperture in air that uses a section of its surface (a lens face's section stays in its round body)."""
 
-        return self.kind != "LENS" and self.surfaces[0].is_section
+        return self.kind in {"STOP", "MIRROR"} and self.surfaces[0].is_section
 
     @property
     def pose(self) -> PoseV1:
@@ -227,6 +228,7 @@ def _same_profile(a: IrSurface, b: IrSurface) -> bool:
     carries a diffractive phase (each face's own)."""
 
     return (a.radius_mm == b.radius_mm and a.conic == b.conic and a.aspheric_mm == b.aspheric_mm
+            and a.odd_aspheric_mm == b.odd_aspheric_mm
             and a.linear_sag == b.linear_sag and a.sag == b.sag and a.diffractive is None and b.diffractive is None)
 
 
@@ -332,6 +334,7 @@ def _profile(surface: IrSurface, surface_id: str, vertex_z: Decimal, coating_id:
     return PrescriptionSurfaceV1(
         surface_id=surface_id, vertex_z_mm=_s(vertex_z), radius_mm=_s(surface.radius_mm) if surface.radius_mm is not None else None,
         conic=_s(surface.conic) if surface.conic is not None else None,
+        odd_aspheric_coefficients=tuple(_s(a) for a in surface.odd_aspheric_mm) or None,
         aspheric_coefficients=tuple(_s(a) for a in surface.aspheric_mm) or None, cylinder_axis=surface.cylinder_axis,
         linear_sag_coefficient=_s(surface.linear_sag) if surface.linear_sag is not None else None, sag=_sag_document(surface.sag),
         diffractive=_diffractive_document(surface.diffractive), **_clear_aperture(surface), edge_radius_mm=_s(edge) if edge is not None else None,
@@ -476,6 +479,7 @@ class _Lowering:
                         self.problems.add(E.UNSUPPORTED_FEATURE, "a flipped mirror with a two-variable sag is not supported", surface.location)
                         continue
                     mirror = replace(surface, radius_mm=-surface.radius_mm if surface.radius_mm else None,
+                                     odd_aspheric_mm=tuple(-a for a in surface.odd_aspheric_mm),
                                      aspheric_mm=tuple(-a for a in surface.aspheric_mm),
                                      linear_sag=-surface.linear_sag if surface.linear_sag else None)
                 direction = -direction
@@ -492,11 +496,12 @@ class _Lowering:
                 if surface.profile_semi_diameter_mm is not None:
                     self.problems.add(E.UNSUPPORTED_FEATURE, "a stop or reference plane cannot carry a separate profile end",
                                       surface.profile_location or surface.location)
-                elif surface.coating is not None:  # a coating needs a substrate; a stop's opening has none (never dropped silently)
-                    what = "an aperture stop's opening" if surface.is_stop else "a coated plane without substrate"
-                    self.problems.add(E.UNSUPPORTED_FEATURE, f"a coated surface with {before.lower()} on both sides ({what}) is not imported; "
-                                      "leave the coating blank, or give the substrate as glass between two surfaces",
-                                      surface.location.at("coating"))
+                elif surface.coating is not None:
+                    if before == AIR and surface.is_plane:
+                        groups.append(self.sheet(surface, position, frame))
+                    else:
+                        self.problems.add(E.UNSUPPORTED_FEATURE, "a freestanding coating needs a plane in Project air",
+                                          surface.location.at("coating"))
                 elif surface.is_stop or surface.has_clear_aperture:
                     if before == VACUUM and current is not None:
                         self.problems.add(E.UNSUPPORTED_FEATURE, f"aperture stop {surface.label} inside an evacuated gap cannot be a "
@@ -551,6 +556,8 @@ class _Lowering:
             group.member_id = f"{LENS_MEMBER_PREFIX}{number}"
         for number, group in enumerate((g for g in groups if g.kind == "MIRROR"), start=1):
             group.member_id = f"M{number}"
+        for number, group in enumerate((g for g in groups if g.kind == "SHEET"), start=1):
+            group.member_id = f"F{number}"
         for number, group in enumerate(stops, start=1):
             group.member_id = STOP_MEMBER if len(stops) == 1 else f"{STOP_MEMBER}{number}"
         if len(groups) > MAX_COMPOUND_MEMBERS:
@@ -561,6 +568,22 @@ class _Lowering:
         return groups
 
     # --- lens elements
+
+    def sheet(self, surface: IrSurface, position: Decimal, frame: Frame) -> _Group:
+        """A zero-thickness transmitting face in air. Keep the coating on the opening itself."""
+        reach = surface.clear_reach_mm
+        basis = ""
+        if ((surface.is_stop or surface.has_clear_aperture)
+                and surface.mechanical_semi_diameter_mm in (None, reach)):
+            outer = (reach * (1 + _STOP_RIM_FRACTION)).quantize(PLATE_QUANTUM, rounding=ROUND_CEILING)
+            self.warnings.append(ImportWarning(
+                "STOP_PLATE_SIZED", f"surface {surface.label}: no wider plate is specified. The import sizes an opaque "
+                f"rim to {_s(outer)} mm. Give a mechanical semi-diameter to set the outline.", surface.location))
+            surface = replace(surface, mechanical_semi_diameter_mm=outer)
+            basis = "derived: a rim sized around the stated opening"
+        self.assumptions.append(f"Surface {surface.label} is a transmitting face in air with no substrate. "
+                                "Only the transmitted branch is traced.")
+        return _Group("SHEET", [surface], [position], frame=frame, edge_basis=basis)
 
     def section(self, group: _Group) -> None:
         """A mirror whose clear aperture is a rectangle or lies off its vertex: the reflecting face alone, so that light passes
@@ -628,7 +651,9 @@ class _Lowering:
         if not edges_valid:
             return
         group.edge = max(edges)
-        if any(s.profile_semi_diameter_mm is not None for s in group.surfaces):
+        if group.edge_basis:
+            pass  # derived sheet rim
+        elif any(s.profile_semi_diameter_mm is not None for s in group.surfaces):
             group.edge_basis = "the largest surface profile edge"
         elif VACUUM in group.media:
             group.edge_basis = "the largest window outline, based on each window's mechanical or clear semi-diameters"
@@ -1160,6 +1185,8 @@ class _Lowering:
                 row_text = f"row {rows[0]}, " if len(rows) == 1 else f"rows {rows[0]}-{rows[-1]}, "
             what = "aperture stop" if group.kind == "STOP" else "mirror" if group.kind == "MIRROR" else ("vacuum cell" if VACUUM in group.media else
                                                                  "cemented element" if len(group.surfaces) > 2 else "element")
+            if group.kind == "SHEET":
+                what = "transmitting sheet"
             try:
                 models.append(ProjectOpticalModelV1(
                     model_id=model_id, display_name=self.display_name(f"{title}: {what} {group.member_id}, surface{'s' if len(group.surfaces) > 1 else ''} "
@@ -1185,6 +1212,8 @@ class _Lowering:
                        else {"radius_mm": _s(own.clear_semi_diameter_mm)})}
             if group.profiled_edges:
                 entry["profiled_edges"] = group.profiled_edges
+            if group.kind == "SHEET":
+                entry["substrate"] = False
             if group.kind == "LENS":
                 entry["media"] = list(group.media)
                 if any(p.has_own_edge for p in group.profiles):  # surface edges differ from the sequence outline

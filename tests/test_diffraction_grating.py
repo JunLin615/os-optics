@@ -1204,7 +1204,7 @@ def test_the_coherent_sum_of_two_known_orders_is_open_over_every_phase():
     assert pair.phase_difference_rad is not None and "PHASE_UNDEFINED" not in pair.issue_codes
     (thin,) = [x for x in pair.value_basis["phase_difference_rad"].assumed if x.input.value == "THIN_ELEMENT_PATH"]
     assert pair.value_basis["phase_difference_rad"].kind.value == "ESTIMATE" and all(":grating_order_" in at for at in thin.at)
-    assert pair.optical_path_difference_mm is None
+    assert pair.value_basis["optical_path_difference_mm"].kind.value == "ESTIMATE"
     assert pair.beam_crossing_angle_deg == pytest.approx(theta_m(0.0, 1, 550.0, 100.0), abs=1e-6), "geometry stays available"
 
 

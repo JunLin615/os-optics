@@ -16,8 +16,8 @@ Which light. The branches the trace or a probe trace leaves out of a followed hi
 the transmission whose power is at most the line's own level) and a grating's unfollowed orders, each on its way through
 refractions, plates and lenses, and the part of a followed beam that is totally reflected at a face its chief ray leaves. At
 each lens face a branch meets it also goes on as that face's reflection, ``REFLECTIONS`` times in all, or once at a face of at
-most ``WEAK_REFLECTION`` (an antireflection coating's). Mirrors, splitters and the other plane faces it meets turn it as well, as
-often as at least ``TURNED_SHARE`` of its power goes that way, and a prism's face turns all of it beyond the critical angle: a
+most ``WEAK_REFLECTION`` (an antireflection coating's). Mirrors, splitters and the other plane faces it meets turn it as well,
+regardless of the fraction turned, and a prism's face turns all of it beyond the critical angle: a
 lens behind a fold is reached as one in the open beam is. A branch is followed as real rays over the edge of its beam and
 halfway to it. ``K`` beam radii from its axis the beam carries at most an eighth of the level past a line (``decisions.envelope_sigmas``):
 
@@ -29,7 +29,9 @@ halfway to it. ``K`` beam radii from its axis the beam carries at most an eighth
 
 What this does not cover. The rays sample the envelope: they find the light's widest angles at a face, they do not prove
 them. What a lens face reflects after those reflections is not followed: it carries at most the product of all their reflectances
-times the branch's power. Nor is the part below ``TURNED_SHARE`` of a branch that mirrors, splitters and plane faces turn. The other
+times the branch's power. A splitter tree can grow exponentially. Where its live rays exceed
+``MAX_LIVE_RAYS`` or paths remain after the walk's step limit, the screen is incomplete. Withhold the lens bounds
+at this wavelength, without claiming any particular lens holds the light. The other
 surfaces of the scene keep their bounds: light a body holds leaves it only where it meets a face below the critical angle, and
 the counts hold what those partial reflections send on.
 
@@ -70,9 +72,8 @@ GRAZING_COS = 0.02
 #: to which a face's reflection is the only one.
 REFLECTIONS = 2
 WEAK_REFLECTION = 0.1
-#: The least part of a branch's power a reflection at a surface of no lens body is followed with (at most its inverse, 100, ways
-#: at once: the parts into which such surfaces divide a branch sum to at most its power).
-TURNED_SHARE = 0.01
+#: Limit simultaneous rays before joining a branching walk's next layer. Every row stores the ray and one flag per surface.
+MAX_LIVE_RAYS = 262144
 #: Rays followed at once.
 BATCH_RAYS = 16384
 #: Rays whose distances to every surface are worked out at once (``_Walk.nearest``).
@@ -92,7 +93,7 @@ class LensHold:
     element_id: str
     surfaces: tuple[str, ...]
     wavelength_nm: float
-    at: str
+    at: str | None  # None when the walk exhausted its resources without resolving this body.
     angle_deg: float | None = None
     critical_deg: float | None = None
 
@@ -122,15 +123,13 @@ def _unit_ellipsoid() -> np.ndarray:
 @dataclass
 class _Rays:
     """Rays of left-out branches: origins, directions, the index of each one's medium, the refracting surfaces it passed since its
-    last reflection, the reflections at lens faces it is still followed through and the part of the branch's power the surfaces of
-    no lens body leave it."""
+    last reflection, the reflections at lens faces it is still followed through."""
 
     o: np.ndarray
     d: np.ndarray
     n: np.ndarray
     passed: np.ndarray
     left: np.ndarray
-    share: np.ndarray
 
 
 class _Walk:
@@ -152,6 +151,7 @@ class _Walk:
         #: Per face the largest sine of incidence of light it reflects totally, and the faces some light passed twice.
         self.held: dict[int, float] = {}
         self.again: set[int] = set()
+        self.incomplete = False
         self.ellipsoid = _unit_ellipsoid()
         #: The surfaces rays meet: the planes and the spheres crossed together, the others (``alone``) one by one (``nearest``).
         self.met = [i for i, s in enumerate(scene.surfaces) if s.interaction.kind != "observe"]
@@ -159,6 +159,81 @@ class _Walk:
         self.batches = [(np.array(rows), batch([scene.surfaces[self.met[row]] for row in rows]))
                         for rows, batch in ((kinds["plane"], PlaneBatch), (kinds["sphere"], SphereBatch)) if rows]
         self.alone = [row for row, i in enumerate(self.met) if scene.surfaces[i].geometry not in kinds]
+        self.forward = self._forward_train()
+
+    def _forward_train(self) -> dict[int, tuple[float, np.ndarray]]:
+        """Entry cosine and faces ahead for singlets where a last transmitted leg cannot turn back or reach TIR.
+
+        Only coaxial, separated biconvex singlets of one index pair. Between bodies the transverse
+        displacement is at most two clear radii. Hence every incoming ray from another body lies in
+        a cone of sine a. Every normal lies within sine b of its signed axis. For index ratio r < 1,
+        Snell gives the inward direction r*d + (cos_t - r*cos_i)*normal. The transverse part has
+        norm at most v = r*a + (1 - r*cos_i)*b. At an exit its sine of incidence is at most v+b.
+        Require that to be subcritical with enough room that even the refracted ray points forward.
+        Then the same argument applies at every later body. A missed face can only stop the walk
+        (including a medium mismatch) or leave a larger gap.
+        """
+        if len(self.bodies) < 2 or len(self.faces) != len(self.met) or any(len(pair) != 2 for pair in self.bodies.values()):
+            return {}
+        first = self.met[0]
+        outer, glass = self.index[first]
+        if outer is None or glass is None or outer <= 0.0 or glass - outer <= INDEX_TOL:
+            return {}
+        axis = self.surfaces[first].cap_axis
+        # Leave room for roundoff at the angular and axial comparisons. Extreme scales use the full walk.
+        guard = 1e-6
+        advance = self.cfg.ray_min_advance_mm
+        spans = []
+        width = b = scale = 0.0
+        smallest = math.inf
+        for i in self.met:
+            face = self.surfaces[i]
+            if (face.geometry != "sphere" or face.profile_edge is not None or face.walls
+                    or self.index[i] != (outer, glass)):
+                return {}
+            sign = float(_dot(face.cap_axis, axis))
+            axial = float(_dot(face.center, axis))
+            if abs(sign) != 1.0 or not np.array_equal(face.cap_axis, sign * axis) or not np.array_equal(face.center, axial * axis):
+                return {}
+            radius = face.radius
+            clear = face.aperture_radius + self.cfg.aperture_edge_tol_mm
+            if not 0.0 < clear < radius:
+                return {}
+            scale = max(scale, abs(axial) + radius)
+            smallest = min(smallest, radius)
+            width = max(width, clear)
+            b = max(b, clear / radius)
+            vertex = axial + sign * radius
+            rim = axial + sign * math.sqrt((radius - clear) * (radius + clear))
+            spans.append((min(vertex, rim), max(vertex, rim), sign, face.owner_id, i))
+        spans.sort()
+        gap = math.inf
+        for k, (lo, _, sign, owner, _) in enumerate(spans):
+            if sign != (-1 if k % 2 == 0 else 1) or (k and lo <= spans[k - 1][1] + advance):
+                return {}
+            if k % 2 and owner != spans[k - 1][3]:
+                return {}
+            if k and k % 2 == 0:
+                gap = min(gap, lo - spans[k - 1][1])
+        # Large coordinates relative to the sphere radii magnify the roundoff of the
+        # quadratic (squared distances divided by a radius). Fall back if that scale
+        # competes with the minimum advance or the gap and normal angle margins.
+        error = 4096.0 * np.finfo(float).eps * scale * (scale / smallest)
+        if not error < min(advance, guard * gap, guard * smallest):
+            return {}
+        r = outer / glass
+        slope = 2.0 * width / gap
+        c = 1.0 / math.sqrt(1.0 + slope * slope)
+        if not b + guard < c:
+            return {}
+        a = c * slope
+        cos_b = math.sqrt((1.0 - b) * (1.0 + b))
+        cos_i = c * cos_b - a * b
+        v = r * a + (1.0 - r * cos_i) * b
+        if not v + b + guard < r * cos_b:
+            return {}
+        return {i: (c, np.array([s[4] for s in (spans[:k + 1] if k % 2 else spans[k:])]))
+                for k, (_, _, _, _, i) in enumerate(spans)}
 
     def total(self, i: int, sine: np.ndarray, n1: float, n2: float) -> np.ndarray:
         """Which rays meeting surface ``i`` from index ``n1`` are totally reflected there (noted at a lens body's face)."""
@@ -168,8 +243,8 @@ class _Walk:
         return beyond
 
     def settled(self) -> bool:
-        """Whether every body already holds light: no further ray changes the answer."""
-        return all(any(i in self.held for i in found) for found in self.bodies.values())
+        """Whether every body already holds light or the screen ran out of resources."""
+        return self.incomplete or all(any(i in self.held for i in found) for found in self.bodies.values())
 
     def launched(self, hit: SurfaceHit, i: int, level: float) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
         """(points on surface ``i``, normals there, directions) of a followed hit's rays (module docstring)."""
@@ -253,7 +328,7 @@ class _Walk:
         return out
 
     def rays(self, point: np.ndarray, d: np.ndarray, n: float, left: int = REFLECTIONS) -> _Rays:
-        return _Rays(point, d, np.full(len(d), n), np.zeros((len(d), len(self.surfaces)), dtype=bool), np.full(len(d), left), np.ones(len(d)))
+        return _Rays(point, d, np.full(len(d), n), np.zeros((len(d), len(self.surfaces)), dtype=bool), np.full(len(d), left))
 
     def through(self, i: int, rays: _Rays, normal: np.ndarray) -> list[_Rays]:
         """The rays surface ``i``, on which they stand, passes on and a lens face reflects, those it reflects totally noted."""
@@ -275,6 +350,8 @@ class _Walk:
                 if i not in self.faces:
                     r, t = self.shares(i, side, rays.d[goes], normal[goes])
                     parts += self.turned(rays, part[beyond], normal, 1.0) + self.turned(rays, goes, normal, r)
+                    if t <= 0.0:
+                        continue
                 if not len(goes):
                     continue
                 turned = refract(rays.d[goes], normal[goes], n1, n2, self.cfg.parallel_dot_tol)
@@ -282,20 +359,18 @@ class _Walk:
                 if i in self.faces and bool(np.any(passed[:, i])):
                     self.again.add(i)
                 passed[:, i] = True
-                parts.append(_Rays(rays.o[goes], turned.d_out, np.full(len(goes), n2), passed, rays.left[goes],
-                                   rays.share[goes] if i in self.faces else rays.share[goes] * t))
+                parts.append(_Rays(rays.o[goes], turned.d_out, np.full(len(goes), n2), passed, rays.left[goes]))
                 back = goes[rays.left[goes] >= self.uses[i]] if i in self.uses else goes[:0]
                 if len(back):
                     mirrored = reflect_dir(rays.d[back], normal[back], self.cfg.parallel_dot_tol)[0]
-                    parts.append(_Rays(rays.o[back], mirrored, rays.n[back], np.zeros_like(rays.passed[back]), rays.left[back] - self.uses[i],
-                                       rays.share[back]))
+                    parts.append(_Rays(rays.o[back], mirrored, rays.n[back], np.zeros_like(rays.passed[back]), rays.left[back] - self.uses[i]))
             return parts
         if kind == "thin_lens":
             focal = inter.focal_length if inter.table is None else response_at(inter.table, self.wavelength_nm)[0]
             if focal == 0.0 or not math.isfinite(focal):
                 return []
             turned, ok = thin_lens_dir(rays.o, s.origin, s.normal, rays.d, focal, self.cfg.parallel_dot_tol)
-            return [_Rays(rays.o[ok], turned[ok], rays.n[ok], rays.passed[ok], rays.left[ok], rays.share[ok])]
+            return [_Rays(rays.o[ok], turned[ok], rays.n[ok], rays.passed[ok], rays.left[ok])]
         if kind in TURNING:
             positive = dot(rays.d, normal) < 0.0
             parts = []
@@ -303,7 +378,7 @@ class _Walk:
                 r, t = self.shares(i, side, rays.d[part], normal[part])
                 parts += self.turned(rays, part, normal, r)
                 if len(part) and t > 0.0:
-                    parts.append(_Rays(rays.o[part], rays.d[part], rays.n[part], rays.passed[part], rays.left[part], rays.share[part] * t))
+                    parts.append(_Rays(rays.o[part], rays.d[part], rays.n[part], rays.passed[part], rays.left[part]))
             return parts
         return [rays] if kind in STRAIGHT else []  # (an absorber, a grating: the rays' end, or orders not followed here)
 
@@ -316,12 +391,11 @@ class _Walk:
         return min(r * r, 1.0), min(t * t, 1.0)
 
     def turned(self, rays: _Rays, rows: np.ndarray, normal: np.ndarray, reflectance: float) -> list[_Rays]:
-        """The reflections of ``rows`` of ``rays`` at a surface of no lens body, where ``TURNED_SHARE`` of the branch is left."""
-        back = rows[rays.share[rows] * reflectance >= TURNED_SHARE]
-        if not len(back):
+        """The reflections of ``rows`` of ``rays`` at a surface of no lens body, even for a weak turn."""
+        if not len(rows) or reflectance <= 0.0:
             return []
-        mirrored = reflect_dir(rays.d[back], normal[back], self.cfg.parallel_dot_tol)[0]
-        return [_Rays(rays.o[back], mirrored, rays.n[back], np.zeros_like(rays.passed[back]), rays.left[back], rays.share[back] * reflectance)]
+        mirrored = reflect_dir(rays.d[rows], normal[rows], self.cfg.parallel_dot_tol)[0]
+        return [_Rays(rays.o[rows], mirrored, rays.n[rows], np.zeros_like(rays.passed[rows]), rays.left[rows])]
 
     def nearest(self, o: np.ndarray, d: np.ndarray) -> np.ndarray:
         """The row of ``met`` each ray meets first (-1: it leaves the scene), from the distances alone: the points and normals of the
@@ -348,16 +422,31 @@ class _Walk:
                 here = np.flatnonzero(nearest == row)
                 if not len(here):
                     continue
+                if i in self.forward:
+                    # After the final reflection, discard an outside ray entering the
+                    # forward cone only if none of the faces ahead was passed already.
+                    cosine, ahead = self.forward[i]
+                    entering = (rays.left[here] == 0) & (rays.n[here] == self.index[i][0])
+                    entering &= dot(rays.d[here], self.surfaces[i].cap_axis) <= -cosine
+                    if bool(entering.any()):
+                        entering[entering] = ~rays.passed[np.ix_(here[entering], ahead)].any(axis=1)
+                        here = here[~entering]
+                        if not len(here):
+                            continue
                 h = intersect(self.surfaces[i], rays.o[here], rays.d[here], self.cfg)
                 on = np.isfinite(h.t) & h.inside
                 here = here[on]
                 if not len(here):
                     continue
-                parts += self.through(i, _Rays(h.point[on], rays.d[here], rays.n[here], rays.passed[here], rays.left[here], rays.share[here]), h.normal[on])
+                parts += self.through(i, _Rays(h.point[on], rays.d[here], rays.n[here], rays.passed[here], rays.left[here]), h.normal[on])
+            if sum(len(part.d) for part in parts) > MAX_LIVE_RAYS:
+                self.incomplete = True
+                return
             joined = _joined(parts)
             if joined is None:
                 return
             rays = joined
+        self.incomplete = True
 
 
 def _sine(d: np.ndarray, normal: np.ndarray) -> np.ndarray:
@@ -370,8 +459,7 @@ def _joined(parts: list[_Rays]) -> _Rays | None:
     if not parts:
         return None
     return _Rays(np.concatenate([p.o for p in parts]), np.concatenate([p.d for p in parts]), np.concatenate([p.n for p in parts]),
-                 np.concatenate([p.passed for p in parts]), np.concatenate([p.left for p in parts]),
-                 np.concatenate([p.share for p in parts]))
+                 np.concatenate([p.passed for p in parts]), np.concatenate([p.left for p in parts]))
 
 
 def held_light(scene: Scene, library: MaterialLibrary, cfg: NumericalConfig, hits: Iterable[SurfaceHit], inputs: dict[LineKey, float],
@@ -405,10 +493,12 @@ def held_light(scene: Scene, library: MaterialLibrary, cfg: NumericalConfig, hit
         for owner, body in walk.bodies.items():
             total = [i for i in body if i in walk.held]
             at = total[0] if total else next((i for i in body if i in walk.again), None)
-            if at is None:
+            if at is None and not walk.incomplete:
                 continue
             surfaces = tuple(ids[i] for i in body)
-            if total:
+            if at is None:
+                hold = LensHold(owner, surfaces, wavelength, None)
+            elif total:
                 n1, n2 = max(walk.index[at]), min(walk.index[at])  # type: ignore[type-var]
                 hold = LensHold(owner, surfaces, wavelength, ids[at], _asin(walk.held[at]) * _DEGREES, _asin(n2 / n1) * _DEGREES)  # type: ignore[operator]
             else:

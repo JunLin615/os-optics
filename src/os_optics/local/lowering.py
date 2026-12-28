@@ -511,6 +511,7 @@ def _source_component(component: OpticalComponentInstanceV1, model: GaussianBeam
         medium=medium,
         **emission,
         power_W=model.total_power_w,
+        point_pupil_sine=model.point_pupil_sine,
         waist_radius_x_mm=model.waist_radius_mm,
         waist_radius_y_mm=model.waist_radius_y_mm if model.waist_radius_y_mm is not None else model.waist_radius_mm,
         waist_position_z_mm=model.waist_position_mm,

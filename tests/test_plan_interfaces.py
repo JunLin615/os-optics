@@ -129,17 +129,15 @@ def test_a_project_the_plan_does_not_match_is_reported(tmp_path):
     assert mismatch and mismatch[0].details["instance_id"] == "L1" and mismatch[0].details["reason"] == "POSE_DIFFERS"
 
 
-def test_user_hardware_is_checked_but_not_projected(tmp_path):
+def test_user_hardware_is_checked_and_projected(tmp_path):
     plan = derive(tmp_path, mechanical=USER_MECHANICAL)
     post = hardware(plan.head, "opt-1")["POST"]
     revision = plan.edit([{"op": "set_hardware", "item_id": post.item_id, "opensci_sku": "USER-MECH-TEST-POST-D12P7-L60"}]).revision
     swapped = revision.item(post.item_id)
     assert swapped.supply.value == "CUSTOMER_OWNED" and swapped.supply_reason.value == "USER_HARDWARE" and not swapped.purchase.selected
-    assert [f.item_ids for f in finding(revision, "LAYOUT_NOT_EVALUATED")] == [(post.item_id,)]
-    assert revision.status.layout_validation is None and revision.status.state.value in ("INCOMPLETE", "HAS_ERRORS")
-    with pytest.raises(ap.AssemblyPlanError) as caught:
-        ap.plan_preview(plan)
-    assert caught.value.code is AssemblyPlanErrorCode.PLAN_USER_HARDWARE_NOT_PROJECTABLE
+    assert not finding(revision, "LAYOUT_NOT_EVALUATED")
+    assert revision.status.layout_validation is not None
+    assert ap.plan_preview(plan).scene.schema_version == "3.2"
 
 
 def test_layout_issues_become_findings_with_item_ids_and_basis(tmp_path):

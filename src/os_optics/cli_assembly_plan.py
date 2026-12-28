@@ -12,7 +12,7 @@ Every command prints one JSON document. Exit codes: 0 = done, plan READY or READ
 HAS_ERRORS (the revision / output is written); 2 = done, plan INCOMPLETE (written; ``draw``: the diagnostic sheet);
 64 = usage error, an unreadable or unwritable file; 65 = input refused (an invalid Project or op, no mechanical
 catalog; a plan of a Project with configurations to ``run-optics``; a run of a Project's configurations as ``--run``;
-``draw``: ``PLAN_HAS_FINDINGS``, ``PLAN_USER_HARDWARE_NOT_PROJECTABLE``, ``DRAWING_NOTHING_TO_DIMENSION``, a failed
+``draw``: ``PLAN_HAS_FINDINGS``, ``DRAWING_NOTHING_TO_DIMENSION``, a failed
 layout check without ``--diagnostic``), nothing written; 66 = the plan directory is inconsistent; 70 = internal error;
 130 = interrupted.
 """
@@ -55,11 +55,11 @@ PLAN_DESCRIPTION = (
 PLAN_EPILOG = ("exit codes: 0 = done, plan READY or READY_WITH_WARNINGS; 1 = plan HAS_ERRORS (written); 2 = plan INCOMPLETE "
                "(written; draw: diagnostic sheet); 64 = usage / unreadable or unwritable file; 65 = refused, no new revision; "
                "66 = plan directory inconsistent; 70 = internal error; 130 = interrupted")
-DRAW_EPILOG = ("exit codes: 0 = the Detailed drawing; 2 = a diagnostic sheet (--diagnostic, the layout check did not pass); "
+DRAW_EPILOG = ("exit codes: 0 = the Detailed drawing; 2 = a diagnostic sheet (--diagnostic, plan or layout checks did not pass); "
                "64 = usage / unreadable or unwritable file; 65 = refused, no drawing files written (opening the plan may "
                "restore plan.json). See error.code PLAN_HAS_FINDINGS "
                "(the plan has ERROR or UNKNOWN findings, listed in error.details.findings), "
-               "PLAN_USER_HARDWARE_NOT_PROJECTABLE (the plan holds your own hardware), DRAWING_NOTHING_TO_DIMENSION "
+               "DRAWING_NOTHING_TO_DIMENSION "
                "(only the board remains or no feature matches a drawing rule. See error.details.reason and "
                "error.details.remedy, which is null if there is no suggested change. "
                "error.details.mountable names the optics a re-derive with the same --mechanical catalog would mount. "
@@ -958,7 +958,7 @@ def register(assembly: Any) -> None:
     draw.add_argument("--out", required=True, help="the output directory (the four drawing files, preview.zip, assembly-detail.json)")
     draw.add_argument("--locale", choices=("en", "zh-CN"), default="en")
     draw.add_argument("--diagnostic", action="store_true",
-                      help="draw a plan whose layout check did not pass as a diagnostic sheet (exit 2)")
+                      help="draw a plan whose plan or layout checks did not pass as a diagnostic sheet (exit 2)")
     _common(draw)
 
     bom = add("bom", "write the design BOM or the purchase BOM ('os-optics order quote' sends the purchase BOM as it is)", _bom)

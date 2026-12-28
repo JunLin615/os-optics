@@ -283,6 +283,24 @@ def test_a_field_at_a_plane_lights_a_pupil_field():
     assert peak == pytest.approx(2.0 * power / (math.pi * wf * wf), rel=0.01)
 
 
+def test_a_field_through_a_thin_lens_keeps_its_unknown_constant_phase_in_the_pupil_file():
+    from test_phase_undefined_behind_elements import _built, _document
+
+    document = _document(LAM_NM, (_built("lens.ideal_thin"), "E", 5.0))
+    document["components"][0] = _component(_gaussian_field(128, 0.02, 0.3))
+    results = load_run(run(document))
+    doc = results.field("OUT", {"include_field": True, "padding": 1, "refinement": False})
+    assert doc.arrays["phase_reference"] == "UNDETERMINED_CONSTANT"
+    data = field_npz(doc)
+    count = len(doc.arrays["field_u_mm"])
+    pitch = doc.arrays["field_u_mm"][1] - doc.arrays["field_u_mm"][0]
+    request = {"wavelength_nm": LAM_NM, "focal_length_mm": 100.0, "sampling": {"pixel_count": [count, count], "pitch_mm": [pitch, pitch]},
+               "illumination": {"kind": "FIELD", "file_name": "f.npz", "sha256": hashlib.sha256(data).hexdigest()},
+               "output": {"half_extent_mm": [0.3, 0.3]}}
+    reply = pupil_field(request, {"f.npz": data})
+    assert reply["phase_reference"] == "UNDETERMINED_CONSTANT", reply.get("message")
+
+
 def _untraced_field(result, code: str):
     """The issue of a sampled field the run did not trace, after checking what that means for the run: the run completed, no
     ray of the source was launched, its whole power is booked as not traced and its plane's power is not a known value."""

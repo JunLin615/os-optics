@@ -6,8 +6,8 @@
 2. the projection of the revision into its LOCAL_PLAN Assembly Preview Package (``projection.project_plan``) and the
    unchanged layout and collision check of that package (``assembly.validate_assembly_layout``), whose issues become
    findings (``findings.finding_from_layout_issue``: part refs are item ids, a design anchor maps to its item, a mate to
-   its link kind, an item resting on a conservative identity profile gives basis CONSERVATIVE_PROFILE). A plan the scene
-   cannot carry (the user's own hardware), hardware the scene leaves out (the resolved part of an unresolved chain) and
+   its link kind, an item resting on a conservative identity profile gives basis CONSERVATIVE_PROFILE). Hardware the scene
+   leaves out (the resolved part of an unresolved chain) and
    a projection that fails give ``LAYOUT_NOT_EVALUATED`` (UNKNOWN) instead, so an unevaluated layout never reads as a
    passed one;
 3. the freshness of the bound optics run for the revision's Project (``local.freshness.run_freshness`` over the run's
@@ -48,7 +48,6 @@ _UNCHECKED_STATUS = PlanStatusV1.model_validate({
     "state": "READY", "counts": {"error": 0, "unknown": 0, "warning": 0, "info": 0}, "optics_results": "NOT_RUN",
     "evidence": {}, "purchase": {"selected_lines": 0, "excluded_items": 0, "unresolved_items": 0}})
 #: ``details.reason`` of a LAYOUT_NOT_EVALUATED finding.
-NOT_EVALUATED_USER_HARDWARE = "USER_HARDWARE_NOT_PROJECTABLE"
 NOT_EVALUATED_PROJECTION = "PROJECTION_FAILED"
 #: Characters of a refusal message a finding keeps.
 MESSAGE_EXCERPT = 240
@@ -147,9 +146,6 @@ def layout_findings(revision: AssemblyPlanRevisionV1, context: Any,
     from ..assembly import validate_assembly_layout
     from .projection import project_plan
 
-    user = sorted(i.item_id for i in revision.items if i.identity.kind is ItemIdentityKindV1.USER_MECH)
-    if user:
-        return [_not_evaluated((item_id,), NOT_EVALUATED_USER_HARDWARE) for item_id in user], None, None
     try:
         projection = project_plan(revision, context.for_revision(revision))
     except AssemblyPlanError as exc:

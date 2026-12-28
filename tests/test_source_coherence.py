@@ -575,6 +575,23 @@ def test_a_one_stated_coherent_sum_behind_bounded_delays_names_the_traced_delay_
     assert "beams of it meet coatings differently whose group delays are known within their stated bounds" in graded.message
 
 
+def test_stated_phase_and_two_stated_lengths_do_not_bound_a_missing_delay():
+    result = run(_stated_phase_fold(80.0, 80.0, None))
+    (pair,) = result.interference
+    assert (pair.coherence_factor_min, pair.coherence_factor_max) == (0.0, 1.0)
+    assert pair.coherence_factor == pytest.approx(math.exp(-(150.0 / 80.0) ** 2))
+    assert pair.coherence_sensitivity_per_mm == pytest.approx(2 / (math.sqrt(math.pi) * 80))
+    (delay,) = pair.value_basis["coherence_factor"].assumed
+    assert delay.input.value == "UNSTATED_GROUP_DELAY_ZERO" and delay.at == pair.coherence_sensitivity_at
+    assert pair.value_basis["combined_power_collinear_W"].kind.value == "ESTIMATE"
+    (total,) = result.observations[0].superpositions
+    extent = 1e-3 * pair.polarization_overlap * pair.spatial_overlap_ratio
+    assert pair.combined_power_collinear_min_W == pytest.approx(1e-3 - extent)
+    assert pair.combined_power_collinear_max_W == pytest.approx(1e-3 + extent)
+    assert total.total_power_min_W == pytest.approx(pair.combined_power_collinear_min_W)
+    assert total.total_power_max_W == pytest.approx(pair.combined_power_collinear_max_W)
+
+
 def test_a_one_stated_pair_behind_an_unbounded_stated_phase_pass_ranges_up_to_full_coherence():
     """A states 80 mm, B none; only B meets the mirror (tabulated phases, no group-delay bound) and 20 mm of N-BK7: the
     pair's phase is stated, its delay is not known, and the dispersions differ. The unbounded delay leaves any degree of
@@ -584,7 +601,8 @@ def test_a_one_stated_pair_behind_an_unbounded_stated_phase_pass_ranges_up_to_fu
     tighter constraint), and agrees with the plane's total_power_max_W less the glass's traced reflections."""
     result = run(_stated_phase_fold(80.0, None, None, glass_mm=20.0))
     pair, a, b = _main_pair(result)
-    assert pair.coherence_factor_max is None and 0.01 < pair.coherence_factor < 0.03
+    assert (pair.coherence_factor_min, pair.coherence_factor_max) == (0.0, 1.0)
+    assert 0.01 < pair.coherence_factor < 0.03
     pa, pb = a.beam.power_W, b.beam.power_W
     largest = 2.0 * math.sqrt(pa * pb) * pair.polarization_overlap * 1.0 * pair.spatial_overlap_ratio  # (share 1)
     assert pair.combined_power_collinear_max_W == pytest.approx(pa + pb + largest, rel=1e-12)

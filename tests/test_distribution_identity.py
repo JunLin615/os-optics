@@ -87,7 +87,7 @@ def _copy(run_dir: Path, tmp_path: Path) -> Path:
 def test_the_manifest_must_name_the_records_distribution(run_dir, tmp_path):
     directory = _copy(run_dir, tmp_path)
     manifest = json.loads((directory / MANIFEST_FILE).read_bytes())
-    assert manifest["schema_version"] == "1.2"
+    assert manifest["schema_version"] == "1.3"
     for stated in ("opensci-engine", None):
         if stated is None:
             manifest["engine_run"].pop("engine_package")

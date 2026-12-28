@@ -134,6 +134,13 @@ Gaussian beam values. Diffraction at the edge of the lens is not modelled. A tar
 a pair of beams reads the light through the lens. To read the light beside it, name its `path_id`
 (`path_id_a` or `path_id_b` for a pair). A `power_W` or `coherent_power_W` target takes both beams.
 
+In `ray_data.json`, find the path with `branch_kind` equal to `BESIDE`. Its `branch_surface_id`
+identifies the face it passed beside. In a full recording, match its `parent_path_id` and each pupil
+sample's `ray_index` to the parent ray marked `NOT_FOLLOWED`. That end applies to the parent path.
+The child continues the sample. The child's `chief.physical` is false at each step because its
+axis is only a reference. Skip these points when counting light incident on a surface.
+Older recordings can lack the branch and physical flags.
+
 The same beam can contribute bounds on several legs of its path. Their sum can exceed
 the launched power even at an absorbing detector. Never add this diagnostic to
 `total_power_W` or treat it as a loss. Check conservation in `results power-budget`.
@@ -173,6 +180,10 @@ command line you cannot change.
 | `requirements` (default) | Calculation completed, every declared target `MET` (or no targets) | A target `UNMET` | A target `INDETERMINATE` or `NOT_APPLICABLE` | Calculation did not complete (`PARTIAL` or `FAILED`) |
 | `aggregate` | `PASS`, `WARNING` or `NOT_APPLICABLE` | `FAIL` | `UNKNOWN` | `OUT_OF_MODEL_SCOPE` |
 | `execution` | Calculation completed | Partial or failed | | |
+
+If arithmetic fails on one beam line, the Engine can keep the remaining lines and report
+`PARTIAL` with `NUMERICAL_FAILURE`. The discarded line’s entire power is `SOURCE_NOT_TRACED`
+and may still reach a detector.
 
 A run whose return-light analysis reaches `max_return_analysis_work` in the Project's
 `compute_budget` reports `RETURN_ANALYSIS_BUDGET`: the bounds that depend on that analysis
@@ -240,6 +251,12 @@ os-optics view run --write-html view.html
 os-optics view run --snapshot shots
 ```
 
+To draw the beam trace and its footprints without tracing extended emitters or scattered light, run
+`os-optics project evaluate project.json --outputs primary_view --scene-out preview.json`.
+The scene reports `beam_scope: PRIMARY_ONLY`. A design lit only by an extended emitter has no beams in
+this preview. Select `view` to include sampled rays. Both modes keep the usual export mesh for `--glb-out`.
+For a lighter on-screen copy, pass `display=True` to `json_api.optical_scene_glb(scene)`.
+
 The browser viewer includes camera presets, selectable components, beam visibility controls, and English/Chinese labels. It follows the system's light or dark appearance, 3D scene included; add `?theme=light` or `?theme=dark` to the page address to choose one. On the light scene each beam keeps its wavelength's colour, darkened only as far as it needs to stay readable. **Save PNG** and `--snapshot` always draw the run's own figure colours, whichever theme the page shows. Snapshots include orthographic PNG views, `scene_summary.json`, and a legend.
 
 ### Save and restore a camera view
@@ -295,6 +312,11 @@ The ghost power bound covers only the selected beam source lines. It excludes ex
 including sample emission. With no beam source, the default request returns `GHOSTS_INVALID` (exit 1).
 If explicit field or wavelength selections match no beam line, the document keeps any field diagnostics
 and reports `completeness.proven` as `false` and `unenumerated_power_upper_W` as `null`.
+
+Each imaging curve’s JSON `scope` identifies the field. With a system aperture, `field_reference` is
+`DESIGN_Z`. Read `field_angle_deg` from +Z for an infinite object or radial `object_height_mm` from Z for a
+finite object. Without a system aperture, `SOURCE_AXIS` gives the angle relative to the first beam in the run
+(`field_reference_source_id`), which may itself be off axis. Angles are unsigned.
 
 To read the MTF at 50 or 100 cycles/mm, use `results imaging` with `--format text`.
 Each quantity with a `values_ref` gets one line with its state and point count. MTF and OTF
@@ -359,12 +381,15 @@ the combination. `rays.plane` gives the angle of incidence and the image's axes 
 This also works behind mirrors and for the beams of a run, which [sensor imaging](sensor-imaging.md) does not cover.
 
 For a field scan that needs only the MTF at a few frequencies, add `"mtf_only": true`, for example
-`{"mtf_only": true, "frequencies_cyc_per_mm": [10, 30, 50]}`. The analysis then makes no point spread function map:
-the MTF comes from pairs of pupil points, as it does in the full analysis, so the curves are the same numbers.
-The Strehl ratio and the encircled-energy radii are `NOT_COMPUTED`. It works for single lines and with
-`"polychromatic": true`, but not with `include_psf_map` or `polychromatic_psf`. Without a map, a frequency above the
-map's Nyquist rate is no longer `null`, and a field that the full analysis refuses as `PUPIL_UNDERSAMPLED` only because
-its map is wide against the rays' spacing gets its MTF.
+`{"mtf_only": true, "frequencies_cyc_per_mm": [10, 30, 50]}`. The option requires `"diffraction": true` and refuses `include_psf_map` or `polychromatic_psf` set to true.
+It works with single lines and with `"polychromatic": true`. The Strehl ratio and encircled-energy radii
+are `NOT_COMPUTED`.
+
+For each field and spectral line with a smooth pupil on every sampling grid, the analysis computes the MTF
+directly from pairs of pupil points. It skips the point spread function map, so the map's Nyquist limit
+and window size do not restrict these frequencies. If any grid lacks a smooth pupil, the analysis builds
+an internal map for the MTF alone. In that case samples above Nyquist remain `null`, and the field can
+still report `PUPIL_UNDERSAMPLED`.
 
 To weigh each line by the light that also passes the system, add `"spectral_normalization": "TRANSMITTED_FLUX"`.
 The weights are then incident power per unit area. Each is multiplied by the line's transmitted DC, which includes the
@@ -403,6 +428,15 @@ For a grating, `results grating-orders` gives the traced order directions. For a
 modulator or transmission map, inspect the projected rays with `results rays`. In a gradient-index rod
 with coupled axes there is no alternative Gaussian calculation. The chief and pupil rays remain
 available at recorded monitor crossings.
+
+For rays from a finite point object, add `"point_pupil_sine": 0.4` to a `GAUSSIAN_BEAM` source model.
+Use the object NA divided by the object medium index, strictly between zero and one. This samples a cone
+from the source origin around its local +Z, including the rim. The Gaussian waist settings stay in the Project
+but do not set the cone or give a valid Gaussian state. Read `results rays` for the arriving rays. Their
+`launch_offset_x` and `launch_offset_y` are transverse direction cosines divided by the declared sine.
+The rings sample equal areas in those coordinates at each ring’s outer edge. Increase the ring and azimuth
+counts to check clipping. Imaging retraces the full cone by default. For a smaller cone,
+`launch_radius_beam_radii` gives the fraction of its sine radius, capped at one.
 
 ```bash
 os-optics results geometric-psf run-focus --monitor focal_plane --source-id SRC \

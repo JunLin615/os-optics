@@ -248,6 +248,7 @@ EN: dict[str, str] = {
     "customer.where_table": ("design position x {x} y {y} z {z}: {dx} from the table area's -X edge, {dy} from its -Y edge, "
                              "{h} above the table top"),
     "customer.axis": "axis along world {axis}",
+    "customer.box": "reserved box {size} mm in local X, Y, Z",
     "customer.envelope": "outline drawn: space kept free, diameter {d} mm, {z0} to {z1} mm along its axis",
     "customer.no_outline": "outline unknown: symbol only, no space reserved",
     "customer.off_board": "OUTSIDE THE BREADBOARD: {d} mm beyond its {edge} edge; it needs its own support at {h} above the board top",
@@ -612,6 +613,7 @@ ZH: dict[str, str] = {
     "customer.where": "设计位置 x {x} y {y} z {z}：距面包板 -X 边 {dx}，距 -Y 边 {dy}，高于面包板上表面 {h}",
     "customer.where_table": "设计位置 x {x} y {y} z {z}：距安装区域 -X 边 {dx}，距 -Y 边 {dy}，高于平台台面 {h}",
     "customer.axis": "轴向沿世界坐标 {axis}",
+    "customer.box": "局部 X、Y、Z 方向预留的长方体尺寸为 {size} mm",
     "customer.envelope": "已绘出外形：其空间已预留，直径 {d} mm，沿其轴向 {z0} 至 {z1} mm",
     "customer.no_outline": "外形未知：仅以符号表示，未预留空间",
     "customer.off_board": "位于面包板之外：超出其 {edge} 边 {d} mm；需要您自备支撑，高度为面包板上表面以上 {h}",

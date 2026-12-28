@@ -130,15 +130,13 @@ Ray `r(t) = o + t d̂`, `|d̂| = 1`, `t > t_min`.
     polynomial at `ρ > 1`; `surface_profiles[].aperture_reach_mm` states the
     reach). `NOLL` indexing pairs with `RMS_ORTHONORMAL` (R. J. Noll,
     J. Opt. Soc. Am. 66, 207, 1976: unit RMS over the unit disc, `Z₄ = √3 (2ρ² − 1)`,
-    `Z₆ = √6 ρ² cos 2θ`, index 4–231, radial order ≤ 20), `FRINGE` with `PEAK_UNIT`
+    `Z₆ = √6 ρ² cos 2θ`, index 1–231, radial order ≤ 20), `FRINGE` with `PEAK_UNIT`
     (the 37-term Fringe ordering: unit peak, `Z₄ = 2ρ² − 1`, `Z₅ = ρ² cos 2θ`, index
-    4–37). The terms are not referenced to the vertex: an `m = 0` term moves the
+    1–37). The terms are not referenced to the vertex: an `m = 0` term moves the
     point on the axis by its value at `ρ = 0` and a coma term tilts the surface
     there, as in a sequential ray-tracer's Zernike sag surface; the result states
-    `vertex_sag_mm`. The clear aperture lies inside `R`
-    (`SAG_APERTURE_BEYOND_NORMALIZATION`). Beyond `R` (a rim, a flange) the same
-    polynomial continues.
-  - XY polynomial: `z += Σ value (a/R)^i (b/R)^j`, `2 ≤ i + j ≤ 20`, each coefficient
+    `vertex_sag_mm`. Beyond `R` the same polynomial continues.
+  - XY polynomial: `z += Σ value (a/R)^i (b/R)^j`, `0 ≤ i + j ≤ 20`, each coefficient
     a length.
   - Biconic: `z = (c_x a² + c_y b²) / (1 + √(1 − (1+k_x) c_x² a² − (1+k_y) c_y² b²))`.
   - Toroid: the curve `z_y(b) = c b² / (1 + √(1 − (1+k) c² b²)) + Σ α_i b^(2i)` turned
@@ -146,8 +144,13 @@ Ray `r(t) = o + t d̂`, `|d̂| = 1`, `t > t_min`.
     `z = z_y + p a² / (1 + √(1 − p² a²))`, `p = 1 / (R − z_y)`, the cancellation-free
     form of `R − sign(R) √((R − z_y)² − a²)`. Without `R` the curve is extruded along `a`.
   - Zernike and XY add to the surface's radius, conic and aspheric terms; biconic
-    and toroid replace them. Piston and tilt state a pose and are refused
-    (`SAG_TERM_NOT_SUPPORTED`), as are a mismatched indexing and normalization
+    and toroid replace them. Piston and tilt add constant and linear sag in the
+    surface frame. A tilt leaves the aperture fixed, which rotating the whole
+    surface would generally change. A repeated coefficient of the same index or
+    powers counts once when its exact decimal value agrees. Conflicting values
+    are refused. A zero vertex radius denotes the plane base profile and a zero
+    axicon coefficient contributes no cone. See the [surface tests](../../tests/test_freeform_surfaces.py).
+    The contract refuses a mismatch between indexing and normalization
     (`SAG_NORMALIZATION_MISMATCH`), any shape with `cylinder_axis` or an axicon term
     (`SAG_SHAPE_COMBINATION_NOT_SUPPORTED`) and a profile undefined somewhere in the
     clear aperture (`SAG_OUTSIDE_DOMAIN`).
@@ -1612,23 +1615,28 @@ coatings state exactly the default phases gives the same power (`tests/test_boun
 stated phase at the line (an element without a thickness, a coating without a stated phase, bounded or not), it is the
 value at the default phases with that entry, and a target on it is reported and not decided; where such a pass also
 states no optical path (`path_open`: an ideal or tabulated thin lens, a Faraday rotator, a grating) the optical path
-difference is None -- the element's own path is not modelled, and the error of any estimate of it has no bound -- and the
-phase difference and the combined power are stated on the thin-element path (a lens's paraxial `-n h^2 / 2f` at the chief
+difference, phase difference and combined power use the thin-element path (a lens's paraxial `-n h^2 / 2f` at the chief
 ray's height, nothing for a rotator, at a grating both beams take in the same orders the groove phase `m K . (r_a - r_b)`
 of their hit points -- the grating equation's tangential shift `m K` is that phase across the grating, and the grooves'
 unstated registration cancels -- and nothing at a grating whose orders they do not share, no substrate path) with an
 `ESTIMATE` entry naming the passes
 (`THIN_ELEMENT_PATH`), beside the combined power's range over every phase, the statement of the estimate's bound; behind a
 modulator beam of open phase they are None (`PHASE_UNDEFINED`, informational, `phase_statement` naming the passes); the
-plane's coherent sum reads the arrivals, which state no optical path behind any of these elements, and keeps no value there
-(reference: `tests/test_thin_element_phase_estimate.py`). Passes both make alike cancel, and a coating pass
+plane's coherent sum with differing thin passes still gives only its range where the cross term is open.
+[The pair and chief path estimates](../../src/os_optics/optics/interference/two_beam.py) carry no finite path error bound.
+An arrival takes zero grating registration phase. Only a pair can use the relative groove phase. The handoff withholds
+these estimates, as do the per-ray wavefront and coherent map. A sampled field keeps relative phase with
+`phase_reference = UNDETERMINED_CONSTANT` through the field archive and pupil field. See
+[the phase tests](../../tests/test_thin_element_phase_estimate.py) and [field tests](../../tests/test_sampled_sources.py). Passes both make alike cancel, and a coating pass
 that states its phase (record `…#phase`) keeps the value without an entry (reference: `tests/test_phase_difference_open.py`).
 The fringe period and spatial overlap are geometry and do not depend on it. An oblique coating of unstated phase also
 changes the polarization of a beam that meets it in a state mixing s and p (its s and p phases differ by an unstated
 amount; the pass record carries the state): there the polarization overlap and the visibility are stated on the default
-phases with an entry naming those passes, and a coherent power's range takes every overlap up to 1. A differing pass that
-bounds no delay: the metrics at no added delay there (`UNSTATED_GROUP_DELAY_ZERO`), the ranges and bounds taking any
-delay. A pulse train keeps the metrics without a value (`COHERENCE_UNDEFINED`) only where a revival is not negligible
+phases with an entry naming those passes, and a coherent power's range takes every overlap up to 1. A differing pass can leave the delay unbounded. In that case the metrics assume no added delay there (`UNSTATED_GROUP_DELAY_ZERO`), with
+`coherence_factor_min/max` of 0 and 1. Both the collinear power and the whole-plane sum cover all phases up to
+full coherence of the interfering share, even for a stated carrier phase. When the spectrum or coherence length is
+stated, `coherence_sensitivity_per_mm` gives the coefficient of B above, and `coherence_sensitivity_at` names the
+differing passes. See [the stated-phase test](../../tests/test_source_coherence.py). A pulse train keeps the metrics without a value (`COHERENCE_UNDEFINED`) only where a revival is not negligible
 anywhere within `B` of the traced delay (the Gaussian line's coherence at the closest approach; a continuous spectrum's
 coherence need not fall with the delay, so with a bound it is not stated). The irradiance map and the exposure bounds keep treating differing
 passes as undetermined (fully coherent in the bounds). The coatings are read at the line's wavelength, as for their
@@ -1784,9 +1792,13 @@ two lines, or between them and a Gaussian beam on the same plane. A Gaussian bea
 fluorescent or scattering re-emission law is not part of this source: power is emitted once, at the emitter.
 
 **Accounting.** Emitted power = the sum of the ledger's sinks for each line (`PowerBudgetLine.conserved`). Light a ray leaves behind at an
-interface whose reflection is not followed is booked `UNTRACED_REFLECTION` or `UNTRACED_TRANSMISSION`; it is not followed per ray, so it
-is stated on every plane as light that may reach it (`SAMPLED_RAY_BRANCH`, `power_complete` false, `power_upper_bound_W` on an absorbing
-plane; the plane's `value_basis` entry names the surfaces where it was left behind). A plane no ray of a line is counted on reads that line
+interface or mirror is booked `UNTRACED_REFLECTION` or `UNTRACED_TRANSMISSION`. For each line, surface, branch kind and medium,
+[SampleTracer](../../src/os_optics/optics/rays/sampled.py) keeps the power and encloses the origins and directions of these
+rays about the first ray. [The reach search](../../src/os_optics/validation/turned_light.py) follows each such group through
+further surfaces, including reflections, without a power cutoff. Only a plane the group may reach is charged its power
+(`SAMPLED_RAY_BRANCH`, `power_complete` false, upper bound on an absorbing plane). The cone can include extra directions.
+Bulk scattering, possible harmonic conversion and incomplete searches retain every plane. The same rule covers rays
+from scatter origins. [Tests](../../tests/test_sampled_branch_reach.py) compare a folded reflection with explicit tracing. A plane no ray of a line is counted on reads that line
 as a sampled zero: a `sampled_light` entry with `power_W` 0.0 and no counted crossing, and one ray's weight (`emitted_W / sample_count`) in
 the plane's `power_sampling_resolution_W`. Its power is `KNOWN`, never `KNOWN_ZERO` (a finite number of rays does not show it dark); a
 `power_W` limit within the resolution of the value is not decided, and more rays resolve smaller fractions.
@@ -1854,6 +1866,12 @@ transverse sine stays below 1 at every grid point a ray's direction is interpola
 traced: the issue (`OUT_OF_MODEL_SCOPE`, at the source) says why, the source's power is booked `SOURCE_NOT_TRACED`, the planes read
 `UNKNOWN` where its light may arrive (never a known zero), the run completes and every other source, plane and target is evaluated;
 the field analysis of that source is refused with the same code. A screen's rms step is about `√2 σ p / l_c`, so a strong diffuser needs a correlation length of many pitches.
+
+If arithmetic fails when launching or tracing one beam line, validation discards the partial trace, including
+any already detected power and generated light, and restarts with the affected input line omitted. Its entire
+input power remains in `SOURCE_NOT_TRACED` with a `NUMERICAL_FAILURE` issue identifying the source, line and
+exception type. Other lines retain their own results. A failure outside a line, one that leaves no beam line,
+or a recorder that cannot discard partial paths still requires a whole-operation numerical refusal.
 
 **The field itself: `os-optics results field`** (`results/field.py`, `FieldRequestV1`, analysis `FIELD_PROPAGATION`). The source's field is
 built again from the run's request and propagated as a scalar field to an observation plane:
@@ -2073,6 +2091,8 @@ usually just before it) and the excitation's vacuum wavelength `lambda_ex`.
    and the sample then emits nothing.
 2. Photon numbers: the excitation photon rate is `N_ex = P_ex lambda_ex / (h c)` (exact SI `h`, `c`).
    * Fluorescence: the absorbed share is `a = 1 - 10^-A` from the decadic `absorbance` `A`, or `absorbed_fraction` as stated.
+     When both are supplied, the reader keeps absorbance if the fraction agrees within four ulps of
+     `-expm1(-A ln 10)` and rejects a contradiction.
      The model holds for a thin, optically dilute sample: `A` at most 0.1, `a` at most `1 - 10^-0.1` (0.2057), the usual
      limit of quantitative fluorescence (absorbance below 0.1, IUPAC Technical Report, Brouwer, Pure Appl. Chem. 83 (2011)
      2213). Across such a sample the excitation falls by at most 21 %, so the whole sample emits; a denser sample emits from a
@@ -2542,7 +2562,15 @@ The result layer (`os_optics.results`, `docs/engine/RESULTS_AND_EXPORT.md`) adds
 
   **Internal folds inside one plane-faced solid.** A plane-faced solid (beamsplitter cube, polarizing cube, penta prism, right-angle prism) whose left-out light can return to a face through two or more of its other faces has those returns counted. The directions inside are the mirror images of the cones the light enters with (from every surface outside the solid that redirects light and every source's beam, refracted in); a step from one face to the next exists only where a straight segment of that cone joins the two clear apertures, and carries the face's reflectance bound over the step's angles, 1 where they reach the critical angle (total internal reflection); a step that meets an air-equivalent coating record beyond its stated angles reads the record's stated value, and that face has no exposure upper bound (`EXPOSURE_BOUND_WITHHELD` names the record), as for the first run of the left-out light; the closed walks at each face are summed with a certified bound, and the open paths' counts add every walk that closes a loop other than an alternation with a face the pair bounds already count. The closed walks back to an entrance face sum to 0.0076 on the catalog beamsplitter cube, 0.0102 on the polarizing cube and 0.0049 on the penta prism (its fold, 0.005 x 0.99^2); exact ray trees traced inside these solids never exceed them. The faces' exposure upper bounds rise by 0.03-1.2 % on the cubes, whose decisions stay, and by 3.9-10.3 % on the penta prism, whose S4 then reads `CONDITIONS_NOT_VERIFIED`. A solid whose closed walks have no such bound (a lossless return, more than 192 direction cones) is a closed return: no surface the left-out light reaches has an exposure upper bound, and an `OUT_OF_MODEL_SCOPE` issue names its faces. Parallel plates keep the pair calculation. A wedge can return light by total internal reflection even with very weak coatings. A wedge whose direction cones fail to close or whose steps can reach critical incidence (`WEDGE_CRITICAL_ANGLE`) has no certified sum. The power bound of an absorbing plane still counts each watt once. A plane-faced element of two or more media with nonparallel faces outside the fold analysis is also a closed return. The notice names the obstacle in `solid_fold_reasons` (`SEVERAL_BODY_MEDIA`, `CRYSTAL_BODY`, `NOT_ONE_CONVEX_BODY`, `BODY_SIDE_UNDETERMINED`, `BODY_INDEX_UNKNOWN`, `SOURCE_INSIDE_BODY`, `UNBOUNDED_APERTURE` or `GRATING_FACE`). A tilted row of different glasses, a Wollaston or a Rochon prism therefore loses the bound. Even when each reflection stays on one side of a plane, one walk can return via several different planes. In a three-plane row with power reflectances 0.8, 0.5 and 0.8 and a 0.001 degree tilt at the middle plane, the first 18 levels at that plane sum to 114.32 in amplitude magnitudes against the old count of 91.10. This comparison alone establishes no physical peak. Parallel stacks retain the all-orders series where it converges (`tests/test_tilted_returns.py`). An element with a curved face is not a solid here: the closed-return screen searches the trails through its curved faces and the lens screen the light its lens bodies hold, while walks among its plane faces alone are searched by neither (a prism with one curved face). Which solids are analysed: the plane faces of one element with one isotropic body index, convex (every corner of a polygon face, as a mesh solid's planar patches are, and every other face's aperture extent on the body's side of each face's plane) and with no source inside: catalog prisms and cubes, and mesh solids (`FACET_SOLID`) alike, each cell of an arrayed mesh member its own solid. A closed mesh solid of glass (a corner cube, a penta, rhomboid or dove prism, a Fresnel rhomb, a light guide) has no certified sum: the analysis keeps, per direction cone and face, one part of the face's aperture for all the visits there, so light that advances along faces met beyond the critical angle or silvered closes a lossless walk of states although the light itself moves on and leaves (a rhomboid's or a light guide's zigzag between two parallel faces, a dove prism's between its base and top, a penta's two silvered faces and a face met beyond the critical angle), and a corner cube's cones, imaged again by its partly reflecting entrance face, do not close within 192 (nor do those of a mesh whose rounded coordinates leave its faces slightly off right angles); such a solid is a closed return (`POTENTIAL_RETURN`, no exposure upper bound where its left-out light reaches). The analysis does not bound it; it has found no lossless return of the light: ray trees traced inside these meshes over the light the model admits find every circulation passing a partial reflection, and finite per-face sums of a ray's visits in amplitude (a corner cube's back face 1.25 with a bare entrance face, 1.053 with an AR coating of reflectance 0.0025; a penta's 1.25; a rhomboid's 3.75 and a light guide's 8.5 at the faces of their zigzag, a few lossless visits per pass). A mesh cube of index 1.05 lit across a corner (no face near its critical angle) is bounded, and the traced walks stay within its sums. The open paths' counts leave out the walks whose only loops are runs of alternations with one paired face, which the pair factor counts; that factor counts one such run per walk and a run with one partner, so a walk whose loops are alternation runs at two or more faces of one open path, or a run alternating with two partners at one face, is counted by neither. Its share is second order in the runs' sums `A - 1`: at most `prod A - 1 - sum (A - 1)` over a solid's faces, 1.1e-3, 1.5e-3 and 3.7e-3 of the solid's whole closed-walk product on the catalog beamsplitter cube, polarizing cube and penta prism (0 on the right-angle prism, which pairs no face); exact ray trees inside these solids have not exceeded the bounds.
 
-  **Light held by total internal reflection in a lens body.** Light that meets a lens face from the glass beyond the critical angle keeps all its power and may run from face to face many times; each face takes its full field at every bounce, so no series over the lens's reflections bounds it. In a 0.25 %-AR biconvex singlet (R 101.3 mm, 4 mm thick, 12.7 mm clear radius), rays started inside it in random directions meet its faces beyond the critical angle up to 12 245 times in a row. A ray tree in that lens brings its faces at most 1.05 times the field of one piece of left-out light with the beam at 0 or 45 deg to the axis, and 2.05 and 3.05 times at 75 and 85 deg, where the count of its reflections allows 2.005. A run with power ratings therefore follows the light it leaves out inside its lenses: each branch left out of the trace, and a grating's unfollowed orders, as real rays over the edge of the beam and halfway to it, through refractions, plates and lenses and up to two reflections at lens faces (one at a face reflecting at most 1 %), and on from mirrors, splitters and plane faces, a prism's total reflection included, as long as at least 1 % of the branch's power goes that way. A lens body in which one of them meets a face beyond its critical angle has no exposure upper bound on its faces. The run names each such rated face with `EXPOSURE_BOUND_WITHHELD`, `cause` `LIGHT_HELD_IN_LENS`; its comparison and target stay undecided, and every other surface and plane keeps its bound, since held light leaves the lens only where it meets a face below the critical angle, and the counts hold what those partial reflections send on. The rays sample the beam's envelope: they find the light's widest angles at a face and do not prove them, and light reflected more often than that is not followed. In the reference designs `focus` and `folded` and in a three-lens train of 0.25 % faces (R 101.3 mm, 40 mm apart) no ray reaches a critical angle and every bound stands; the same train with 1.5 % faces has no bound on its last lens, whose ghosts reach 43.2 deg; in `beam_expander` ghosts reach 41.9 deg in lens L1 against a critical angle of 41.4 deg (N-BK7 at 780 nm).
+  **Light held by total internal reflection in a lens body.** Light that meets a lens face from the glass beyond the critical angle keeps all its power and may run from face to face many times; each face takes its full field at every bounce, so no series over the lens's reflections bounds it. In a 0.25 %-AR biconvex singlet (R 101.3 mm, 4 mm thick, 12.7 mm clear radius), rays started inside it in random directions meet its faces beyond the critical angle up to 12 245 times in a row. A ray tree in that lens brings its faces at most 1.05 times the field of one piece of left-out light with the beam at 0 or 45 deg to the axis, and 2.05 and 3.05 times at 75 and 85 deg, where the count of its reflections allows 2.005. A run with power ratings therefore follows the light it leaves out inside its lenses: each branch left out of the trace, and a grating's unfollowed orders, as real rays over the edge of the beam and halfway to it, through refractions, plates and lenses and up to two reflections at lens faces (one at a face reflecting at most 1 %), and on from mirrors, splitters and plane faces, a prism's total reflection included, regardless of the fraction turned. Even a mirror reflecting 0.9 % of an omitted branch can feed a lens that holds it through 512 internal visits (`test_weak_turn_can_feed_a_lossless_lens_return`). The walk stops if more than 262144 rays would be live in its next step or if paths remain after six times the number of non-observation surfaces plus six steps. It withholds unresolved lens bounds at that wavelength (`EXPOSURE_BOUND_WITHHELD`, cause `LENS_RETURN_SCREEN_INCOMPLETE`). A lens body in which one of them meets a face beyond its critical angle has no exposure upper bound on its faces. The run names each such rated face with `EXPOSURE_BOUND_WITHHELD`, `cause` `LIGHT_HELD_IN_LENS`; its comparison and target stay undecided, and every other surface and plane keeps its bound, since held light leaves the lens only where it meets a face below the critical angle, and the counts hold what those partial reflections send on. The rays sample the beam's envelope: they find the light's widest angles at a face and do not prove them, and light reflected more often than that is not followed. In the reference designs `focus` and `folded` and in a three-lens train of 0.25 % faces (R 101.3 mm, 40 mm apart) no ray reaches a critical angle and every bound stands; the same train with 1.5 % faces has no bound on its last lens, whose ghosts reach 43.2 deg; in `beam_expander` ghosts reach 41.9 deg in lens L1 against a critical angle of 41.4 deg (N-BK7 at 780 nm).
+
+  After a ray's last allowed reflection, the screen can omit its remaining transmissions through separated
+  coaxial biconvex singlets of the same index pair. The ray must enter from outside within the cone joining
+  clear apertures, with no previously passed face ahead. The minimum gap and maximum diameter bound that cone.
+  The clear radii and sphere radii bound the tilt of every normal. The screen uses Snell's law with both bounds
+  to check that each transmitted leg proceeds along the train and every exit is below critical incidence.
+  Each crossing between lenses then starts inside the same cone. If the check fails, the screen follows the
+  rays as usual (`validation/lens_bodies.py`, `tests/test_exposure_bound_references.py`).
 
   **Returns among refracting surfaces.** The pair model, the open-path count and the `A < 1` series count a refracting surface at most once between two reflections. Refraction can turn light back onto a face it already passed: of 540 two-singlet configurations of fast lenses (radii 8-20 mm, clear to 0.6 of the radius, beams at 0, 5 and 15 deg), this happens in some. The run finds it with the light held in lenses (above) and gives that lens's faces no exposure upper bound (`LIGHT_HELD_IN_LENS`); `tests/test_exposure_bound_references.py` runs the 540 configurations and checks that each one with such a path is withheld. Closed returns through curved lens faces are searched with the other closed returns: two coated lens faces that face each other through a fold mirror, three strong partial reflectors in a row, parallel mirrors beside a lens. A trail whose surfaces together keep at most `1 - 1/sqrt(2)` of the field per round is within the pair and open-path counts (checked against the field energy conservation allows, with any phases, in rows of up to 40 faces); one face of at most 8.6 % reflectance on the trail is enough for that. A stronger trail has no series and is a closed return, named by its surfaces.
 
@@ -2721,7 +2749,7 @@ is ledger `ELEMENT_TRANSMISSION_LOSS`; a lost share that depends on polarization
 element has no thickness in the trace: the Gaussian beam passes unchanged, the body's length and index act on nothing, and
 it states no optical path. So `ray_opl_defined` is false behind it (no phase or optical path length in the handoff, wavefront
 `RAY_OPL_UNDEFINED`), the pass is recorded as of undetermined group delay with the beam's polarization state (two beams that
-do not share it have no stated phase difference or coherence, section P6), and a linear optical network through it is refused
+do not share it have estimated phase difference and coherence, section P6), and a linear optical network through it is refused
 (`PHASE_UNDEFINED_FARADAY_ROTATOR`).
 
 An isolator is a path, not a property of the element: polarizer, rotator, analyzer, read with one source launched from each
@@ -2779,8 +2807,7 @@ is what each quantity of an order means. **Direction** is always available. **Po
 states TE = TM for every order at that wavelength and angle: the response then does not depend on the polarization, and an order keeps the state
 that arrives, as a deflector's table holds whichever polarization arrives. Otherwise efficiencies state no phase, so a mixed state's relative phase is open and `beam.polarization` is `null`. A surface whose share depends on it
 (a polarizer, a coated reflector or splitter, an interface off normal incidence, another grating) then opens its power too: from there
-on it is bounded by what it was. Such a beam forms no pair: a pair target whose selection may hold it reads `UNKNOWN`, `PHASE_UNDEFINED`, not a missing pair. **Phase** is not stated: `phase_rad` and the optical path length have no value behind the
-element, two beams' phase difference and coherence follow the rule of a pass of unstated delay (`delay_key`, with its order and hit
+on it is bounded by what it was. Such a beam forms no pair: a pair target whose selection may hold it reads `UNKNOWN`, `PHASE_UNDEFINED`, not a missing pair. **Phase** is estimated for a known field, as is the chief optical path. Two beams' phase difference and coherence follow the rule of a pass of unstated delay (`delay_key`, with its order and hit
 point), and network exports are refused (`PHASE_UNDEFINED_GRATING`). A response table's `data_kind` (`MEASURED`,
 `INDEPENDENTLY_COMPUTED` with `evidence`; `ASSUMED`) is reported with every order; product names and line densities establish
 nothing about efficiency. Not modelled: resolving power, diffraction by the finite aperture, pulse dispersion, the thickness and
@@ -2877,7 +2904,7 @@ bound `h²/12 |f''/f|`, with the error falling at least as `h²`; the noise sums
 A generator that is a Project element: one thin transmission grating of period `v / df`, `df` the greatest common divisor of the RF tones, each tone its integer order `m f_RF / df`, so that (grating relation of P10d)
 `sin θ = sin θ_in + m λ f_RF / v`. The direction is the Bragg relation of the momentum a phonon gives a photon and does not depend on the crystal's index: Snell's law at its parallel faces cancels it. `m` is `+1` or `-1`; the order's optical frequency shifts by `m f_RF`,
 which `design.tones` reports (a run traces no frequency). Each order's power is `EXTERNALLY_CHARACTERIZED`, from a stated table for this set of tones, or `UNAVAILABLE`, its direction still traced; the zero order stays. Tone phases, timing, RF crosstalk, intermodulation, the crystal's length
-and Bragg selectivity are not modeled (`design.quantities`). Tones differ in optical frequency, so a detector integrating much longer than `1 / Δf` sees their irradiances add: `pupil_field` takes them `INCOHERENT`, and a run states no phase to add them with.
+and Bragg selectivity are not modeled (`design.quantities`). Tones differ in optical frequency, so a detector integrating much longer than `1 / Δf` sees their irradiances add: `pupil_field` takes them `INCOHERENT`, and the handoff states no phase to add them with.
 
 **Validated** (`tests/test_acousto_optic.py`, 1e-9): positions on a screen against `L tan(asin(λ f / v))`, tone spacing `λ Δf / v`, the zero order at the axis, the period and orders, the tones' powers against a stated table.
 
@@ -3425,7 +3452,15 @@ whose hits may lie below the equator has rays that may miss the cap and go on, s
 `h |cos γ| + r sin γ` about that cylinder's centre (`h` half the extent, `r` the reach, `γ` the angle between the axes); and a straight way never leaves the range its two ends span
 along an axis. So a cell does not meet a surface whose clear aperture lies, along that surface's own axis, wholly beyond the spans of both the surface its light starts on and the
 surface it ends on, or wholly beyond the first where every ray goes on away from it. Light inside a lens thus is not said to meet the faces of the lenses close before and behind it,
-however wide its cells are. A branch adds at most the power it was born with, so a
+however wide its cells are.
+
+The [ghost tracer](../../src/os_optics/results/ghost_trace.py) keeps a separate bound for each possible departure.
+For the combined bound, it counts a cell that could leave its path before a surface at its full power before that leg.
+It can also continue to the surface. If so, passivity limits the sum of the powers of its reflected and transmitted
+descendants to the same amount. Later possible departures of those cells need no further allowance in the combined
+bound. Cells that first leave on different legs still contribute separately. Cutting fresh cells from a new Gaussian
+state resets this accounting. See the [overlapping and disjoint mirror tests](../../tests/test_ghost_cells.py)
+and the [double-Gauss regression](../../tests/test_ghosts.py). A branch adds at most the power it was born with, so a
 wider enumeration never raises the bound. Behind an element that has no such bound (a grating or other diffractive face, a modulator, a gradient-index medium, a crystal, a tabulated
 thin lens) the cells are cut anew from the beam's Gaussian state there; without a valid state its light is entered whole. A two-variable (freeform) shape and an axicon have no `K`:
 their light is entered whole too.
@@ -3604,8 +3639,8 @@ aperture is the patch's outline, a simple counter-clockwise polygon of mesh vert
 annular face of a ring mount, a tube or a plate with bores: its boundary is one loop running counter-clockwise and one clockwise loop per
 hole) has its outline less its holes, each hole a simple polygon of mesh vertices inside the outline and apart from the other holes, and
 light passes a hole as it passes any surface's hole (`facets.face_problem`). A patch whose outlines are not such a region (a face touching
-itself at a corner, outlines that cross or touch after their corners moved) or have more than `MAX_FACET_OUTLINE_CORNERS` = 1024 corners
-together is traced triangle by triangle. (The simplicity check compares only edges whose extents overlap: about 10 ms for a 1024-corner
+itself at a corner, outlines that cross or touch after their corners moved) is traced triangle by triangle.
+The mesh vertex count bounds the corners in all disjoint loops of one face. (The simplicity check compares only edges whose extents overlap: about 10 ms for a 1024-corner
 outline.) Patch ids are
 `<component>/<surface>.t<k>`, `k` the patch's first triangle. Every plane interaction applies unchanged: Snell refraction and total internal
 reflection with Fresnel (or coating) power and Jones phases, mirrors, absorbers, the Gaussian beam through a plane, the power ledger. A ray
@@ -3643,8 +3678,12 @@ Return-light analysis. Inside a glass solid every pair of faces may return light
 (`validation/return_work.py`: `PAIR_SCREEN_WORK` per pair plus `pair_cone_work`, the cones through the faces it considers, and
 `momentum_work` per class of parallel faces). Within `max_return_analysis_work` (4,000,000 units for the whole run, about 15 s on a desktop
 CPU) the pairs are named in `EXPOSURE_BOUND_WITHHELD` (at most `NAMED_RETURNS` = 12 named, all counted: `return_pair_count`); beyond it the
-analysis stops and the bounds that read it are withheld (`RETURN_ANALYSIS_BUDGET`). Measured, one beam along a glass rod (native, one
-thread): 50 faces 4.0 s (all 1225 pairs screened), 191 faces 14.9 s, 284 faces 17.9 s (the work limit reached in the pair screen).
+analysis stops and the bounds that read it are withheld (`RETURN_ANALYSIS_BUDGET`). For n faces whose all-angle reflectance bound is positive, the
+screen needs at least `1000 n(n−1)/2` units. If these cannot fit, it stops before examining any pair.
+A 1000-sided glass rod with two caps needs at least 501,501,000 units. Under the default budget its pair screen
+spends zero units, preserving the budget for subsequent wavelengths. The notice's `skipped_pair_work_min`
+lists this minimum per wavelength (zero where no pair screen was skipped). The primary trace and Fresnel transmission
+through the caps are still available (`tests/test_facet_cad_meshes.py`).
 
 **Validated** (`tests/test_facet_tracing.py`, `tests/test_facet_solid_project.py`): an equilateral prism (n 1.5) at minimum deviation
 (`2 asin(n sin(A/2)) - A`, the ray inside parallel to the base) and at two other incidences: exit direction by vector Snell at both faces
@@ -3659,8 +3698,8 @@ intersection (1e-12), no Gaussian state behind; the open-sheet and patch-count r
 `tests/test_facet_cad_meshes.py`: the annular faces of a 64- and a 200-sided ring mount (rounded to 6 decimals, axial and turned 17 deg
 about (1, 2, 3)) are one face each with the bore as its hole, of the areas of the regular polygons (within the rounding), their hole corners
 shared with the bore's walls (2e-10 mm); a beam on the annulus is absorbed whole with no facet edge, and a beam through the bore reaches the
-plane whole (1e-12); a face with holes outside, crossing, touching, nested or overlapping, a clockwise hole and more than 1024 corners in all
-are not one face. `tests/test_facet_cad_meshes.py`: a 10 mm cube turned 17 deg about (1, 2, 3) with its corners rounded to 12, 9, 8, 6, 5, 4 and 3 decimals,
+plane whole (1e-12); a face with holes outside, crossing, touching, nested or overlapping or a clockwise hole
+is rejected as a single face. A 2000-corner absorbing sheet traces as one patch. `tests/test_facet_cad_meshes.py`: a 10 mm cube turned 17 deg about (1, 2, 3) with its corners rounded to 12, 9, 8, 6, 5, 4 and 3 decimals,
 stored as float32 or kept: six faces of four corners, every corner within the face's deviation of its plane and within `2 sqrt(3) q`,
 neighbouring faces sharing their corners (1e-12 mm fitted, 2e-10 mm exact); a beam through two faces transmits `(4n/(n+1)^2)^2` (1e-12)
 with its Gaussian state, no facet edge; rays through every corner and edge midpoint into the solid refract exactly twice; a 96-sided rod

@@ -66,6 +66,7 @@ def test_the_whole_benchmark_runs_on_small_inputs_and_writes_its_report(tmp_path
     assert 0 < row["readings"]["allocation_peak_bytes"] < row["complete"]["allocation_peak_bytes"]
     assert row["complete"]["execution"] == {"outcome": "COMPLETED", "termination": "COMPLETED", "exhausted": []}
 
+    assert [row["beam_traces"] for row in report["alternating"]] == [4, 2]
     pose, prescription = report["candidates"]["pose"], report["candidates"]["prescription"]
     for loop in (pose, prescription):
         assert loop["candidates"] == 2 and loop["each_equals_its_run"]
@@ -209,7 +210,7 @@ def test_comparison_uses_interleaved_workers_and_writes_results_before_failing(t
     base_python = tmp_path / "base-python"
     report_file = tmp_path / "compare.json"
     report_md = tmp_path / "compare.md"
-    head_ratios = [(1.12, 1.00, 2.00), (1.00, 1.13, 2.00), (1.11, 1.00, 2.00)]
+    head_ratios = [(1.12, 1.00, 2.00, 1.10), (1.00, 1.13, 2.00, 1.12), (1.11, 1.00, 2.00, 1.13)]
     for expected in ("regression", "invalid"):
         calls.clear()
 
@@ -226,7 +227,7 @@ def test_comparison_uses_interleaved_workers_and_writes_results_before_failing(t
             if expected == "invalid" and len(calls) == 2:
                 raise RuntimeError("worker timed out")
             dependencies = {"numpy": "2"} if expected == "invalid" and is_head else {"numpy": "1"}
-            samples = _comparison_samples(head_ratios[pair] if is_head else (1, 1, 1))
+            samples = _comparison_samples(head_ratios[pair] if is_head else (1, 1, 1, 1))
             if is_head:
                 samples["complete"]["phase_seconds"]["targets"] = [0.0021]
             return {"environment": {"engine_build_id": python, "python": "3.13", "implementation": "CPython",
@@ -241,10 +242,12 @@ def test_comparison_uses_interleaved_workers_and_writes_results_before_failing(t
         assert calls == ["base", "head", "head", "base", "base", "head"]
         report = json.loads(report_file.read_bytes())
         assert report["status"] == expected
-        complete, readings, wrapper = report["rows"]
+        complete, readings, wrapper, write = report["rows"]
+        assert write["gated"] and write["scope"] == "write_run_files"
         assert not readings["regression"] and not wrapper["gated"] and not wrapper["regression"]
         text = report_md.read_text(encoding="utf-8")
         if expected == "regression":
+            assert write["regression"] and write["over_threshold"] == 2
             assert code == 1 and complete["regression"] and wrapper["over_threshold"] == 3
             assert complete["pairs"][0]["phases"]["targets"]["base"] is None
             assert "absent" in text and "diagnostic" in text
@@ -256,10 +259,11 @@ def test_comparison_uses_interleaved_workers_and_writes_results_before_failing(t
 
 def test_comparison_gate_uses_each_row_and_strict_threshold():
     report = {"repeats": 1, "fixture_sha256": {"branching": "digest"}, "pairs": [], "errors": []}
-    for number, ratios in enumerate([(1.18, 1.00, 1.6), (1.10, 1.19, 1.6), (1.02, 1.00, 1.6)], 1):
-        report["pairs"].append({"number": number, "base": {"fixtures": {"branching": _comparison_samples((1, 1, 1))}},
+    for number, ratios in enumerate([(1.18, 1.00, 1.6, 1.10), (1.10, 1.19, 1.6, 1.10), (1.02, 1.00, 1.6, 1.11)], 1):
+        report["pairs"].append({"number": number, "base": {"fixtures": {"branching": _comparison_samples((1, 1, 1, 1))}},
                                 "head": {"fixtures": {"branching": _comparison_samples(ratios)}}})
-    complete, readings, diagnostic = BENCH.comparison_rows(report)
+    complete, readings, diagnostic, write = BENCH.comparison_rows(report)
+    assert write["over_threshold"] == 1 and not write["regression"]
     assert [row["over_threshold"] for row in (complete, readings, diagnostic)] == [1, 1, 3]
     assert all(not row["regression"] for row in (complete, readings, diagnostic))
     assert report["errors"] == []
@@ -407,3 +411,23 @@ def test_the_retained_check_compares_a_readings_evaluation_with_a_run_and_catche
     assert readings.monitor("D")["sampled_light"], "the emitter fixture's plane holds sampled light"
     with pytest.raises(BENCH.MismatchError, match="sampled_light at D"):
         BENCH.check_retained(readings, Altered(), "emitter")
+
+
+def test_comparison_times_only_writes_of_one_prepared_run(monkeypatch):
+    prepared = []
+    directories = []
+
+    class Run:
+        def write_artifacts(self, directory):
+            assert not directory.exists()
+            directories.append(directory)
+            directory.mkdir()
+
+    def prepare(project):
+        prepared.append(Run())
+        return prepared[-1]
+
+    monkeypatch.setattr(BENCH, "run_optical_project", prepare)
+    rows = list(BENCH.fixture_samples({}, "write_run_files", 3))
+    assert len(prepared) == 1 and len(rows) == len(set(directories)) == 3
+    assert all(value is prepared[0] and seconds > 0 for seconds, value, _, _ in rows)

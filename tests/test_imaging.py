@@ -183,6 +183,9 @@ def test_a1_like_double_gauss_has_a_supported_mtf_and_psf_at_every_field(double_
         assert 0.0 < strehl <= 1.0
         for name in ("mtf_tangential", "mtf_sagittal"):
             q = doc.quantity(p + name)
+            assert q.scope.field_reference == "SOURCE_AXIS"
+            assert q.scope.field_reference_source_id == "SRC"
+            assert q.scope.field_angle_deg == pytest.approx(5.0 if source_prefix == "FIELD1#" else 0.0)
             assert q.state is QuantityState.KNOWN and q.values_ref == p + name and q.convergence.converged
             curve = [x for x in doc.arrays[p + name] if x is not None]
             reference = [x for x in doc.arrays[p + "diffraction_limited_" + name] if x is not None]

@@ -70,6 +70,7 @@ from ..design_catalog.enums import CoatingKind, FrameReferenceAxis, ModelFidelit
 from ..design_catalog.optical_catalog import (
     FACE_NORMAL_FORMS,
     FORMS_BY_CATEGORY,
+    MAX_POLYHEDRON_VERTICES,
     MODEL_KINDS_BY_CATEGORY,
     POLARIZING_PRISM_FORMS,
     PORTS_FORMS,
@@ -225,7 +226,7 @@ _POLARIZATION_ELEMENT_BY_CATEGORY = {OpticalCategory.WAVEPLATE: PolarizationElem
                                      OpticalCategory.POLARIZER: PolarizationElementKind.LINEAR_POLARIZER}
 
 
-class OpticSurfaceV1(StrictContractModel):
+class OpticSurfaceV1(OmitAbsentFields, StrictContractModel):
     """One optical surface of an ``OPTIC_BODY``, in the element frame (from the simulation model the run used).
 
     Placement: a coaxial surface (surface sequence, polarization element) has its vertex at ``vertex_z_mm`` on local Z;
@@ -257,6 +258,8 @@ class OpticSurfaceV1(StrictContractModel):
     radius_mm: float | None = None
     conic: float | None = None
     aspheric_coefficients: tuple[float, ...] | None = Field(None, min_length=1, max_length=8)
+    _omit_when_none = ("odd_aspheric_coefficients",)
+    odd_aspheric_coefficients: tuple[float, ...] | None = Field(None, min_length=1, max_length=8)
     linear_sag_coefficient: float | None = None
     cylinder_axis: Literal["X", "Y"] | None = None
     sag: SagShapeV1 | None = None
@@ -271,11 +274,16 @@ class OpticSurfaceV1(StrictContractModel):
     obstruction_radius_mm: float | None = Field(None, gt=0)
     focal_length_mm: float | None = None
 
+    @field_validator("linear_sag_coefficient", "radius_mm")
+    @classmethod
+    def _zero_is_absent(cls, value: float | None) -> float | None:
+        return None if value == 0.0 else value
+
     @model_validator(mode="after")
     def _check(self) -> OpticSurfaceV1:
         numbers = [v for v in (self.vertex_z_mm, self.radius_mm, self.conic, self.clear_radius_mm, self.obstruction_radius_mm,
                                self.focal_length_mm, self.linear_sag_coefficient, self.edge_radius_mm) if v is not None]
-        for group in (self.origin_mm, self.normal, self.u_axis, self.aspheric_coefficients, self.clear_half_widths_mm, self.aperture_center_mm,
+        for group in (self.origin_mm, self.normal, self.u_axis, self.aspheric_coefficients, self.odd_aspheric_coefficients, self.clear_half_widths_mm, self.aperture_center_mm,
                       self.edge_half_widths_mm):
             numbers.extend(group or ())
         rings = ([self.clear_outline_mm] if self.clear_outline_mm is not None else []) + list(self.hole_outlines_mm or ())
@@ -301,8 +309,6 @@ class OpticSurfaceV1(StrictContractModel):
             raise ValueError(f"surface {self.surface_id}: obstruction_radius_mm is a central disc smaller than an aperture stop's circular opening")
         if (self.focal_length_mm is not None and self.role is not OpticSurfaceRoleV1.THIN_LENS) or self.focal_length_mm == 0:
             raise ValueError(f"surface {self.surface_id}: only a thin lens plane has a focal_length_mm, and it is non-zero")
-        if self.linear_sag_coefficient == 0:
-            raise ValueError(f"surface {self.surface_id}: omit linear_sag_coefficient for a surface without an axicon term")
         if self.conic is not None and self.radius_mm is None:
             raise ValueError(f"surface {self.surface_id}: a conic profile needs radius_mm")
         if self.cylinder_axis is not None and self.radius_mm is None and self.linear_sag_coefficient is None:
@@ -338,13 +344,13 @@ class OpticSurfaceV1(StrictContractModel):
 
     @property
     def is_plane(self) -> bool:
-        return self.radius_mm is None and self.aspheric_coefficients is None and self.linear_sag_coefficient is None and self.sag is None
+        return self.radius_mm is None and self.aspheric_coefficients is None and self.odd_aspheric_coefficients is None and self.linear_sag_coefficient is None and self.sag is None
 
     @property
     def is_spherical(self) -> bool:
         """A sphere: a radius, no conic, no polynomial, axicon or two-variable terms, not cylindrical."""
 
-        return (self.radius_mm is not None and self.conic is None and self.aspheric_coefficients is None and self.cylinder_axis is None
+        return (self.radius_mm is not None and self.conic is None and self.aspheric_coefficients is None and self.odd_aspheric_coefficients is None and self.cylinder_axis is None
                 and self.linear_sag_coefficient is None and self.sag is None)
 
     @property
@@ -365,6 +371,11 @@ class OpticSurfaceV1(StrictContractModel):
         for coefficient in self.aspheric_coefficients or ():
             sag += coefficient * power
             power *= rho_sq_mm2
+        if self.odd_aspheric_coefficients:
+            power = rho_sq_mm2 * math.sqrt(rho_sq_mm2)
+            for coefficient in self.odd_aspheric_coefficients:
+                sag += coefficient * power
+                power *= rho_sq_mm2
         if self.linear_sag_coefficient is not None:
             sag += self.linear_sag_coefficient * math.sqrt(rho_sq_mm2)
         return sag
@@ -532,7 +543,7 @@ class OpticBodyGeometryV1(OmitAbsentFields, StrictContractModel):
     z_max_mm: float | None = None
     center_mm: Vector3 | None = None
     half_extents_mm: Vector3 | None = None
-    vertices_mm: tuple[Vector3, ...] | None = Field(None, min_length=4, max_length=32)
+    vertices_mm: tuple[Vector3, ...] | None = Field(None, min_length=4, max_length=MAX_POLYHEDRON_VERTICES)
     category: OpticalCategory | None = None
     form: OpticalForm | None = None
     reference_axis: FrameReferenceAxis | None = None
@@ -650,7 +661,7 @@ class OpticBodyGeometryV1(OmitAbsentFields, StrictContractModel):
                 raise ValueError("surfaces must be ordered by strictly increasing vertex_z_mm")
             if len(self.media) != len(self.surfaces) - 1:
                 raise ValueError("media must have exactly one entry per gap between consecutive surfaces")
-            if self.reference_axis is FrameReferenceAxis.FACE_NORMAL and self.surfaces[-1].vertex_z_mm != 0.0:
+            if not self.is_declared and self.reference_axis is FrameReferenceAxis.FACE_NORMAL and self.surfaces[-1].vertex_z_mm != 0.0:
                 raise ValueError("a FACE_NORMAL body's coated face is its last surface, at z = 0")
         elif self.model_kind == "POLARIZATION_ELEMENT":
             if len(self.surfaces) != 1 or roles != ["POLARIZATION_ELEMENT"] or self.media or self.polarization is None or self.edge_radius_mm is None:
@@ -835,7 +846,7 @@ class OpticalUnitGeometryV1(OmitAbsentFields, StrictContractModel):
     z_max_mm: float | None = None
     center_mm: Vector3 | None = None
     half_extents_mm: Vector3 | None = None
-    vertices_mm: tuple[Vector3, ...] | None = Field(None, min_length=4, max_length=32)
+    vertices_mm: tuple[Vector3, ...] | None = Field(None, min_length=4, max_length=MAX_POLYHEDRON_VERTICES)
     ports: tuple[UnitPortV1, ...] | None = Field(None, min_length=1)
     members: tuple[UnitMemberV1, ...] = Field(min_length=1, max_length=64)
     status: Literal[GeometryStatusV1.NOMINAL] = GeometryStatusV1.NOMINAL
@@ -1293,6 +1304,7 @@ class OpticalSimulationSceneV1(StrictContractModel):
     builder: ViewBuilderRefV1
     elements: tuple[SceneElementV1, ...]
     observation_planes: tuple[ObservationPlaneV1, ...] = ()
+    beam_scope: Literal["PRIMARY_ONLY"] | None = Field(None, description="Primary beam trace only, excluding sampled emission and scatter.")
     beam_paths: tuple[BeamPathV1, ...] = ()
     axis_markers: tuple[AxisMarkerV1, ...] = ()
     display_media: tuple[DisplayMediumV1, ...] = Field((), description="The Engine materials of the run, ordered by id: what a viewer draws glass with.")

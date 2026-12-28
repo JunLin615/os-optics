@@ -434,7 +434,8 @@ def test_a_thin_element_has_no_derived_body():
 
 
 @pytest.mark.parametrize("model, message", [
-    ({"model_id": "m", "model": sequence([surface(1, "5", radius="50"), surface(2, "9")], ["N-BK7"])}, "state its frame"),
+    ({"model_id": "m", "model": sequence([surface(1, "5", radius="50"), surface(2, "9")], ["N-BK7"]),
+      "frame": {"origin": "FIRST_SURFACE_VERTEX", "symmetry": "NONE"}}, "origin is the first surface"),
     ({"model_id": "m", "model": sequence([surface(1, "0", radius="50"), surface(2, "4")], ["N-BK7"]),
       "frame": {"origin": "REFLECTING_FACE_CENTER", "nominal_propagation": "REFLECTED_ABOUT_+Z", "reference_axis": "FACE_NORMAL",
                 "symmetry": "ROTATIONAL_ABOUT_LOCAL_Z"}}, "face-normal frame's coated face"),
@@ -596,8 +597,6 @@ def test_a_refused_declared_model_names_its_item_and_surface_without_derived_cla
     assert outline["location"] == "optical model lens" and "Tuple should have" not in outline["message"]
     assert "surface S1: its clear aperture (reaching 9 mm from the axis) exceeds the edge radius 8 mm" in outline["message"]
     assert "Value error" not in outline["message"]
-    zero = _refusal(_document([_lens(r1="0")], [declared_component("L", "lens", "lens")]))
-    assert zero["location"] == "optical model lens surface S1" and "radius_mm must be non-zero" in zero["message"]
     # an exponent is read as the number it spells: 5.2e1 is 52, and 1e-30 is refused for what it is, not for its spelling
     lens = [declared_component("L", "lens", "lens")]
     spelled = json_api.check_project(_document([_lens(r1="5.2e1")], lens))
@@ -612,26 +611,45 @@ def test_a_refused_declared_model_names_its_item_and_surface_without_derived_cla
 def test_a_declared_model_no_component_uses_is_still_checked():
     """n5: check_project compiles every declared model; an unusable one is refused even when nothing places it."""
 
-    unusable = {"model_id": "bad", "model": sequence([surface(1, "5", radius="52"), surface(2, "9")], ["N-BK7"])}
+    unusable = {"model_id": "bad", "model": sequence([surface(1, "5", radius="52"), surface(2, "9")], ["N-BK7"]),
+                "frame": {"origin": "FIRST_SURFACE_VERTEX", "symmetry": "NONE"}}
     problem = _refusal(_document([_lens(), unusable], [declared_component("L", "lens", "lens")]))
-    assert (problem["code"], problem["location"]) == ("OPTICAL_MODEL_INVALID", "optical model bad") and "state its frame" in problem["message"]
+    assert (problem["code"], problem["location"]) == ("OPTICAL_MODEL_INVALID", "optical model bad") and "origin is the first surface" in problem["message"]
     member = compound_model("unit", [("L1", "lens", (0.0, 0.0, 0.0), (1.0, 0.0, 0.0, 0.0))], cylinder("20", "-1", "6"))
     assert json_api.check_project(_document([_lens(), member], [declared_component("U", "lens", "unit")]))["ok"] is True
     assert json_api.check_project(_document([_lens(), member], [declared_component("L", "lens", "lens")]))["ok"] is True  # unplaced, valid
 
 
 @pytest.mark.parametrize("model", [stop_model(opening_radius_mm="2", edge_radius_mm="5", plane_z_mm="5"), thin_lens_model()])
-def test_a_stop_or_thin_lens_frame_is_its_plane(model):
-    """n5: the element lies in its frame's z = 0 plane: a plane at z != 0 is refused by the contract (place the component
-    there instead) rather than derived as a frame whose origin is not on the element."""
-
+def test_offset_plane_keeps_the_model_origin(model):
     role = "aperture" if model["model"]["model_kind"] == "APERTURE_STOP" else "lens"
-    if model["model"]["model_kind"] == "IDEAL_THIN_LENS":
-        model = {**model, "model": {**model["model"], "plane_z_mm": "2"}}
-    off_plane = _refusal(_document([model], [declared_component("E", role, model["model_id"])], []))
-    assert "plane_z_mm is 0" in off_plane["message"], off_plane
-    on_plane = {**model, "model": {**model["model"], "plane_z_mm": "0"}}
-    assert json_api.check_project(_document([on_plane], [declared_component("E", role, model["model_id"])], []))["ok"] is True
+    model = {**model, "model": {**model["model"], "plane_z_mm": "2"}}
+    element = _lower_one(model, role=role, materials=[])
+    assert element.identity.frame.origin.value == "MODEL_ORIGIN"
+    assert element.surfaces[0].origin_mm == (0, 0, 2)
+    run = run_optical_project(_document([model], [declared_component("E", role, model["model_id"])], []))
+    assert next(e for e in run.optical_view.elements if e.element_id == "E").geometry.surfaces[0].vertex_z_mm == 2
+
+
+def test_offset_first_vertex_and_named_ports_on_a_round_lens():
+    model = {"model_id": "L", "model": sequence([surface(1, "5", radius="50"), surface(2, "9")], ["N-BK7"])}
+    assert _lower_one(model).identity.frame.origin.value == "MODEL_ORIGIN"
+    frame = {"origin": "MODEL_ORIGIN", "reference_axis": "PORTS", "nominal_propagation": "PORTS", "symmetry": "NONE",
+             "ports": [{"port_id": name, "role": role, "point_mm": [0, 0, z], "direction": [0, 0, 1], "status": "NOMINAL"}
+                       for name, role, z in [("IN", "INPUT", 5), ("OUT", "OUTPUT", 9)]]}
+    element = _lower_one(dict(model, frame=frame))
+    assert element.identity.frame.has_ports and element.identity.frame.port("IN").point_mm == ("0", "0", "5")
+
+
+def test_offset_coated_face_keeps_its_normal_and_position():
+    coating = next(c for c in catalog_document()["coatings"] if c["coating_id"].startswith("DIELECTRIC_HIGH_REFLECTOR"))
+    model = {"model_id": "mirror", "model": sequence([surface(1, "3", traced="REFLECTED", coating_id=coating["coating_id"])], [])}
+    document = project([source(), declared_component("M", "mirror", "mirror")], [plane("P", (-100.0, 0.0, 0.0))])
+    document = with_models(document, [model], coatings=[coating])
+    frame = lower_project(document).elements[0].identity.frame
+    assert frame.origin.value == "MODEL_ORIGIN" and frame.is_reflector
+    run = run_optical_project(document)
+    assert next(e for e in run.optical_view.elements if e.element_id == "M").geometry.surfaces[0].vertex_z_mm == 3
 
 
 def test_a_declared_model_and_material_named_in_any_script_check_run_and_are_written(tmp_path):
@@ -684,3 +702,34 @@ def test_a_declared_model_that_leaves_out_a_label_that_follows_from_it_runs_and_
     rows = [next(r for r in run.summary()["element_models"] if r["instance_id"] == "OBJ") for run in (listed, omitted)]
     assert rows[0]["approximations"] == rows[1]["approximations"] and "TYPICAL_SPECTRAL_CURVE" in rows[1]["approximations"]
     assert rows[0]["approximations"] == sorted(rows[0]["approximations"])
+
+
+def test_catalog_derived_checks_ignore_the_callers_decimal_context():
+    from decimal import Context, localcontext
+
+    from os_optics._vendor.shared_contracts.design_catalog import PublicOpticalCatalogV2
+
+    from local_helpers import catalog_document
+
+    document = catalog_document()
+    expected = PublicOpticalCatalogV2.model_validate(document)
+    with localcontext(Context(prec=3)) as context:
+        assert PublicOpticalCatalogV2.model_validate(document).payload() == expected.payload()
+        assert context.prec == 3
+
+
+def test_polyhedron_extends_to_hull_of_declared_corners_and_glass_envelope():
+    from decimal import Decimal
+
+    original = [(x, y, 2) for x in (-1, 1) for y in (-1, 1)] + [(0, 0, -3)]
+    model = {**_lens(), "design_geometry": {"kind": "CONVEX_POLYHEDRON", "vertices_mm": original, "status": "SPECIFIED"}}
+    element = _lower_one(model)
+    hull = element.identity.design_geometry
+    assert hull.kind == "CONVEX_POLYHEDRON" and hull.status.value == "NOMINAL"
+    assert ("0", "0", "-3") in hull.vertices_mm and len(hull.vertices_mm) == 9
+    assert all(hull.contains(tuple(map(Decimal, v))) for v in original)
+    assert all(hull.contains(p) for p in element.model.outline_points_mm())
+    assert not hull.contains((Decimal(10), Decimal(10), Decimal(-3)))
+    document = _document([model], [declared_component("L", "lens", "lens")])
+    run = run_optical_project(document)
+    assert len(next(e for e in run.optical_view.elements if e.element_id == "L").geometry.vertices_mm) == 9

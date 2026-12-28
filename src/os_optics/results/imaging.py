@@ -59,7 +59,7 @@ Selection. With ``convergence`` false the analysis runs once, on ``launch_grid``
 value's convergence is ``NONE`` (not checked). With ``diffraction`` false the point spread function is not computed: the
 diffraction quantities are ``NOT_COMPUTED`` (reason ``NOT_REQUESTED``) and the geometric and wavefront quantities are those of
 the full analysis, with their states and reasons where a field lacks its wavefront or its geometric quantities (a thin
-ideal lens, a source's two polarization components that part). With ``mtf_only`` true no map is made: the MTF and the
+ideal lens, a source's two polarization components that part). With ``mtf_only`` true and smooth pupils on every grid, no map is made. The MTF and the
 diffraction-limited MTF are the full analysis' own numbers from the pupil pairs, the Strehl ratio and the encircled radii are
 ``NOT_COMPUTED`` (``NOT_REQUESTED``), and no map window or pitch qualifies the curves: only the phase step between neighbouring
 rays checks the pupil (a pupil without a smooth map still takes its MTF from the map, with every check). A request that keeps these at their defaults is the full analysis, and its settings do not name them. The arrays name default lines left out by the plane aperture
@@ -92,6 +92,7 @@ from pydantic import ValidationError
 from ..analysis import completed, document
 from ..contracts.analysis import AnalysisResultV1, Convergence, ConvergenceMethod, ModelBasis, Quantity, QuantityScope, ValidityCheck
 from ..contracts.basis import Assumed, ValueBasis, merge_bases
+from ..contracts.geometry import Pose3D
 from ..contracts.imaging import LAUNCH_SEARCH_DEFAULT_RADII, MAX_LAUNCH_GRID, MAX_PSF_SAMPLES, ImagingRequestV1
 from ..contracts.request import ValidationRequest
 from ..contracts.results import ObservationResult, OutsideCrossing
@@ -198,7 +199,7 @@ DIFFRACTION_QUANTITIES = ("strehl_ratio", "mtf_tangential", "mtf_sagittal", "dif
 #: The reason of a quantity the request leaves out.
 NOT_REQUESTED = "NOT_REQUESTED"
 #: Why the Strehl ratio and the encircled radii are left out with ``mtf_only``.
-MTF_ONLY_MESSAGE = "the request asks for the MTF alone (mtf_only true): no point spread function map is made"
+MTF_ONLY_MESSAGE = "the request asks for the MTF alone (mtf_only true), so the Strehl ratio and encircled radii are omitted"
 #: What the diffraction model of a field states when its MTF comes from its pupil with no map at all (``mtf_only``).
 ASSUMPTION_MAP_FREE = ("mtf_only: the MTF comes from the pupil alone and no point spread function map is made, so no map's window, "
                        "its replicas at the rays' period or its sampling limit it")
@@ -1070,6 +1071,36 @@ def imaging(results: Any, monitor: str, request: Any, *, catalog: Any = None) ->
     return analysis.document()
 
 
+def _field_coordinates(results: Any) -> dict[str, dict[str, Any]]:
+    """Use the actual source poses in the trace. A system aperture defines the object axis and conjugate.
+    Otherwise the first beam is a relative reference, independent of field selection or what reaches the plane."""
+    poses = {}
+    for component in results.request["project"]["components"]:
+        source = component.get("source")
+        if source is not None:
+            owner = Pose3D.model_validate(component.get("pose", {})).to_pose()
+            poses[source["source_id"]] = owner.compose(Pose3D.model_validate(source.get("local_pose", {})).to_pose())
+    if not poses:
+        return {}
+    aperture = (results.project or {}).get("system_aperture")
+    if aperture and aperture["object_conjugate"] == "FINITE":
+        return {sid: {"field_reference": "DESIGN_Z", "object_height_mm": math.hypot(*pose.translation[:2])}
+                for sid, pose in poses.items()}
+    if aperture:
+        axis = np.array([0., 0., 1.])
+        reference = {"field_reference": "DESIGN_Z"}
+    else:
+        first = next(iter(poses))
+        axis = poses[first].rotation[:, 2]
+        reference = {"field_reference": "SOURCE_AXIS", "field_reference_source_id": first}
+    fields = {}
+    for sid, pose in poses.items():
+        beam = pose.rotation[:, 2]
+        angle = math.atan2(math.hypot(*np.cross(axis, beam)), dot(axis, beam))
+        fields[sid] = {**reference, "field_angle_deg": math.degrees(angle)}
+    return fields
+
+
 class ImagingAnalysis:
     """One imaging analysis, line by line: ``add`` every entry of ``lines`` in order, then read ``document``.
 
@@ -1087,6 +1118,10 @@ class ImagingAnalysis:
         self.spectra = _spectra(results, parsed, self.lines, self.preferred, refused) if parsed.polychromatic else {}
         self.settings = {"request": settings_request(parsed, SELECTION_DEFAULTS), "monitor": monitor, "random_seed": None,
                          "sampling": "a square grid of rays over the launch disc, deterministic", **(displacement or {})}
+        # The system aperture belongs to the Project and does not enter the beam run's input hash.
+        aperture = (results.project or {}).get("system_aperture")
+        if aperture:
+            self.settings["object_conjugate"] = aperture["object_conjugate"]
         self.models: list[ModelBasis] = [ModelBasis(
             model_id=GEOMETRIC_MODEL_ID, name="geometric ray bundle of the traced rays", version=IMAGING_ANALYSIS_VERSION,
             assumptions=("the traced rays of a uniformly lit pupil; the geometric MTF stands for the MTF where the wavefront error is large",))]
@@ -1156,8 +1191,11 @@ class ImagingAnalysis:
             version = TRANSMITTED_FLUX_VERSION if parsed.spectral_normalization == TRANSMITTED_FLUX else POLYCHROMATIC_VERSION
         if parsed.polychromatic_psf or parsed.image_plane == OBSERVATION:
             version = IMAGING_OPTIONS_VERSION
+        fields = _field_coordinates(self.results)
+        scoped = [q.model_copy(update={"scope": q.scope.model_copy(update=fields[q.scope.source_id])})
+                  if q.scope.source_id in fields else q for q in self.quantities]
         return document(IMAGING_ANALYSIS, version, self.settings, completed(), engine_input_hash=identity.get("engine_input_hash"),
-                        run_result_hash=identity.get("result_hash"), models=self.models, quantities=self.quantities, arrays=self.arrays,
+                        run_result_hash=identity.get("result_hash"), models=self.models, quantities=scoped, arrays=self.arrays,
                         engine_build_id=self.results.engine_build_id, configuration_id=identity.get("configuration_id"))
 
 
@@ -1225,8 +1263,12 @@ def _analyse_field(results: Any, monitor: str, request: ImagingRequestV1, plane:
     # One clipped ray establishes vignetting, but an off-axis pupil can still extend beyond the
     # opposite side of the disc. Keep the original search sequence for a fully open disc.
     count = request.launch_grid
-    stated = request.launch_radius_beam_radii is not None
+    point_sine = next(c["source"].get("point_pupil_sine") for c in results.request["project"]["components"]
+                      if c.get("source") and c["source"]["source_id"] == source)
+    stated = request.launch_radius_beam_radii is not None or point_sine is not None
     radius = request.launch_radius_beam_radii or LAUNCH_START_RADII
+    if point_sine is not None:
+        radius = min(radius, 1.)
     limit = request.max_launch_radius_beam_radii
     stand_in: ValueBasis | None = None
     traced = trace(radius, count)
@@ -1321,6 +1363,9 @@ def _analyse_field(results: Any, monitor: str, request: ImagingRequestV1, plane:
                                "crossing_index": fine_level.rays.crossing_index, "reference_point_mm": [_sig(float(c)) for c in fine_level.reference],
                                "image_axis": [_sig(float(c)) for c in fine_level.beam], "tangential_axis": [_sig(float(c)) for c in fine_level.tangential],
                                "reference_sphere_radius_mm": None if fine_level.radius is None else _sig(fine_level.radius)}
+    if point_sine is not None:
+        arrays[f"{prefix}rays"]["point_pupil_sine"] = point_sine * radius
+        del arrays[f"{prefix}rays"]["launch_radius_beam_radii"]
     plane_record = None
     if fine_level.on_plane:
         plane_record = _plane_record(plane, fine_level.beam, fine_level.axis, fine_level.tangential, fine_level.sagittal)

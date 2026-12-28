@@ -82,7 +82,7 @@ def _node_meshes(gltf: dict[str, Any], binary: bytes, node: dict[str, Any]) -> l
 
 
 #: Surface node extras a viewer shows for a picked surface (in this order).
-SURFACE_FACTS = ("surface_id", "member_id", "role", "radius_mm", "conic", "aspheric_coefficients", "linear_sag_coefficient", "cylinder_axis", "sag",
+SURFACE_FACTS = ("surface_id", "member_id", "role", "radius_mm", "conic", "aspheric_coefficients", "odd_aspheric_coefficients", "linear_sag_coefficient", "cylinder_axis", "sag",
                  "vertex_z_mm", "origin_mm", "normal",
                  "clear_radius_mm", "clear_half_widths_mm", "aperture_center_mm", "edge_radius_mm", "edge_half_widths_mm", "coating_kind",
                  "medium_before", "medium_after",
@@ -240,7 +240,7 @@ def optical_scene_from(scene: OpticalSimulationSceneV1, gltf: dict[str, Any], bi
                               "text": f"{p.part_id} lies {distance:g} mm from the optics: the default framing shows the optics, "
                                       "'Fit all' shows everything"})
     return ViewerScene(
-        view_kind=OPTICAL_VIEW, frame=scene.frame, title="Optical Simulation View", parts=tuple(parts), beams=tuple(beams), markers=(),
+        view_kind=OPTICAL_VIEW, frame=scene.frame, title="Primary beams only" if scene.beam_scope else "Optical Simulation View", parts=tuple(parts), beams=tuple(beams), markers=(),
         focus_min=lo, focus_max=hi, bounds_min=np.asarray(scene.bounds.min_mm, dtype=float), bounds_max=np.asarray(scene.bounds.max_mm, dtype=float),
         identity={"scene_content_hash": scene.content_hash(), "project_hash": scene.project.project_hash.digest,
                   "engine_input_hash": scene.engine_run.input_hash.digest, "catalog_version": scene.catalog_version},

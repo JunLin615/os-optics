@@ -25,10 +25,17 @@ Path("telescope.project.json").write_text(json.dumps(project.payload(), indent=2
 
 ### Reading `.zmx`
 
-The reader accepts sequential text in UTF-8 or byte-order-marked UTF-16. It supports standard, even-aspheric and extended aspheric surfaces through A18, conic mirrors in air, circular clear apertures, rectangular and decentred clear apertures of mirrors and planes in air, annular mirror openings, catalog glass, and real finite or infinite object conjugates. It converts design wavelengths in air to vacuum at the prescription's reference temperature and pressure. The image observation uses a clipping radius only when the file specifies a physical image aperture.
+The reader accepts sequential text in UTF-8 or byte-order-marked UTF-16. It supports standard, odd, even and extended aspheric surfaces through A18, conic mirrors in air, circular clear apertures, rectangular and decentred clear apertures of mirrors and planes in air, annular mirror openings, catalog glass, and real finite or infinite object conjugates. It converts design wavelengths in air to vacuum at the prescription's reference temperature and pressure. The image observation uses a clipping radius only when the file specifies a physical image aperture.
 
 The [ZMX guide](../en/zmx.md) covers the aperture, profile and rim settings. The [reader](../../src/os_optics/prescription/zmx.py)
-collects independent record and surface errors with source rows. `EVENASPH` uses `PARM 1..8` for A2 through A16.
+collects independent record and surface errors with source rows.
+[ODDASPHE](https://ansyshelp.ansys.com/public/Views/Secured/Zemax/v26103/en/OpticStudio_User_Guide/OpticStudio_Help/topics/Odd_Asphere.html)
+uses PARM 1 through 8 for A1 through A8.
+[XOSPHERE](https://ansyshelp.ansys.com/public/views/secured/zemax/v26103/en/opticstudio_user_guide/OpticStudio_Help/topics/Extended_Odd_Asphere.html)
+counts consecutive powers from A1 through at most A18. XDAT 1 gives the count, XDAT 2 the normalization
+radius R, XDAT m+2 the coefficient multiplying (r/R)^m in lens units. Give active zeros explicitly.
+A1 and A2 cannot both be nonzero because the quadratic shape excludes a cone.
+ `EVENASPH` uses `PARM 1..8` for A2 through A16.
 `PARM 1` adds A2 times r². The reader represents it as an `XY_POLYNOMIAL` with equal (2, 0) and (0, 2)
 terms at a normalization radius of 1 mm, preserving both principal curvatures.
 For [extended aspheres](https://ansyshelp.ansys.com/public/Views/Secured/Zemax/v251/en/OpticStudio_User_Guide/OpticStudio_Help/topics/Extended_Asphere.html),
@@ -211,13 +218,14 @@ One row per surface, in the order light meets them. Header names are not case-se
 | `semi_diameter` | yes | radius of the surface's clear aperture. Blank with a rectangular one. |
 | `mech_semi_diameter` | no | the radius this surface is edged to (its mechanical semi-diameter); also accepted as `edge_semi_diameter` |
 | `conic` | no | conic constant k |
-| `a2` | no | coefficient of r², in inverse lens units. Use a blank type or `EVENASPH`. See the drawing example below. |
+| `a2` | no | coefficient of r², in inverse lens units. Use a blank type, `ODD` or `EVENASPH`. See the drawing example below. |
+| `a3`, `a5`, ..., `a17` | no | odd radial coefficients, in lens units raised to 1 minus the power |
 | `a4`, `a6`, ..., `a18` | no | even-asphere coefficients (a4 multiplies r^4, ...) |
 | `linear_sag` | no | the axicon term a (multiplies r: a cone of slope dz/dr = a, dimensionless); also accepted as `a1` or `axicon` |
 | `cylinder_axis` | no | `X` or `Y`: the axis a cylindrical surface is straight along |
 | `stop` | no | `yes` marks the aperture stop (same as the label `STO`) |
 | `coating` | no | a coating defined in the file's `[coatings]` table, or a coating id published in the OpenSci catalog; blank for an uncoated surface |
-| `type` | no | `STANDARD`, `PLANE`, `CONIC`, `EVENASPH`, `AXICON` or `CYLINDER` (also `SPHERE`, `CONE`), or a two-variable sag shape: `ZERNIKE`, `FZERNSAG`, `XY_POLY`, `BICONIC`, `TOROIDAL`, or a diffractive phase `DIFFRACTIVE`, or `COORDBRK` for a row that moves the frame (see below); other types are refused. The values decide the profile; a stated type is checked against them (see below) |
+| `type` | no | `STANDARD`, `PLANE`, `CONIC`, `EVENASPH`, `ODD`, `EXTENDED`, `AXICON` or `CYLINDER` (also `SPHERE`, `CONE`), or a two-variable sag shape: `ZERNIKE`, `FZERNSAG`, `XY_POLY`, `BICONIC`, `TOROIDAL`, or a diffractive phase `DIFFRACTIVE`, or `COORDBRK` for a row that moves the frame (see below); other types are refused. The values decide the profile; a stated type is checked against them (see below) |
 | `norm_radius` | with `ZERNIKE`, `FZERNSAG`, `XY_POLY`, `DIFFRACTIVE` | the normalization radius |
 | `sag_terms` | with `ZERNIKE`, `FZERNSAG`, `XY_POLY`; optional with `TOROIDAL` | the shape's terms, `name=value` separated by `;` (see below) |
 | `radius_x`, `conic_x` | with `BICONIC` | the radius and conic constant of the section along X |
@@ -256,7 +264,7 @@ surfaces it meets with the rows. `import_prescription` makes one unit to place i
 so a unit whose light leaves the axis carries the warning `SEQUENCE_NOT_TRACED`. A table with mirrors and no glass needs the
 wavelength band directives.
 
-The surface profile is `z(r) = c r^2 / (1 + sqrt(1 - (1 + k) c^2 r^2)) + a2 r^2 + a4 r^4 + a6 r^6 + ... + a r` with
+The surface profile is `z(r) = c r^2 / (1 + sqrt(1 - (1 + k) c^2 r^2)) + a2 r^2 + a3 r^3 + a4 r^4 + a5 r^5 + a6 r^6 + ... + a r` with
 `c = 1 / radius` and `a` = `linear_sag`. A cone alone (an axicon face) has `linear_sag` and no radius: a face of base
 angle alpha (between the cone and a plane normal to the axis) rising toward +Z has `linear_sag = tan(alpha)`, falling
 toward +Z `-tan(alpha)`. An odd-asphere prescription whose only term is r^1 (`.zmx` `ODDASPHE` with only its first
@@ -267,7 +275,10 @@ and aspheric terms give an acylinder, `linear_sag` a roof.
 use the CSV columns `a2,a4,a6`. A nonzero `a1` column still gives a cone slope and now produces
 `A1_IS_LINEAR_SAG`. The native `aspheric_coefficients` tuple starts at A4. The quadratic term changes
 the vertex curvature from c to c + 2 A2. It uses the same additive XY pair as `EVENASPH` in ZMX.
-A nonzero `a2` requires a blank type or an even asphere without `linear_sag` or `cylinder_axis`.
+The optional `odd_aspheric_coefficients` tuple holds A3, A5, ..., A17. Include any intermediate zeros.
+At the vertex the odd terms contribute zero to both slope and curvature. In the ray solver the A3 term
+has a singular second derivative in squared radius, but its product with squared radius tends to zero.
+A nonzero `a2` requires a blank type or a radial asphere without `linear_sag` or `cylinder_axis`.
 When specifying `XY_POLY` explicitly, include the quadratic pair in `sag_terms` and leave `a2` blank.
 Zero and blank values leave the existing profile unchanged.
 
@@ -312,8 +323,8 @@ comma):
 
 These columns belong to their types: on any other row they are refused (`VALUE_INVALID`). A shape does not combine with
 `cylinder_axis` or `linear_sag`, and a biconic or a toroid does not take `a4` .. (`UNSUPPORTED_FEATURE`,
-`SAG_SHAPE_COMBINATION_NOT_SUPPORTED`). Piston and tilt terms and a profile undefined in the clear aperture are refused
-with their reason codes (`SAG_TERM_NOT_SUPPORTED`, `SAG_OUTSIDE_DOMAIN`). A Zernike surface whose clear aperture reaches
+`SAG_SHAPE_COMBINATION_NOT_SUPPORTED`). Piston and tilt terms give constant and linear sag in the surface frame.
+A profile undefined in the clear aperture is refused (`SAG_OUTSIDE_DOMAIN`). A Zernike surface whose clear aperture reaches
 beyond its normalization radius is imported: the stated terms are evaluated there (`ρ > 1`), and a run states the reach
 on the surface (`surface_profiles[].aperture_reach_mm`). The `.zmx` `TOROIDAL` and `BICONIC` conventions apply. The
 `radius` is the Y section.
@@ -472,7 +483,12 @@ there. Its row in `members` lists that face as `(object space)` or `(image space
   ... and the glasses between them, its first surface at its own origin.
 - **Aperture stop.** A stop row with air on both sides becomes an `APERTURE_STOP` model: an opaque plate in that plane
   with a circular opening of the stop's semi-diameter. A stop on a refracting surface is that surface's clear aperture.
-- **Other air surfaces.** A surface with air on both sides that is not the stop (a dummy or reference surface) has no
+- **Freestanding coated plane.** A plane with a coating and air on both sides becomes a one-face
+  `SURFACE_SEQUENCE` with no substrate. Its coating acts on the transmitted branch, including any
+  specified transmission phase. Reflection is not followed. A marked stop uses this same face for
+  the pupil and the coating. A stated mechanical radius sets its opaque outline. For a stop or an
+  explicit aperture without a wider outline, the importer adds a 2% rim and reports `STOP_PLATE_SIZED`.
+- **Other air surfaces.** An uncoated surface with air on both sides and no explicit aperture or stop (a dummy or reference surface) has no
   effect; it is not imported and the spacing continues to the next surface. The report lists it.
 - **Outline.** Each surface with a `mech_semi_diameter` is edged there: its profile reaches that radius, and beyond
   it the surface continues as a flat face at its rim height (the ground flange) out to the outline of its glass. The
@@ -634,10 +650,10 @@ These are refused with an `UNSUPPORTED_FEATURE` error naming the row:
 - mirrors in glass;
 - non-sequential surfaces, gradient-index media, gratings, holograms, ideal paraxial surfaces, and a diffractive phase on a
   mirror or with air on both sides;
-- profiles other than plane, sphere, conic, even asphere, axicon, cylinder, Zernike, XY polynomial, biconic and toroid
-  (extended polynomial, Chebyshev, Q-type, odd asphere beyond its r^1 term, ...).
+- profiles other than plane, sphere, conic, radial asphere, axicon, cylinder, Zernike, XY polynomial, biconic and toroid
+  (extended polynomial, Chebyshev, Q-type, ...).
 - a tilted image inside a medium other than air, and an evacuated object or image space;
-- a coated surface with air on both sides, an aperture stop included (its coating would have no substrate);
+- a freestanding coating inside a vacuum gap or on a curved face;
 - more than 16 surfaces in one element or more than 64 elements and stops in one lens.
 
 ## Errors

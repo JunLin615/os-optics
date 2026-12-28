@@ -64,7 +64,7 @@ def _rotational(surf: SurfaceG, a: Array, b: Array) -> tuple[Array, Array, Array
     s = a * a + b * b
     big_s, ok = sqrt_term(surf, s)
     z = surf.curvature * s / (1.0 + big_s)
-    if not surf.coefficients:
+    if not surf.coefficients and not surf.odd_coefficients:
         return z, big_s, np.full_like(s, surf.curvature), ok
     first = np.zeros_like(s)
     power = s
@@ -72,6 +72,12 @@ def _rotational(surf: SurfaceG, a: Array, b: Array) -> tuple[Array, Array, Array
         z = z + coefficient * (power * s)
         first = first + (coefficient * (j + 2)) * power
         power = power * s
+    if surf.odd_coefficients:
+        power = np.sqrt(s)
+        for j, coefficient in enumerate(surf.odd_coefficients):
+            z = z + coefficient * (power * s)
+            first = first + (coefficient * (j + 1.5)) * power
+            power = power * s
     return z, big_s, surf.curvature + 2.0 * big_s * first, ok
 
 
@@ -171,6 +177,13 @@ def _rotational_hessian(surf: SurfaceG, a: float, b: float) -> tuple[float, floa
         g += coefficient * order * power
         dg += coefficient * order * (order - 1) * previous
         previous, power = power, power * s
+    if surf.odd_coefficients and s > 0.0:
+        power = math.sqrt(s)
+        for j, coefficient in enumerate(surf.odd_coefficients):
+            order = j + 1.5
+            g += coefficient * order * power
+            dg += coefficient * order * (order - 1) * (power / s)
+            power *= s
     return (2.0 * a * g, 2.0 * b * g, 2.0 * g + 4.0 * (a * a) * dg, 4.0 * (a * b) * dg, 2.0 * g + 4.0 * (b * b) * dg)
 
 
@@ -290,6 +303,10 @@ def _rotational_range(surf: SurfaceG, rho_first: float, rho_last: float) -> tupl
     for coefficient in surf.coefficients:
         poly += abs(coefficient) * power
         power *= s
+    power = rho_last * s
+    for coefficient in surf.odd_coefficients:
+        poly += abs(coefficient) * power
+        power *= s
     return min(ends) - poly, max(ends) + poly
 
 
@@ -365,6 +382,10 @@ def hessian_bound(surf: SurfaceG, rho_first: float, rho_last: float) -> float:
         for j, coefficient in enumerate(surf.coefficients):
             total += abs(coefficient) * (2 * j + 4) * (2 * j + 3) * power
             power *= s
+        power = rho_last
+        for j, coefficient in enumerate(surf.odd_coefficients):
+            total += abs(coefficient) * (2 * j + 3) * (2 * j + 2) * power
+            power *= s
         scale = form.scale
         reach = rho_last * scale
         for i, j, c in form.terms:
@@ -418,6 +439,8 @@ def line_meetings(surf: SurfaceG) -> int:
             if coefficient != 0.0:
                 highest = j + 2
         e = max(max(i + j for i, j, _ in form.terms), 2 * highest, 1)
+        if surf.odd_coefficients:
+            e = 2 * max(e, 2 * len(surf.odd_coefficients) + 1)  # eliminate sqrt(x² + y²)
         return 2 * e if surf.curvature != 0.0 else e
     if form.kind == BICONIC:
         return QUARTIC_MEETINGS

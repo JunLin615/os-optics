@@ -286,6 +286,7 @@ SAG_BISECTION_STEPS = 60
 SAG_FILTER_REACHES = 2.0
 #: The end events of those elements' crossings.
 ENGINE_CHECKED_EVENTS = frozenset({"thin_lens", "faraday_rotator"})
+SAMPLE_OUTSIDE_THIN_LIMIT = "SAMPLE_OUTSIDE_THIN_LIMIT"
 #: Every model-scope issue code, in reporting order.
 MODEL_SCOPE_CODES = (
     MODEL_WAVELENGTH_OUTSIDE_BAND,
@@ -301,6 +302,7 @@ MODEL_SCOPE_CODES = (
     MODEL_FIELD_ANGLE_EXCEEDED,
     MODEL_BEAM_SIZE_EXCEEDED,
     MODEL_POLARIZATION_NOT_VALIDATED,
+    SAMPLE_OUTSIDE_THIN_LIMIT,
 )
 #: The elements whose wavelength domain the Engine checks itself (module docstring).
 ENGINE_CHECKED_DOMAINS = frozenset({TABULATED_THIN_LENS, FARADAY_ROTATOR})
@@ -316,14 +318,15 @@ TABULATED_DOMAIN_CODES = (
 #: data ran out and whose values at the nearest stated point the beam is carried on with, a reflection from behind an
 #: absorbing coating -- touches the power and the polarization of the light behind it: the Engine traces the same
 #: surfaces, points and directions whatever the coefficient is (no coating coefficient enters a ray's direction or a
-#: Gaussian beam's state). Every other code touches every kind (the model band, material data that ran out and stopped the
+#: Gaussian beam's state). The thin-sample check also affects power and thus the polarization of a mixture.
+#: Every other code touches every kind (the model band, material data that ran out and stopped the
 #: path, a beam cut beside its chief ray, light through an edge or a body, a tabulated lens outside its domain), and so
 #: does a code this table does not hold (``finding_quantity_kinds``).
 MODEL_SCOPE_AFFECTS: dict[str, frozenset[QuantityKind]] = {
     **{code: ALL_QUANTITY_KINDS for code in MODEL_SCOPE_CODES},
     **{code: frozenset({QuantityKind.POWER, QuantityKind.POLARIZATION})
        for code in (COATING_WAVELENGTH_OUTSIDE_BANDS, COATING_AOI_OUTSIDE_RANGE, COATING_DATA_OUTSIDE_RANGE, ELEMENT_AOI_OUTSIDE_RANGE,
-                    ELEMENT_MET_FROM_BEHIND)},
+                    ELEMENT_MET_FROM_BEHIND, SAMPLE_OUTSIDE_THIN_LIMIT)},
 }
 
 
@@ -394,6 +397,10 @@ class ModelScopeIssue:
             data["member_id"] = self.member_id
         if self.details is not None:
             data["details"] = self.details
+            facts = self.details.get("design_point", {})
+            if (self.code in HELD_POINT_CODES and len(facts.get("design_values", ())) == 1
+                    and facts.get("assumed") == AssumedInput.HELD_AT_NEAREST_STATED_POINT.value):
+                data["held_design_point"] = True
         if self.affected_arrivals:
             data["affected_arrivals"] = [{"observation_id": oid, "path_id": path_id, "crossing_index": crossing}
                                          for oid, path_id, crossing in self.affected_arrivals]
@@ -924,7 +931,8 @@ def design_point_facts(element: CompiledElement, envelope: SurfaceEnvelope | Non
         setting = wavelength_tolerance_setting(element)
         facts = {"quantity": WAVELENGTH_NM, "design_values": [float(Decimal(element.valid_band_nm.min_nm))],
                  "observed": sorted(float(v) for v in values), "tolerance_rel": float(wavelength_tolerance(element))}
-        held = setting == WAVELENGTH_SETTING
+        held = (setting == WAVELENGTH_SETTING and isinstance(element.model, PolarizationElementModelV1)
+                and element.model.retardance_waves is not None and not element.model.retardance_rows)
     elif code == COATING_WAVELENGTH_OUTSIDE_BANDS and envelope is not None and envelope.coating is not None \
             and envelope.coating.spectrum is None and envelope.coating.angular_spectrum is None and envelope.coating.bands \
             and all(Decimal(b.min_nm) == Decimal(b.max_nm) for b in envelope.coating.bands):
@@ -961,7 +969,7 @@ def _nearest_stated_point(design_values, observed: float) -> float | None:
 
 #: The findings at a coating's single design point whose published coefficients the Engine computes with, held at that
 #: point (``design_point_facts``: ``assumed``): the power and polarization behind the surface rest on them.
-HELD_POINT_CODES = frozenset({COATING_AOI_OUTSIDE_RANGE, COATING_WAVELENGTH_OUTSIDE_BANDS})
+HELD_POINT_CODES = frozenset({COATING_AOI_OUTSIDE_RANGE, COATING_WAVELENGTH_OUTSIDE_BANDS, MODEL_WAVELENGTH_OUTSIDE_BAND})
 
 
 def held_assumptions(row: dict, checks: Iterable[ValidityCheck]) -> tuple[Assumed, ...]:
@@ -1114,16 +1122,17 @@ class _Profile:
     edge: tuple[float, float] | None = None
     round_edge: bool = True
     form: SagForm | None = None  # a two-variable sag shape
+    odd_coefficients: tuple[float, ...] = ()
 
     @property
     def plane(self) -> bool:
-        return self.radius is None and not self.coefficients and self.linear == 0.0 and self.form is None
+        return self.radius is None and not self.coefficients and not self.odd_coefficients and self.linear == 0.0 and self.form is None
 
     @property
     def sphere(self) -> bool:
         """A whole sphere (exact crossings); a sphere held flat beyond its own edge is not one."""
 
-        return (self.radius is not None and self.conic == 0.0 and not self.coefficients and self.cylinder_axis is None
+        return (self.radius is not None and self.conic == 0.0 and not self.coefficients and not self.odd_coefficients and self.cylinder_axis is None
                 and self.linear == 0.0 and self.edge is None and self.form is None)
 
     def z(self, x: float, y: float) -> float | None:
@@ -1146,6 +1155,8 @@ class _Profile:
         for coefficient in self.coefficients:
             sag += coefficient * power
             power *= rho2
+        for j, coefficient in enumerate(self.odd_coefficients):
+            sag += coefficient * rho2 ** (j + 1.5)
         if self.linear != 0.0:
             sag += self.linear * math.sqrt(rho2)
         return self.vertex + sag
@@ -1158,7 +1169,8 @@ def _profile(model: SurfaceSequenceModelV1, index: int) -> _Profile:
                     0.0 if surface.conic is None else float(Decimal(surface.conic)),
                     tuple(float(Decimal(a)) for a in surface.aspheric_coefficients or ()), surface.cylinder_axis,
                     0.0 if surface.linear_sag_coefficient is None else float(Decimal(surface.linear_sag_coefficient)),
-                    edge, model.is_round, None if surface.sag is None else sag_form(surface.sag))  # type: ignore[arg-type]
+                    edge, model.is_round, None if surface.sag is None else sag_form(surface.sag),  # type: ignore[arg-type]
+                    tuple(float(a) for a in surface.odd_aspheric_coefficients or ()))
 
 
 @dataclass(frozen=True)
@@ -1599,7 +1611,7 @@ def _check_runs(found: _Collector, scope: SampledScope, key: tuple[str, int], wa
 
 
 def _transmitting_coated_face(element: CompiledElement) -> str | None:
-    """The surface id of a face-normal element's coated face (at the origin, normal local +Z) when it also transmits (a
+    """The surface id of a face-normal element's coated face (normal local +Z) when it also transmits (a
     dichroic, a plate splitter); ``None`` otherwise."""
 
     model = element.model
@@ -1609,7 +1621,8 @@ def _transmitting_coated_face(element: CompiledElement) -> str | None:
     if isinstance(model, SurfaceSequenceModelV1):
         return model.surfaces[-1].surface_id if model.surfaces[-1].traced is split else None
     if isinstance(model, SurfaceSetModelV1):
-        return next((s.surface_id for s in model.surfaces if s.traced is split and all(Decimal(v) == 0 for v in s.origin_mm)
+        own = element.identity.frame.origin.value == "MODEL_ORIGIN"
+        return next((s.surface_id for s in model.surfaces if s.traced is split and (own or all(Decimal(v) == 0 for v in s.origin_mm))
                      and tuple(Decimal(v) for v in s.normal) == (0, 0, 1)), None)
     return None
 
@@ -1979,6 +1992,25 @@ def model_scope_issues(lowered: LoweredProject, result: ValidationResult, ray_pa
     the declared targets on the planes and devices it affects (``affected_target_ids``): the relation is the Project's, so
     an evaluation that assessed no target, or a selection of them, names the same targets as the complete run."""
 
-    return element_scope_issues(result, lowered.elements, ray_paths=ray_paths, poses=element_poses(lowered),
-                                tabulated_domains=tabulated_domains, targets=lowered.request.project.targets,
-                                numerical=lowered.request.configuration.numerical)
+    project = lowered.request.project
+    numerical = lowered.request.configuration.numerical
+    issues = element_scope_issues(result, lowered.elements, ray_paths=ray_paths, poses=element_poses(lowered),
+                                  tabulated_domains=tabulated_domains, targets=project.targets, numerical=numerical)
+    # The sample changes the emitted power. Only quantities reading its collected lines depend on this check.
+    reads = _TargetReads(result, numerical)
+    for component in project.components:
+        emission = component.sample_emission
+        if emission is None or not emission.validity:
+            continue
+        lines = {(o.observation_id, line.source_id, line.spectral_index) for o in result.observations
+                 for line in o.sampled_light if line.source_id == component.instance_id and line.counted_crossing_count}
+        if not lines:
+            continue
+        targets = tuple(sorted(t.target_id for t in project.targets if finding_applies(SAMPLE_OUTSIDE_THIN_LIMIT, t.metric)
+                               and reads.reads(t, set(), lines, set())))
+        issues += (ModelScopeIssue(component.instance_id, SAMPLE_OUTSIDE_THIN_LIMIT,
+                                   f"Sample {component.instance_id} exceeds its {emission.process} thin-sample limit.",
+                                   affected_observation_ids=tuple(sorted({line[0] for line in lines})),
+                                   affected_target_ids=targets, affected_sampled_lines=tuple(sorted(lines)),
+                                   validity=emission.validity),)
+    return issues

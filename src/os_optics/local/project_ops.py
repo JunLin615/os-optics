@@ -98,7 +98,7 @@ PROJECT_OPS: dict[str, dict[str, Any]] = {
     },
     "set_source_model": {
         "summary": "Change fields of a source's source_model. A GAUSSIAN_BEAM source: wavelength_nm, power_w, waist_radius_mm, waist_position_mm, m2, "
-                   "polarization, waist_radius_y_mm, m2_y, and its coherence: linewidth_nm or coherence_length_mm, at most one -- set the "
+                   "polarization, waist_radius_y_mm, m2_y, point_pupil_sine, and its coherence: linewidth_nm or coherence_length_mm, at most one -- set the "
                    "other to null. An EXTENDED_EMITTER: wavelength_nm, power_w, emitting_surface, angular_law, sampling. Several spectral "
                    "lines: spectral_lines [{wavelength_nm, power_w}, ...] (two or more, distinct "
                    "wavelengths) with wavelength_nm and power_w set to null; back to one line: wavelength_nm + power_w with "
@@ -964,7 +964,8 @@ def _base_document(document: Any) -> tuple[dict[str, Any], str | None]:
 
 
 def update_project(document: Any, ops: Any, *, expected_project_hash: str | None = None, catalog: Any = None,
-                   require_check: bool = False, pattern_files: Any = None, pattern_dir: Any = None) -> ProjectUpdate:
+                   require_check: bool = False, pattern_files: Any = None, pattern_dir: Any = None,
+                   session: Any = None) -> ProjectUpdate:
     """Apply ``ops`` (module docstring) to a Project and report the check of the result (``json_api.check_project``) --
     atomically: a refusal raises ``ProjectUpdateError`` and nothing changes. The edited document must be a Project
     (``PROJECT_REJECTED`` otherwise); the check is reported in the update (``check_ok``, ``check_problems``) and, with
@@ -977,6 +978,8 @@ def update_project(document: Any, ops: Any, *, expected_project_hash: str | None
 
     from .catalog import load_project
     from .errors import LocalRunError
+    from .checked import PENDING
+    from .evaluate import EvaluationSession
     from .json_api import check_project
     from .patterns import project_directory
 
@@ -1004,11 +1007,14 @@ def update_project(document: Any, ops: Any, *, expected_project_hash: str | None
         project = load_project(edited)
     except LocalRunError as exc:  # (no Project: there is nothing to keep, with or without the check)
         raise ProjectUpdateError(PROJECT_REJECTED, refused, problems=[p.as_dict() for p in exc.problems]) from None
-    check = check_project(project, pattern_files, catalog=catalog,
+    host = session if session is not None else EvaluationSession()
+    check = check_project(project, pattern_files, catalog=catalog, session=host,
                           pattern_dir=pattern_dir if pattern_dir is not None else project_directory(document))
     if require_check and not check["ok"]:
         extra = {"optical_solids": check["optical_solids"]} if check.get("optical_solids") is not None else {}
         raise ProjectUpdateError(PROJECT_REJECTED, refused, problems=check["error"]["problems"], **extra)
+    if session is None:
+        PENDING.set(host._checked)
     payload = project.payload()
     return ProjectUpdate(project=payload, project_hash=project.content_hash(), design_intent=project.effective_design_intent.value,
                          check=check, base_project_hash=base_hash, affected=tuple(affected_objects(base, payload)),

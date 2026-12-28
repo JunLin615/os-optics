@@ -27,7 +27,7 @@ from os_optics.contracts import ProjectSnapshot
 from os_optics.optics.materials.library import MaterialLibrary
 from os_optics.optics.rays.tracer import Tracer
 from os_optics.scene.lower import lower_scene
-from os_optics.validation.ray_paths import _RayPathRecorder
+from os_optics.validation.ray_paths import _RayPathRecorder, ray_paths_document
 
 REQUESTS = Path(__file__).resolve().parent / "fixtures" / "requests"
 FIXTURE_FILES = sorted(REQUESTS.glob("*.json"))
@@ -152,7 +152,7 @@ def test_the_result_is_exactly_validates_and_the_rays_are_its_trace(name):
     result, trace = validate_with_ray_paths(request)
     reference = validate(request)
     assert result.model_dump_json() == reference.model_dump_json()
-    assert isinstance(trace, RayPathTrace) and trace.ray_paths_version == RAY_PATHS_VERSION == "2.0"
+    assert isinstance(trace, RayPathTrace) and trace.ray_paths_version == RAY_PATHS_VERSION == "2.1"
     assert (trace.input_hash, trace.trace_hash) == (reference.manifest.input_hash, reference.manifest.trace_hash)
     assert trace_ray_paths(request) == trace
     if trace.status == "NOT_TRACED":
@@ -168,7 +168,9 @@ def test_the_result_is_exactly_validates_and_the_rays_are_its_trace(name):
             assert (ray_path.parent_path_id, ray_path.termination, ray_path.termination_surface_id) == (
                 path.parent_path_id, path.termination, path.termination_surface_id)
             assert list(ray_path.chief_points_mm) == _chief_polyline(path, ray_path)
-            assert ray_path.chief_surface_ids[0] == path.branch_surface_id
+            assert ray_path.chief_surface_ids[0] == ray_path.branch_surface_id == path.branch_surface_id
+            assert ray_path.branch_kind == path.branch_kind
+            assert len(ray_path.physical_chief) == len(ray_path.chief_surface_ids)
             assert list(ray_path.chief_surface_ids[1:]) == [s.end_surface_id for s in path.segments if s.end_surface_id is not None]
             assert (ray_path.chief_exit_direction is not None) == (path.termination == "ESCAPED")
     by_id = {p.path_id: p for p in trace.paths}
@@ -237,6 +239,39 @@ def test_rays_outside_an_aperture_stop_end_where_the_engine_removes_them():
     for ray in passed:
         assert len(ray.points_mm) == 3 and ray.exit_direction is not None
         assert math.hypot(ray.points_mm[1][1], ray.points_mm[1][2] - 20.0) <= 0.8
+
+
+def test_ray_data_links_the_samples_passing_beside_a_lens_and_marks_the_reference_axis():
+    from os_optics.local.artifacts import ray_data_problems
+
+    request = _request(
+        [B.laser("SRC", wavelength_nm=633.0, waist_radius_mm=7.0, position=(-30, 0, 0), direction=(1, 0, 0)),
+         B.singlet_lens("A", r1_mm=math.inf, r2_mm=math.inf, clear_radius_mm=2.0, thickness_mm=1.0,
+                        material="N-BK7", position=(-10, 0, 0)),
+         B.singlet_lens("B", r1_mm=16, r2_mm=-16, clear_radius_mm=12, thickness_mm=12,
+                        material="N-BK7", position=(0, 0, 0))],
+        [B.observation_plane("out", position=(30, 0, 0), normal=(1, 0, 0))])
+    result, trace = validate_with_ray_paths(request)
+    for recording in ("summary", "full"):
+        document = ray_paths_document(trace, recording)
+        assert not ray_data_problems(document, result)
+        parent, child = document["paths"]
+        assert parent["branch_kind"] is None and parent["branch_surface_id"] is None
+        assert child["parent_path_id"] == parent["path_id"]
+        assert child["branch_kind"] == "BESIDE"
+        assert child["branch_surface_id"] == child["chief"]["surface_ids"][0] == "A/front"
+        assert all(parent["chief"]["physical"])
+        assert child["chief"]["physical"] == [False] * len(child["chief"]["points_mm"])
+        if recording == "full":
+            continued = {ray["ray_index"] for ray in parent["pupil"]["rays"]
+                         if ray["end"] == "NOT_FOLLOWED" and ray["next_surface_id"] == "B/front"}
+            assert continued and continued == {ray["ray_index"] for ray in child["pupil"]["rays"]}
+            assert all(ray["surface_ids"][:2] == ["A/front", "B/front"] for ray in child["pupil"]["rays"])
+
+        document["schema_version"] = "2.0"
+        for path in document["paths"]:
+            del path["branch_kind"], path["branch_surface_id"], path["chief"]["physical"]
+        assert not ray_data_problems(document, result)
 
 
 def test_a_branch_after_a_stop_carries_only_the_rays_that_reached_the_branch_point():

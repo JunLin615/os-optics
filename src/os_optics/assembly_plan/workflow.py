@@ -722,8 +722,7 @@ def check_plan(plan_or_dir: Any, *, revision: int | None = None, mechanical: Any
 
 def plan_preview(plan_or_dir: Any, *, revision: int | None = None, out: str | Path | None = None, as_directory: bool = False,
                  mechanical: Any = None, on_recovery: Callable[[int], None] | None = None) -> Any:
-    """The LOCAL_PLAN Assembly Preview Package of a revision (``PLAN_USER_HARDWARE_NOT_PROJECTABLE`` for a plan holding the
-    user's own hardware); with ``out`` also written there (the archive, or the package files with ``as_directory``)."""
+    """The LOCAL_PLAN Assembly Preview Package of a revision, including USER hardware; with ``out`` also written there (the archive, or the package files with ``as_directory``)."""
 
     from ..output_files import replace_files
     from .projection import project_plan_package
@@ -741,7 +740,7 @@ def plan_preview(plan_or_dir: Any, *, revision: int | None = None, out: str | Pa
 def plan_drawing(plan_or_dir: Any, out_dir: str | Path | None = None, *, locale: str = "en", diagnostic: bool = False,
                  revision: int | None = None, mechanical: Any = None, on_recovery: Callable[[int], None] | None = None) -> Any:
     """The assembly drawing of a revision (``drawing.plan_drawing``), judged by the findings this Engine computes now.
-    Refusals (``AssemblyPlanError``): ``PLAN_HAS_FINDINGS``, ``PLAN_USER_HARDWARE_NOT_PROJECTABLE``,
+    Refusals (``AssemblyPlanError``): ``PLAN_HAS_FINDINGS``,
     ``DRAWING_NOTHING_TO_DIMENSION`` (see the ``drawing`` module docstring)."""
 
     from .drawing import plan_drawing as draw

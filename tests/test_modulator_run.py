@@ -263,7 +263,13 @@ def test_the_command_line_runs_verifies_and_checks_with_pattern_files(tmp_path, 
 def test_the_json_api_takes_pattern_files_and_its_run_files_verify():
     data = npy(np.ones((1080, 1920), dtype=np.uint8))
     document = native_project("modulator.dmd_tilt", DMD_PARAMETERS, file_pattern("BINARY", "on.npy", data))
-    checked = json_api.check_project(document, {"on.npy": data})
+    from os_optics.local import EvaluationSession
+
+    session = EvaluationSession()
+    checked = json_api.check_project(document, {"on.npy": data}, session=session)
+    changed = json_api.run_project(document, pattern_files={"on.npy": data[:-1]}, session=session)
+    assert changed["lowering"] == {"reused": False, "reason": "PATTERN_CHANGED"}
+    assert changed["error"]["problems"][0]["code"] == "MODULATOR_PATTERN_HASH_MISMATCH"
     assert checked["ok"] is True
     refused = json_api.check_project(document)
     assert refused["ok"] is False and refused["error"]["problems"][0]["code"] == "MODULATOR_PATTERN_MISSING"

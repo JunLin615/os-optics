@@ -408,10 +408,12 @@ class _CsvWriter:
         lines.append("# Exported from an OS Optics Project. A CSV surface table states the optics only: no fields, spectrum or "
                      "system aperture.")
         terms = max((len(s.aspheric_mm) for s in t.surfaces), default=0)
+        odd = max((len(s.odd_aspheric_mm) for s in t.surfaces), default=0)
         shaped = any(s.r2 is not None for s in t.surfaces)
         phases = [_phase_cells(s.diffractive) for s in t.surfaces if s.diffractive is not None]
         phase_columns = [c for c in PHASE_COLUMNS if any(c in cells for cells in phases)]
         header = ["surface", "radius", "thickness", "material", "semi_diameter", "mech_semi_diameter", "conic",
+                  *(f"a{2 * k + 3}" for k in range(odd)),
                   *(f"a{2 * k + 4}" for k in range(terms)), *(("type", "norm_radius") if shaped or phases else ()),
                   *(("sag_terms",) if shaped else ()), *phase_columns, "stop", "coating", "comment"]
         lines += ["[surfaces]", _row(header)]
@@ -429,6 +431,7 @@ class _CsvWriter:
                      "semi_diameter": _w(s.clear_semi_diameter_mm), "mech_semi_diameter": _w(s.profile_radius_mm),
                      "conic": "" if s.conic is None else _w(s.conic), "stop": "yes" if s.stop else "",
                      "coating": "" if s.coating_id is None else self.coatings.get(s.coating_id, ""), "comment": s.where}
+            cells.update({f"a{2 * k + 3}": _w(a) for k, a in enumerate(s.odd_aspheric_mm)})
             cells.update({f"a{2 * k + 4}": _w(a) for k, a in enumerate(s.aspheric_mm)})
             if s.r2 is not None:
                 cells.update(type="XY_POLY", norm_radius="1", sag_terms=f"X2Y0={_w(s.r2)}; X0Y2={_w(s.r2)}")

@@ -22,7 +22,7 @@ analysis settings); ``identity.requirements`` names the thresholds an evaluation
 from __future__ import annotations
 
 from enum import StrEnum
-from typing import ClassVar
+from typing import ClassVar, Literal
 
 from pydantic import Field, model_validator
 
@@ -110,9 +110,15 @@ class Convergence(StrictModel):
     converged: bool | None = None
 
 
-class QuantityScope(StrictModel):
+class QuantityScope(OmitAbsentFields, StrictModel):
     """What a quantity belongs to. Unset members do not restrict it."""
 
+    absent_omitted: ClassVar[tuple[str, ...]] = ("field_reference", "field_reference_source_id", "field_angle_deg", "object_height_mm")
+
+    field_reference: Literal["DESIGN_Z", "SOURCE_AXIS"] | None = None
+    field_reference_source_id: Id | None = Field(None, description="For SOURCE_AXIS, the beam defining zero field angle.")
+    field_angle_deg: float | None = Field(None, ge=0, le=180, description="Unsigned launch angle from the stated positive axis.")
+    object_height_mm: float | None = Field(None, ge=0, description="Radial distance of a finite object from the design Z axis.")
     configuration_id: Id | None = None
     observation_id: Id | None = None
     field_id: Id | None = None

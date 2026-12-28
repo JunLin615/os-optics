@@ -3477,7 +3477,7 @@ def build_exposure_report(hits: list[SurfaceHit], project: ProjectSnapshot, cfg:
         if open_above and not open_run and (withheld.uses or withheld.partners) and not withheld.pairs:
             unknown_light = "light left out as negligible, met on this surface or the surface facing it at angles the coating record does not state"
         if open_above and not open_run and withheld.holds and not (withheld.pairs or withheld.uses or withheld.partners):
-            unknown_light = "light left out as negligible, which the lens may hold by total internal reflection at its faces"
+            unknown_light = "light left out as negligible, whose returns inside the lens have no established bound"
         if closed:
             unknown_light = ("light left out of the trace can circulate through a multi-surface return path; "
                              "its exposure at this surface has no supported upper bound")
@@ -3860,8 +3860,19 @@ def _withheld_notices(surface_id: str, element_id: str, withheld: _Withheld) -> 
             wavelength_nm=[wavelength], cause="COATING_USE_REFUSED_ON_FACING_SURFACE",
             return_pair_surfaces=[", ".join(pair) for pair in shown], suggested_action=action, **counted))
     if withheld.holds:
-        wavelengths = [hold.wavelength_nm for hold in withheld.holds]
-        first = withheld.holds[0]
+        unfinished = [hold.wavelength_nm for hold in withheld.holds if hold.at is None]
+        if unfinished:
+            out.append(make_issue(
+                ErrorCode.EXPOSURE_BOUND_WITHHELD, Status.NOT_APPLICABLE,
+                f"The exposure upper bound on {surface_id} is withheld because the lens return screen reached its ray or step "
+                "limit before resolving every path of the left-out light.",
+                location=f"surface:{surface_id}", element_id=element_id, surface_id=surface_id, quantity="exposure_upper_bound",
+                wavelength_nm=unfinished, cause="LENS_RETURN_SCREEN_INCOMPLETE", lens_surfaces=list(withheld.holds[0].surfaces)))
+        resolved = [hold for hold in withheld.holds if hold.at is not None]
+        if not resolved:
+            return out
+        wavelengths = [hold.wavelength_nm for hold in resolved]
+        first = resolved[0]
         others = [sid for sid in first.surfaces if sid != first.at]
         if first.angle_deg is None:
             path = f"refraction turns left-out light back onto {first.at} before its next reflection"

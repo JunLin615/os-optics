@@ -710,8 +710,8 @@ class ComplexTransmissionSampleV1(StrictContractModel):
 
 
 class ApertureStopModelV1(StrictContractModel):
-    """An opaque plate in the plane ``z = 0`` of the element frame (normal local +Z) with one opening; the component's (or
-    a compound member's) pose places that plane, and ``plane_z_mm`` is ``0``.
+    """An opaque plate in the plane ``z = plane_z_mm`` of the element frame (normal local +Z) with one opening; the component's (or
+    a compound member's) pose places the frame.
 
     The opening is exactly one of ``opening_radius_mm`` (a circle: iris, pinhole) and ``opening_half_widths_mm`` (a
     rectangle along local X / Y: a slit), centred on the axis or at ``opening_center_mm``; ``opening_shape``
@@ -738,8 +738,6 @@ class ApertureStopModelV1(StrictContractModel):
 
     @model_validator(mode="after")
     def _consistent(self) -> ApertureStopModelV1:
-        if Decimal(self.plane_z_mm) != 0:
-            raise ValueError("an aperture stop lies in its frame's z = 0 plane: plane_z_mm is 0 (place the component at the plane)")
         if (self.opening_radius_mm is None) == (self.opening_half_widths_mm is None):
             raise ValueError("an aperture stop has exactly one of opening_radius_mm and opening_half_widths_mm")
         if (self.edge_radius_mm is None) == (self.edge_half_widths_mm is None):
@@ -784,8 +782,8 @@ class ApertureStopModelV1(StrictContractModel):
 
 
 class IdealThinLensModelV1(StrictContractModel):
-    """A paraxial ideal lens in the plane ``z = 0`` of the element frame (axis local +Z); the component's (or a compound
-    member's) pose places that plane, and ``plane_z_mm`` is ``0``.
+    """A paraxial ideal lens in the plane ``z = plane_z_mm`` of the element frame (axis local +Z); the component's (or a compound
+    member's) pose places the frame.
 
     Every ray is deflected as by a perfect lens of focal length ``focal_length_mm`` (negative: diverging) with no
     thickness, aberration or dispersion; ``transmittance`` is its power transmittance. The lens adds no optical-path
@@ -805,8 +803,6 @@ class IdealThinLensModelV1(StrictContractModel):
 
     @model_validator(mode="after")
     def _consistent(self) -> IdealThinLensModelV1:
-        if Decimal(self.plane_z_mm) != 0:
-            raise ValueError("an ideal thin lens lies in its frame's z = 0 plane: plane_z_mm is 0 (place the component at the plane)")
         if _decimal(self.focal_length_mm, "focal_length_mm") == 0:
             raise ValueError("focal_length_mm cannot be zero")
         if not _positive(self.clear_radius_mm, "clear_radius_mm") <= _positive(self.edge_radius_mm, "edge_radius_mm"):
@@ -897,8 +893,8 @@ def response_data_kind(evidence: ResponseEvidenceV1 | None) -> ResponseDataKind:
 
 
 class TabulatedThinLensModelV1(OmitAbsentFields, StrictContractModel):
-    """A thin focusing element in the plane ``z = 0`` of the element frame (axis local +Z) whose response is a table:
-    the component's (or a compound member's) pose places that plane, and ``plane_z_mm`` is ``0``.
+    """A thin focusing element in the plane ``z = plane_z_mm`` of the element frame (axis local +Z) whose response is a table:
+    the component's (or a compound member's) pose places the frame.
 
     ``rows`` (strictly increasing ``wavelength_nm``) give the focal length and the delivered power fraction per
     wavelength. Between rows the focal length follows ``focal_interpolation`` (``LINEAR_IN_OPTICAL_POWER``: the optical
@@ -940,8 +936,6 @@ class TabulatedThinLensModelV1(OmitAbsentFields, StrictContractModel):
 
     @model_validator(mode="after")
     def _consistent(self) -> TabulatedThinLensModelV1:
-        if Decimal(self.plane_z_mm) != 0:
-            raise ValueError("a tabulated thin lens lies in its frame's z = 0 plane: plane_z_mm is 0 (place the component at the plane)")
         wavelengths = [Decimal(row.wavelength_nm) for row in self.rows]
         if any(b <= a for a, b in zip(wavelengths, wavelengths[1:])):
             raise ValueError("rows must be ordered by strictly increasing wavelength_nm")
@@ -1000,8 +994,8 @@ class FaradayResponseRowV1(StrictContractModel):
 
 
 class FaradayRotatorModelV1(OmitAbsentFields, StrictContractModel):
-    """A thin nonreciprocal polarization rotator in the plane ``z = 0`` of the element frame: the component's (or a compound
-    member's) pose places that plane and the field axis local +Z, and ``plane_z_mm`` is ``0``.
+    """A thin nonreciprocal polarization rotator in the plane ``z = plane_z_mm`` of the element frame: the component's (or a compound
+    member's) pose places the frame and the field axis local +Z.
 
     Rotation sense: the field vector turns by ``theta(lambda)`` right-handed about local +Z whichever way the light travels.
     In a ray's right-handed transverse basis ``(e1, e2)`` with ``e1 x e2 = d`` the Jones matrix is
@@ -1042,8 +1036,6 @@ class FaradayRotatorModelV1(OmitAbsentFields, StrictContractModel):
 
     @model_validator(mode="after")
     def _consistent(self) -> FaradayRotatorModelV1:
-        if Decimal(self.plane_z_mm) != 0:
-            raise ValueError("a Faraday rotator lies in its frame's z = 0 plane: plane_z_mm is 0 (place the component at the plane)")
         wavelengths = [Decimal(row.wavelength_nm) for row in self.rows]
         if any(b <= a for a, b in zip(wavelengths, wavelengths[1:])):
             raise ValueError("rows must be ordered by strictly increasing wavelength_nm")
@@ -1191,8 +1183,7 @@ class GratingOrderResponseV1(StrictContractModel):
 
 
 class DiffractionGratingModelV1(StrictContractModel):
-    """A thin periodic plane in ``z = 0`` of the element frame; the component's (or a compound member's) pose places it, and
-    ``plane_z_mm`` is ``0``. ``REFLECTION``: local +Z is the outward normal of the ruled face, light arrives from the +Z
+    """A thin periodic plane in ``z = plane_z_mm`` of the element frame. ``REFLECTION``: local +Z is the outward normal of the ruled face, light arrives from the +Z
     side and light from the -Z side is blocked. ``TRANSMISSION``: local +Z is the axis; light may cross either way and a
     response table holds for light travelling along +Z.
 
@@ -1241,8 +1232,6 @@ class DiffractionGratingModelV1(StrictContractModel):
 
     @model_validator(mode="after")
     def _consistent(self) -> DiffractionGratingModelV1:
-        if Decimal(self.plane_z_mm) != 0:
-            raise ValueError("a diffraction grating lies in its frame's z = 0 plane: plane_z_mm is 0 (place the component at the plane)")
         if (self.period_nm is None) == (self.line_density_per_mm is None):
             raise ValueError("a diffraction grating has exactly one of period_nm and line_density_per_mm")
         _positive(self.period_nm if self.period_nm is not None else self.line_density_per_mm, "the period")  # type: ignore[arg-type]
@@ -1750,7 +1739,7 @@ class ProjectOpticalModelV1(StrictContractModel):
 
     ``model``: the physics (see the module docstring). ``frame``: the element frame, with the catalog's conventions
     (``OpticalFrameV1``); absent, it follows from the model (a transmissive element with its first vertex at the
-    origin; a reflector placed by its coated face; a polarization or neutral-density element at its plane).
+    origin, a reflector at its coated face, or MODEL_ORIGIN for offset surfaces).
     APERTURE_STOP, IDEAL_THIN_LENS, TABULATED_THIN_LENS, FARADAY_ROTATOR and COMPOUND models have a fixed frame and no
     ``frame``; a DIFFRACTION_GRATING's follows from its mode, and it states one only to name its ports (the designed order's
     exit, an ``APERTURE_CENTER`` frame with ``reference_axis`` ``PORTS``). A MODULATOR's frame is its active-face frame;
@@ -1989,7 +1978,7 @@ def _rod_in_sequence(model: ProjectOpticalModelV1, physics: SurfaceSequenceModel
         if face.is_plane:
             sags.append((Decimal(0), Decimal(0)))
             continue
-        if (face.aspheric_coefficients is not None or face.is_cylindrical or face.is_axicon or face.sag is not None
+        if (face.aspheric_coefficients is not None or face.odd_aspheric_coefficients is not None or face.is_cylindrical or face.is_axicon or face.sag is not None
                 or face.radius_mm is None):
             raise ValueError(f"model {model.model_id}: surface {face.surface_id} bounds the gradient-index medium {material_id} and is "
                              "not a plane, sphere or conic: a curved end face of a gradient-index rod has no aspheric, cylindrical, "

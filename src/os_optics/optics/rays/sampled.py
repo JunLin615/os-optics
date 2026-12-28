@@ -16,9 +16,8 @@ ray being traced stops, the samples not launched yet are not launched, and their
 ``PATH_LIMIT`` with one ``MAX_PATHS`` issue: nothing is dropped from the budget and the estimates stay relative to the
 emitted power (``SampledLine.launched`` says how many rays stand behind them).
 
-A ray reflected by an interface whose reflection the trace does not follow leaves the model as for a beam (the ledger's
-``UNTRACED_REFLECTION``), but no probe follows it per sample: ``validation/sampled_light.py`` states that light as not
-followed on every plane.
+For each untraced reflection or mirror transmission, the line keeps one enclosing ball and direction cone per surface
+and medium (``SampledBranch``). The reach search can then follow them together without retaining one packet per ray.
 
 Model scope: the rays kept as whole paths are a display, so what the validity check (``local/validity.py``) needs of every ray is kept here
 in a compact form (``SampledScope``), outside the result: per surface, the range of angles the rays met it at; where rays stopped for want of
@@ -36,6 +35,7 @@ not followed (``optics/rays/scatter.py``: one scatter per traced beam).
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass, field
 
 import numpy as np
@@ -53,6 +53,7 @@ from .decisions import counts_on_active_area
 from .emitter_samples import EmitterSamples, global_samples
 from .hits import SurfaceHit
 from .path_ids import root_path_id
+from .records import SINK_UNTRACED_REFLECTION, SINK_UNTRACED_TRANSMISSION
 from .scheduler import TraceScheduler
 from .tracer import (
     DETECTED,
@@ -104,6 +105,22 @@ class SampledRows:
 
 
 @dataclass
+class SampledBranch:
+    """Rays a surface sends along an untraced branch. Bound their positions and unit directions about the first ray."""
+
+    position: np.ndarray
+    direction: np.ndarray
+    radius_mm: float = 0.0
+    chord: float = 0.0
+    power_W: float = 0.0
+
+    def add(self, position: np.ndarray, direction: np.ndarray, power_W: float) -> None:
+        self.radius_mm = max(self.radius_mm, math.dist(self.position, position))
+        self.chord = max(self.chord, math.dist(self.direction, direction))
+        self.power_W += float(power_W)
+
+
+@dataclass
 class SampledLine:
     """One spectral line of one emitter as it was sampled."""
 
@@ -117,6 +134,8 @@ class SampledLine:
     seed: int
     launched: int = 0
     medium_unknown: bool = False
+    # (surface id, kind, medium) -> untraced rays
+    branches: dict[tuple[str, str, str], SampledBranch] = field(default_factory=dict)
 
 
 @dataclass
@@ -195,7 +214,8 @@ class SampleTracer(Tracer):
 
     def __init__(self, scene: Scene, library: MaterialLibrary, cfg: NumericalConfig, *, recorder: TraceObserver | None = None,
                  quad_rule=None) -> None:
-        super().__init__(scene, library, cfg, include_pupil=False, recorder=None, quad_rule=quad_rule)
+        # Gather directions even for weak branches. Their sum, over all the rays, can be significant.
+        super().__init__(scene, library, cfg, include_pupil=False, recorder=None, quad_rule=quad_rule, keep_faint=True)
         self._display_recorder = recorder
         self.sampled = SampledTrace()
         declared = sum(e.sample_count * len(e.spectrum) for e in scene.emitters)
@@ -491,8 +511,16 @@ class SampleTracer(Tracer):
     def _geometry_orders(self) -> bool:
         return False
 
-    def _branch(self, *_args, **_kwargs) -> None:
-        return None
+    def _branch(self, pk: _Packet, kind: str, surf: SurfaceG, direction, gstate, power_W: float, **_kwargs) -> None:
+        if self._line is None or pk.power_bound_W is not None or power_W <= 0.0 or self._geometric_pupil:
+            return
+        if kind not in (SINK_UNTRACED_REFLECTION, SINK_UNTRACED_TRANSMISSION):
+            return
+        key = (surf.surface_id, kind, pk.medium)
+        branch = self._line.branches.get(key)
+        if branch is None:
+            branch = self._line.branches[key] = SampledBranch(pk.o[0].copy(), direction.copy())
+        branch.add(pk.o[0], direction, power_W)
 
     def _leave_out(self, pk: _Packet, power_W: float) -> None:
         return None

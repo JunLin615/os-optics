@@ -124,20 +124,22 @@ def scientific_projection(result: ValidationResult, scope_issues=()) -> Simulati
                                     ("not_applicable", "NOT_APPLICABLE"))}}
     observations = []
     for o in result.observations:
-        codes = {i.code for i in scope if o.observation_id in i.affected_observation_ids}
+        findings = [i for i in scope if o.observation_id in i.affected_observation_ids]
+        codes = {i.code for i in findings}
+        outside = any(not i.held_design_point for i in findings)
         # (NOT_COMPUTED -- an evaluation without the plane bounds -- is the Engine's own state: a record is made of complete
         # runs only, and the results read it from the Engine result: results/model.py _quantity_state)
         state = None if o.quantity_state in (None, QuantityState.NOT_COMPUTED) else o.quantity_state.value
         quantity = dict(
             observation_id=o.observation_id,
-            quantity_state="OUT_OF_MODEL_SCOPE" if codes else state,
+            quantity_state="OUT_OF_MODEL_SCOPE" if outside else state,
             total_power_W=o.total_power_W, power_complete=o.power_complete, untraced_power_W=o.untraced_power_W,
             **({"power_upper_bound_W": o.power_upper_bound_W} if "power_upper_bound_W" in o.model_fields_set else {}),
             # (the record states a lower bound beside a value only: a dark plane's interval is its null value and its upper bound)
             **({"power_lower_bound_W": o.power_lower_bound_W}
-               if o.power_lower_bound_W is not None and o.total_power_W is not None and not codes else {}),
+               if o.power_lower_bound_W is not None and o.total_power_W is not None and not outside else {}),
             **({"power_sampling_resolution_W": o.power_sampling_resolution_W}
-               if o.power_sampling_resolution_W is not None and not codes else {}),
+               if o.power_sampling_resolution_W is not None and not outside else {}),
             issue_codes=tuple(sorted(codes | {i.code.value for i in result.issues if i.location == f"observation:{o.observation_id}"})))
         # (a plane whose bounds did not run states no untraced power -- null, which the record's contract does not hold: such
         # a summary is read by the results, never recorded)

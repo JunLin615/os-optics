@@ -121,6 +121,9 @@ class LightCells:
     met: Meeting | None = None
     back: Array | None = None
     on_start: bool = False
+    # A cell entered whole as possibly leaving the path already bounds its downstream light.
+    # Replace the mask on each leg so reflected and transmitted children can share it at birth.
+    counted: Mask | None = None
 
     @property
     def total_W(self) -> float:
@@ -128,7 +131,8 @@ class LightCells:
 
     def rows(self, keep: Mask) -> LightCells:
         return LightCells(self.o[keep], self.d[keep], self.a[keep], self.b[keep], self.power_W[keep], self.share[keep], self.start,
-                          back=None if self.back is None else self.back[keep], on_start=self.on_start)
+                          back=None if self.back is None else self.back[keep], on_start=self.on_start,
+                          counted=None if self.counted is None else self.counted[keep])
 
     def hull(self) -> LightCells:
         """One wide cell about the first row that holds the rays of all of them."""
@@ -143,6 +147,7 @@ class LightCells:
         self.power_W, self.share = self.power_W[rows], self.share[rows]
         self.met = None if self.met is None else self.met.rows(rows)
         self.back = None if self.back is None else self.back[rows]
+        self.counted = None if self.counted is None else self.counted[rows]
 
 
 def whole(power_W: float) -> LightCells:
@@ -210,7 +215,7 @@ def bending(surf: SurfaceG) -> float:
     if surf.freeform is not None or surf.linear != 0.0:
         return math.inf
     rho = min(_reach(surf), domain_radius(surf))
-    if surf.curvature == 0.0 and not surf.coefficients:
+    if surf.curvature == 0.0 and not surf.coefficients and not surf.odd_coefficients:
         return 0.0
     if not math.isfinite(rho):
         return math.inf
@@ -220,6 +225,10 @@ def bending(surf: SurfaceG) -> float:
     terms = [abs(surf.curvature) / (root2 * math.sqrt(root2))]
     power, scale = 4, rho * rho
     for coefficient in surf.coefficients:
+        terms.append(abs(coefficient) * power * (power - 1) * scale)
+        power, scale = power + 2, scale * rho * rho
+    power, scale = 3, rho
+    for coefficient in surf.odd_coefficients:
         terms.append(abs(coefficient) * power * (power - 1) * scale)
         power, scale = power + 2, scale * rho * rho
     return correctly_rounded_sum(terms)
@@ -517,7 +526,7 @@ def coefficients(met: Meeting, b: Array, surf: SurfaceG, side: int, n1: float, n
 
 def _behind(cells: LightCells, met: Meeting, surf: SurfaceG, d: Array, b: Array) -> LightCells:
     back = _advance(_angle(d, met.normal), np.where(met.placed, met.e, 0.0), bending(surf))
-    return LightCells(met.point, d, met.e, b, cells.power_W, cells.share, surf, back=back, on_start=True)
+    return LightCells(met.point, d, met.e, b, cells.power_W, cells.share, surf, back=back, on_start=True, counted=cells.counted)
 
 
 def reflected(cells: LightCells, met: Meeting, surf: SurfaceG, cfg: NumericalConfig) -> LightCells:

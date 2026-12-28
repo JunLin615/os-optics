@@ -347,6 +347,7 @@ class _Face:
         poly = np.zeros(ORDERS)
         if s.geometry == "sag":
             poly[2] = radial_quadratic(s) or 0.0
+            poly[3:3 + 2 * len(s.odd_coefficients):2] = s.odd_coefficients
             poly[4:4 + 2 * len(s.coefficients):2] = s.coefficients
         self.profile = _Radial(poly, ((curvature, self.kappa),) if curvature else ())
         support = support_of(s)
@@ -362,7 +363,7 @@ class _Face:
                           (len(s.coefficients) > (ORDERS - 4 + 1) // 2, "more even-asphere terms than A18")):
             if bad:
                 return f"{what} is not a conic or even-asphere surface of revolution"
-        numbers = (*_vertex(s), *s.normal, s.radius, s.curvature, s.conic, *s.coefficients, s.aperture.p1)
+        numbers = (*_vertex(s), *s.normal, s.radius, s.curvature, s.conic, *s.coefficients, *s.odd_coefficients, s.aperture.p1)
         if not all(map(math.isfinite, numbers)):
             return "the prescription holds a number that is not finite"
         if s.interaction.kind not in ("refract", "aperture_stop"):
@@ -1009,8 +1010,9 @@ def _validity(face: _Face) -> Json:
     if face.stop:
         return {**out, "status": "VALID"}
     a2 = float(face.profile.poly[2])
-    out.update(vertex_curvature_per_mm=face.curvature + 2.0 * a2, conic=face.conic, polynomial_terms=len(s.coefficients) + (a2 != 0.0),
-               highest_order=2 * len(s.coefficients) + 2 if s.coefficients else 2 if face.curvature or a2 else 0,
+    out.update(vertex_curvature_per_mm=face.curvature + 2.0 * a2, conic=face.conic, polynomial_terms=len(s.coefficients) + len(s.odd_coefficients) + (a2 != 0.0),
+               highest_order=max(2 * len(s.coefficients) + 2 if s.coefficients else 2 if face.curvature or a2 else 0,
+                                 2 * len(s.odd_coefficients) + 1 if s.odd_coefficients else 0),
                domain_radius_mm=_number(face.domain))
     reasons: list[str] = []
     steepest: Json = {}

@@ -388,7 +388,7 @@ def test_coatings_and_extra_components_are_reported(projects):
 
 
 def test_capabilities_and_json_api(projects):
-    assert json_api.capabilities()["prescription_write_formats"] == list(WRITE_FORMATS) == ["zemax-zmx/1", "surface-table-json/1", "codev-seq/1", "csv-surface-table/1"]
+    assert json_api.capabilities()["prescription_write_formats"] == list(WRITE_FORMATS) == ["zemax-zmx/1", "surface-table-json/1", "codev-seq/1", "csv-surface-table/1", "zemax-agf/1"]
     p0, _ = projects["5000548a"]
     refused = json_api.export_prescription(p0.payload(), {"format": "zmx", "colour": "red"})
     assert refused["ok"] is False and refused["error"]["code"] == "PRESCRIPTION_EXPORT_INVALID"
@@ -825,3 +825,30 @@ def test_the_cli_refuses_outputs_that_would_overwrite_each_other_or_an_input(pro
                  "--catalog", str(catalog)]) == 64
     assert "name the same file" in capsys.readouterr().err
     assert {p: p.read_bytes() for p in tmp_path.iterdir() if p.is_file()} == before
+
+
+def test_placed_table_follows_the_keck_ray_and_keeps_the_annulus(microscope):
+    keck = read_prescription_project(FIXTURES / "Keck_f13.zmx", catalog=microscope)
+    data = keck.payload()
+    data["components"].reverse()
+    result = export_prescription(data, format="surface-table-json")
+    assert result.ok, result.report["entries"]
+    rows = json.loads(result.text)["surfaces"]
+    assert [s["element"] for s in rows] == ["M1", "M2"]
+    assert [s["kind"] for s in rows] == ["REFLECTIVE", "REFLECTIVE"]
+    assert rows[0]["stop"] and not rows[1]["stop"]
+    assert rows[0]["holes"][0]["radius_mm"] == "1000"
+    assert rows[0]["pose"]["quaternion_wxyz"] == [0, 0, 1, 0]
+    assert Decimal(rows[0]["thickness_mm"]) == Decimal("-15394.985")
+    assert result.table.image_pose["position_mm"] == [0, 0, 20000.019428058]
+    data["components"] = [c for c in data["components"] if not c.get("source_model")]
+    assert _refused(export_prescription(data, format="surface-table-json"), "ORDER_UNPROVEN")[0]["where"]
+
+
+def test_table_keeps_displaced_element_and_located_stop(projects):
+    p0, _ = projects["5000548a"]
+    data = _edited(p0, lambda d: _component(d, "L2")["nominal_pose"]["position_mm"].__setitem__(0, 0.05))
+    result = export_prescription(data, format="surface-table-json")
+    assert result.ok, result.report["entries"]
+    assert result.table.stop_index == extract_surface_table(p0)[0].stop_index
+    assert all(Decimal(s.pose["position_mm"][0]) == Decimal("0.05") for s in result.table.surfaces if s.element == "L2")

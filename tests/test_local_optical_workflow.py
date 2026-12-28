@@ -721,7 +721,7 @@ def test_inputs_the_simulation_does_not_read_are_passed_over_and_listed(referenc
     write_run_artifacts(run, tmp_path / "run")
     assert verify_run_artifacts(tmp_path / "run") == ()
     manifest = _json.loads((tmp_path / "run" / "manifest.json").read_text(encoding="utf-8"))
-    assert manifest["inputs_not_simulated"] == listed
+    assert manifest["schema_version"] == "1.3" and manifest["inputs_not_simulated"] == listed
     write_run_artifacts(reference_run, tmp_path / "reference")
     assert "inputs_not_simulated" not in _json.loads((tmp_path / "reference" / "manifest.json").read_text(encoding="utf-8"))
 

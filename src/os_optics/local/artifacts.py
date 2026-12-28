@@ -109,8 +109,9 @@ LOCAL_VALIDATION_FILE = "local_validation.json"
 RUN_MANIFEST_SCHEMA = "opensci.local_run"
 # 1.2: ``engine_run.engine_package``, the distribution that produced the run (``os-optics``; the record's
 # ``runtime.engine_package``). A 1.1 directory (os-optics 0.10.0 / 0.11.0) has none and still verifies.
-RUN_MANIFEST_VERSION = "1.2"
-RUN_MANIFEST_READ_VERSIONS = ("1.1", RUN_MANIFEST_VERSION)
+# 1.3: optional inputs_not_simulated lists unused Project inputs.
+RUN_MANIFEST_VERSION = "1.3"
+RUN_MANIFEST_READ_VERSIONS = ("1.1", "1.2", RUN_MANIFEST_VERSION)
 RAY_DATA_ROLE = "ray_data"
 #: The record of a run that stopped before it completed (``StoppedRun``), written into the directory the run was given:
 #: beside an earlier run there, which stays as it was, or alone.
@@ -280,8 +281,8 @@ def ray_data_problems(ray_data: Any, result: ValidationResult) -> tuple[str, ...
 
     if not isinstance(ray_data, dict):
         return ("the ray data is not a JSON object",)
-    if ray_data.get("schema") != RAY_DATA_SCHEMA or ray_data.get("schema_version") != RAY_PATHS_VERSION:
-        return (f"the ray data is not an {RAY_DATA_SCHEMA} {RAY_PATHS_VERSION} document",)
+    if ray_data.get("schema") != RAY_DATA_SCHEMA or ray_data.get("schema_version") not in ("2.0", RAY_PATHS_VERSION):
+        return (f"the ray data is not an {RAY_DATA_SCHEMA} 2.0 or {RAY_PATHS_VERSION} document",)
     manifest = result.manifest
     problems = []
     if manifest is None:

@@ -97,7 +97,7 @@ from __future__ import annotations
 import math
 from typing import Annotated, Any, Literal
 
-from pydantic import Discriminator, Field, Tag, model_validator
+from pydantic import Discriminator, Field, Tag, ValidationInfo, field_validator, model_validator
 
 from ..base import StrictContractModel
 from ..common.identifiers import OpenSciId
@@ -424,6 +424,9 @@ class GaussianBeamSourceV1(StrictContractModel):
     spectral_density: SpectralDensityV1 | None = Field(
         None, description="A continuous spectrum (a density shape over a band, traced as quadrature lines), instead of "
         "wavelength_nm or spectral_lines; power_w is then the power within its band and the coherence follows from it.")
+    point_pupil_sine: float | None = Field(None, gt=0, lt=1, description=(
+        "Sine of the half-angle of a geometric cone from the source origin about its local +Z. "
+        "Replaces Gaussian pupil sampling and takes Gaussian quantities out of scope."))
     waist_radius_mm: float = Field(gt=0, description="1/e^2 intensity radius along local +X, in mm (not the diameter).")
     waist_radius_y_mm: float | None = Field(None, gt=0, description="1/e^2 radius along local +Y; omitted means equal to waist_radius_mm.")
     waist_position_mm: float = Field(description="Signed waist position along local +Z from the local origin, in mm (positive = downstream).")
@@ -1166,6 +1169,17 @@ class FluorescenceSourceV1(StrictContractModel):
         description="ISOTROPIC: uniform intensity over the whole sphere. LAMBERTIAN: uniform radiance over the hemisphere "
         "around local +Z.")
     sampling: EmitterSamplingV1 = Field(description="Rays per emission line and the shift of their sequence.")
+
+    @field_validator("absorbed_fraction")
+    @classmethod
+    def _absorption_once(cls, value: float | None, info: ValidationInfo) -> float | None:
+        """A consistent second statement is redundant. Compare at the precision of the two float evaluations."""
+        absorbance = info.data.get("absorbance")
+        if value is not None and absorbance is not None:
+            expected = -math.expm1(-absorbance * math.log(10.0))
+            if abs(value - expected) <= 4 * math.ulp(expected):
+                return None
+        return value
 
     @model_validator(mode="after")
     def _consistent(self) -> FluorescenceSourceV1:

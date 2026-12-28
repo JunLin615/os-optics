@@ -1,5 +1,5 @@
 """``os-optics project import-prescription``: a lens prescription file -> Project-native optical models;
-``os-optics project export-prescription``: a coaxial Project -> a sequential prescription file and its export report.
+``os-optics project export-prescription``: a Project -> a sequential prescription file and its export report.
 
 Prints the import as JSON (``os_optics.prescription.api``): the ``COMPOUND`` unit and its member models, the
 materials and coatings they use, the suggested component and the import report. With ``--into PROJECT.json`` the import
@@ -55,10 +55,10 @@ def register_project(project_commands: argparse._SubParsersAction) -> None:
 
 
 EXPORT_DESCRIPTION = (
-    "Write a coaxial Project's optics as a sequential prescription file: zmx (zemax-zmx/1, a documented subset of the .zmx "
+    "Write a Project's optics as a sequential prescription file: zmx (zemax-zmx/1, a documented subset of the .zmx "
     "text format), seq (codev-seq/1, a documented subset of the CODE V-style .seq text format), csv (csv-surface-table/1, "
     "the engine's own CSV surface table, which states the optics without fields, wavelengths or system aperture) or "
-    "surface-table-json (the ordered surface table, opensci.surface_table version 1). The report says, per feature, EXACT, "
+    "surface-table-json (ordered rows including placed optics), agf (the table's glasses). The report says, per feature, EXACT, "
     "DEGRADED (a valid approximation and its consequence) or REFUSED (the file would change the optics: nothing is "
     "written), with a stable code. A .zmx, .seq or .csv file is opened again with the engine's own reader for that format "
     "(not an independent program) and every difference is reported."
@@ -72,7 +72,7 @@ def register_export(project_commands: argparse._SubParsersAction) -> None:
     from .prescription.zmx_writer import GLASS_MODES
 
     command = project_commands.add_parser(
-        "export-prescription", help="write a coaxial Project's optics as a sequential prescription (.zmx or .seq subset, CSV or JSON surface table)",
+        "export-prescription", help="write a Project's optics as a sequential prescription (.zmx or .seq subset, CSV or JSON surface table, AGF glasses)",
         description=EXPORT_DESCRIPTION,
         epilog="exit codes: 0 = written (the report may say DEGRADED), 65 = refused (the report on stdout, no file written), "
                "64 = usage error / unreadable or unwritable file")

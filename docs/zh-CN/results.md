@@ -116,6 +116,12 @@ os-optics results freshness run --project project.json
 针对单束光或一对光束的目标读取穿过透镜的光；若要读取透镜旁边的光，请指定其 `path_id`（光束对用 `path_id_a` 或 `path_id_b`）。
 `power_W` 和 `coherent_power_W` 目标则计入两束光。
 
+在 `ray_data.json` 中查找 `branch_kind` 为 `BESIDE` 的路径。`branch_surface_id` 标出它绕过的面。
+在完整记录中，可用该路径的 `parent_path_id` 和每条瞳面采样光线的 `ray_index` 匹配父路径中
+标记为 `NOT_FOLLOWED` 的光线。该标记仅表示父路径停止追迹，子路径继续追迹同一条采样光线。
+子路径的轴线仅作参考，因此每一步的 `chief.physical` 均为 `false`。统计表面入射光时请跳过这些点。
+旧版记录可能缺少分支信息和主光线标记。
+
 同一束光可能在多段光路上分别贡献上界。即使观测面吸收光，这些上界的合计也可能超过输入功率。
 请勿将诊断值与 `total_power_W` 相加或当作损耗。核对能量守恒请看 `results power-budget`。
 判断观测面功率时请看 `quantity_state` 和给出的上下界。功率超出模型范围，或
@@ -148,6 +154,9 @@ JSON 摘要在 `exit_contract` 中注明所用规则。无法修改命令行的�
 | `requirements`（默认） | 计算完成，所有已声明目标均为 `MET`（或未声明目标） | 有目标为 `UNMET` | 有目标为 `INDETERMINATE` 或 `NOT_APPLICABLE` | 计算未完成（`PARTIAL` 或 `FAILED`） |
 | `aggregate` | `PASS`、`WARNING` 或 `NOT_APPLICABLE` | `FAIL` | `UNKNOWN` | `OUT_OF_MODEL_SCOPE` |
 | `execution` | 计算完成 | 部分完成或失败 | | |
+
+如果一条光束谱线出现算术错误，引擎可保留其他谱线的结果，并报告 `PARTIAL` 和 `NUMERICAL_FAILURE`。
+被舍弃谱线的全部功率计入 `SOURCE_NOT_TRACED`，仍可能到达探测器。
 
 回返光分析达到 Project `compute_budget` 中的 `max_return_analysis_work` 时，运行报告
 `RETURN_ANALYSIS_BUDGET`：依赖该分析的上界保持 `UNKNOWN`，运行为 `PARTIAL`，因此在
@@ -205,6 +214,12 @@ os-optics view run --write-html view.html
 os-optics view run --snapshot shots
 ```
 
+若只需显示光束路径及其在观测面上的光斑，可运行
+`os-optics project evaluate project.json --outputs primary_view --scene-out preview.json`。
+场景标有 `beam_scope: PRIMARY_ONLY`，不追迹扩展光源或散射光。若设计中只有扩展光源，预览中就没有光束。
+选择 `view` 可包含采样光线。两种模式下，`--glb-out` 均使用常规导出网格。
+如需较小的屏幕显示文件，可向 `json_api.optical_scene_glb(scene)` 传入 `display=True`。
+
 浏览器查看器提供预设视角、元件选择、光束显隐和中英文标签。它跟随系统的浅色或深色外观，3D 场景也一起切换；在页面地址后加 `?theme=light` 或 `?theme=dark` 可指定其一。浅色场景中每条光束保留其波长的颜色，只在需要保持清晰可读时加深。**保存 PNG** 和 `--snapshot` 始终按运行本身的图像配色绘制，与页面当前的主题无关。截图输出包含正交视图 PNG、`scene_summary.json` 和图例。
 
 ### 保存和恢复相机视角
@@ -255,6 +270,11 @@ JSON 文档，包含各物理量的状态、区间和收敛依据、模型有效
 鬼像功率上界仅涵盖所选光束光源的谱线，不包括样品发射等扩展发光体的光。若运行中没有光束光源，
 默认请求返回 `GHOSTS_INVALID`（退出码 1）。若显式指定的视场或波长没有匹配任何光束谱线，
 文档会保留相应的视场诊断，并将 `completeness.proven` 设为 `false`，将 `unenumerated_power_upper_W` 设为 `null`。
+
+每条成像曲线的 JSON `scope` 都给出视场。声明系统孔径时，`field_reference` 为 `DESIGN_Z`。
+无限远物体的 `field_angle_deg` 为光束与 +Z 的夹角，有限距离物体的 `object_height_mm` 为物点到 Z 轴的径向距离。
+未声明系统孔径时，`SOURCE_AXIS` 表示相对于本次运行第一束光（`field_reference_source_id`）的夹角，
+该光束本身也可能离轴。夹角均无正负号。
 
 要查看 50 或 100 线对/毫米处的 MTF，可在 `results imaging` 后加 `--format text`。
 每个通过 `values_ref` 引用数组的物理量占一行，显示状态和采样点数。MTF 和 OTF 曲线还显示频率范围，
@@ -310,11 +330,13 @@ JSON 文档，包含各物理量的状态、区间和收敛依据、模型有效
 该选项也适用于含反射镜的系统和运行中的各光束，这些情形不在[传感器成像分析](sensor-imaging.md)的范围内。
 
 若扫描视场时只需要少数几个频率的 MTF，可加入 `"mtf_only": true`，例如
-`{"mtf_only": true, "frequencies_cyc_per_mm": [10, 30, 50]}`。此时不计算点扩散函数分布图，
-MTF 与完整分析一样由光瞳点对求得，因此曲线数值相同。斯特列尔比和环围能量半径为 `NOT_COMPUTED`。
-该选项适用于单色分析，也可与 `"polychromatic": true` 同用，但不能与 `include_psf_map` 或 `polychromatic_psf` 同用。
-没有分布图时，高于分布图奈奎斯特频率的样本不再为 `null`；完整分析仅因分布图相对光线间距过宽而判为
-`PUPIL_UNDERSAMPLED` 的视场，也能给出 MTF。
+`{"mtf_only": true, "frequencies_cyc_per_mm": [10, 30, 50]}`。该选项要求 `"diffraction": true`，并且拒绝将 `include_psf_map` 或 `polychromatic_psf` 设为 true。
+它适用于单色分析，也可与 `"polychromatic": true` 同用。斯特列尔比和环围能量半径为 `NOT_COMPUTED`。
+
+对于各视场的每条谱线，若所有采样网格上都有平滑的光瞳映射，分析便直接由光瞳点对计算 MTF，
+跳过点扩散函数分布图，因此频率不受分布图的奈奎斯特频率和窗口大小限制。
+若任一网格上没有平滑的光瞳映射，分析仍会在内部生成仅用于计算 MTF 的分布图。
+此时高于奈奎斯特频率的样本仍为 `null`，该视场也仍可能返回 `PUPIL_UNDERSAMPLED`。
 
 若要按实际透过系统的光量为各谱线加权，可加入 `"spectral_normalization": "TRANSMITTED_FLUX"`。
 此时权重表示单位面积上的入射功率，再乘以该谱线的透射直流量，其中计入每条光线经过的镀膜、界面和材料体吸收。
@@ -346,6 +368,13 @@ MTF 与完整分析一样由光瞳点对求得，因此曲线数值相同。斯�
 对光栅，`results grating-orders` 给出追迹得到的各衍射级次方向。对晶体、空间光调制器或透射图，
 可用 `results rays` 查看投影后的光线。梯度折射率棒内的两轴发生耦合时，
 高斯模型没有可替代的算法。仍可查看已记录的观测面交点处的主光线和光瞳采样光线。
+
+对于有限距离的点物，在 `GAUSSIAN_BEAM` 光源模型中加入 `"point_pupil_sine": 0.4`。
+该值为物方 NA 除以物方介质折射率，须大于零且小于一。光线从光源原点沿局部 +Z 轴周围的锥内发出，
+包括边缘光线。Project 保留高斯束腰参数，但它们不决定光锥，高斯状态也不再有效。
+用 `results rays` 查看到达的光线。`launch_offset_x` 和 `launch_offset_y` 分别为横向方向余弦除以所声明的正弦值。
+光线在此坐标系下按等面积环带采样，每环取外缘。增加环数和方位采样数可检查截光结果。
+成像分析默认重新追迹整个光锥。要缩小光锥，可用 `launch_radius_beam_radii` 指定正弦半径的比例，上限为一。
 
 ```bash
 os-optics results geometric-psf run-focus --monitor focal_plane --source-id SRC \

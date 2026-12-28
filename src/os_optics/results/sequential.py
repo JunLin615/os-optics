@@ -100,7 +100,8 @@ def _profile_table(face: SurfaceG, radius: float) -> tuple[Array, float, tuple[f
     r = step * np.arange(_SLOPE_CELLS + 1)
     s = r * r
     root, ok = sqrt_term(face, s)
-    size = replace(face, coefficients=tuple(map(abs, face.coefficients)), curvature=0.0)
+    size = replace(face, coefficients=tuple(map(abs, face.coefficients)),
+                   odd_coefficients=tuple(map(abs, face.odd_coefficients)), curvature=0.0)
     a2 = radial_quadratic(face) or 0.0
     with np.errstate(divide="ignore", invalid="ignore"):
         slope = np.abs(2.0 * r * sg.sag_ds(face, s, root))
@@ -118,9 +119,12 @@ def _profile_table(face: SurfaceG, radius: float) -> tuple[Array, float, tuple[f
 
 
 def _polynomial_bend(face: SurfaceG, r: Array) -> Array:
-    """Second derivative of the even polynomial ``A4 r^4 + A6 r^6 + ...``."""
+    """Second derivative of the radial polynomial ``A3 r^3 + A4 r^4 + ...``."""
 
     total = np.zeros_like(r)
+    for k, a in enumerate(face.odd_coefficients):
+        order = 2 * k + 3
+        total += order * (order - 1) * a * r ** (order - 2)
     for k, a in enumerate(face.coefficients):
         order = 2 * k + 4
         total += order * (order - 1) * a * r ** (order - 2)
@@ -616,7 +620,7 @@ def _beside(extent: _Extent, p: Array, d: Array, z0: Array, speed: Array, end: A
 def _polynomial(face: SurfaceG) -> bool:
     """Has the profile terms beyond its conic, so that no closed form gives the intersection?"""
 
-    return bool(face.coefficients) or face.freeform is not None
+    return bool(face.coefficients or face.odd_coefficients) or face.freeform is not None
 
 
 def _unsolved(face: SurfaceG) -> int:
