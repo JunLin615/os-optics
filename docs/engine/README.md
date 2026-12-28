@@ -2361,8 +2361,11 @@ The plan check judges each chain's mount against the Project's nominal beam as d
 `assembly_plan/interfaces.py`): the beam visits of the context's beam axes give each optic's worst incidence and offset
 (`kernel.resolve._incidences`), and `kernel.resolve.oblique_status` judges the mount's bore there. A bore that clips the
 policy footprint gives `BEAM_CLIPPED_AT_INCIDENCE` (ERROR, the optic and its mount, with `incidence_deg`, `offset_mm`,
-`clearance_mm`, `max_incidence_deg` and `assumed_mount_facts`); one that passes only the lenient check on an unrecorded
-clear aperture gives `OBLIQUE_CLEARANCE_UNVERIFIED` (UNKNOWN). A cube and an optic the beam does not visit are not judged.
+`clearance_mm`, `max_incidence_deg` and `assumed_mount_facts`); a transmitted beam passing through a missing or
+`PREVIEW_ASSUMPTION` aperture gives `OBLIQUE_CLEARANCE_UNVERIFIED` (UNKNOWN), even on axis. When candidates
+deliver the same requested adjustments, prefer verified clearance, then a footprint passing on an estimated opening,
+then a centre line passing only the lenient check. That last case is also unverified for reflectors.
+A cube and an optic the beam does not visit are not judged.
 So a `set_hardware` swap to a mount that clips a fold mirror's beam is found at check time. A holder whose fork points at
 its fixing hole but whose slot does not reach it gives `RANGE_EXCEEDED` on the optic only with
 `placement.fixation.kept_on_move` (a `KEEP_HOLE` move recorded by `assembly_plan/ops.py`). With `set_fixation` or

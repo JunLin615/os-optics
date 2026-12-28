@@ -554,7 +554,8 @@ def test_a_mount_that_passes_the_oblique_beam_only_on_assumed_aperture_data_is_d
     """A Ø12.7 dichroic at 45 deg: a ring that seats the plate at its front face leaves 3.7 mm of bore wall behind it,
     which the transmitted beam passes only if the (unrecorded) clear aperture is near the optic size; a ring that holds
     the plate in its middle passes it on the conservative assumption. The middle-seated ring is chosen; alone, the
-    front-seated ring is still used (the centre line clears the optic-sized bore) with the assumption disclosed."""
+    front-seated ring is still used (the centre line clears the optic-sized bore). Both require disclosure.
+    Only a member with a recorded aperture can establish transmission."""
 
     small = optic("OS-OPT-TEST-FLT-DICHROIC-D12", "BEAMSPLITTER_PLATE", size=12.7, thickness=3.2, axial=(-3.2, 0.0))
     front_seated = mount("RING12F", "FIXED", size=12.7, centre=15.0, envelope=((-3.8, -8.9, 0.0), (3.8, 8.9, 23.9)), tmax=5.2, seat=3.1)
@@ -562,8 +563,23 @@ def test_a_mount_that_passes_the_oblique_beam_only_on_assumed_aperture_data_is_d
     dm = OpticRequest("DM1", small.optical_sku, "splitter", (0.0, 0.0, 0.0), look((-SQRT_HALF, SQRT_HALF, 0.0)), (), small)
     request = AssemblyResolutionRequestV2(optics=(dm,), externals=(source(),))
     both = resolve_assembly(request, catalog(mounts=(front_seated, mid_seated)))
-    assert chain(both, "DM1").mount == "OS-MECH-TEST-MOUNT-RING12M" and "c1.mount.oblique_beam_clearance" not in both.assumptions
+    assert chain(both, "DM1").mount == "OS-MECH-TEST-MOUNT-RING12M" and "c1.mount.oblique_beam_clearance" in both.assumptions
     assert {"mount": "OS-MECH-TEST-MOUNT-RING12F", "reason": "OBLIQUE_CLEARANCE_UNVERIFIED"} in chain(both, "DM1").rejected_mounts
+    # Give each synthetic member the same recorded opening. The front seat clips, the centred ring passes.
+    aperture = small.size_mm * ResolverPolicyV1().fallback_clear_aperture_ratio
+    clipped = renamed(front_seated, "OS-MECH-TEST-MOUNT-RING12C",
+                      holds=front_seated.holds.model_copy(update={"clear_aperture_mm": aperture}))
+    recorded = renamed(mid_seated, "OS-MECH-TEST-MOUNT-RING12R",
+                       holds=mid_seated.holds.model_copy(update={"clear_aperture_mm": aperture}))
+    thin = renamed(recorded, "OS-MECH-TEST-MOUNT-RING12T",
+                   holds=recorded.holds.model_copy(update={"thickness_max_mm": small.thickness_mm / 2}))
+    # A valid seat on one member and a valid thickness on the other do not form a usable mount.
+    refused = refusal_of(request, catalog(mounts=(clipped, thin)))
+    assert {r["mount"]: r["reason"] for r in refused.internal["rejected"]} == {
+        clipped.identity: "BEAM_CLIPPED_AT_INCIDENCE", thin.identity: "OPTIC_TOO_THICK"}
+    verified = resolve_assembly(request, catalog(mounts=(front_seated, mid_seated, recorded)))
+    assert chain(verified, "DM1").mount == recorded.identity
+    assert "c1.mount.oblique_beam_clearance" not in verified.assumptions
     alone = resolve_assembly(request, catalog(mounts=(front_seated,)))
     assert chain(alone, "DM1").mount == "OS-MECH-TEST-MOUNT-RING12F"
     assert "c1.mount.oblique_beam_clearance" in alone.assumptions

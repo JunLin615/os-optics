@@ -240,3 +240,19 @@ def test_an_oblique_clearance_on_an_assumed_aperture_is_unverified(tmp_path, dee
     assert [(f.item_ids, f.check.value, f.severity.value) for f in unverified] == [((mount.item_id, "opt-1"), "PLAN_INTERFACES", "UNKNOWN")]
     assert unverified[0].details["assumed_mount_facts"] == ["clear_aperture_mm"] and not finding(swapped, "BEAM_CLIPPED_AT_INCIDENCE")
     assert swapped.status.state.value == "INCOMPLETE"
+
+
+@pytest.mark.parametrize("aperture", [None, 22.0], ids=["missing", "preview"])
+def test_transmission_through_an_assumed_opening_cannot_make_a_plan_ready(tmp_path, aperture):
+    document = fixture_document()
+    for mount in document["identities"]:
+        if mount["kind"] == "MOUNT" and mount["holds"]["transmissive"]:
+            mount["holds"]["clear_aperture_mm"] = aperture
+            mount["basis"]["holds.clear_aperture_mm"] = "PREVIEW_ASSUMPTION"
+    path = tmp_path / "mechanical.json"
+    path.write_bytes(canonical_mechanical_bytes(seal_mechanical_document(document)))
+    plan = derive(tmp_path, mechanical=[str(path)])
+    unverified, = finding(plan.head, "OBLIQUE_CLEARANCE_UNVERIFIED")
+    assert unverified.details["assumed_mount_facts"] == ["clear_aperture_mm"]
+    assert unverified.severity.value == "UNKNOWN"
+    assert plan.head.status.state.value == "INCOMPLETE"

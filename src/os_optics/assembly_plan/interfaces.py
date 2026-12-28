@@ -361,8 +361,8 @@ def chain_incidences(chains: Iterable[ResolvedChain], context: Any) -> dict[str,
 def _oblique_findings(chains: list[ResolvedChain], context: Any) -> list[FindingV1]:
     """The mount's bore against the beam at the incidence the Project gives (the rule derive selects mounts by,
     ``kernel.resolve.oblique_status``): ``BEAM_CLIPPED_AT_INCIDENCE`` when it clips the beam footprint,
-    ``OBLIQUE_CLEARANCE_UNVERIFIED`` when only the lenient check passes on an unrecorded clear aperture. A cube is not
-    judged, as in the kernel."""
+    ``OBLIQUE_CLEARANCE_UNVERIFIED`` when a transmitted beam relies on an assumed aperture or only the
+    lenient check passes on an unrecorded opening. A cube is not judged, as in the kernel."""
 
     out: list[FindingV1] = []
     policy = context.kcatalog.policy

@@ -152,7 +152,7 @@ os-optics assembly plan check plan --mechanical mechanical.json --json
 
 每个修订版都记录写入时所做的检查。`os-optics assembly plan check PLAN` 用当前的 Engine 和你现有的目录重新检查，保持各修订版不变。用 `--out FILE` 保存检查结果。检查包括：
 
-- 逐条检查镜片的形状、尺寸、厚度和通光孔径。按选型时的光束入射角和偏移复核镜架内孔。遮挡光束时报告 `BEAM_CLIPPED_AT_INCIDENCE`，依赖假定孔径才能通过时报告 `OBLIQUE_CLEARANCE_UNVERIFIED`。
+- 逐条检查镜片的形状、尺寸、厚度和通光孔径。按选型时的光束入射角和偏移复核镜架内孔。遮挡光束时报告 `BEAM_CLIPPED_AT_INCIDENCE`，依赖假定孔径才能通过时报告 `OBLIQUE_CLEARANCE_UNVERIFIED`。对于透射光束，若镜架通光孔径缺失或标为 `PREVIEW_ASSUMPTION`，即使正入射也会报告此项。核实孔径足够之前，方案仍不完整。
 - 核对镜架与立杆螺纹、立杆与杆座直径、插入深度和对应高度，以及固定螺钉与面包板螺纹。
 - 固定孔须在相应叉槽内，孔不共用，声明的包络内没有零件。用 `KEEP_HOLE` 移动后，孔仍在槽中心线上但超出行程时，报告 `RANGE_EXCEEDED` 并给出光学元件叉槽行程的 `range_id`。用 `set_fixation` 选择超出叉槽行程的孔时，在杆座或叉夹上报告 `FIXATION_HOLE_INVALID`，原因为 `BEYOND_SLOT_TRAVEL`。
 - 放置：你自己放置的每个零件：本体（几何未知时为原点）低于面包板顶面（错误）；原点超出面包板（警告；光源可以放在其旁边）或高于硬件能达到的最高光束高度（警告）；

@@ -593,10 +593,12 @@ def oblique_clearance(optic: OpticRequest, mount: KMount, incidence: Incidence, 
 
 def oblique_status(optic: OpticRequest, mount: KMount, incidence: Incidence, policy: ResolverPolicyV1, *,
                    lens_flipped: bool = False) -> str:
-    """Screen the footprint. An assumed rotation bore cannot establish clearance, even on axis."""
+    """Screen the footprint. A transmitted beam needs an evidenced opening, even on axis."""
 
     if oblique_clearance(optic, mount, incidence, policy, flipped=lens_flipped) >= 0:
-        if mount.mount_kind is MountKindV1.ROTATION and oblique_basis(optic, mount, incidence):
+        assumed = oblique_basis(optic, mount, incidence)
+        if ((optic.mechanics.transmissive and "clear_aperture_mm" in assumed)
+                or (mount.mount_kind is MountKindV1.ROTATION and assumed)):
             return "UNVERIFIED"
         return "CLEAR"
     if mount.holds.clear_aperture_mm is None and oblique_clearance(optic, mount, incidence, policy, lenient=True) >= 0:
@@ -677,7 +679,7 @@ def rank_mounts(optic: _Optic, catalog: KernelCatalog,
     requested = [(d.axis, d.control) for d in optic.request.retained_dofs]
     ranked: list[tuple[tuple, KMount, list[str]]] = []
     rejected: list[dict[str, Any]] = []
-    unverified: set[str] = set()
+    clearance_rank: dict[str, int] = {}
     tol = catalog.policy.parallel_tolerance
     rotation = _mount_rotation(optic.axis_lab)
     pinned = optic.request.pins.mount if optic.request.pins is not None else None
@@ -716,11 +718,13 @@ def rank_mounts(optic: _Optic, catalog: KernelCatalog,
         key = (-len(delivered), _surplus(mount, optic.request), _evidence_rank(mount), mount.identity)
         if (incidence is not None and optic.request.mechanics.shape is not OpticShapeV1.CUBE
                 and oblique_status(optic.request, mount, incidence, catalog.policy, lens_flipped=lens_flipped) == "UNVERIFIED"):
-            unverified.add(mount.identity)
+            # Prefer a full footprint passing on the estimated aperture over a centre-line-only fallback.
+            clearance_rank[mount.identity] = 1 if oblique_clearance(
+                optic.request, mount, incidence, catalog.policy, flipped=lens_flipped) >= 0 else 2
             rejected.append({"mount": mount.identity, "reason": OBLIQUE_CLEARANCE_UNVERIFIED})
         ranked.append((key, mount, delivered))
     # a mount whose clearance at the incidence rests on an assumption comes after every clear one delivering as much
-    ranked.sort(key=lambda item: (item[0][0], item[1].identity in unverified, *item[0][1:-1], _bulk(item[1]), item[0][-1]))
+    ranked.sort(key=lambda item: (item[0][0], clearance_rank.get(item[1].identity, 0), *item[0][1:-1], _bulk(item[1]), item[0][-1]))
     return ranked, rejected
 
 
