@@ -839,7 +839,11 @@ skew, is exactly
   (its rays at `K` beam radii, beyond which its share past any line is negligible, from its waist's position and angle
   spread, followed in closed form), the same holds. Reference (`tests/test_gradient_index.py`, the ray equation integrated by
   RK4 over 12 000 rays sampled from the beam's Wigner distribution): the 0.02 mm beam tilted 0.5 rad in a 1 mm rod leaves
-  44 % through the side (the samples: 40 of 96), 0.49 rad 1.7 % (no sample; the envelope), 0.45 rad none (nothing flagged);
+  44 % through the side (the samples: 40 of 96), 0.49 rad 1.7 % (no sample; the envelope), 0.45 rad none (nothing flagged).
+  The propagation issue's `grin_limit` distinguishes retired pupil rays (`PUPIL_RETIRED`), a possible loss outside the
+  sampled pupil (`ENVELOPE_AT_SIDE`) and a chief ray reaching the side (`ROD_SIDE`). A chief ray without a supported
+  crossing names the limit as `AXIAL_TURN`, `TRANSVERSE_RAY`, `END_FACE_CROSSING`, `INTERNAL_SURFACE` or `MISSED_END_FACE`.
+  `INDEX_BELOW_MINIMUM` gives the minimum index in the rod and the model's lower bound.
 * polarization carried along the ray without turning about it (the Rytov law, parallel transport), by the double-reflection
   rotation-minimizing frame on 256 points per period;
 * faces: Snell's law and the Fresnel coefficients with each ray's own index `n(r)` where it meets the face;
@@ -1397,6 +1401,7 @@ isotropic media of indices `1/D₁`, `1/D₂` (`D₁ = B/|MK|`, `D₂ = (B + (A 
 `2/(D₁ + D₂)`; the footprint maps across each face as for a grating order (`apply_grating`, twisted astigmatism refused);
 the accumulated `|D₁ − D₂|/2 × L` (reduced mm) beyond `birefringent_gaussian_rel_tol` (1 %) of the reduced Rayleigh range
 puts the Gaussian state out of model scope (`GAUSSIAN_ANISOTROPIC_MEDIUM`; rays and powers stay traced).
+The issue reports `reduced_path_error_mm`, `reduced_rayleigh_range_mm` and the active `birefringent_gaussian_rel_tol`.
 
 Refused before tracing (`BIREFRINGENT_MEDIUM_UNSUPPORTED`): a curved surface bounding a crystal, a crystal face that does
 not refract (a mirror, splitter or thin element on it), a source or emitter in a crystal, an observation plane declared in

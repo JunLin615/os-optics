@@ -213,10 +213,9 @@ def gradient_side(bounding: bool, accounting: TraceAccounting, pk: _Packet, reti
             pk.power_scope = (*pk.power_scope, face.surface_id)
             accounting.issue(make_issue(
                 ErrorCode.GRADIENT_INDEX_UNSUPPORTED, Status.OUT_OF_MODEL_SCOPE,
-                f"the envelope of beam {pk.path_id} ({envelope:.3g} beam radii about its chief ray, beyond which its share is "
-                f"negligible) reaches the rod's side in the gradient-index medium {pk.medium} (rod radius {radius_mm:.6g} mm), "
-                f"though none of its {n_live} pupil rays does: light leaving a rod through its side is not followed, so the "
-                f"power the beam carries behind {face.surface_id} is not computed",
+                f"The beam envelope reaches the rod wall at {envelope:.3g} beam radii even though no sampled pupil ray "
+                "does, so downstream power is unknown.",
+                grin_limit="ENVELOPE_AT_SIDE",
                 location=f"material:{pk.medium}", path_id=pk.path_id, material=pk.medium, surface_ids=[face.surface_id],
                 next_surface_id=face.surface_id, pupil_rays_left=0, pupil_rays_at_side=0, pupil_rays_live=n_live,
                 envelope_sigmas=envelope, radius_mm=radius_mm,
@@ -236,19 +235,12 @@ def gradient_side(bounding: bool, accounting: TraceAccounting, pk: _Packet, reti
         moved = {"left_power_W": gone_W}
     if face.surface_id not in pk.power_scope:
         pk.power_scope = (*pk.power_scope, face.surface_id)
-    where = ("reach the rod's side" if n_side == n_gone else "meet another surface inside the rod" if n_side == 0 else
-             "reach the rod's side or meet another surface inside it")
-    if odd is not None and bool((gone & odd).any()):
-        where = ("reach the rod's side, meet another surface inside it, turn back along its axis or meet its end face too "
-                 "obliquely to cross it once")
-    booked = (f"; their share ({moved['left_power_W']:.4g} W) leaves the beam, booked as light whose fate is not followed"
-              if moved else "")
+    n_unresolved = 0 if odd is None else int((gone & odd).sum())
     accounting.issue(make_issue(
         ErrorCode.GRADIENT_INDEX_UNSUPPORTED, Status.OUT_OF_MODEL_SCOPE,
-        f"{n_gone} of the {n_live} pupil rays of beam {pk.path_id} (about {n_gone / n_live:.3g} of its power by its "
-        f"equal-power samples) {where} in the gradient-index medium {pk.medium} (rod radius {radius_mm:.6g} mm) while its "
-        f"chief ray goes on to {face.surface_id}: light leaving a rod through its side is not followed, so the power the "
-        f"beam carries behind {face.surface_id} is not computed{booked}",
+        f"The trace stopped {n_gone} of {n_live} pupil rays before the gradient-index rod's exit face, "
+        "so downstream power is unknown.",
+        grin_limit="PUPIL_RETIRED", pupil_rays_unresolved=n_unresolved,
         location=f"material:{pk.medium}", path_id=pk.path_id, material=pk.medium, surface_ids=[face.surface_id],
         next_surface_id=face.surface_id, pupil_rays_left=n_gone, pupil_rays_at_side=n_side, pupil_rays_live=n_live,
         left_fraction=n_gone / n_live, radius_mm=radius_mm, **moved,
@@ -443,8 +435,9 @@ class GradientPropagation:
             least = axial_least(profile, grin)
             if least < 1.0:
                 return gradient_refusal(self.paths, self.accounting,
-                    pk, f"at {pk.wavelength_nm:.6g} nm the index of the gradient-index medium {pk.medium} falls to {least:.6g} "
-                    "within the rod: below 1 the medium is outside the model", f"material:{pk.medium}", least_index=least)
+                    pk, f"At {pk.wavelength_nm:.6g} nm the index inside the rod falls to {least:.6g}, below the model minimum of 1.",
+                    f"material:{pk.medium}", grin_limit="INDEX_BELOW_MINIMUM", wavelength_nm=pk.wavelength_nm,
+                    least_index=least, minimum_index=1.0)
         # (rays in the rod's frame that do not reach the end face ahead: too oblique to a slanted or curved face to cross it once,
         # or turning back along the axis of an axial medium)
         odd = np.zeros(along.shape, dtype=bool)
@@ -456,17 +449,21 @@ class GradientPropagation:
             reach = leg.largest_r2()
         side = ~along | (reach > grin.radius * grin.radius) | (leg.sign != chief_sign)
         if bool(odd[0]):
+            if grin.faces is not None:
+                return gradient_refusal(self.paths, self.accounting,
+                    pk, "The trace could not establish a single end-face crossing for the chief ray in the gradient-index rod.",
+                    f"material:{pk.medium}", grin_limit="END_FACE_CROSSING", radius_mm=grin.radius)
             return gradient_refusal(self.paths, self.accounting,
-                pk, f"in the gradient-index medium {pk.medium} the chief ray "
-                + ("turns back along the rod's axis or meets its end face too obliquely to cross it once (its slope across the "
-                   "axis times the face's largest slope reaches 1)" if grin.faces is not None else
-                   f"comes within {gradient.AXIAL_MIN_COS:.3g} of the cosine 0 of its angle to the rod's axis, near where it turns "
-                   "back") + ": such light is not followed", f"material:{pk.medium}", radius_mm=grin.radius)
+                pk, "The trace stopped near a possible axial turning point of the chief ray in the gradient-index rod.",
+                f"material:{pk.medium}", grin_limit="AXIAL_TURN", radius_mm=grin.radius, axial_min_cos=gradient.AXIAL_MIN_COS)
         if bool(side[0]):
+            if not along[0]:
+                return gradient_refusal(self.paths, self.accounting,
+                    pk, "The trace stopped because the chief ray runs across the rod without advancing along its axis.",
+                    f"material:{pk.medium}", grin_limit="TRANSVERSE_RAY", radius_mm=grin.radius)
             return gradient_refusal(self.paths, self.accounting,
-                pk, f"in the gradient-index medium {pk.medium} the chief ray reaches the rod's side ({math.sqrt(float(reach[0])):.6g} mm from "
-                f"its axis, radius {grin.radius:.6g} mm): light leaving a rod through its side is not followed",
-                f"material:{pk.medium}", radius_mm=grin.radius)
+                pk, f"The chief ray reached the side of the rod of radius {grin.radius:.6g} mm, where the trace stops.",
+                f"material:{pk.medium}", grin_limit="ROD_SIDE", radius_mm=grin.radius, chief_reach_mm=math.sqrt(float(reach[0])))
         side = side | odd
         retired = pk.alive & side
         # the leg as points along each ray (scene frame), for the polarization and the check against the scene's other surfaces
@@ -489,8 +486,8 @@ class GradientPropagation:
                 met.setdefault(int(ray), surf.surface_id)
         if 0 in met:
             return gradient_refusal(self.paths, self.accounting,
-                pk, f"light travelling in the gradient-index medium {pk.medium} meets {met[0]} inside it: only the rod's end faces "
-                "are traced in a gradient-index medium, so the light stops there", f"surface:{met[0]}", surface_id=met[0])
+                pk, "The trace stopped at an internal surface because the gradient-index model follows light only at the end faces.",
+                f"surface:{met[0]}", grin_limit="INTERNAL_SURFACE", surface_id=met[0])
         for ray in met:
             retired[ray] = True
         if self.paths.recorder is not None and bool(retired.any()):
@@ -545,8 +542,8 @@ class GradientPropagation:
         missed = pk.alive & ~np.isfinite(h.t)
         if bool(missed[0]):
             return gradient_refusal(self.paths, self.accounting,
-                pk, f"in the gradient-index medium {pk.medium} the chief ray reaches the plane of its end face {face.surface_id} outside "
-                "the face: light leaving a rod beside its end face is not followed", f"surface:{face.surface_id}")
+                pk, "The trace stopped because the chief ray missed the rod's end face.",
+                f"surface:{face.surface_id}", grin_limit="MISSED_END_FACE", surface_id=face.surface_id)
         pk.alive = pk.alive & ~missed
         if self.paths.recorder is not None:
             self.paths.recorder.packet_advanced(pk, face.surface_id)
