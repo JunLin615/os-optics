@@ -22,7 +22,7 @@ with a JSON-safe ``summary``:
 * ``kind``; ``status``: ``COMPLETED``, ``STOPPED`` (a stop or Ctrl-C) or ``ERROR`` (a refusal, a failure);
 * ``targets`` (when the Project declares targets): ``declared``, ``met``, ``unmet``, ``indeterminate``, counts of the
   declared targets and of the assessed ones by assessment;
-* ``merit``: the primary merit value where the evaluation reports one (an Engine evaluation reports none: ``None``);
+* ``merit``: always ``None``. The Engine supplies no objective or optimization direction;
 * ``project_hash`` (``None`` where the Project was not read) and ``duration_s``.
 
 A command's summary is ``{"kind": "command", "argv": the first two arguments, "exit_code", "duration_s"}``.
@@ -33,15 +33,15 @@ When the Engine asks:
   (``run_control.monitored``): an evaluation a host monitors already (the Kit's own analyses, the JSON API's limits) is
   not offered to providers, and one evaluation inside another asks nothing (it is the outer one's). The command line's
   ``project run`` and ``project evaluate``, which install their own progress monitor, ask before installing it.
-* For a command, once when it ends, if it reached no evaluation path (a run command sends no command event).
+* For a command, once when it ends, if it has no active host monitor and reached no evaluation path (a run command sends no command event).
 
 What a provider's monitor can do: observe. It is installed as the run's observer (``run_control.observed``) beside
 the run's own monitor, never in its place, so the run's records, its stop rules and its Ctrl-C handling are those of
 the run without it, and every number, hash and run file is the same byte for byte. Its calls are guarded: an exception
 it raises (``RunStopped`` included) is swallowed and the monitor is told nothing more of that evaluation. A provider
 that raises (or whose entry point cannot be loaded) is skipped and not asked again in that process.
-``OS_OPTICS_MONITOR_PROVIDERS=0`` turns every provider off. The entry points are read once per process, at the first
-evaluation or command that asks.
+``OS_OPTICS_MONITOR_PROVIDERS=0`` (also off, false or no, case-insensitive) turns every provider off. The entry points are read once per process, at the first
+evaluation, command or installation report that asks.
 
 ``run_control`` keeps its rule of no clock and no I/O: the clock (``duration_s``) and the entry points are read here.
 """
@@ -60,7 +60,7 @@ from . import run_control
 
 #: The entry-point group a provider registers in.
 GROUP = "os_optics.monitor_providers"
-#: The environment variable that turns every provider off (value ``0``).
+#: The environment variable that turns every provider off.
 DISABLE_ENV = "OS_OPTICS_MONITOR_PROVIDERS"
 RUN, EVALUATE, COMMAND = "run", "evaluate", "command"
 #: The kinds of work a provider is asked about.
@@ -79,9 +79,10 @@ _FAILED: set[tuple[str, str]] = set()
 
 
 def enabled(environ: Mapping[str, str] | None = None) -> bool:
-    """Whether providers may be asked (``OS_OPTICS_MONITOR_PROVIDERS`` is not ``0``)."""
+    """Whether providers may be asked in this environment."""
 
-    return (os.environ if environ is None else environ).get(DISABLE_ENV, "").strip() != "0"
+    value = (os.environ if environ is None else environ).get(DISABLE_ENV, "")
+    return value.strip().casefold() not in {"0", "off", "false", "no"}
 
 
 def _entries() -> list[tuple[tuple[str, str], Any]]:
@@ -98,6 +99,13 @@ def _entries() -> list[tuple[tuple[str, str], Any]]:
             entries = []
         _REGISTRY["entries"] = entries
     return entries
+
+
+def provider_report() -> dict[str, Any]:
+    """Installed providers and failures observed in this process. Reading metadata loads no provider."""
+
+    return {"group": GROUP, "enabled": enabled(), "variable": DISABLE_ENV,
+            "entries": [{"name": key[0], "value": key[1], "skipped": key in _FAILED} for key, _ in _entries()]}
 
 
 def provide(kind: str, origin_dir: Path | None) -> Any:
@@ -122,13 +130,13 @@ def provide(kind: str, origin_dir: Path | None) -> Any:
     return None
 
 
-def finish(monitor: Any, summary: Mapping[str, Any]) -> None:
+def finish(monitor: Any, summary: Mapping[str, Any] | Feed) -> None:
     """``monitor.finished(summary)`` when the monitor has it; whatever it raises is swallowed."""
 
     try:
         hook = getattr(monitor, "finished", None)
         if hook is not None:
-            hook(dict(summary))
+            hook(summary.summary() if isinstance(summary, Feed) else dict(summary))
     except Exception:  # noqa: BLE001 - a provider never fails an evaluation
         pass
 
@@ -169,7 +177,11 @@ class _Guarded:
     def unwind(self, name: str) -> None:
         self._call(self._unwind, name)
 
-    def step(self, count: int) -> None:
+    @property
+    def step(self) -> Callable[[int], None] | None:
+        return self._checkpoint if self._step is not None else None
+
+    def _checkpoint(self, count: int) -> None:
         self._call(self._step, count)
 
     def traced(self, paths: int, steps: int) -> None:
@@ -277,7 +289,7 @@ def providing(kind: str, origin_dir: Any = None, monitor: Any = None) -> Iterato
     finally:
         _SCOPE.reset(token)
         if provided is not None:
-            finish(provided, feed.summary())
+            finish(provided, feed)
 
 
 def _exit_code(code: Any) -> int:
@@ -289,7 +301,7 @@ def _exit_code(code: Any) -> int:
 @contextmanager
 def command_scope(argv: Sequence[str]) -> Iterator[dict[str, Any]]:
     """The scope of one ``os-optics`` command (``argv``: its arguments): when it ends without having reached an evaluation
-    path, the providers are asked once for ``command`` work from the current directory, and a monitor one gives is told
+    path and with no active host monitor, providers are asked once for ``command`` work. A returned monitor is told
     ``{"kind": "command", "argv": argv[:2], "exit_code", "duration_s"}``. Yields a dictionary whose ``exit_code`` the
     command sets; a ``SystemExit`` (``--help``, a usage error) gives its own. Exceptions pass through unchanged."""
 
@@ -310,7 +322,7 @@ def command_scope(argv: Sequence[str]) -> Iterator[dict[str, Any]]:
         raise
     finally:
         _COMMAND.reset(token)
-        if not scope["evaluated"]:
+        if not scope["evaluated"] and run_control.active_monitor() is None:
             _command_event(argv, code if code is not None else _exit_code(scope["exit_code"]), started)
 
 
@@ -364,9 +376,21 @@ def _facts(value: Any, status: str) -> tuple[str, dict[str, Any]]:
         identity = value.get("identity")
         digest = value.get("project_hash") or (identity.get("project_hash") if isinstance(identity, Mapping) else None)
         return status, {"project_hash": digest, "targets": _counts(declared, req if isinstance(req, Mapping) else None)}
-    if hasattr(value, "requirements") and hasattr(value, "identity"):  # (an Evaluation)
-        return status, {"project_hash": value.identity["project_hash"],
-                        "targets": _counts(len(value.project.targets), value.requirements())}
+    if hasattr(value, "requirements") and hasattr(value, "session"):  # (an Evaluation)
+        # Reuse a complete run's stored digest, or the session's identity cache. Avoid projecting a full
+        # requirements document when nothing was assessed or there are no model-scope overrides.
+        record = value.local_validation
+        digest = record.project.project_hash.digest if record is not None else value.session._project_hash(value.project)
+        declared = len(value.project.targets)
+        if not declared or not value.result.targets:
+            targets = _counts(declared, None)
+        elif value.model_scope_issues or value.result.outcome is None:
+            targets = _counts(declared, value.requirements())
+        else:
+            req = value.result.outcome.requirements
+            targets = {"declared": declared, "met": len(req.met), "unmet": len(req.unmet),
+                       "indeterminate": len(req.indeterminate)}
+        return status, {"project_hash": digest, "targets": targets}
     if hasattr(value, "local_validation") and hasattr(value, "result"):  # (a LocalOpticalRun)
         outcome = value.local_validation.simulation.outcome
         req = None if outcome is None else outcome.requirements.model_dump(mode="json")
@@ -397,4 +421,4 @@ def _reset() -> None:
 
 
 __all__ = ["COMMAND", "COMPLETED", "DISABLE_ENV", "ERROR", "EVALUATE", "GROUP", "KINDS", "RUN", "STATUSES", "STOPPED",
-           "Feed", "command_scope", "enabled", "finish", "provide", "providing"]
+           "Feed", "command_scope", "enabled", "finish", "provide", "provider_report", "providing"]

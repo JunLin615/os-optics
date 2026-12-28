@@ -2104,7 +2104,7 @@ and `ParametricSession`, `evaluate_project`, `Evaluation.extend`, the JSON API's
 `evaluate_prepared`, `project evaluate`) or `command` (an `os-optics` command that reached no evaluation: `catalog`,
 `schema`, `--help`, `results`, `project check`, `project paraxial` and the other lookups, asked once when the command
 ends); `origin_dir` is the absolute folder of a Project given as a file (for `command` the current directory), else
-`None`. The providers are read once per process at the first ask and asked in the order of their names; the first
+`None`. Entry points are read once per process at first use (including by `doctor`). Providers are asked in name order and the first
 monitor returned (the `run_control.RunMonitor` methods `enter`, `leave`, `unwind`, `step`, and `traced` /
 `artifact_bytes` when it has them) observes that evaluation, and when it ends its optional `finished(summary)` is told
 `kind`, `status` (`COMPLETED`, `STOPPED` for a stop or Ctrl-C, `ERROR` for a refusal or failure), `targets` (`declared`,
@@ -2118,9 +2118,24 @@ the run's own monitor and never in its place: it cannot stop the run (an excepti
 swallowed and it is told nothing more of that evaluation), the stop rules, Ctrl-C handling and records are those of the
 run without it, and every number, hash and run file is the same byte for byte
 ([test](../../tests/test_monitor_providers.py)). A provider that raises, or whose entry point cannot be loaded, is
-skipped and not asked again in that process; `OS_OPTICS_MONITOR_PROVIDERS=0` turns every provider off. The cost when a
-provider gives a monitor is the guarded calls and the summary: the Project hash of an evaluation that computes no
-record (about 0.5 ms for a small Project); with no provider installed, one entry-point lookup per process (a few ms).
+skipped for the rest of that process. An in-process `cli.main` call under `run_control.monitored` also skips command
+events. Set `OS_OPTICS_MONITOR_PROVIDERS=0` to disable providers (`off`, `false` and `no` also work, case-insensitively).
+
+`os-optics doctor` reports the entry-point `group`, environment `variable`, `enabled` flag and registered `entries`
+under `monitor_providers`. Each entry gives its `name`, `value` and whether a previous loading or provider call failure
+caused it to be `skipped` in this process. The report reads metadata without testing providers. A new process has no
+failure history. A monitor callback failure affects just that evaluation.
+
+The summary keeps the four target counts shared with Kit. With default `evaluate` outputs, a Project can declare N
+targets while all three assessment counts are zero. This gives no verdict. Subtracting the three counts from
+`declared` would combine inapplicable and unassessed targets. Read `Evaluation.requirements()` for the separate
+`not_applicable` and `not_assessed` lists. Adding counts to this event requires coordinating the change with Kit.
+`merit` stays null because the Engine supplies no objective. Consumers cannot infer an optimization direction.
+A future numeric merit must specify its direction in the provider contract.
+
+Observers without `step` receive no checkpoint calls. The Engine builds an evaluation summary only for a monitor
+with `finished`. It reuses the recorded Project digest when available, otherwise consulting the session's cache
+(which can require hashing a new Project), and reads assessment counts directly when no model-scope adjustment is needed.
 
 **The run directory rule.** A run that completes replaces the run in its directory; an attempt that fails or stops
 before the run is moved into place leaves the directory as it found it; one that fails while the run is moved into place
