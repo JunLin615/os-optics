@@ -8,6 +8,10 @@
 
 ## 阅读运行目录
 
+`project run --out-dir RUN` 完成后会替换该目录中的上一次运行。若要保留两次运行，请指定新目录。
+运行中断后，可用 `project verify RUN` 检查保存的文件，用 `results freshness RUN --project P` 与项目比对。
+详见[运行目录参考](../engine/RESULTS_AND_EXPORT.md#run-directory-replacement-and-recovery)。
+
 | 文件 | 内容 |
 | --- | --- |
 | `manifest.json` | 整体状态、目标结果、标识和文件哈希 |

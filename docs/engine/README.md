@@ -363,41 +363,12 @@ with the default `--ray-data full`; `ray_data.json` and the manifest state the l
 return-light analysis, bounds, exposures, beam pairs, targets, result, ray paths, model scope, record, scene, writing) with counts, elapsed
 time and memory: `--progress text|json|none` (default: text when stderr is a terminal). Ctrl-C stops the run: it prints
 the run's record -- execution `CANCELLED`, the phase it stopped in, every observation and target unevaluated -- and exits
-130; `--out-dir` then holds that record, `run_stopped.json`, beside whatever was there. The run directory follows one
-rule: a run that completes replaces the run there (its files are written to temporary names and moved into place once all
-are written; files of the earlier run the new one does not write are removed by name), and an attempt that does not
-complete -- a usage error, a refused Project, a stop, `--max-artifact-mib`, a failure or Ctrl-C before the run is moved
-into place -- leaves the directory as it found it, so an earlier run there still verifies and `project verify` and
-`results` name the later attempt (`later_attempt`). A failure or Ctrl-C while the run is moved into place (a file held
-open elsewhere) leaves what a process killed there leaves: past the move's first step, no `manifest.json`, so no run that
-verifies and none that `project verify` or `results` can read, and the records below. The first step removes the run
-files of each configuration that did not run this time, then the stop records, then the configurations' manifests, then
-the directory's own. Stopped while those run files are removed (one held open elsewhere), it leaves the directory's
-`manifest.json` and that configuration's, without the run files removed before: `project verify` then reports
-`INCONSISTENT` (exit 66) and names them as missing. Stopped while the configurations' manifests are removed (a
-configuration's `manifest.json` held open elsewhere), it leaves the directory's `manifest.json` beside a configuration
-whose manifest is gone, recorded by its copy (`configurations/<id>/.manifest.json.earlier`): `project verify` then
-reports `INCONSISTENT` (exit 66) and names the missing configuration manifest. `results freshness RUN --project P` says whether a kept run is current for a Project. A run replaces
-only what the Engine wrote: a file at a run-file name is replaced only when the Engine manifest there, the copy of it
-(`.manifest.json.earlier`) or a staged manifest an interrupted commit left (`.manifest.json.partial`, kept as
-`.manifest.json.interrupted-<n>` by the next run that stages its own there, so a second interruption loses no record)
-lists it by name;
-otherwise the run names the file, exits 64 and leaves it untouched. A run killed, failing or stopped by Ctrl-C while it
-moves its files into place leaves those records (also where it leaves the directory's `manifest.json` at the move's
-first step), so the next run there, the same one or the earlier design, completes and
-removes by name what the earlier run left. Files at other
-names are never touched. A file of the earlier run a completed run could not remove (held open by another program)
-stays, recorded by name in `.manifest.json.leftover`, and the next run there removes it. `run_stopped.json`, the copy,
-the kept staged manifests, that record and the temporary names are the Engine's own. `project.json` is also the name of a design file, so one holding another design that no run manifest there lists
-with its bytes is named and the run exits 64 (one holding the Project being run, `project run project.json --out-dir .`,
-is written again in the canonical form its manifest records). Under `configurations/` a run of configurations replaces
-the `configurations/<id>/` folders whose run the directory's manifest (or its staged manifest) names; a
-`configurations/<id>/` it would write or remove that holds a run the manifest does not name is named, the run exits 64,
-and that folder stays. It removes the folders the earlier manifest names that it does not write (a configuration that
-failed included, by the same rule for each file); another `configurations/<x>/` stays. A run never
-writes through a link: if `--out-dir` itself, `configurations/`, a `configurations/<id>/` it writes or a run file name
-under `--out-dir` is a symbolic link or a junction, it refuses (exit 64), and the link and its
-target stay as they were. `--max-memory-mib N` stops a
+130. With `--out-dir`, look for `run_stopped.json`. A completed run replaces the previous run in that
+directory. To keep both, choose a different directory. After an interruption use `project verify RUN`
+to check the saved files and `results freshness RUN --project P` to compare them with the Project.
+See [run directory replacement and recovery](RESULTS_AND_EXPORT.md#run-directory-replacement-and-recovery).
+
+`--max-memory-mib N` stops a
 run when the process's memory is found at or above N MiB (read at the run's checkpoints, at most every 0.1 s, so a short
 allocation between two reads can pass it) and `--max-artifact-mib N` before its run files exceed N MiB (cause
 `MEMORY_LIMIT` / `ARTIFACT_LIMIT`, exit 3); a run whose estimate from its beams already exceeds a limit is refused before
@@ -2432,11 +2403,8 @@ BOM body does not. Every printed command comes as `next`, `next_argv` and `next_
 as `{shell: [text, ...]}`, one text per command; `order quote` gives `{shell: text}` for its one command.
 
 Each finding names its part or pair of parts, the interface when it is about one, the check that found it and its
-basis (`CONSERVATIVE_PROFILE` when the hardware rests on a conservative profile of the mechanical catalog). The status and
-exit code of every `assembly plan` command: 0 `READY` or `READY_WITH_WARNINGS`, 1 `HAS_ERRORS` (written), 2 `INCOMPLETE`
-(written: a check could not be evaluated; `draw`: a diagnostic sheet), 64 usage or file error, 65 refused (no new
-revision or drawing files, though opening a plan can restore `plan.json`), 66 inconsistent plan directory,
-70 internal error. `preview --out preview.zip` writes the plan's Assembly
+basis (`CONSERVATIVE_PROFILE` when the hardware rests on a conservative profile of the mechanical catalog). For plan status and failures see
+[exit codes and exceptions](RESULTS_AND_EXPORT.md#exit-codes-and-exceptions). `preview --out preview.zip` writes the plan's Assembly
 Preview Package (manifest 3.1, bound to the revision and its design BOM), `draw` the Detailed drawing 4.3 (title
 "Assembly drawing of your design", its parts legend from the design BOM with who supplies each row); neither is ever
 uploaded. `bom --design` lists every item of the plan; `bom --purchase` writes one `PLAN` line per part number you buy
@@ -2615,20 +2583,8 @@ looked up or anything is sent:
   Editing its decisions and lines is how a person changes a quantity or substitutes a part number. A quantity change
   does not resolve a line that cannot be supplied, and a `QUANTITY_CHANGED` or `SUBSTITUTED` quantity on an
   `ABOVE_LIMIT` line is at most the line's `limit` in the review (`DOES_NOT_RESOLVE` with that `limit` otherwise);
-- a `--review-out` that is the BOM or the `--confirm` file, under any spelling (relative or absolute, `./`, `..`, case,
-  a symbolic or hard link), or a directory: `REVIEW_OUT_COLLISION`, exit 64. The review file is written to a
-  temporary name beside it first (`.<name>.partial`); an input under that name is refused the same way
-  (`details.staged_path`);
-- a `--review-out` that cannot be written: its directory is missing (`PARENT_MISSING`) or is not a directory
-  (`PARENT_NOT_A_DIRECTORY`); on Windows an existing file there is read-only, so it cannot be replaced (`READ_ONLY`;
-  elsewhere a read-only file is replaced); or the file system cannot create the name there (`NOT_CREATABLE`, with
-  `details.error`). On Windows a name it cannot hold as a file is refused by the name alone, before anything is
-  created: a path in the device namespace (`\\.\NUL`; `DEVICE_NAMESPACE`), an alternate data stream (`bom.json:rev`;
-  `ALTERNATE_DATA_STREAM`) and a reserved name (`os.path.isreserved`: `NUL`, `CON`, `aux.review.json`, `COM1` to `COM9`
-  and `LPT1` to `LPT9` with any extension, a name ending in a dot or space, a character such as `?`;
-  `RESERVED_NAME`). Every other name is checked by creating and removing the temporary name; a temporary file that
-  an earlier attempt left is removed first, and one that cannot be removed is `NOT_CREATABLE` too. All of these are
-  `REVIEW_OUT_UNWRITABLE`, exit 64, and nothing is sent.
+- the review output must be writable and separate from the BOM and confirmation. See
+  [review output checks](RESULTS_AND_EXPORT.md#review-output-checks) for refusal codes and file handling.
 
 The default review location beside the BOM must also be writable, even when the quote is `ORDERABLE` and no review
 file is needed. Use `--review-out FILE` to choose another location in an existing directory.
@@ -2756,10 +2712,7 @@ a repeat returns the first result (`replayed: true`). Every failure is an `OpenS
 files; if it leaks, `os-optics account logout` revokes it. The engine writes only what you ask for: the plan directory,
 run directories, drawings, BOM and review files, snapshot images and your token file (`--save`, readable only by you).
 
-Exit codes of the commercial commands: 0 done, 1 `order quote` answered `CHANGES_REQUIRED`, 64 usage / file error, 65
-unusable local input (nothing is sent), 67 refused by OpenSci (also a retired route or option), 69 OpenSci unreachable,
-busy or rate-limited (recovery `RETRY_LATER`: send the same request again after `retry_after_seconds`), 75 not available
-yet, 77 token missing, expired, revoked or without the needed scope, 78 `OPENSCI_API_URL` missing.
+For commercial command failures see [exit codes and exceptions](RESULTS_AND_EXPORT.md#exit-codes-and-exceptions).
 
 ### Send feedback to OpenSci
 
@@ -2845,66 +2798,9 @@ print(result.status.value, result.targets[0].value)    # the focused 1/e² beam 
 
 Status vocabulary: `PASS`, `WARNING`, `FAIL`, `UNKNOWN`, `NOT_APPLICABLE`, `OUT_OF_MODEL_SCOPE`.
 
-Exit codes of `project run`, `workspace run`, `validate` and `project evaluate` follow `--status-contract` (default
-`requirements`, for `project evaluate` by its selection as below; the environment variable `OS_OPTICS_STATUS_CONTRACT` sets it for scripts that cannot change their
-command line). The JSON summary of `project run` and `workspace run` and the reply of `project evaluate` name the
-contract used as `exit_contract`; `validate` prints the Engine result itself. Under `requirements` the code reads the
-execution and the lists of the requirement record, nothing else.
-
-| Contract | 0 | 1 | 2 | 3 |
-|---|---|---|---|---|
-| `requirements` (default) | the calculation completed and no assessed target is `UNMET`, `INDETERMINATE` or `NOT_APPLICABLE`: every assessed target is `MET`, or the Project declares no targets | an assessed target is `UNMET` | an assessed target is `INDETERMINATE` or `NOT_APPLICABLE`, none `UNMET` | the calculation did not complete (`PARTIAL` / `FAILED` / `CANCELLED`), a result that states no execution, or a run a memory or run-file limit stopped |
-| `execution` | the calculation completed | anything else, a stopped run included | | |
-| `aggregate` | `PASS` / `WARNING` / `NOT_APPLICABLE` | `FAIL` | `UNKNOWN`; a stopped run | `OUT_OF_MODEL_SCOPE` |
-
-| Command | Targets assessed | Requirement record | Status under `aggregate` |
-|---|---|---|---|
-| `validate` | every declared target of the request | the Engine result's | `ValidationResult.status` |
-| `project run`, `workspace run` | every declared target | the Local Validation record's (a target a model-scope finding affects is `INDETERMINATE`) | the run's validation status |
-| `project run`, Project with configurations | every declared target of each configuration that ran | per configuration; combined 3 before 1 before 2 before 0 | per configuration; `FAIL` before `OUT_OF_MODEL_SCOPE` before `UNKNOWN`; a configuration without a result is not completed |
-| `project evaluate` | the targets named by `--targets`, every declared target when `requirements` is among the outputs, none otherwise (the default `readings`) | the reply's | of what was computed |
-
-`project evaluate` takes, when neither `--status-contract` nor the environment names a contract, `requirements` when it
-assesses targets and `execution` when it assesses none (the default `readings`): its exit 0 then says that the
-calculation completed, nothing about a target. `requirements` named for an evaluation that assesses none of the
-declared targets is refused before anything is computed (64, `REQUIREMENTS_NOT_SELECTED`, naming the targets: add
-`requirements` to `--outputs`, name them with `--targets`, or use `--status-contract execution`); a Project that
-declares no targets exits 0 under it once the calculation completed. The declared targets it did not assess are in
-the reply's `requirements.not_assessed` (and `evaluation.targets_not_evaluated`) and take no part; when it assessed
-none, its `status` is `NOT_APPLICABLE` where it would read `PASS`. A target left undetermined because a capability was
-outside the evaluation (`CAPABILITY_NOT_COMPUTED`) is `INDETERMINATE`: 2.
-
-Under `requirements` a quantity out of the model's scope changes the exit code only through the targets that depend on
-it; `aggregate` (the worst-of diagnostic severity, `ValidationResult.status`) reports any of them. Input that is not a
-valid request keeps its code under every contract: `validate` exits 1 (a structured `FAIL` with `INVALID_INPUT`). A valid
-request that states something outside the traced model (an open facet sheet between two media) is refused with status `OUT_OF_MODEL_SCOPE` and
-termination `OUT_OF_MODEL_SCOPE`: exit 3 under `requirements` and `aggregate`, 1 under `execution`. The execution is
-`PARTIAL` only when the primary trace exhausted a budget. An auxiliary analysis that reached its budget -- the probes of
-untraced light (without a power rating or a target that reads their bound, the run's `max_paths` / `max_trace_steps`,
-each at most the Engine default: a stop at that allowance is listed under the run limit it is taken from, and the notice
-states its value), the pair listing, a return-light analysis that reached `max_return_analysis_work`
-(`RETURN_ANALYSIS_BUDGET`) -- reports a notice, is listed in `outcome.execution.budgets.exhausted_by_phase` and leaves
-the execution `COMPLETED`: the exit code is then the targets' under `requirements`, and the quantities that lost a bound
-say so themselves (a plane's `power_upper_bound_W` null, a rating status `UNKNOWN`).
-`assembly validate` exits by its status (0 PASS/WARNING/NOT_APPLICABLE, 1 FAIL, 2 UNKNOWN, 3 OUT_OF_MODEL_SCOPE). Every
-command: 64 usage error (also an `OS_OPTICS_STATUS_CONTRACT` that names no contract; for `project evaluate` also an empty
-`--outputs` / `--targets`, a selection that cannot be planned or a `--scene-out` / `--glb-out` file that cannot be
-written), 65 a Project or catalog that cannot be simulated as
-given (for `project evaluate` also a Project that declares configurations), or an assembly package that does not verify,
-66 `project verify` found an inconsistent run directory / `assembly verify` an invalid package, 70 an internal error of
-os-optics (an exception no command documents, on input that is good: JSON `{"status": "ERROR", "error": {"code":
-"INTERNAL_ERROR", "type", "message"}}` on stdout with the exception's class as `type`, the traceback on stderr), 130
-Ctrl-C. A `results` / `export` command that fails on a run directory that does not verify answers `RUN_NOT_READABLE`
-(64) with the `project verify` command to run; `json_api.run_results` with `verify` true answers `INTERNAL_ERROR` for a
-failure on files that verify, and refuses a query value of the wrong JSON type by name (`RESULTS_QUERY_INVALID`); an
-exception no query documents answers `INTERNAL_ERROR` on files verified or not.
-
-The "never raises" guarantee above applies to the `validate()` / `validate_json()` entry points: physical and
-contract-validation outcomes are always represented by the `ValidationResult` model, never raised as exceptions.
-Direct construction of the frozen Pydantic contract models (e.g. `builders.laser(wavelength_nm=float("nan"))` or
-`SourceSpec(...)`) can still raise a Pydantic `ValidationError` *before* those entry points are called, because the
-contract models deliberately set `allow_inf_nan=False`. Pass such input through `validate_json` (or the CLI) to receive
-it as a structured `FAIL` / `INVALID_INPUT` result instead.
+For automation, choose the exit contract with `--status-contract`. Read
+[exit codes and exceptions](RESULTS_AND_EXPORT.md#exit-codes-and-exceptions) for the command defaults,
+target selection, error replies and Python validation behavior.
 
 ## Conventions
 
