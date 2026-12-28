@@ -234,10 +234,6 @@ class SpectralLineV1(StrictContractModel):
     power_w: float = Field(gt=0, description="Optical power of the line, in W.")
 
 
-#: The most quadrature lines one continuous spectrum is traced with.
-MAX_DENSITY_LINES = 256
-#: The most rows of a tabulated spectral density.
-MAX_DENSITY_ROWS = 4096
 #: The band a Gaussian / Lorentzian density is traced over when none is stated: the centre +- this many FWHM.
 DEFAULT_BAND_HALF_WIDTH_FWHM = {"GAUSSIAN": 1.5, "LORENTZIAN": 10.0}
 
@@ -271,9 +267,9 @@ class TabulatedSpectrumV1(StrictContractModel):
     its rows and zero outside them."""
 
     kind: Literal["TABULATED"]
-    wavelength_nm: tuple[float, ...] = Field(min_length=2, max_length=MAX_DENSITY_ROWS,
+    wavelength_nm: tuple[float, ...] = Field(min_length=2,
                                              description="Vacuum wavelengths of the rows, strictly increasing, in nm.")
-    density: tuple[float, ...] = Field(min_length=2, max_length=MAX_DENSITY_ROWS,
+    density: tuple[float, ...] = Field(min_length=2,
                                        description="Relative spectral density at each row (>= 0; linear between rows).")
 
     @model_validator(mode="after")
@@ -305,7 +301,7 @@ class SpectralDensityV1(StrictContractModel):
     shape: SpectralShapeV1
     band_nm: tuple[float, float] | None = Field(
         None, description="[min, max] vacuum wavelengths the spectrum is traced over, in nm; power_w is the power in it.")
-    line_count: int = Field(ge=2, le=MAX_DENSITY_LINES, description="Number of quadrature lines (equal bins of the band).")
+    line_count: int = Field(ge=2, le=MAX_EXACT_JSON_INTEGER, description="Number of quadrature lines (equal bins of the band).")
     quadrature: Literal["MIDPOINT_BINS"] = Field(
         "MIDPOINT_BINS", description="MIDPOINT_BINS: one line at the centre of each of line_count equal bins, with its bin's power.")
 
@@ -321,8 +317,20 @@ class SpectralDensityV1(StrictContractModel):
         if isinstance(shape, TabulatedSpectrumV1):
             if low < shape.wavelength_nm[0] or high > shape.wavelength_nm[-1]:
                 raise ValueError("a tabulated spectrum's band lies inside its rows")
-            if any(w <= 0 for w in self.bin_weights()):
-                raise ValueError("every quadrature bin must carry power: the tabulated density is zero over a whole bin")
+            # Reject empty bins without expanding the line grid before the run checks its compute budget.
+            width = self.bin_width_nm()
+            if width == 0:
+                raise ValueError("the quadrature bin width must be positive")
+            start = None
+            for wavelength, density in zip(shape.wavelength_nm, shape.density):
+                if density > 0:
+                    start = None
+                elif start is None:
+                    start = max(wavelength, low)
+                elif start < high:
+                    first = math.ceil((start - low) / width)
+                    if first < self.line_count and low + (first + 1) * width <= min(wavelength, high):
+                        raise ValueError("every quadrature bin must carry power: the tabulated density is zero over a whole bin")
         return self
 
     def band(self) -> tuple[float, float]:
@@ -519,9 +527,9 @@ class GaussianBeamSourceV1(StrictContractModel):
         return self.linewidth_nm is not None or self.coherence_length_mm is not None or self.spectral_density is not None
 
 
-#: The sample counts one spectral line of an extended emitter may declare: powers of two from this low to this high.
+#: The 32-bit Sobol sequence has 2**32 distinct points. Resource limits come from the Project's compute budget.
 EMITTER_SAMPLE_COUNT_MIN = 16
-EMITTER_SAMPLE_COUNT_MAX = 65536
+EMITTER_SAMPLE_COUNT_MAX = 2**32
 
 
 class EmitterRectangleV1(StrictContractModel):
@@ -560,7 +568,7 @@ class EmitterSamplingV1(StrictContractModel):
 
     sample_count: int = Field(
         strict=True, ge=EMITTER_SAMPLE_COUNT_MIN, le=EMITTER_SAMPLE_COUNT_MAX,
-        description="Rays per spectral line: a power of two from 16 to 65536. Each carries 1 / sample_count of the line's "
+        description="Rays per spectral line: a power of two from 16 through the 32-bit Sobol sequence. Each carries 1 / sample_count of the line's "
         "power. Results also report the estimate from the first half of the rays, which shows the sampling error.",
     )
     seed: int = Field(
@@ -575,7 +583,7 @@ class EmitterSamplingV1(StrictContractModel):
     @model_validator(mode="after")
     def _power_of_two(self) -> EmitterSamplingV1:
         if self.sample_count & (self.sample_count - 1):
-            raise ValueError("sample_count must be a power of two (16, 32, ..., 65536)")
+            raise ValueError("sample_count must be a power of two (16, 32, ...)")
         return self
 
 
@@ -659,12 +667,10 @@ class ExtendedEmitterSourceV1(StrictContractModel):
         return False
 
 
-#: The most grid points per axis of a map or field written in the Project (an intensity map, a sampled field).
-MAX_SOURCE_GRID_SAMPLES = 256
-#: The most grid points per axis of a generated speckle field.
-MAX_SPECKLE_GRID_SAMPLES = 1024
-#: The most independent realizations of a speckle source.
-MAX_SPECKLE_REALIZATIONS = 256
+#: Retained import names. The run's compute budget limits source grid sizes and realizations.
+MAX_SOURCE_GRID_SAMPLES: int | None = None
+MAX_SPECKLE_GRID_SAMPLES: int | None = None
+MAX_SPECKLE_REALIZATIONS: int | None = None
 
 
 class SourceGridV1(StrictContractModel):
@@ -676,8 +682,8 @@ class SourceGridV1(StrictContractModel):
     most negative ``y``, columns along ``+x``. Each point's cell is the pitch rectangle centred on it; the cells together
     cover ``column_count pitch_mm[0]`` by ``row_count pitch_mm[1]``."""
 
-    column_count: int = Field(strict=True, ge=1, le=MAX_SOURCE_GRID_SAMPLES, description="Grid points along local +X.")
-    row_count: int = Field(strict=True, ge=1, le=MAX_SOURCE_GRID_SAMPLES, description="Grid points along local +Y.")
+    column_count: int = Field(strict=True, ge=1, le=MAX_EXACT_JSON_INTEGER, description="Grid points along local +X.")
+    row_count: int = Field(strict=True, ge=1, le=MAX_EXACT_JSON_INTEGER, description="Grid points along local +Y.")
     pitch_mm: tuple[float, float] = Field(description="Grid step [along local X, along local Y] in mm.")
 
     @model_validator(mode="after")
@@ -694,11 +700,11 @@ class SourceGridV1(StrictContractModel):
 
 
 class SpeckleGridV1(SourceGridV1):
-    """The grid a speckle field is generated on (``SourceGridV1``, up to ``MAX_SPECKLE_GRID_SAMPLES`` points per axis: the
+    """The grid a speckle field is generated on (``SourceGridV1``, up to ``compute_budget.max_speckle_grid_samples`` points per axis: the
     field is generated, not written in the Project)."""
 
-    column_count: int = Field(strict=True, ge=2, le=MAX_SPECKLE_GRID_SAMPLES, description="Grid points along local +X.")
-    row_count: int = Field(strict=True, ge=2, le=MAX_SPECKLE_GRID_SAMPLES, description="Grid points along local +Y.")
+    column_count: int = Field(strict=True, ge=2, le=MAX_EXACT_JSON_INTEGER, description="Grid points along local +X.")
+    row_count: int = Field(strict=True, ge=2, le=MAX_EXACT_JSON_INTEGER, description="Grid points along local +Y.")
 
 
 def _check_rows(rows: tuple[tuple[float, ...], ...], grid: SourceGridV1, name: str, *, nonnegative: bool) -> None:
@@ -1003,7 +1009,7 @@ class PhaseScreenV1(StrictContractModel):
     statistics: Literal["GAUSSIAN_CORRELATED"]
     phase_rms_rad: float = Field(gt=0, le=1000, description="Standard deviation of the phase in rad.")
     correlation_length_mm: float = Field(gt=0, description="Distance at which the phase autocorrelation falls to 1/e, in mm.")
-    seed: int = Field(strict=True, ge=0, le=MAX_EXACT_JSON_INTEGER - MAX_SPECKLE_REALIZATIONS,
+    seed: int = Field(strict=True, ge=0, le=MAX_EXACT_JSON_INTEGER,
                       description="Seed of realization 0; realization m uses seed + m.")
 
 
@@ -1037,12 +1043,14 @@ class SpeckleSourceV1(StrictContractModel):
         "UNIFORM_RECTANGLE (width_mm, height_mm) or GAUSSIAN (radius_mm, the 1/e^2 radius).")
     phase_screen: PhaseScreenV1 = Field(description="The random phase screen: statistics, rms phase, correlation length and seed.")
     grid: SpeckleGridV1 = Field(description="The grid the field is generated on, centred on the local origin.")
-    realizations: int = Field(1, strict=True, ge=1, le=MAX_SPECKLE_REALIZATIONS,
+    realizations: int = Field(1, strict=True, ge=1, le=MAX_EXACT_JSON_INTEGER,
                               description="Independent realizations of the screen (seed, seed + 1, ...): mutually incoherent patterns.")
     ray_sampling: EmitterSamplingV1 = Field(description="Rays of the run's geometric trace and the shift of their sequence.")
 
     @model_validator(mode="after")
     def _screen_sampled(self) -> SpeckleSourceV1:
+        if self.phase_screen.seed + self.realizations - 1 > MAX_EXACT_JSON_INTEGER:
+            raise ValueError("every realization seed must be an exact JSON integer")
         if self.phase_screen.correlation_length_mm < 2.0 * max(self.grid.pitch_mm):
             raise ValueError("the phase screen's correlation_length_mm must be at least two grid pitches (the grid samples the screen)")
         return self

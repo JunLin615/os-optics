@@ -305,6 +305,25 @@ rays, and `max_mesh_patches` (default 1024), the traced patches one faceted surf
 its memory and run-file limits (`--max-memory-mib`, `resource_limits`), whose estimate before the trace refuses a run that
 would exceed them, not by these fields.
 
+The same block controls source sampling and refinement. `capabilities` gives the `meaning` and
+`preflight_cost` of each field under `compute_budget.fields` and `numerical_settings.fields`.
+These describe work counts and scaling. The actual cost depends on the design and machine.
+
+* [Source checks](../../src/os_optics/source_limits.py) apply before generating a grid or expanding a density.
+  The defaults are `max_emitter_samples` 65536 rays per line, `max_density_lines` 256 bins, `max_density_rows` 4096
+  input rows, `max_source_grid_samples` 256 points per axis for supplied arrays, `max_speckle_grid_samples` 1024
+  points per axis for generated screens and `max_speckle_realizations` 256 screens. Exceeding one refuses that
+  source. The [spectrum](../../tests/test_continuous_spectrum.py) and [sampling](../../tests/test_sampled_sources.py)
+  tests raise each limit independently.
+* A box pairs a beam profile cell with an interval along the ray. [Crossing bounds](../../src/os_optics/optics/rays/lower_share.py)
+  refine possible crossings while the next level over the whole leg fits `max_lower_boxes` (1500000).
+  A [sag region](../../src/os_optics/optics/rays/footprint/bounds.py) examines up to `max_region_boxes` (600000).
+  Both draw from `max_path_boxes` for each path (96000000, one default refinement allowance per default physical
+  interaction). When a batch cannot fit, only previously proved minima count and an unresolved crossing can take
+  the whole beam. This can [leave a target indeterminate](../../tests/test_start_and_certain_shares.py).
+* The [exposure calculation](../../src/os_optics/validation/pipeline.py) runs up to `max_deeper_passes` (4)
+  extra traces when faint light alone leaves a power rating undecided. The last supported bound stands.
+
 For a finite point object, set `source_model.point_pupil_sine` on a `GAUSSIAN_BEAM` source (or
 `builders.laser(point_pupil_sine=...)`). This is the sine of the forward cone half-angle, strictly between 0 and 1.
 At wavelength λ the object NA is n(λ) times this sine. The [tracer](../../src/os_optics/optics/rays/tracer.py)

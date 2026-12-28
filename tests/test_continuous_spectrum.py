@@ -212,3 +212,27 @@ def test_the_report_is_the_same_on_a_second_run() -> None:
     first = run_optical_project(copy.deepcopy(document), catalog=None).result.source_spectra
     assert first == run_optical_project(document, catalog=None).result.source_spectra
     assert first[0].band_nm == (1540.0, 1560.0)
+
+
+def test_density_budget_is_checked_before_expanding_quadrature_lines():
+    from os_optics.local.errors import LocalRunError
+
+    shape = {"kind": "TABULATED", "wavelength_nm": [500.0, 600.0, 700.0], "density": [1.0, 1.0, 1.0]}
+    document = free_space(continuous_source({"shape": shape, "line_count": 257}))
+    with pytest.raises(LocalRunError, match="max_density_lines"):
+        lower_project(document, catalog=None)
+    document["compute_budget"] = {"max_density_lines": 257, "max_density_rows": 2}
+    with pytest.raises(LocalRunError, match="max_density_rows"):
+        lower_project(document, catalog=None)
+    document["compute_budget"]["max_density_rows"] = 3
+    request = lower_project(document, catalog=None).request
+    assert len(request.project.components[0].source.spectrum) == 257
+
+
+def test_dark_bins_in_a_tabulated_density_are_refused_without_building_the_bin_array():
+    from os_optics._vendor.shared_contracts.optical_design.source import SpectralDensityV1
+
+    shape = {"kind": "TABULATED", "wavelength_nm": [500.0, 510.0, 530.0, 550.0, 600.0], "density": [1.0, 0, 0, 0, 1.0]}
+    SpectralDensityV1(shape=shape, line_count=2)
+    with pytest.raises(ValidationError, match="zero over a whole bin"):
+        SpectralDensityV1(shape=shape, line_count=4)

@@ -201,6 +201,11 @@ part. `outcome.execution.budgets.exhausted_by_phase.untraced_light` names the Pr
 the probe budget comes from, `max_paths` or `max_trace_steps`. To follow ghost light further,
 declare the power target it matters for, or use `os-optics results ghosts`.
 
+The Project's `compute_budget` also controls source sampling. An input that exceeds a sampling limit is refused.
+Use `os-optics capabilities` to see the meaning and preflight cost of each setting. Increase `max_lower_boxes`,
+`max_region_boxes` or `max_path_boxes` for tighter bounds on light intercepted before a plane. Increase
+`max_deeper_passes` to allow more probe traces when faint light leaves a power rating undecided.
+
 A valid request that states something outside the traced model is refused with status
 `OUT_OF_MODEL_SCOPE`: exit 3 under `requirements` and `aggregate`, 1 under `execution`.
 `validate` exits 1 for input that is not a valid request, under every contract.

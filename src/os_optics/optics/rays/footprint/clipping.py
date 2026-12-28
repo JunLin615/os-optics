@@ -721,7 +721,8 @@ class ApertureClipping:
                                             "read the power at a plane before that surface")
             bound = None
             if leg is not None and pk.medium not in self.interior.get(surfaces[si].owner_id, ()):
-                bound = possible_meeting_share(surfaces[si], leg, k_sigma, self.cfg)
+                bound = possible_meeting_share(surfaces[si], leg, k_sigma, self.cfg,
+                                               self.accounting.boxes(pk, self.cfg.max_path_boxes))
             if bound is not None and straight.stops_light(self.scene, surface_id):
                 pk.take(surface_id, p_in * bound)
                 self.accounting.issue(make_issue(

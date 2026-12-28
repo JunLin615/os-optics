@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 from .packet import _Packet
@@ -33,10 +34,31 @@ class PacketOperations:
         self.taken_before = tracer._taken_before
 
 
+@dataclass
+class BoxBudget:
+    """Remaining cell and stretch tests on one path, shared by surface and region bounds."""
+
+    remaining: int
+
+    def take(self, count: int) -> bool:
+        """Admit only complete batches. A partial grid cannot prove the bound."""
+        if count > self.remaining:
+            return False
+        self.remaining -= count
+        return True
+
+
 class TraceAccounting:
     """Book power and diagnostics in the current trace, including one interaction's attributed losses."""
 
+    def boxes(self, pk: _Packet, limit: int) -> BoxBudget:
+        """Start each branch with a fresh allowance. Repeated visits on that path draw from the same one."""
+        if pk.path_id not in self._boxes:
+            self._boxes[pk.path_id] = BoxBudget(limit)
+        return self._boxes[pk.path_id]
+
     def __init__(self, tracer: Tracer) -> None:
+        self._boxes: dict[str, BoxBudget] = {}
         self.children_W = 0.0
         self.losses: dict[str, float] = {}
         self.detail = ""

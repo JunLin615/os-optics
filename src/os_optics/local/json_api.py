@@ -666,7 +666,8 @@ def capabilities() -> dict[str, Any]:
         "compute_budget": {
             "defaults": {name: getattr(DEFAULT_NUMERICAL_CONFIG, name) for name in BUDGET_RANGES},
             "fields": {name: {"minimum": limits[0], "maximum": limits[1],
-                               "default": getattr(DEFAULT_NUMERICAL_CONFIG, name)}
+                               "default": getattr(DEFAULT_NUMERICAL_CONFIG, name),
+                               "meaning": SETTINGS[name].meaning, "preflight_cost": SETTINGS[name].preflight_cost}
                        for name, limits in BUDGET_RANGES.items()},
             "operation": "set_compute_budget",
             "persistence": "Project.compute_budget",
@@ -676,6 +677,7 @@ def capabilities() -> dict[str, Any]:
             "fields": {name: {"default": getattr(DEFAULT_NUMERICAL_CONFIG, name),
                               **({"unit": SETTINGS[name].unit} if SETTINGS[name].unit != "1" else {}),
                               "direction": SETTINGS[name].direction.value,
+                              "meaning": SETTINGS[name].meaning, "preflight_cost": SETTINGS[name].preflight_cost,
                               **({"path": SETTINGS[name].path} if name.startswith("design_point_") else {})}
                        for name in SETTING_NAMES},
             "operation": "set_numerical_settings",

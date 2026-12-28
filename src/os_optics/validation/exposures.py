@@ -147,7 +147,7 @@ of 1 (every other surface and every plane keeps the record's stated value); each
 cavity: it bounds nothing anywhere (no upper bound). Where the left-out light alone keeps a comparison from being decided (the rating
 lies between the bounds with it and would not without it, or its share of the light decides a condition below), the run
 follows those lines' light deeper (``ExposureOutcome.deeper_levels``: probe passes in ``validation/pipeline.py`` down to
-a level that would make it small enough, at most ``MAX_DEEPER_PASSES``), so that the probes' known spots replace the
+a level that would make it small enough, at most ``max_deeper_passes``), so that the probes' known spots replace the
 diffraction limit; what cannot be followed (below the power floor, beyond the probes' budget) keeps its bound.
 
 The surface values (``SurfaceExposure``: incident power, peak irradiances, linear power density, peak fluence) are the

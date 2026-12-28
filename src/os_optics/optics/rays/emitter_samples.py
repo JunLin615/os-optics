@@ -99,7 +99,7 @@ def sobol_points(count: int, seed: int) -> Array:
     """The first ``count`` shifted points, shape ``(count, DIMENSIONS)``, each coordinate in ``(0, 1)``."""
     index = np.arange(count, dtype=np.uint64)
     gray = index ^ (index >> np.uint64(1))
-    bits = int(count).bit_length()
+    bits = (int(count) - 1).bit_length()
     points = np.zeros((count, DIMENSIONS))
     for d, shift in enumerate(_shifts(seed)):
         x = np.full(count, shift, dtype=np.uint64)
