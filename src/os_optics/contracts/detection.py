@@ -91,7 +91,7 @@ class SampleEmissionLine(OmitAbsentFields, StrictModel):
     energy_ratio: float = Field(gt=0, description="lambda_ex / lambda: the energy of an emitted photon over an excitation photon's.")
     photon_rate_per_s: float = Field(ge=0, description="Emitted photons per second in this line.")
     power_W: float = Field(ge=0, description="Emitted power of this line: excitation power x photons per excitation photon x energy ratio.")
-    power_max_W: float | None = Field(None, ge=0, description="The most this line can carry, from excitation_power_max_W. Omitted where the excitation is known.")
+    power_max_W: float | None = Field(None, ge=0, description="The most this line can carry, from excitation_power_max_W. Omitted for known or unbounded excitation.")
 
 
 class SampleExcitationShare(StrictModel):
@@ -108,7 +108,7 @@ class SampleEmission(OmitAbsentFields, StrictModel):
     ``within`` false; every number of the record is then the stated model's value outside its validity limit."""
 
     absent_omitted: ClassVar[tuple[str, ...]] = ("absorbed_fraction", "quantum_yield", "absorbed_power_W", "excitation_power_resolution_W",
-                                                 "validity", "excitation_power_max_W")
+                                                 "validity", "excitation_power_max_W", "excitation_unbounded_reason")
 
     process: Literal["FLUORESCENCE", "RAMAN"]
     model: str = Field(description="The emission model in words, with its conditions.")
@@ -118,7 +118,10 @@ class SampleEmission(OmitAbsentFields, StrictModel):
     excitation_power_max_W: float | None = Field(
         None, ge=0, description="Where that power is known only between two ends (light the trace does not follow may arrive too, a share of a beam may "
         "not): the most it can be. The emission is traced from the least; what the rest may add is the ledger's SOURCE_NOT_DERIVED of each line, which "
-        "keeps every reading of the emission a lower bound. Omitted where the excitation is known.")
+        "keeps every reading of the emission a lower bound. Omitted for known or unbounded excitation.")
+    excitation_unbounded_reason: str | None = Field(
+        None, min_length=1, description="Why the excitation lacks an upper bound. The recorded powers and rates are the traced lower "
+        "ends only, zero where no positive lower end is established. More emission may reach any plane.")
     excitation_power_resolution_W: float | None = Field(
         None, ge=0, description="Where that power is a sampled value: its sampling resolution (convergence evidence, not a bound).")
     excitation_photon_rate_per_s: float = Field(ge=0)

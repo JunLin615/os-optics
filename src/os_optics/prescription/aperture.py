@@ -1,5 +1,7 @@
 """Check a numerical system aperture against the original sequential surfaces on axis."""
 
+from collections import Counter
+
 from .._vendor.shared_contracts.optical_design import ProjectDocumentV2
 from ..local.system_aperture import trace_chief_rays, trace_system_pupil
 from . import PrescriptionImport
@@ -160,6 +162,14 @@ def _expected(project, imported):
     for member in imported.report['members']:
         component = member['member_id']
         role = roles[component]
+        if role == "mirror" and len(member["surfaces"]) == 2:
+            front, mirror = member["surfaces"]
+            if front not in SPACE_ENDS:
+                expected.append((f"{component}/S1:refract", front, False))
+            expected.append((f"{component}/S2:reflect", mirror, False))
+            if returned := member.get("return_surface"):
+                expected.append((f"{component}/S1:refract", returned, False))
+            continue
         event = {'aperture': 'aperture_stop', 'mirror': 'reflect', 'lens': 'refract'}[role]
         for i, label in enumerate(member['surfaces'], 1):
             if label in SPACE_ENDS:
@@ -201,13 +211,13 @@ def _path_conflict(path, expected, labels, folded):
         # for an inner ray and follow it for an outer ray. Both rays must traverse the same optical interfaces.
         if event not in (lineage if is_stop else interfaces):
             return i, event.split(':')[0], 'cannot pass'
-    seen = set()
+    remaining = Counter(event.partition(':')[0] for event, _, _ in expected)
     for event in lineage:
         surface, _, action = event.partition(':')
         if action in {'reflect', 'refract'} and surface in labels:
-            if surface in seen:
+            if not remaining[surface]:
                 return len(expected), surface, 'returns to'
-            seen.add(surface)
+            remaining[surface] -= 1
     blocker = path['termination_surface_id']
     if not observed and path['termination'] == 'CLIPPED' and blocker in labels:
         return len(expected), blocker, 'is blocked on its return at'

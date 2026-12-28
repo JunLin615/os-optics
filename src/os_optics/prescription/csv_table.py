@@ -174,7 +174,7 @@ ASPHERIC_COLUMNS = ("a4", "a6", "a8", "a10", "a12", "a14", "a16", "a18")
 BREAK_COLUMNS = ("decenter_x", "decenter_y", "tilt_x", "tilt_y", "tilt_z", "tilts_first")
 BREAK_TYPES = frozenset({"COORDBRK", "COORDINATE_BREAK"})
 #: The clear aperture as a rectangle, its centre beside the vertex, and a mirror's central hole.
-APERTURE_COLUMNS = ("half_width_x", "half_width_y", "aperture_decenter_x", "aperture_decenter_y", "hole_semi_diameter")
+APERTURE_COLUMNS = ("half_width_x", "half_width_y", "aperture_decenter_x", "aperture_decenter_y", "hole_semi_diameter", "elliptical")
 #: Columns of the two-variable sag shapes.
 SHAPE_COLUMNS = ("norm_radius", "sag_terms", "radius_x", "conic_x", "radius_of_rotation")
 #: Columns of a diffractive phase (with ``norm_radius``).
@@ -863,6 +863,10 @@ class _SurfaceReader:
         else:
             clear = row.positive("semi_diameter", required=True, what="the clear semi-diameter (radius of the clear aperture)")
             found = {"clear_semi_diameter_mm": self.length(row, "semi_diameter", clear) or Decimal(0)}
+        if _flag(row, "elliptical"):
+            if "clear_half_widths_mm" not in found:
+                row.problems.add(E.FIELD_MISSING, "an ellipse requires both half widths", row.at("elliptical"))
+            found["elliptical"] = True
         if any(centre):
             found["aperture_center_mm"] = centre
         if hole is not None:

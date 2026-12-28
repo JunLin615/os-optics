@@ -105,15 +105,15 @@ def test_a_wavelength_outside_the_band_is_out_of_model_scope_and_names_the_publi
     assert summary["model_scope_issues"][1]["surface_id"] == "S1" and "surface_id" not in summary["model_scope_issues"][0]
 
 
-def test_light_beyond_a_materials_published_dispersion_is_stopped_by_the_engine_and_reported():
+def test_light_beyond_a_materials_published_dispersion_is_held_and_reported():
     result = _lens_run(2600.0)  # N-BK7 data ends at 2500 nm
     # MATERIAL_OUT_OF_RANGE: never extrapolated -- a data-coverage limit for the light behind the face (out of model scope)
     assert result.engine_status.value == "OUT_OF_MODEL_SCOPE"
     assert "MATERIAL_OUT_OF_RANGE" in {i.code.value for i in result.result.issues}
     assert ("L1", "MATERIAL_DATA_OUTSIDE_RANGE", "S1") in scope_codes(result)
-    stopped = next(i for i in result.model_scope_issues if i.code == "MATERIAL_DATA_OUTSIDE_RANGE")
-    assert stopped.numerical_context["wavelengths_nm"] == [2600.0]
-    assert stopped.numerical_context["model_band_nm"] == [400, 1100]
+    held = next(i for i in result.model_scope_issues if i.code == "MATERIAL_DATA_OUTSIDE_RANGE")
+    assert held.numerical_context["wavelengths_nm"] == [2600.0]
+    assert held.numerical_context["model_band_nm"] == [400, 1100]
     assert result.status is LocalValidationStatusV1.OUT_OF_MODEL_SCOPE
 
 

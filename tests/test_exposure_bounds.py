@@ -309,10 +309,20 @@ def test_a_utilization_behind_a_tabulated_lens_not_validated_for_beam_size_is_ou
     util = targets["util"]
     assert (util.status.value, util.value) == ("OUT_OF_MODEL_SCOPE", None)  # rv2 t06b: was PASS 0.0531
     assert "METRIC_NOT_VALIDATED_FOR_ELEMENT" in util.issue_codes and "ML/lens" in util.message
+    assert util.unvalidated_surfaces == ("ML/lens",)
     assert targets["pmin"].status.value == "PASS"  # the power follows its validated transmittance
     (hit,) = _surface(run, "W/S1").hits
     assert hit.status.value == "OUT_OF_MODEL_SCOPE" and hit.reason == "METRIC_NOT_VALIDATED_FOR_ELEMENT"
     assert hit.beam_radius_x_mm is None and hit.peak_irradiance_W_per_cm2 is None and hit.incident_power_W > 0.9
+    assert hit.unvalidated_surfaces == _surface(run, "W/S1").ratings[0].unvalidated_surfaces == ("ML/lens",)
+
+
+def test_unvalidated_power_through_a_tabulated_lens_is_an_estimate():
+    run = run_optical_project(_lens_focus_on_window(["beam_radius_mm"]))
+    (hit,) = _surface(run, "W/S1").hits
+    entry = hit.value_basis["incident_power_W"]
+    assert entry.kind.value == "ESTIMATE" and entry.assumed[0].input.value == "RESPONSE_MODEL_UNVALIDATED"
+    assert entry.assumed[0].at == hit.unvalidated_surfaces == ("ML/lens",)
 
 
 @pytest.mark.parametrize("metrics", [["power_W", "beam_radius_mm"], ["power_W", "beam_radius_x_mm", "beam_radius_y_mm"],

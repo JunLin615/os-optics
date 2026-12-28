@@ -25,6 +25,7 @@ from ...polarization.phases import PhaseValues, mirror_reflection, mirror_transm
 from ...surfaces import Hits, reflect_dir, refract
 from ...surfaces.sag import principal_curvatures
 from ..hits import HeldData
+from ..held import index_point
 from ..operations import PacketOperations, TraceAccounting
 from ..packet import _Packet
 from ..propagation import grin
@@ -85,7 +86,8 @@ def local_curvature(surf: SurfaceG, h: Hits, d_in: Array, convention: str) -> Lo
             ErrorCode.GAUSSIAN_UNDEFINED_AFTER_FACETS,
             f"the beam meets {surf.surface_id}, a flat facet of {surf.facet.mesh_id}, whose facets approximate a curved surface "
             f"(TESSELLATED_FROM_CAD, chord deviation {chord:g} mm): flat facets carry none of its curvature, so behind them the "
-            "Gaussian beam metrics are out of model scope (rays and powers are traced on the facets)"))
+            "Gaussian beam metrics are out of model scope (rays and powers are traced on the facets)"),
+            undefined_facts=(("facet_surface", surf.facet.mesh_id), ("max_chord_deviation_mm", chord)))
     if surf.geometry != "sag":
         return None
     if surf.linear != 0.0:  # a cone has no curvature the Gaussian model can use (its apex is a point, its sides a cone)
@@ -122,8 +124,7 @@ def aoi_guard(cfg: NumericalConfig, paths: PacketOperations, accounting: TraceAc
 
 
 #: What to do about a medium mismatch: at the first surface light meets from its source, and behind another.
-START_MEDIUM_ACTION = ("state the medium the source lies in (medium of the source: the material_id of the element around it, or air), "
-                       "or move it out of the element")
+START_MEDIUM_ACTION = ("state the medium the source lies in (medium of the source: the material_id of the element around it, or air)")
 MEDIA_ACTION = "fix the media on the two sides of the surfaces (overlapping or missing solids)"
 
 
@@ -139,7 +140,7 @@ def hold_coating(accounting: TraceAccounting, pk: _Packet, surf: SurfaceG, value
     (``_live_coating``): the surface joins the packet's ``power_scope`` and ``held``, once, with a notice that names the
     path, the wavelength and angle asked for, the data's range and the point the values were read at."""
     point = values.held
-    if point is None or any(item.surface_id == surf.surface_id for item in pk.held):
+    if point is None or any(item.surface_id == surf.surface_id and item.code == ErrorCode.COATING_OUT_OF_RANGE.value for item in pk.held):
         return
     parameters = []
     if point.wavelength_nm != point.asked_wavelength_nm:
@@ -158,7 +159,7 @@ def hold_coating(accounting: TraceAccounting, pk: _Packet, surf: SurfaceG, value
         location=f"surface:{surf.surface_id}", path_id=pk.path_id, wavelength_nm=point.asked_wavelength_nm,
         aoi_deg=point.asked_aoi_deg, valid_wavelength_nm=list(point.valid_wavelength_nm), valid_aoi_deg=list(point.valid_aoi_deg),
         held_wavelength_nm=point.wavelength_nm, held_aoi_deg=point.aoi_deg,
-        suggested_action="restrict the operating wavelength/AOI or provide a coating table covering them"))
+        suggested_action="Supply coating data covering the incident wavelength and angle."))
 
 
 def delay_stated(inter: InteractionG, which: str) -> bool:
@@ -267,7 +268,7 @@ class Interfaces:
           (``CoatingCoefficients.held``): where the light goes does not depend on them, its power does, so the surface
           joins ``power_scope`` and ``held`` (every power behind it is an estimate that names the surface and the data's
           range) and a ``COATING_OUT_OF_RANGE`` notice is recorded. A trace that keeps no such mark per ray
-          (``hold_coating_data`` false: sampled rays, probes, analyses) ends the path there instead (``None``: the issue is
+          (``hold_coating_data`` false) ends the path there instead (``None``: the issue is
           recorded and every ray retired).
 
         ``aoi_deg``: the rays' angles of incidence from ``incidence_deg`` (``+ - x /`` and sqrt only: the same table value in every
@@ -298,7 +299,8 @@ class Interfaces:
             f"{int(outside.sum())} pupil rays meet {surf.surface_id} outside the coating's angles {lo:g}-{hi:g} deg; they go on "
             "with the coefficient at the nearest stated angle", location=location, path_id=pk.path_id, wavelength_nm=pk.wavelength_nm,
             pupil_rays_held=int(outside.sum()), aoi_max_deg=float(np.max(aoi[outside])), aoi_min_deg=float(np.min(aoi[outside])),
-            valid_aoi_deg=[lo, hi], suggested_action="state the coating's data over the angles the beam meets it at"))
+            valid_aoi_deg=[lo, hi], valid_wavelength_nm=list(coating.wavelength_range()),
+            suggested_action="Supply coating data covering the angles of incidence."))
         return coating.coefficients_held(pk.wavelength_nm, aoi, location=location)
 
     def pass_not_computed(self, pk: _Packet, surf: SurfaceG, event: str, aoi_deg: float, detail: str) -> None:
@@ -328,7 +330,9 @@ class Interfaces:
         if pk.crystal is not None or crystal_optics.crystal_face(self.scene, surf):
             return self.crystal.cross_face(pk, surf, h, inter, from_pos, med_to)
         n1 = pk.n
-        n2, issue = self.library.evaluator(med_to).index(pk.wavelength_nm, location=f"surface:{surf.surface_id}")
+        evaluator = self.library.evaluator(med_to)
+        wave = index_point(pk, evaluator, surf.surface_id, self.accounting.issue)
+        n2, issue = evaluator.index(wave, location=f"surface:{surf.surface_id}")
         if issue is not None or n2 is None:
             if issue is not None:
                 self.accounting.issue(issue)
@@ -484,18 +488,15 @@ class Interfaces:
             if transmitted is not None:
                 t, aoi = transmitted
                 self.accounting.issue(make_issue(ErrorCode.OUT_OF_MODEL_SCOPE, Status.OUT_OF_MODEL_SCOPE,
-                                       f"the beam meets the back of a mirror whose coating transmits T = {t:.6g} at {aoi:.6g} deg: the trace "
-                                       "does not follow light through a mirror, so the beam ends here; the cavity analysis evaluates light fed "
-                                       "into a cavity through its mirror ('os-optics project cavity' with --inject-power-w or --inject-source)",
+                                       f"The beam ends at the back of a mirror with coating transmittance {t:.6g} at {aoi:.6g} deg.",
                                        location=f"surface:{surf.surface_id}", cause=MIRROR_TRANSMISSION_NOT_TRACED,
                                        reflective_side=inter.reflective_side, transmittance=t, aoi_deg=aoi, path_id=pk.path_id,
-                                       suggested_action="analyse the injected cavity with the cavity analysis, or turn the mirror's reflective "
-                                                        "side toward the beam"))
+                                       suggested_action="Use os-optics project cavity with --inject-power-w or --inject-source to analyse injected light."))
             else:
                 self.accounting.issue(make_issue(ErrorCode.BLOCKED_BY_BACK_SIDE, Status.WARNING,
                                        "the beam hits the non-reflective side of a mirror and is blocked",
                                        location=f"surface:{surf.surface_id}", reflective_side=inter.reflective_side,
-                                       suggested_action="flip the mirror normal or change the geometry"))
+                                       suggested_action="Compare reflective_side with the incident direction in the ray data."))
             self.paths.end_event(pk, "blocked_back_side")
             pk.alive[:] = False
             return BLOCKED_BACK

@@ -137,8 +137,7 @@ class Transmission:
             self.accounting.issue(make_issue(ErrorCode.TRANSMISSION_MAP_EVANESCENT, Status.OUT_OF_MODEL_SCOPE,
                                    "the element's phase gradient turns the chief ray beyond grazing: the light it transmits there is "
                                    "evanescent, outside the model of propagating rays", location=f"surface:{surf.surface_id}",
-                                   path_id=pk.path_id, wavelength_nm=pk.wavelength_nm, tangential_direction=math.sqrt(float(sin2[0])),
-                                   suggested_action="reduce the phase gradient (d phi / d u, d phi / d v) below 2 pi n / lambda"))
+                                   path_id=pk.path_id, wavelength_nm=pk.wavelength_nm, tangential_direction=math.sqrt(float(sin2[0]))))
             self.paths.end_event(pk, "complex_transmission", aoi)
             pk.alive[:] = False
             return GRAZING
@@ -152,6 +151,7 @@ class Transmission:
         p_in = pk.chief_power()
         factor = m.amplitude * m.amplitude
         varies = ""
+        variation: dict[str, float | str] = {}
         valid = pk.gstate.valid and not pk.chief_obstructed
         fine = None
         footprint_turned = 0
@@ -177,6 +177,7 @@ class Transmission:
                 half = gauss_legendre_rule(max(self.quad_rule[0].size // 2, 2))
                 coarse = beam_power_fraction(m, transmission_footprint(half, half[0].size, cfg.aperture_quad_extent_sigmas, *frame))
                 if abs(factor - coarse) > POWER_FACTOR_TOL:
+                    variation = {"variation_basis": "QUADRATURE", "coarse_power_factor": coarse}
                     varies = (f"the mean of A^2 over the beam's footprint is not resolved by the quadrature ({factor:.9g} with the full "
                               f"rule, {coarse:.9g} with half its nodes)")
         elif m.grid is not None and m.grid.amplitude is not None:
@@ -185,12 +186,12 @@ class Transmission:
             if live.size:
                 spread = float(np.max(amp[live] * amp[live])) - float(np.min(amp[live] * amp[live]))
                 if spread > RAY_POWER_SPREAD_TOL * max(factor, cfg.power_epsilon_W):
+                    variation = {"variation_basis": "PUPIL_RAYS", "power_spread": spread}
                     varies = f"A^2 varies by {spread:.4g} across the beam's live pupil rays (it has no valid Gaussian state)"
         if varies:
             self.accounting.issue(make_issue(ErrorCode.TRANSMISSION_MAP_VARIES_ACROSS_BEAM, Status.OUT_OF_MODEL_SCOPE,
                                    f"{varies}: the beam's power behind the element is out of model scope", location=f"surface:{surf.surface_id}",
-                                   path_id=pk.path_id, power_factor=factor,
-                                   suggested_action="use a smaller beam at the element, or a map whose amplitude changes more slowly across it"))
+                                   path_id=pk.path_id, power_factor=factor, **variation))
             if surf.surface_id not in pk.power_scope:
                 pk.power_scope = (*pk.power_scope, surf.surface_id)
         if valid and m.phase_structured and fine is not None:
@@ -199,7 +200,8 @@ class Transmission:
                 text = (f"the element's phase, less its best-fitting plane, varies by {residual:.4g} rad RMS across the beam's footprint "
                         f"(tolerance {PHASE_RESIDUAL_TOL_RAD:g} rad): the transmitted light is not a Gaussian beam; its rays and power "
                         "go on")
-                pk.gstate = pk.gstate.invalidated(ErrorCode.TRANSMISSION_MAP_PHASE_STRUCTURE, text)
+                pk.gstate = pk.gstate.invalidated(ErrorCode.TRANSMISSION_MAP_PHASE_STRUCTURE, text,
+                                                phase_residual_rad=residual, tolerance_rad=PHASE_RESIDUAL_TOL_RAD)
         if pk.gstate.valid:
             pk.gstate = apply_grating(pk.gstate, d_in[0], d_out[0], normal, pk.n, pk.n, cfg, diffraction_order=False)
         self.accounting.report_gaussian_state(pk, surf)
@@ -236,14 +238,13 @@ class Transmission:
         n_pass = n_live - n_turned
         where = (f"{n_turned} of its {n_live} live pupil rays" if n_turned else "no pupil ray") + (
             f" and {footprint_turned} nodes of its Gaussian footprint within the clear aperture" if footprint_turned else "")
-        action = "reduce the phase gradient (d phi / d u, d phi / d v) below 2 pi n / lambda across the whole beam, or use a smaller beam"
         p_in = pk.chief_power()
         if n_pass <= 0:
             self.accounting.issue(make_issue(ErrorCode.TRANSMISSION_MAP_EVANESCENT, Status.OUT_OF_MODEL_SCOPE,
                                    f"the element's phase gradient turns {where} beyond grazing: the light it transmits there is evanescent, "
                                    f"and no pupil sample is left to share the power that goes on, so its {p_in:.4g} W are not traced on",
                                    location=location, path_id=pk.path_id, wavelength_nm=pk.wavelength_nm, pupil_rays_turned=n_turned,
-                                   pupil_rays_live=n_live, untraced_power_W=p_in, suggested_action=action))
+                                   pupil_rays_live=n_live, untraced_power_W=p_in))
             self.paths.end_event(pk, "complex_transmission", aoi)
             pk.alive[:] = False
             return GRAZING
@@ -258,8 +259,7 @@ class Transmission:
                 self.accounting.issue(make_issue(ErrorCode.TRANSMISSION_MAP_VARIES_ACROSS_BEAM, Status.OUT_OF_MODEL_SCOPE,
                                        f"A^2 varies by {spread:.4g} across the beam's live pupil rays where part of the beam is turned beyond "
                                        "grazing: the beam's power behind the element is out of model scope", location=location,
-                                       path_id=pk.path_id, power_factor=kept_share,
-                                       suggested_action="use a smaller beam at the element, or a map whose amplitude changes more slowly across it"))
+                                       path_id=pk.path_id, power_factor=kept_share, variation_basis="PUPIL_RAYS", power_spread=spread))
                 if surf.surface_id not in pk.power_scope:
                     pk.power_scope = (*pk.power_scope, surf.surface_id)
         boundary = pupil_cells.sampling_boundary(pk, annulus, turned)
@@ -274,9 +274,9 @@ class Transmission:
         self.accounting.issue(make_issue(ErrorCode.TRANSMISSION_MAP_EVANESCENT, Status.OUT_OF_MODEL_SCOPE, text, location=location,
                                path_id=pk.path_id, wavelength_nm=pk.wavelength_nm, pupil_rays_turned=n_turned, pupil_rays_live=n_live,
                                footprint_nodes_turned=footprint_turned, evanescent_power_W=evanescent_W, transmitted_power_W=kept_W,
-                               sampling_resolution_W=pk.sampling * kept_W, suggested_action=action))
+                               sampling_resolution_W=pk.sampling * kept_W))
         if pk.gstate.valid:
-            pk.gstate = pk.gstate.invalidated(ErrorCode.TRANSMISSION_MAP_EVANESCENT, text)
+            pk.gstate = pk.gstate.invalidated(ErrorCode.TRANSMISSION_MAP_EVANESCENT, text, wavelength_nm=pk.wavelength_nm)
         self.accounting.report_gaussian_state(pk, surf)
         scale = amp.astype(np.complex128)
         scale[0] = math.sqrt(kept_share)
@@ -330,7 +330,7 @@ class Transmission:
                                    f"states no uncoated transmittance: its power behind the element is not computed, at most {bound:.4g} W",
                                    location=f"surface:{surf.surface_id}", path_id=pk.path_id, wavelength_nm=pk.wavelength_nm,
                                    power_upper_bound_W=bound,
-                                   suggested_action="move the beam onto the coated region, or state the element's uncoated_transmittance"))
+                                   suggested_action="State the element's measured uncoated_transmittance."))
             if self.bounding:
                 self.paths.end_event(pk, "neutral_density", aoi)
                 pk.alive[:] = False

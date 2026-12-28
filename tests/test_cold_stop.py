@@ -204,3 +204,10 @@ def test_json_and_command_line_give_the_same_document(example, tmp_path, capsys)
     assert code == 0 and reply == {"ok": True, "analysis": shown}
     refused = json_api.cold_stop(project, {**request, "stop_surface_id": "nowhere"})
     assert refused["ok"] is False and refused["error"]["code"] == "STOP_UNKNOWN"
+
+
+def test_cold_stop_can_refine_beyond_the_default_limit():
+    request = ask(direction_samples=16, refinements=7, work_limits={"refinements": 7})
+    row = cold_stop(dewar(), request).arrays["configurations"][0]["points"][0]
+    assert row["levels"][-1]["samples_across"] == 16 * 2**7
+    assert row["cold_stop_efficiency"] == pytest.approx((19.1 / (4 * 4.8)) ** 2, abs=CELL)

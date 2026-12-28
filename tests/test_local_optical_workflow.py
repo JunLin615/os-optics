@@ -639,7 +639,8 @@ def test_an_attached_plane_is_posed_in_its_instrument_frame():
     screen["pose"] = {"position_mm": [SCREEN_X, 0.0, 0.0], "quaternion_wxyz": [1.0, 0.0, 0.0, 0.0]}  # a design-frame pose
     run = _run(ProjectDocumentV2.model_validate(document))
     [missed] = [i for i in run.result.issues if i.code == "OBSERVATION_NOT_REACHED"]
-    assert "attached to 'CAM'" in missed.suggested_action and "local frame" in missed.suggested_action
+    assert missed.numerical_context["attached_to"] == "CAM"
+    assert missed.numerical_context["pose_frame"] == "COMPONENT_LOCAL"
 
     screen["pose"] = {"position_mm": [0.0, 0.0, -2.0], "quaternion_wxyz": [1.0, 0.0, 0.0, 0.0]}  # 2 mm in front of the camera
     project = ProjectDocumentV2.model_validate(document)
@@ -716,7 +717,7 @@ def test_inputs_the_simulation_does_not_read_are_passed_over_and_listed(referenc
     assert [(w["location"], w["details"]) for w in warnings] == [
         ("materials", {"field": "materials", "key": "my_glass"}),
         ("component L1", {"field": "selected_parameters", "key": "focal_length_mm"})]
-    assert "'focal_length_mm' of component L1 is not simulation input" in warnings[1]["message"]
+    assert all(len(w["message"]) <= 220 and w["message"].count(".") == 1 for w in warnings)
     assert "INPUT_NOT_SIMULATED" in json_api.capabilities()["check_warnings"]
     write_run_artifacts(run, tmp_path / "run")
     assert verify_run_artifacts(tmp_path / "run") == ()

@@ -34,8 +34,8 @@ angles they met it at, whose two ends the issue names; an issue of theirs counts
 went on to from there: behind the surface they met, behind the leg through a body, behind the surface by which they entered the element they left by its
 edge. A plane they cross only before, or outside its active area, is not marked. The rays of the light a surface scattered out of a beam (``optics/rays/scatter_trace.py``) are checked the same way, origin
 by origin (``ScatterLine.scope``): the wavelength, coating and angle checks on every surface they met (its smallest and largest angle, as for an
-emitter: the power of a ray outside a coating's angles is not known, however few there are), the edge and body checks, and the data ranges where
-they stopped; an issue of theirs reaches the planes that origin's rays cross behind it (its own ``sampled_light`` line, ``scatter_surface_id``,
+emitter: the power of a ray outside a coating's angles is not known, however few there are), the edge and body checks, and the data ranges they exceeded.
+An issue of theirs reaches the planes that origin's rays cross behind it (its own ``sampled_light`` line, ``scatter_surface_id``,
 ``parent_path_id``) and the elements they meet. The edge and body checks (``RAY_LEFT_ELEMENT_THROUGH_EDGE``,
 ``RAY_CROSSES_ELEMENT_BODY``) leave out the scattering element itself: a diffuse law sends light into every direction, through its own
 edges too, so there they would state the scattering model rather than a use of an element's model.
@@ -85,12 +85,12 @@ their angle.
 
 Where the published data ran out on an element's surface:
 
-* ``MATERIAL_DATA_OUTSIDE_RANGE``: a path the Engine stopped there, termination ``MATERIAL_OUT_OF_RANGE`` (the wavelength
-  is outside a medium's published dispersion band; the Engine never extrapolates it);
+* ``MATERIAL_DATA_OUTSIDE_RANGE``: a beam beyond the medium's published dispersion band uses the nearest endpoint
+  for its index. Downstream positions, Gaussian states and powers are estimates.
 * ``COATING_DATA_OUTSIDE_RANGE``: a beam the Engine carried on through a coating outside its data, with the data's values
   at the nearest stated point, or past stated phases that do not cover its wavelength (the Engine's
   ``COATING_OUT_OF_RANGE`` issue names the surface and the path: everything that path reaches behind the surface is
-  affected); a sampled ray of an extended emitter stops there (termination ``COATING_OUT_OF_RANGE``).
+  affected). Sampled rays carry the same mark.
 
 And where the beam meets an element in a way the Engine's single-packet trace does not follow (the Engine follows each
 beam along its chief ray: one power, one Gaussian beam, the surfaces the chief ray reaches):
@@ -812,7 +812,7 @@ _MESSAGES = {
     COATING_WAVELENGTH_OUTSIDE_BANDS: "The coating has no stated response at the incident wavelength.",
     COATING_AOI_OUTSIDE_RANGE: "The angle of incidence is outside the coating's stated range.",
     ELEMENT_AOI_OUTSIDE_RANGE: "The angle of incidence is outside the element's stated range.",
-    MATERIAL_DATA_OUTSIDE_RANGE: "The trace stopped because the wavelength is outside the material's dispersion data.",
+    MATERIAL_DATA_OUTSIDE_RANGE: "The wavelength is outside the material's stated dispersion data.",
     COATING_DATA_OUTSIDE_RANGE: "The wavelength is outside the coating data, so downstream powers and phases are estimates.",
     BEAM_PARTIALLY_INTERCEPTED: "Some pupil rays meet the element while the chief ray misses it, so the chief ray alone cannot determine transmission.",
     RAY_LEFT_ELEMENT_THROUGH_EDGE: "Light leaves the element through an edge or an untraced face.",
@@ -1522,7 +1522,7 @@ def _reach_of_rays(found: _Collector, scope: SampledScope, key: tuple[str, int],
 def _check_line(found: _Collector, scope: SampledScope, key: tuple[str, int], wavelength_nm: float,
                 owners: dict[str, tuple[CompiledElement, SurfaceEnvelope]]) -> None:
     """The interaction checks of the rays of one sampled line (``key``: source id, spectral index) on every surface they met,
-    and the data ranges where they stopped (``scope``), each issue reaching the line on the planes and the elements the rays
+    and the data ranges they exceeded (``scope``), each issue reaching the line on the planes and the elements the rays
     went on to from that surface."""
 
     for (surface_id, source_id, j, event, index), (smallest, largest, _count) in scope.meets.items():
@@ -1533,7 +1533,7 @@ def _check_line(found: _Collector, scope: SampledScope, key: tuple[str, int], wa
         _check_interaction(found, owner[0], owner[1], wavelength_nm, smallest, index)
         if largest != smallest:
             _check_interaction(found, owner[0], owner[1], wavelength_nm, largest, index)
-    for surface_id, source_id, j, termination in scope.stops:
+    for surface_id, source_id, j, termination in sorted(scope.stops | scope.held):
         owner = owners.get(surface_id)
         if owner is not None and (source_id, j) == key and termination in (MATERIAL_OUT_OF_RANGE, COATING_OUT_OF_RANGE):
             code = MATERIAL_DATA_OUTSIDE_RANGE if termination == MATERIAL_OUT_OF_RANGE else COATING_DATA_OUTSIDE_RANGE
@@ -1742,9 +1742,9 @@ def _check_tabulated_domains(found: _Collector, result: ValidationResult, owners
             found.add(owner[0], owner[1].surface_id, issue.code.value, (p.path_id, p.wavelength_nm, index))
 
 
-def _check_held_coatings(found: _Collector, result: ValidationResult, owners) -> None:
-    """``COATING_DATA_OUTSIDE_RANGE`` for every beam the Engine carried on through a coating of an element outside its data
-    (module docstring): its ``COATING_OUT_OF_RANGE`` issue at the surface names the path; what the path reaches behind its
+def _check_held_data(found: _Collector, result: ValidationResult, owners) -> None:
+    """``COATING_DATA_OUTSIDE_RANGE`` and ``MATERIAL_DATA_OUTSIDE_RANGE`` for beams continued with held optical data.
+    The corresponding issue at the surface names the path; what the path reaches behind its
     first crossing of the surface is affected. An issue whose path the run does not list is taken at every path that
     meets the surface. A ``WARNING`` of that code is not such a beam: the pupil rays beside a chief ray inside the data,
     held at its edge, carry no power of the beam (``Tracer._live_coating``)."""
@@ -1752,7 +1752,7 @@ def _check_held_coatings(found: _Collector, result: ValidationResult, owners) ->
     paths = {p.path_id: p for p in result.paths}
     for issue in result.issues:
         location = issue.location or ""
-        if issue.code.value != COATING_OUT_OF_RANGE or not location.startswith("surface:") or issue.status.value == "WARNING":
+        if issue.code.value not in (COATING_OUT_OF_RANGE, MATERIAL_OUT_OF_RANGE) or not location.startswith("surface:") or issue.status.value == "WARNING":
             continue
         surface_id = location.removeprefix("surface:")
         owner = owners.get(surface_id)
@@ -1769,7 +1769,8 @@ def _check_held_coatings(found: _Collector, result: ValidationResult, owners) ->
             else:
                 distance = found.start_length(p)  # (not in the recorded segments: nothing the path reaches is left out)
             found.after(p.path_id, distance)
-            found.add(owner[0], owner[1].surface_id, COATING_DATA_OUTSIDE_RANGE, p.wavelength_nm)
+            code = MATERIAL_DATA_OUTSIDE_RANGE if issue.code.value == MATERIAL_OUT_OF_RANGE else COATING_DATA_OUTSIDE_RANGE
+            found.add(owner[0], owner[1].surface_id, code, p.wavelength_nm)
 
 
 class _TargetReads:
@@ -1902,7 +1903,7 @@ def element_scope_issues(result: ValidationResult, elements: tuple[CompiledEleme
             found.after(path.path_id, distance)
             code = MATERIAL_DATA_OUTSIDE_RANGE if path.termination == MATERIAL_OUT_OF_RANGE else COATING_DATA_OUTSIDE_RANGE
             found.add(stopped[0], stopped[1].surface_id, code, path.wavelength_nm)
-    _check_held_coatings(found, result, owners)
+    _check_held_data(found, result, owners)
     if tabulated_domains:
         _check_tabulated_domains(found, result, owners)
     if ray_paths is not None:

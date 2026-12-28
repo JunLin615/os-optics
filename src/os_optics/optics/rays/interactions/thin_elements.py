@@ -27,13 +27,12 @@ from ...surfaces.tabulated_lens import (
     orthogonal_fractions,
     response_at,
 )
+from ..held import response_point
 from ..operations import PacketOperations, TraceAccounting
 from ..packet import _Packet
 from ..records import (
     DEGENERATE,
-    FARADAY_UNAVAILABLE,
     GRAZING,
-    RETARDANCE_UNAVAILABLE,
     SINK_ELEMENT_TRANSMISSION_LOSS,
     SINK_POLARIZER_REJECTION,
     SINK_UNMODELLED_RESPONSE,
@@ -57,7 +56,7 @@ def axis_components(cfg: NumericalConfig, accounting: TraceAccounting, pk: _Pack
     a1, a2, ok = project_axis(inter.axis, pk.d, pk.e1, pk.e2, cfg.zero_vector_tol)
     if not bool(ok[0]):
         accounting.issue(make_issue(ErrorCode.DEGENERATE_SURFACE, Status.FAIL, "element axis is parallel to the ray direction",
-                               location=f"surface:{surf.surface_id}"))
+                               location=f"surface:{surf.surface_id}", reason="ELEMENT_AXIS_PARALLEL"))
         return None
     pk.alive = pk.alive & ok
     return a1, a2
@@ -140,8 +139,7 @@ class ThinElements:
             return
         self.table_reported.add(key)
         self.accounting.issue(make_issue(code, Status.OUT_OF_MODEL_SCOPE, message, location=f"surface:{surf.surface_id}", path_id=pk.path_id,
-                               suggested_action="keep the light inside the response model's validated domain, or use a response "
-                                                "model validated for these conditions", **context))
+                               suggested_action="Supply response data validated for the incident conditions.", **context))
 
     def check_table_domain(self, pk: _Packet, surf: SurfaceG, table: ThinLensTable, field_angle_deg: float) -> None:
         """The validity domain of a tabulated thin lens at the chief ray's arrival: field angle, beam size, polarization."""
@@ -220,19 +218,9 @@ class ThinElements:
         if inter.retardance_table is not None:
             stated = inter.retardance_table.at(pk.wavelength_nm)
             if stated is None:
-                bound = pk.chief_power() if pk.power_bound_W is None else pk.power_bound_W
-                self.accounting.issue(make_issue(ErrorCode.MODEL_WAVELENGTH_OUTSIDE_BAND, Status.OUT_OF_MODEL_SCOPE,
-                                       f"{pk.wavelength_nm!r} nm light meets the retarder {surf.surface_id}, whose retardance is stated for "
-                                       f"{inter.retardance_table.domain_text()}: its power and polarization behind the element are not "
-                                       f"computed, at most {bound:.4g} W",
-                                       location=f"surface:{surf.surface_id}", path_id=pk.path_id, wavelength_nm=pk.wavelength_nm,
-                                       power_upper_bound_W=bound,
-                                       suggested_action="use a source wavelength inside that domain, or state the retardance at this wavelength"))
-                if self.bounding:
-                    self.paths.end_event(pk, "retarder", aoi)
-                    pk.alive[:] = False
-                    return RETARDANCE_UNAVAILABLE
-                return self.interfaces.pass_not_computed(pk, surf, "retarder", aoi, RETARDANCE_UNAVAILABLE)
+                wave = response_point(pk, surf.surface_id, inter.retardance_table, self.accounting.issue)
+                stated = inter.retardance_table.at(wave)
+                assert stated is not None
             delta = stated
         else:
             delta = inter.retardance if inter.achromatic else inter.retardance * inter.design_wavelength_nm / pk.wavelength_nm
@@ -248,8 +236,7 @@ class ThinElements:
     def faraday_rotator(self, pk: _Packet, surf: SurfaceG, h: Hits, inter: InteractionG) -> str | None:
         """A Faraday rotator (``contracts.optics.FaradayRotatorInteraction``): each ray's field turns about the surface
         normal, the same way in the laboratory whichever way the ray travels (``optics/polarization/jones.py``). Light of a
-        wavelength outside its stated response passes on with a power that is not computed (``Interfaces.pass_not_computed``; a probe
-        stops here); the element states no optical path, so per-ray
+        wavelength outside its stated response uses the nearest row as an estimate; the element states no optical path, so per-ray
         optical path lengths are undefined from here on and the pass's group delay is recorded as not stated, with the
         beam's polarization state (its two circular components may be delayed differently)."""
         assert inter.faraday is not None
@@ -257,20 +244,9 @@ class ThinElements:
         aoi = float(incidence_deg(abs(float(along[0])), pk.d[0], surf.normal))
         response = inter.faraday.at(pk.wavelength_nm)
         if response is None:
-            bound = pk.chief_power() if pk.power_bound_W is None else pk.power_bound_W
-            self.accounting.issue(make_issue(ErrorCode.MODEL_WAVELENGTH_OUTSIDE_BAND, Status.OUT_OF_MODEL_SCOPE,
-                                   f"{pk.wavelength_nm!r} nm light meets the Faraday rotator {surf.surface_id}, whose response is stated for "
-                                   f"{inter.faraday.domain_text()}: its power and polarization behind the element are not computed, at "
-                                   f"most {bound:.4g} W",
-                                   location=f"surface:{surf.surface_id}", path_id=pk.path_id, wavelength_nm=pk.wavelength_nm,
-                                   power_upper_bound_W=bound,
-                                   suggested_action="use a source wavelength inside that domain, or state the response at this wavelength"))
-            if self.bounding:
-                self.paths.end_event(pk, "faraday_rotator", aoi)
-                pk.alive[:] = False
-                return FARADAY_UNAVAILABLE
-            pk.opl_undefined = True  # (the element states no optical path)
-            return self.interfaces.pass_not_computed(pk, surf, "faraday_rotator", aoi, FARADAY_UNAVAILABLE)
+            wave = response_point(pk, surf.surface_id, inter.faraday, self.accounting.issue)
+            response = inter.faraday.at(wave)
+            assert response is not None
         rotation, transmittance = response
         u1, u2, ok = project_axis(surf.u_axis, pk.d, pk.e1, pk.e2, self.cfg.zero_vector_tol)
         state = interfaces.axis_state(pk, u1, u2) if bool(ok[0]) else None  # (read along an axis of the element, so it does not depend on the ray's basis)

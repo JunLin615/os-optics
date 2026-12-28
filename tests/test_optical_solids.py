@@ -27,6 +27,8 @@ import pytest
 from catalog_store_helpers import REAL_CATALOG
 from compound_objective import AGAINST_X, ALONG_X, objective_project, pair_project, thick_achromat
 from os_optics._vendor.shared_contracts.design_catalog import CylinderGeometryV1, PrescriptionSurfaceV1, SurfaceSequenceModelV1
+from os_optics.errors import ErrorCode
+from os_optics.errors.issue_facts import issue_fact_keys
 from os_optics.local import LocalRunError, LocalRunErrorCode, load_public_catalog, lower_project
 from os_optics.local.compile import compile_element
 from os_optics.optical_solids import (
@@ -43,6 +45,11 @@ from os_optics.optical_solids import (
 @pytest.fixture(scope="module")
 def catalog():
     return load_public_catalog(REAL_CATALOG)
+
+
+def _facts(issue, **expected):
+    fields = issue.details()
+    assert {key: fields[key] for key in issue_fact_keys(ErrorCode(issue.code))} == expected
 
 
 def _codes(issues) -> list[str]:
@@ -94,7 +101,9 @@ def test_p1_surfaces_crossing_beyond_the_clear_aperture_are_refused(catalog):
     (issue,) = issues
     assert (issue.code, issue.severity, issue.surface_id, issue.other_surface_id) == ("SURFACES_INTERSECT", "ERROR", "S1", "S2")
     assert issue.value_mm == pytest.approx(_edge_thickness(2.0, 20.0, 12.7), abs=1e-6)
-    assert issue.local_position_mm[:2] == pytest.approx((12.7, 0.0), abs=1e-6) and "between the clear aperture and the outline" in issue.message
+    _facts(issue, instance_id="L1", surface_id="S1", other_surface_id="S2", reason="FINITE_BODY_INTERSECTION",
+           zone="OUTSIDE_CLEAR_APERTURE", value_mm=pytest.approx(_edge_thickness(2.0, 20.0, 12.7), abs=1e-6),
+           local_position_mm=pytest.approx((12.7, 0.0, 20 - math.sqrt(400 - 12.7**2)), abs=1e-6))
     assert issue.location == "component L1 surface S1"
     # the two profiles are 2 - 2 x 0.635 = 0.73 mm apart at the 5 mm clear radius: the finding lies beyond the traced surfaces
     assert issue.zone == "OUTSIDE_CLEAR_APERTURE" and issue.as_dict()["zone"] == "OUTSIDE_CLEAR_APERTURE" and issue.details()["zone"] == issue.zone
@@ -124,6 +133,8 @@ def test_a_knife_edge_is_a_warning_not_an_error(catalog):
     model = SurfaceSequenceModelV1.model_validate(_biconvex(catalog, r1="20", r2="-20", ct=str(ct.quantize(Decimal("1e-15"))), clear="9", edge="10"))
     issues, gaps = element_issues(body_of(_element(model)))
     assert [(i.code, i.severity) for i in issues] == [("KNIFE_EDGE", "WARNING")]
+    _facts(issues[0], instance_id="L1", surface_id="S1", other_surface_id="S2", value_mm=pytest.approx(0, abs=TOLERANCE_MM),
+           local_position_mm=pytest.approx((10, 0, float(ct) / 2), abs=1e-6))
     assert abs(gaps[0]["min_thickness_mm"]) <= TOLERANCE_MM
     assert issues[0].zone is None and "zone" not in issues[0].as_dict()  # (the zone is stated on the ERROR findings only)
 
@@ -137,7 +148,7 @@ def test_p3_a_profile_domain_ending_inside_the_outline_is_refused(catalog):
     domain = [i for i in issues if i.code == "SAG_DOMAIN_INSIDE_OUTLINE"]
     (issue,) = domain
     assert issue.surface_id == "S1" and issue.value_mm == pytest.approx(10.0 / math.sqrt(1.5), abs=1e-6) and issue.limit_mm == pytest.approx(12.7)
-    assert issue.zone == "OUTSIDE_CLEAR_APERTURE"  # the profile ends at 8.16 mm, beyond the 5 mm clear radius
+    _facts(issue, instance_id="L1", surface_id="S1", zone="OUTSIDE_CLEAR_APERTURE")  # the profile ends at 8.16 mm, beyond the 5 mm clear radius
     data["surfaces"][0]["clear_radius_mm"] = "9"  # ... and inside a 9 mm clear aperture
     (inside,) = [i for i in element_issues(body_of(_element(_unvalidated(data))))[0] if i.code == "SAG_DOMAIN_INSIDE_OUTLINE"]
     assert inside.zone == "CLEAR_APERTURE"
@@ -153,6 +164,7 @@ def test_a_medium_chain_that_does_not_close_is_refused(catalog):
     tampered = dataclasses.replace(element, surfaces=(swapped, *element.surfaces[1:]))
     issues, _ = element_issues(body_of(tampered, design_geometry=product.design_geometry))
     assert _codes(issues) == ["MEDIUM_BOUNDARY_INCONSISTENT"] and issues[0].surface_id == "S1"
+    _facts(issues[0], instance_id="L1", surface_id="S1")
     assert not element_issues(body_of(element, design_geometry=product.design_geometry))[0]
 
 
@@ -186,7 +198,12 @@ def test_p4_overlapping_lenses_are_refused_with_the_exact_interpenetration(catal
     (issue,) = report.issues
     assert (issue.code, issue.instance_id, issue.other_instance_id) == ("OPTICAL_BODIES_OVERLAP", "L1", "L2")
     # coaxial: the two glass bodies share the axial span [t/2, t] on the axis, and at no radius more than that
-    assert issue.value_mm == pytest.approx(thickness / 2.0, abs=1e-6)
+    # The contact point lies midway along the largest shared glass pair, split at the cemented interface.
+    seam = float(product.simulation_models[0].surfaces[1].vertex_z_mm)
+    split = seam if seam >= thickness / 2 else seam + thickness / 2
+    start, end = max(((thickness / 2, split), (split, thickness)), key=lambda interval: interval[1] - interval[0])
+    _facts(issue, instance_id="L1", other_instance_id="L2", value_mm=pytest.approx(thickness / 2.0, abs=1e-6),
+           position_mm=pytest.approx(((start + end) / 2, 0, 0), abs=1e-6))
     assert not report.valid and [p.code for p in report.local_run_problems()] == [LocalRunErrorCode.OPTICAL_BODIES_OVERLAP]
     assert report.local_run_problems()[0].location == "component L1"
 
@@ -200,7 +217,9 @@ def test_p4_lenses_touching_vertex_to_vertex_on_the_axis_are_refused(catalog):
     touching = _report(catalog, pair_project(catalog, thickness))
     (issue,) = touching.issues
     assert (issue.code, issue.severity, issue.surface_id, issue.other_surface_id) == ("OPTICAL_BODIES_TOUCH", "ERROR", "S3", "S1")
-    assert not touching.valid and "cemented" in issue.message and "separate them" in issue.message
+    assert not touching.valid
+    _facts(issue, instance_id="L1", other_instance_id="L2", value_mm=0.0,
+           position_mm=pytest.approx((thickness, 0, 0), abs=1e-6))
     assert issue.position_mm == pytest.approx((thickness, 0.0, 0.0), abs=1e-6)
     apart = _report(catalog, pair_project(catalog, thickness + 0.5))
     assert apart.issues == () and apart.valid and apart.pairs_checked == 1
@@ -305,6 +324,8 @@ def test_members_must_lie_inside_their_unit_envelope(catalog):
     (issue,) = tight.issues
     assert (issue.code, issue.instance_id, issue.member_id, issue.zone) == ("MEMBER_OUTSIDE_ENVELOPE", "OBJ", "L2", "UNIT_ENVELOPE")
     assert issue.value_mm == pytest.approx(thickness - 0.5, abs=1e-3)  # L2's far vertex at 2t + 1, the envelope ends at t + 1.5
+    _facts(issue, instance_id="OBJ", member_id="L2", zone="UNIT_ENVELOPE",
+           value_mm=pytest.approx(thickness - 0.5, abs=1e-3), position_mm=pytest.approx((2 * thickness + 1, 0, 0), abs=1e-3))
     assert issue.location == "component OBJ member L2"
 
 

@@ -196,3 +196,12 @@ def test_what_a_space_cannot_be_is_refused_where_it_is_written(tmp_path, rows, m
     with pytest.raises(PrescriptionImportError) as error:
         opened(tmp_path, table(*rows))
     assert message in error.value.problems[0].message and error.value.problems[0].location is not None
+
+
+def test_mirror_and_both_planes_in_water(tmp_path):
+    design, report = opened(tmp_path, table("OBJ,inf,4,WATER,,", "1,inf,-10,MIRROR,3,yes", "IMA,,,,,"))
+    assert report["image_space_medium"] == report["object_space_medium"] == "WATER"
+    assert design.observations[0].absorbing
+    ray, = run_optical_project(design).result.observations[0].arrivals
+    assert ray.beam.direction == pytest.approx((0., 0., -1.))
+    assert ray.beam.optical_path_length_mm == pytest.approx(14 * WATER, abs=1e-11)

@@ -133,9 +133,9 @@ Catalog browsing scales to catalogs of thousands of products:
 * ``catalog_model(optical_sku, model_id=None, model_kind=None)`` -> ``{"ok": True, "catalog_version", "optical_sku",
   "optical_model", "model_materials", "model_coatings"}`` (materials / coatings ``null`` when none, like the Project
   fields): a product's simulation model as a declared model of the
-  Project (``os_optics.local.declared.declared_copy``), ready to insert into ``optical_models`` /
+  Project (``os_optics.local.declared.declared_models``), ready to insert into ``optical_models`` /
   ``model_materials`` / ``model_coatings`` and to use from a ``custom_part`` component (``optical_model_id``); it
-  traces exactly like the product.
+  traces exactly like the product. For joined bodies insert all models from optical_models, including the root.
 
 Declared optical models (``ProjectDocumentV2.optical_models``) need no catalog: a Project of sources, instruments and
 declared models runs without one. ``check_project`` lists them (``declared_models``); ``capabilities()`` names the
@@ -154,7 +154,7 @@ simulated again):
   codes, the run's outcome, the counts per status and per assessment, the model-scope issues and the run identity), ``monitors``, ``monitor`` (``monitor``), ``paths`` (``path``), ``power_budget``, ``rays`` (``monitor``,
   ``path``, ``crossing_index``, ``offset``, ``limit``: a page of the rows, ``total`` counts them all), ``wavefront``
   (``monitor``, ``path``, ``crossing_index``, ``reference``, ``center``, ``min_rays``), ``irradiance`` (``monitor``,
-  ``wavelength_nm``, ``half_extent_mm``, ``samples``, ``source_id``, ``center_uv_mm``, ``roi``), ``sampled_light`` (``monitor``),
+  ``wavelength_nm``, ``half_extent_mm``, ``samples``, ``work_limits``, ``source_id``, ``center_uv_mm``, ``roi``), ``sampled_light`` (``monitor``),
   ``superpositions`` (``monitor``), ``handoff`` (``monitor``, ``path``,
   ``crossing_index``, ``element``: the beams at the plane in its (u, v, n) frame with the TEM00 field-construction convention
   and an element's clear apertures there), ``exposures`` (``element``: the per-surface beam exposure and power-rating
@@ -319,7 +319,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Callable
-from typing import Any
+from typing import Any, get_args
 
 from pydantic import ValidationError
 
@@ -381,8 +381,8 @@ from ..results.detector import DetectorError
 from ..results.detector import detector_response as _detector_response
 from ..results.basis import dump_with_bases, row_bases, scoped_observation
 from ..results.model import RunProjectRefused, sampled_summary
-from ..contracts.analysis import AnalysisResultV1
 from ..contracts.focal_field import FocalFieldRequestV1
+from ..contracts.result_limits import RESULT_LIMIT_SCHEMAS
 from ..contracts.modulator_field import ModulatorFieldRequestV1
 from ..contracts.imaging import ImagingRequestV1
 from ..contracts.cold_stop import ColdStopRequestV1
@@ -429,7 +429,7 @@ from .freshness import FRESHNESS_REASONS, RunNotReadable
 from .freshness import run_freshness as _run_freshness
 from .project_ops import OP_ERROR_CODES, PROJECT_OPS, ProjectUpdateError
 from .project_ops import update_project as _update_project
-from .declared import declared_copy, declared_model_summary
+from .declared import declared_models, declared_model_summary
 from .lowering import COHERENCE_METRICS, lower_project, target_metrics
 from .evaluate import EvaluationSession, capability_descriptor, capability_index, preset_descriptor
 from .prepared import DEFAULT_MAX_HANDLES, EVALUATION_CACHE_EVICTED, MAX_HANDLES_LIMIT, PREPARED_EVALUATIONS
@@ -454,7 +454,6 @@ from .configurations import (
     write_configurations_files,
 )
 from .submission import (
-    RUN_DIRECTORY_INCONSISTENT,
     SUBMISSION_FILE,
     RunDirectoryInconsistentError,
     canonical_json_bytes,
@@ -491,6 +490,7 @@ PROJECT_FEATURES = ("design_intent", "material_budget_selections", "compute_budg
 #: The ``json_schema`` kind of the linear optical network export.
 NETWORK_SCHEMA_KIND = "linear-optical-network"
 SCHEMA_MODELS = {
+    **RESULT_LIMIT_SCHEMAS,
     "project": ProjectDocumentV2,
     "local-validation": LocalValidationRecordV1,
     "catalog": PublicOpticalCatalogV2,
@@ -599,6 +599,20 @@ def catalog_status() -> dict[str, Any]:
     return {"ok": True, **catalog_resolution_status()}
 
 
+def _analysis_work_limits() -> dict[str, Any]:
+    """Request count defaults and their scaling, from the same models as the JSON schemas."""
+    from .._vendor.shared_contracts.common.work_limits import WorkLimits
+
+    limits = {}
+    for kind, model in SCHEMA_MODELS.items():
+        option = model.model_fields.get("work_limits")
+        for cls in get_args(option.annotation) if option else (model,):
+            if isinstance(cls, type) and issubclass(cls, WorkLimits):
+                limits[kind] = {name: {"default": field.default, "meaning": field.description, **field.json_schema_extra}
+                                for name, field in cls.model_fields.items()}
+    return limits
+
+
 @api_method("runtime")
 def capabilities() -> dict[str, Any]:
     """What this runtime is and what it can do: identities, its methods (``json_api_methods``: per method its category,
@@ -692,6 +706,7 @@ def capabilities() -> dict[str, Any]:
         "target_metrics": target_metrics(),
         "coherence_metrics": sorted(COHERENCE_METRICS),
         "pupil_ray_selections": [selection.value for selection in PupilRaySelectionV1],
+        "analysis_work_limits": _analysis_work_limits(),
         "schema_kinds": sorted([*SCHEMA_MODELS, ASSEMBLY_SCHEMA_KIND, *DRAWING_SCHEMA_KINDS, NETWORK_SCHEMA_KIND, *_plan_schema_kinds()]),
         "drawing_locales": list(DRAWING_LOCALES),
         "prescription_formats": list(PRESCRIPTION_FORMATS),
@@ -713,6 +728,7 @@ def capabilities() -> dict[str, Any]:
                                          "result_schema_kind": "analysis-result"},
                            "ghost_paths": {"call": "run_results(files, {'kind': 'ghosts', 'monitor', 'request'})", "schema_kind": "ghost-request",
                                            "analysis": "GHOST_PATHS", "result_schema_kind": "analysis-result", "max_bounce_order": MAX_BOUNCE_ORDER,
+                                           "max_bounce_order_override": "work_limits.max_bounce_order",
                                            "reflections": ["FRESNEL", "COATING"]},
                            "modulator": {"call": "run_results(files, {'kind': 'modulator', 'device', 'request'})",
                                          "schema_kind": "modulator-field-request", "analysis": MODULATOR_FIELD_ANALYSIS,
@@ -935,7 +951,7 @@ def catalog_product(optical_sku: str) -> dict[str, Any]:
 @api_method("catalog")
 def catalog_model(optical_sku: str, model_id: str | None = None, model_kind: str | None = None) -> dict[str, Any]:
     """A catalog product's simulation model as a declared model (module docstring): ``{"ok": True, "catalog_version",
-    "optical_sku", "optical_model", "model_materials", "model_coatings"}`` (JSON documents)."""
+    "optical_sku", "optical_model", "model_materials", "model_coatings"}`` (JSON documents). Joined bodies include the root and its dependencies in optical_models."""
 
     try:
         catalog = load_public_catalog()
@@ -945,13 +961,14 @@ def catalog_model(optical_sku: str, model_id: str | None = None, model_kind: str
     if product is None:
         return _error([LocalRunProblem(LocalRunErrorCode.OPTICAL_SKU_NOT_PUBLISHED, f"{optical_sku!r} is not published in public catalog {catalog.catalog_version}")])
     try:
-        model, materials, coatings = declared_copy(product, catalog, model_kind=model_kind, model_id=model_id)
+        models, materials, coatings = declared_models(product, catalog, model_kind=model_kind, model_id=model_id)
     except LocalRunError as exc:
         return _error(exc.problems)
     except ValidationError as exc:  # a model_id the contract refuses
         return _error([LocalRunProblem(LocalRunErrorCode.PROJECT_INVALID, f"invalid model_id {model_id!r}: {exc.errors(include_url=False)[0]['msg']}")])
     return {"ok": True, "catalog_version": catalog.catalog_version, "optical_sku": product.optical_sku,
-            "optical_model": model.model_dump(mode="json", exclude_none=True),
+            "optical_model": models[0].model_dump(mode="json", exclude_none=True),
+            **({"optical_models": [m.model_dump(mode="json", exclude_none=True) for m in models]} if len(models) > 1 else {}),
             "model_materials": [m.model_dump(mode="json", exclude_none=True) for m in materials] or None,
             "model_coatings": [c.model_dump(mode="json", exclude_none=True) for c in coatings] or None}
 
@@ -2621,13 +2638,13 @@ RESULT_QUERIES = ("describe", "targets", "monitors", "monitor", "paths", "power_
                   "superpositions", "handoff", "exposures", "grating_orders", "nonlinear", "imaging", "through_focus_imaging", "radiometry", "sensor_imaging", "ghosts", "field", "cavity", "columns", "export",
                   "detection", "sample_emission", "readings", "modulator")
 # Query fields each result query accepts (besides "kind" and "verify").
-EXPORT_FILTERS = ("monitor", "path", "crossing_index", "reference", "center", "min_rays", "wavelength_nm", "half_extent_mm", "samples",
+EXPORT_FILTERS = ("monitor", "path", "crossing_index", "reference", "center", "min_rays", "wavelength_nm", "half_extent_mm", "samples", "work_limits",
                   "element", "source_id", "center_uv_mm", "roi", "max_untraced_fraction")
 RESULT_QUERY_FIELDS = {
     "describe": (), "targets": (), "monitors": (), "monitor": ("monitor",), "paths": ("path",), "power_budget": (),
     "rays": ("monitor", "path", "crossing_index", "offset", "limit"),
     "wavefront": ("monitor", "path", "crossing_index", "reference", "center", "min_rays"),
-    "irradiance": ("monitor", "wavelength_nm", "half_extent_mm", "samples", "source_id", "center_uv_mm", "roi", "max_untraced_fraction"),
+    "irradiance": ("monitor", "wavelength_nm", "half_extent_mm", "samples", "work_limits", "source_id", "center_uv_mm", "roi", "max_untraced_fraction"),
     "sampled_light": ("monitor",), "superpositions": ("monitor",),
     "handoff": ("monitor", "path", "crossing_index", "element"), "exposures": ("element",), "grating_orders": ("element",),
     "nonlinear": ("element",), "imaging": ("monitor", "request"), "through_focus_imaging": ("monitor", "request"), "radiometry": ("monitor", "request"),
@@ -2661,7 +2678,7 @@ def _query_value_problem(query: dict[str, Any]) -> str | None:
             return f"{name} is a string, got {value!r}"
         if name in _NUMBER_FIELDS and not _is_number(value):
             return f"{name} is a number, got {value!r}"
-        if name in ("roi", "request") and not isinstance(value, dict):
+        if name in ("roi", "request", "work_limits") and not isinstance(value, dict):
             return f"{name} is a JSON object, got {value!r}"
         if name == "center_uv_mm" and not (isinstance(value, (list, tuple)) and len(value) == 2 and all(map(_is_number, value))):
             return f"center_uv_mm is [u, v] in mm, got {value!r}"
@@ -2713,7 +2730,7 @@ def _run_query(results: Any, kind: str, query: dict[str, Any]) -> Any:
         options = {k: get(k) for k in ("crossing_index", "reference", "center", "min_rays") if get(k) is not None}
         return results.wavefront(get("monitor"), get("path"), **options)
     if kind == "irradiance":
-        options = {k: get(k) for k in ("wavelength_nm", "half_extent_mm", "samples", "source_id", "center_uv_mm", "roi") if get(k) is not None}
+        options = {k: get(k) for k in ("wavelength_nm", "half_extent_mm", "samples", "work_limits", "source_id", "center_uv_mm", "roi") if get(k) is not None}
         if "max_untraced_fraction" in query:  # (stated null: no limit; not stated: the default)
             options["max_untraced_fraction"] = query["max_untraced_fraction"]
         return results.irradiance_map(get("monitor"), **options)
@@ -3210,7 +3227,10 @@ def focal_field(request: Any, handoff: Any = None) -> dict[str, Any]:
     try:
         doc = _focal_field(request, handoff)
     except FocalFieldError as exc:
-        return _drawing_error(exc.code, exc.message)
+        reply = _drawing_error(exc.code, exc.message)
+        if exc.context:
+            reply["error"]["problems"][0]["context"] = exc.context
+        return reply
     return {"ok": True, **doc.model_dump(mode="json", by_alias=True)}
 
 
