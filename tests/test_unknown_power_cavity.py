@@ -48,7 +48,7 @@ def test_the_interaction_limit_ends_a_branch_of_unknown_power_and_says_so():
     result = _cavity(HR, "REFLECTED", ((50.0, AGAINST_X), (-10.0, ALONG_X)))
     _plane_is_not_known(result)
     (limit,) = [i for i in result.issues if i.code.value == "MAX_INTERACTIONS"]
-    assert " 0 W" not in limit.message and "not known" in limit.message
+    assert limit.status.value == "UNKNOWN" and limit.numerical_context["budget"] == ["max_interactions_per_path"]
     assert "untraced_power_W" not in limit.numerical_context
     assert limit.numerical_context["power_upper_bound_W"] == pytest.approx(POWER_W)
 
@@ -58,7 +58,7 @@ def test_the_path_budget_ends_branches_of_unknown_power_and_says_so():
     assert len(result.paths) == 512
     _plane_is_not_known(result)
     (budget,) = [i for i in result.issues if i.code.value == "MAX_PATHS"]
-    assert " 0 W" not in budget.message and "0 %" not in budget.message and "a power that is not known" in budget.message
+    assert "untraced_power_fraction" not in budget.numerical_context
     branches = budget.numerical_context["untraced_branches"]
     assert branches > 0 and budget.numerical_context["untraced_unknown_power_paths"] == branches
     assert "untraced_power_W" not in budget.numerical_context

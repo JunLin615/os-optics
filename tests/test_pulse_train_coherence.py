@@ -91,8 +91,8 @@ def test_a_pulse_train_coherent_again_at_its_period_leaves_the_coherence_metrics
     assert run(_arms(None).model_copy(update={"targets": (margin,)})).targets[0].status.value == "PASS"
     open_margin = run(_arms(_train(delay)).model_copy(update={"targets": (margin,)})).targets[0]
     assert open_margin.status.value == "UNKNOWN" and open_margin.value is None and "pulse train" in open_margin.message
-    issue = next(i for i in revived.issues if i.code.value == "COHERENCE_UNDEFINED" and "pulse train" in i.message)
-    assert "period length" in issue.message and issue.numerical_context["period_length_mm"] == pytest.approx(delay, rel=1e-12)
+    issue = next(i for i in revived.issues if i.code.value == "COHERENCE_UNDEFINED" and "period_length_mm" in i.numerical_context)
+    assert issue.numerical_context["period_length_mm"] == pytest.approx(delay, rel=1e-12)
     far = next(i for i in run(_arms(_train(3.0 * delay))).interference if i.observation_id == "port_x")
     assert revival_coherence(delay, 0.0, LENGTH_MM, (3.0 * delay,)) < REVIVAL_NEGLIGIBLE
     assert far.coherence_factor == pytest.approx(cw.coherence_factor, rel=1e-12) and "COHERENCE_UNDEFINED" not in far.issue_codes

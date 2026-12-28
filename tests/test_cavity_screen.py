@@ -662,3 +662,12 @@ def test_a_path_crossing_the_surface_where_its_power_stops_twice_does_not_take_a
         assert seen and all(arriving == bound for bound, arriving in seen)
         assert (twice.lower, twice.upper) == (plain.lower, plain.upper)
         assert run.arrays["injection"]["traced_arrival"]["arriving_at_most_W"] == twice.upper
+
+
+def test_screen_node_budget_is_distinct_from_the_thin_screen_validity_limit():
+    doc = _fed(extra=(_stop(12.4),), models=(STOP,))
+    analysis = _analyse(doc, ON_RESONANCE, work_limits={"screen_nodes": 1})
+    injected = analysis.quantity("injected_power_W")
+    assert injected.state.value == "BOUNDED" and injected.interval.upper == POWER
+    arrival = analysis.arrays["injection"]["traced_arrival"]
+    assert arrival["screen_nodes"] == 1 and arrival["screen_nodes_exceeded"] == ["A/stop"]

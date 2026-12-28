@@ -22,6 +22,7 @@ from ..config import NumericalConfig
 from ..contracts.project import Target
 from ..contracts.results import NonlinearConversionResult, PowerBudget
 from ..errors import ErrorCode, Status
+from ..errors.issues import ContextValue
 from ..math.vectors import correctly_rounded_sum
 from .power import line_fate
 
@@ -41,6 +42,7 @@ class ConversionValue(NamedTuple):
     status: Status
     codes: tuple[str, ...] = ()
     message: str = ""
+    numerical_context: dict[str, ContextValue] | None = None
 
 
 def selected_conversions(t: Target, conversions: tuple[NonlinearConversionResult, ...], cfg: NumericalConfig) -> list[NonlinearConversionResult]:
@@ -62,10 +64,10 @@ def nonlinear_value(t: Target, conversions: tuple[NonlinearConversionResult, ...
     passes = selected_conversions(t, conversions, cfg)
     if not passes:
         crystals = sorted({c.element_id for c in conversions})
-        have = f"; the run's converting crystals: {', '.join(crystals)}" if crystals else "; no beam of this run enters such a crystal"
         return ConversionValue(None, unit, Status.UNKNOWN, (ErrorCode.TARGET_SELECTION_EMPTY.value,),
-                               f"no traced beam of the selected light enters a crystal {t.device_id!r} that generates a second "
-                               f"harmonic{have}")
+                               "No selected beam enters the specified second-harmonic crystal.",
+                               {"selector": "device_id", "requested": t.device_id, "available": crystals,
+                                "source_id": t.source_id, "wavelength_nm": t.wavelength_nm})
     scoped = [c for c in passes if c.status is Status.OUT_OF_MODEL_SCOPE]
     if scoped:
         return ConversionValue(None, unit, Status.OUT_OF_MODEL_SCOPE, (ErrorCode.NONLINEAR_CONVERSION_OUT_OF_SCOPE.value,),

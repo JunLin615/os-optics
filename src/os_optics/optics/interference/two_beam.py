@@ -36,7 +36,7 @@ from ...contracts.results import InterferenceResult
 from ...errors import ErrorCode, Status, ValidationIssue, make_issue, worst
 from ...errors.status import AssumedInput, OmittedPart, ValueKind
 from ...math.exact_linalg import cvdot, det2, solve2
-from ...math.exact_trig import atan2, cis
+from ...math.exact_trig import acos_deg, atan2, cis
 from ...math.exact_trig import exp as exact_exp
 from ...math.phase import reported_phase
 from ...math.vectors import dot, matvec, normalize
@@ -242,7 +242,7 @@ def _analyse_pair(a: ArrivalRecord, b: ArrivalRecord, cfg: NumericalConfig,
         return InterferenceResult(status=Status.NOT_APPLICABLE, issue_codes=tuple(i.code.value for i in issues), **base), issues
     if abs(a.n - b.n) > cfg.energy_conservation_tol:
         issue(ErrorCode.MEDIUM_MISMATCH, Status.OUT_OF_MODEL_SCOPE, "the two beams arrive in media of different refractive index",
-              n_a=a.n, n_b=b.n)
+              path_ids=[a.path_id, b.path_id], n_a=a.n, n_b=b.n)
         return InterferenceResult(status=Status.OUT_OF_MODEL_SCOPE, issue_codes=tuple(i.code.value for i in issues), **base), issues
 
     lam_nm, n = a.wavelength_nm, a.n
@@ -515,7 +515,8 @@ def _analyse_pair(a: ArrivalRecord, b: ArrivalRecord, cfg: NumericalConfig,
                   axial_spread_mm=tilt_dz, rayleigh_range_mm=z_r, path_id=arr.path_id)
     cos_a1, cos_a2 = abs(float(dot(d1, nu))), abs(float(dot(d2, nu)))
     if min(cos_a1, cos_a2) <= cfg.zero_vector_tol:
-        issue(ErrorCode.GRAZING_INCIDENCE, Status.OUT_OF_MODEL_SCOPE, "a beam is parallel to the observation plane")
+        issue(ErrorCode.GRAZING_INCIDENCE, Status.OUT_OF_MODEL_SCOPE, "a beam is parallel to the observation plane",
+              aoi_deg=float(acos_deg(min(cos_a1, cos_a2))))
         return InterferenceResult(status=Status.OUT_OF_MODEL_SCOPE, issue_codes=tuple(sorted({i.code.value for i in issues})), **base, **fields, value_basis=carried(fields)), issues
     s1, s2 = _s_matrix_plane(ga, u, v), _s_matrix_plane(gb, u, v)
     c1, c2 = np.array(a.uv), np.array(b.uv)
@@ -526,7 +527,7 @@ def _analyse_pair(a: ArrivalRecord, b: ArrivalRecord, cfg: NumericalConfig,
     m = s1 + s2
     det_m = det2(m)
     if det_m <= cfg.interference_det_tol:
-        issue(ErrorCode.NUMERICAL_FAILURE, Status.FAIL, "the summed envelope matrix is singular", det=det_m)
+        issue(ErrorCode.NUMERICAL_FAILURE, Status.FAIL, "the summed envelope matrix is singular", stage="envelope_overlap", det=det_m)
         return InterferenceResult(status=Status.FAIL, issue_codes=tuple(sorted({i.code.value for i in issues})), **base, **fields, value_basis=carried(fields)), issues
     bvec = matvec(s1, c1) + matvec(s2, c2)
     x_star = solve2(m, bvec)
@@ -611,7 +612,7 @@ def _analyse_pair(a: ArrivalRecord, b: ArrivalRecord, cfg: NumericalConfig,
                     else:
                         issue(ErrorCode.NUMERICAL_FAILURE, Status.FAIL,
                               "the projected interference term exceeds its maximum magnitude beyond rounding",
-                              cross_term_W=term, maximum_magnitude_W=largest)
+                              stage="projected_interference", cross_term_W=term, maximum_magnitude_W=largest)
                         fields.pop("combined_power_collinear_W")
                 # The lower endpoint can have the same cancellation residue as the value at the traced phase.
                 fields.update(combined_power_collinear_min_W=cancelled_power_W(received + low_term, received - low_term),

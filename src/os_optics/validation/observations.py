@@ -623,9 +623,8 @@ def _coincidence_issues(oid: str, recs: list[ArrivalRecord]) -> list[ValidationI
         if rec.coincidence is not None:
             roles.setdefault(rec.coincidence.surface_id, set()).add(rec.coincidence.role)
     return [make_issue(ErrorCode.SURFACE_COINCIDENT_ARRIVAL, Status.NOT_APPLICABLE,
-                       f"this observation plane passes through the hit point of {surface} (within ray_min_advance_mm): an ARRIVING "
-                       "arrival is the power arriving at that surface before the interaction, a RETURNING arrival the beam that "
-                       "leaves it back across the plane", location=f"observation:{oid}", surface_id=surface, roles=sorted(roles[surface]))
+                       "The observation plane intersects the surface at the ray hit, where arriving and returning "
+                       "crossings record power before and after the interaction respectively.", location=f"observation:{oid}", surface_id=surface, roles=sorted(roles[surface]))
             for surface in sorted(roles)]
 
 

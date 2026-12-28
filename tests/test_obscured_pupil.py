@@ -86,7 +86,7 @@ def test_a_hole_between_the_shadow_and_the_samples_is_refused_by_the_shadow_chec
 
     result = run(telescope(hole=13.3))
     (issue,) = [i for i in result.issues if i.code.value == "ANNULAR_BEAM_NOT_FOLLOWED"]
-    assert "not proven to lie inside the shadow" in issue.message
+    assert issue.numerical_context["holes_in_shadow_proven"] is False
     behind = [a for o in result.observations for a in o.arrivals]
     assert behind and all(a.beam.power_W is None and a.power_upper_bound_W == issue.numerical_context["power_upper_bound_W"] for a in behind)
     assert result.power_budget.conserved
@@ -128,8 +128,8 @@ def test_an_annulus_whose_envelope_reaches_past_the_next_clear_aperture_is_still
     annulus is not proven to pass the apertures whole, so it is not followed (honest refusal, ledger closed)."""
 
     result = run(telescope(y0=9.0))
-    messages = [i.message for i in result.issues if i.code.value == "ANNULAR_BEAM_NOT_FOLLOWED"]
-    assert messages and "does not contain the whole envelope of the unobstructed beam" in messages[0]
+    issue = next(i for i in result.issues if i.code.value == "ANNULAR_BEAM_NOT_FOLLOWED")
+    assert 0 < issue.numerical_context["envelope_outside_fraction"] < 1e-8
     assert result.power_budget.conserved
 
 

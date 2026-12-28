@@ -6,7 +6,6 @@ physics against independent references is ``test_modulator_field_reference.py``.
 from __future__ import annotations
 
 import hashlib
-import importlib
 import io
 import json
 import math
@@ -29,7 +28,6 @@ from os_optics.results.modulator_field import (
 from os_optics.scene.model import ApertureG, ModulatorG, ModulatorPatternG
 
 RNG_SEED = 574
-modulator_field_module = importlib.import_module("os_optics.results.modulator_field")
 
 
 def small(mechanism: str, fill: str = "1", **extra: str) -> ModulatorModelV1:
@@ -257,14 +255,14 @@ TABLE_CASES = {
 
 @pytest.mark.parametrize("period, max_order", [((1, 1), (2, 1)), ((3, 2), (4, 3))])
 @pytest.mark.parametrize("case", sorted(TABLE_CASES))
-def test_an_order_table_taken_one_lattice_period_at_a_time_is_the_table_taken_at_once(monkeypatch, case, period, max_order):
+def test_an_order_table_taken_one_lattice_period_at_a_time_is_the_table_taken_at_once(case, period, max_order):
     """A table of more bins than one evaluation holds is taken one lattice period at a time, each beam's array factors on the
     first period only and in strips of rows (``_order_cells``): its orders, their bounds over the polarizations and its total are
     those of the table taken at once, to rounding. One evaluation of 997 bins splits the cells across strips; a period of 3 x 2
     pixels leaves a part of a period at the table's edge."""
     request = {"output": {"kind": "ORDERS", "period_px": list(period), "max_order": list(max_order)}}
     at_once = order_table(TABLE_CASES[case](request))
-    monkeypatch.setattr(modulator_field_module, "MAX_GRID_POINTS", 997)
+    request["work_limits"] = {"grid_points": 997}
     by_period = order_table(TABLE_CASES[case](request))
     scale = max(row[2] for row in at_once)
     assert [row[:2] for row in by_period] == [row[:2] for row in at_once]
@@ -275,7 +273,7 @@ def test_an_order_table_taken_one_lattice_period_at_a_time_is_the_table_taken_at
             assert all(abs(a - b) <= 1e-13 * scale for a, b in zip(got[3], expected[3])), (got, expected)
 
 
-def test_coupled_sub_pixel_matrices_taken_one_lattice_period_at_a_time_hold_their_bounds(monkeypatch):
+def test_coupled_sub_pixel_matrices_taken_one_lattice_period_at_a_time_hold_their_bounds():
     """A field stated as whole matrices per sample, lit with an unknown polarization: by lattice periods as at once."""
     model = ModulatorModelV1.model_validate({"mechanism": "LCOS_PHASE", "pixel_count": [64, 48], "pitch_mm": ["0.001", "0.001"], "fill_factor": "1",
                                              "status": "DECLARED", "modulated_polarization_angle_deg": "0"})
@@ -286,8 +284,20 @@ def test_coupled_sub_pixel_matrices_taken_one_lattice_period_at_a_time_hold_thei
                                            subpixel_fields=subpixel_field(_MATRICES)))
 
     at_once = table()
-    monkeypatch.setattr(modulator_field_module, "MAX_GRID_POINTS", 997)
+    request["work_limits"] = {"grid_points": 997}
     by_period = table()
     scale = max(row[2] for row in at_once)
     for got, expected in zip(by_period, at_once, strict=True):
         assert abs(got[2] - expected[2]) <= 1e-13 * scale and all(abs(a - b) <= 1e-13 * scale for a, b in zip(got[3], expected[3]))
+
+
+def test_modulator_work_limits_on_requested_and_computed_grids():
+    device = small("LCOS_PHASE")
+    output = {"kind": "DIRECTIONS", "half_extent_sine": 0.02, "samples": [2050, 3]}
+    with pytest.raises(ModulatorFieldError, match="work_limits.samples"):
+        modulator_field(device, 0.0, "PHASE_RAD", [oblique()], {"output": output})
+    result = modulator_field(device, 0.0, "PHASE_RAD", [oblique()], {"output": output, "work_limits": {"samples": 2050}})
+    assert result.arrays["relative_density"].nbytes == 8 * 2050 * 3
+    with pytest.raises(ModulatorFieldError, match="work_limits.order_table_points"):
+        modulator_field(device, 0.0, "PHASE_RAD", [oblique()], {"output": {"kind": "ORDERS", "period_px": [1, 1], "max_order": 0},
+                                                                "work_limits": {"order_table_points": 65535}})

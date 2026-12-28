@@ -367,13 +367,6 @@ def _curved_side(surf: SurfaceG, point: Array, normal: Array, side: float, tol: 
     return 1 if min(ends) - half > tol else -1 if max(ends) + half < -tol else 0
 
 
-def _facet_list(surf: SurfaceG, shown: int = 8) -> str:
-    """The triangles of a facet patch, at most ``shown`` of them listed."""
-    triangles = surf.facet.triangles if surf.facet is not None else ()
-    listed = ", ".join(str(k) for k in triangles[:shown])
-    return listed + (f" and {len(triangles) - shown} more" if len(triangles) > shown else "")
-
-
 def _far_field(g: GState) -> float:
     """The larger of the beam's two far-field half angles (1/e^2, rad)."""
     scale = g.wavelength_nm * NM_TO_MM / (math.pi * g.n)
@@ -876,18 +869,18 @@ class FootprintBounds:
             action = "Read the incident power at a monitor before the surface."
             if share is None or not straight.stops_light(self.scene, surface_id):
                 pk.power_scope = (*pk.power_scope, surface_id)
-                why = "is not bounded" if share is None else "is turned by it and may reach a plane behind"
                 self.accounting.issue(make_issue(
                     ErrorCode.OUT_OF_MODEL_SCOPE, Status.OUT_OF_MODEL_SCOPE,
-                    f"the share of beam {pk.path_id} that may meet {surface_id} before {lead_id} {why}: its power "
-                    f"behind {lead_id} is not computed",
+                    "Downstream power is unknown because " + ("the trace cannot bound the intercepted share." if share is None
+                                                               else "redirected light may reach a later plane."),
+                    interception="UNRESOLVED" if share is None else "REDIRECTED",
                     location=f"surface:{surface_id}", path_id=pk.path_id, surface_ids=[surface_id], next_surface_id=lead_id,
                     suggested_action=action))
                 continue
             pk.take(surface_id, p_in * share)
             self.accounting.issue(make_issue(
                 ErrorCode.POWER_TAKEN_BEFORE_PLANE, Status.WARNING,
-                f"at most {p_in * share:.4g} W of beam {pk.path_id} may meet {surface_id} before {lead_id}",
+                f"This surface can intercept up to {p_in * share:.4g} W before the next chief-ray hit.",
                 location=f"surface:{surface_id}", path_id=pk.path_id, surface_ids=[surface_id], next_surface_id=lead_id,
                 tail_fraction_upper=share, tail_power_upper_W=p_in * share, suggested_action=action))
 
@@ -1257,11 +1250,12 @@ class FootprintBounds:
             apart = nearest[rays] != nearest[0]
         if not bool(apart.any()):
             return False
-        names = sorted({surfaces[int(nearest[r])].surface_id if nearest[r] >= 0 else "(none)" for r in rays[apart]})
-        ahead = "leaves the scene" if chief_s is None else f"meets {surfaces[chief_s].surface_id}"
+        names = sorted({surfaces[int(nearest[r])].surface_id for r in rays[apart] if nearest[r] >= 0})
         term = self.clipping.annulus_not_followed(
-            pk, None, f"its reference axis {ahead} but {int(apart.sum())} of its {rays.size} pupil rays meet "
-            f"{', '.join(names)}", pupil_rays_cut=int(apart.sum()), pupil_rays_live=int(rays.size))
+            pk, None, f"{int(apart.sum())} of {rays.size} pupil rays leave the reference path",
+            reference_surface_id=None if chief_s is None else surfaces[chief_s].surface_id,
+            surface_ids=names, pupil_rays_escaping=int((nearest[rays[apart]] < 0).sum()),
+            pupil_rays_cut=int(apart.sum()), pupil_rays_live=int(rays.size))
         if term is not None:
             straight.to_cursor(self.paths, self.accounting, pk)
             self.paths.finish(pk, term, None)

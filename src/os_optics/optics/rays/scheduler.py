@@ -42,7 +42,6 @@ MAX_INTERACTIONS_PER_PATH = "max_interactions_per_path"
 #: ``PowerFlow.detail`` of the power the budget left untraced (the ledger's ``PATH_LIMIT``) where no interaction names it.
 LINE_NOT_TRACED = "source line not traced (max_paths)"
 BRANCH_NOT_TRACED = "branch not traced (max_trace_steps)"
-PERCENT = 100.0
 
 
 def order_quantum(cfg_resolution: float, launched_W: float) -> float:
@@ -66,10 +65,6 @@ def order_power(power_W: float, quantum_W: float) -> float:
     if quantum_W > 0.0 and math.isfinite(power_W):
         return float(round(power_W / quantum_W))
     return power_W
-
-
-def _count(n: int, one: str, many: str) -> str:
-    return f"{n} {one if n == 1 else many}"
 
 
 class TraceScheduler(Generic[T]):
@@ -203,23 +198,15 @@ class TraceScheduler(Generic[T]):
         if not self._limits:
             return None
         fraction = untraced_W / launched_W if launched_W > 0.0 else 0.0
-        limits = " and ".join(text for key, text in ((MAX_PATHS, f"{self.max_paths} beam paths"),
-                                                      (MAX_TRACE_STEPS, f"{self.max_trace_steps} trace steps")) if key in self._limits)
-        parts = []
         branches = self.untraced - self.untraced_lines
-        if branches:
-            parts.append(f"{_count(branches, 'beam branch', 'beam branches')} not traced")
-        if self.untraced_lines:
-            parts.append(f"{_count(self.untraced_lines, 'source spectral line', 'source spectral lines')} not launched")
-        if self.cut_short:
-            parts.append(f"{_count(self.cut_short, 'beam path', 'beam paths')} cut short")
-        carried = f"{untraced_W:.4g} W ({PERCENT * fraction:.4g} % of the launched power)"
+        carried = f"{untraced_W:.4g} W"
         if unknown_paths:
-            carried = "a power that is not known" if untraced_W <= 0.0 else f"{carried} and, on {unknown_paths} of them, a power that is not known"
+            carried = ("a power that is not known" if untraced_W <= 0.0
+                       else f"{carried} plus an unknown amount")
         known_power = {} if unknown_paths and untraced_W <= 0.0 else {"untraced_power_W": untraced_W, "untraced_power_fraction": fraction}
         return make_issue(
             ErrorCode.MAX_PATHS, Status.WARNING,
-            f"the run's trace budget was reached ({limits}): {', '.join(parts)}; they carry {carried}, which the results do not include",
+            f"The trace reached its work limit and left {carried} untraced.",
             budget=sorted(self._limits), max_paths=self.max_paths, max_trace_steps=self.max_trace_steps,
             traced_paths=traced_paths, trace_steps=self.steps, untraced_branches=branches, untraced_source_lines=self.untraced_lines,
             paths_cut_short=self.cut_short,
@@ -233,12 +220,12 @@ class TraceScheduler(Generic[T]):
         loops; observation planes do not count): its remaining ``power_W`` (``power_bound_W`` given: not known, at most that) is not
         followed, so the issue is ``UNKNOWN``."""
         limit = self.max_interactions_per_path
-        remaining = f"{power_W:.4g} W" if power_bound_W is None else f"power, not known and at most {power_bound_W:.4g} W,"
+        remaining = f"{power_W:.4g} W" if power_bound_W is None else f"power (not known but at most {power_bound_W:.4g} W)"
         amount = {"untraced_power_W": power_W} if power_bound_W is None else {"power_upper_bound_W": power_bound_W}
         return make_issue(
             ErrorCode.MAX_INTERACTIONS, Status.UNKNOWN,
-            f"the path met {limit} surfaces (the per-path interaction limit, a guard against endless cavity loops; observation "
-            f"planes do not count): its remaining {remaining} is not followed", location=f"path:{path_id}",
+            f"The path reached its limit of {limit} surface interactions and its remaining {remaining} is not followed.",
+            location=f"path:{path_id}",
             limit=limit, **amount, geometric_path_length_mm=length_mm,
             phase="primary", budget=[MAX_INTERACTIONS_PER_PATH], affected_path_ids=[path_id],
             affected_source_ids=[source_id],

@@ -32,13 +32,23 @@ from ..base import OmitAbsentFields, StrictContractModel
 #: JSON's interoperable integer range: browser Number and Python must preserve every budget exactly in
 #: Project identity and server re-lowering. This is a representation ceiling, not a resource recommendation.
 MAX_EXACT_JSON_INTEGER = 2**53 - 1
+_MINIMUM_COUNTS = {
+    "max_shg_panels_1d": 2,
+    "max_shg_panels_2d": 2,
+    "max_gradient_points": 32,
+    "max_gradient_segments": 8,
+}
 BUDGET_RANGES: dict[str, tuple[int, int]] = {
-    name: (1, MAX_EXACT_JSON_INTEGER)
+    name: (_MINIMUM_COUNTS.get(name, 1), MAX_EXACT_JSON_INTEGER)
     for name in ("max_interactions_per_path", "max_paths", "max_trace_steps", "max_interference_pairs",
                  "max_return_analysis_work", "pupil_ring_count", "pupil_points_per_ring", "max_scatter_origins",
                  "max_mesh_patches", "max_lower_boxes", "max_region_boxes", "max_path_boxes", "max_deeper_passes",
                  "max_emitter_samples", "max_density_lines", "max_density_rows", "max_source_grid_samples",
-                 "max_speckle_grid_samples", "max_speckle_realizations")
+                 "max_speckle_grid_samples", "max_speckle_realizations",
+                 "max_scatter_samples", "max_lens_live_rays", "max_fold_cones", "max_fold_widenings", "max_fold_levels",
+                 "max_fold_child_pairs", "max_fold_rounds",
+                 "max_shg_panels_1d", "max_shg_panels_2d", "max_spot_pixels", "max_coherence_intervals",
+                 "max_gradient_points", "max_axial_panels", "max_combined_panels", "max_gradient_segments")
 }
 
 
@@ -51,6 +61,10 @@ class ComputeBudgetV1(OmitAbsentFields, StrictContractModel):
         "max_lower_boxes", "max_region_boxes", "max_path_boxes", "max_deeper_passes",
         "max_emitter_samples", "max_density_lines", "max_density_rows", "max_source_grid_samples",
         "max_speckle_grid_samples", "max_speckle_realizations",
+        "max_scatter_samples", "max_lens_live_rays", "max_fold_cones", "max_fold_widenings", "max_fold_levels",
+        "max_fold_child_pairs", "max_fold_rounds",
+        "max_shg_panels_1d", "max_shg_panels_2d", "max_spot_pixels", "max_coherence_intervals",
+        "max_gradient_points", "max_axial_panels", "max_combined_panels", "max_gradient_segments",
     )
 
     max_interactions_per_path: int | None = Field(
@@ -127,6 +141,68 @@ class ComputeBudgetV1(OmitAbsentFields, StrictContractModel):
     )
     max_deeper_passes: int | None = Field(
         None, strict=True, ge=1, le=MAX_EXACT_JSON_INTEGER, description="Extra probe passes to decide a power rating limited by faint light."
+    )
+
+    max_scatter_samples: int | None = Field(
+        None, strict=True, ge=1, le=MAX_EXACT_JSON_INTEGER,
+        description="Sampled rays per surface scatter event.",
+    )
+    max_lens_live_rays: int | None = Field(
+        None, strict=True, ge=1, le=MAX_EXACT_JSON_INTEGER,
+        description="Live rays after one step of a lens return batch.",
+    )
+    max_fold_cones: int | None = Field(
+        None, strict=True, ge=1, le=MAX_EXACT_JSON_INTEGER,
+        description="Direction cones per plane-faced solid.",
+    )
+    max_fold_widenings: int | None = Field(
+        None, strict=True, ge=1, le=MAX_EXACT_JSON_INTEGER,
+        description="Cone widenings per plane-faced solid.",
+    )
+    max_fold_levels: int | None = Field(
+        None, strict=True, ge=1, le=MAX_EXACT_JSON_INTEGER,
+        description="Refinement levels per fold aperture pair.",
+    )
+    max_fold_child_pairs: int | None = Field(
+        None, strict=True, ge=1, le=MAX_EXACT_JSON_INTEGER,
+        description="Child cell pairs per refinement of a fold step.",
+    )
+    max_fold_rounds: int | None = Field(
+        None, strict=True, ge=1, le=MAX_EXACT_JSON_INTEGER,
+        description="Rounds per cone closure or closed-walk iteration.",
+    )
+
+    max_shg_panels_1d: int | None = Field(
+        None, strict=True, ge=2, le=MAX_EXACT_JSON_INTEGER,
+        description="Panels per one-dimensional second-harmonic overlap integral.",
+    )
+    max_shg_panels_2d: int | None = Field(
+        None, strict=True, ge=2, le=MAX_EXACT_JSON_INTEGER,
+        description="Panels per axis of a second-harmonic overlap integral with walk-off.",
+    )
+    max_spot_pixels: int | None = Field(
+        None, strict=True, ge=1, le=MAX_EXACT_JSON_INTEGER,
+        description="Pixel sampling target for fitting a modulator phase ramp.",
+    )
+    max_coherence_intervals: int | None = Field(
+        None, strict=True, ge=1, le=MAX_EXACT_JSON_INTEGER,
+        description="Simpson intervals for spectral coherence of a beam pair.",
+    )
+    max_gradient_points: int | None = Field(
+        None, strict=True, ge=32, le=MAX_EXACT_JSON_INTEGER,
+        description="Samples along a gradient-index ray for crossing checks.",
+    )
+    max_axial_panels: int | None = Field(
+        None, strict=True, ge=1, le=MAX_EXACT_JSON_INTEGER,
+        description="Panels in an axial gradient-index path integral.",
+    )
+    max_combined_panels: int | None = Field(
+        None, strict=True, ge=1, le=MAX_EXACT_JSON_INTEGER,
+        description="Panels in a combined radial and axial gradient-index path integral.",
+    )
+    max_gradient_segments: int | None = Field(
+        None, strict=True, ge=8, le=MAX_EXACT_JSON_INTEGER,
+        description="Line segments representing one gradient-index chief-ray leg.",
     )
 
     max_emitter_samples: int | None = Field(
