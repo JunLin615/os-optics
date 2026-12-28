@@ -270,7 +270,7 @@ class GratingInteractions:
         from_pos, same_side = interfaces.side(pk, surf, h)
         if g.reflection and not from_pos:
             self.accounting.issue(make_issue(ErrorCode.BLOCKED_BY_BACK_SIDE, Status.WARNING, "the beam hits the back of a reflection grating and is blocked",
-                                   location=f"surface:{surf.surface_id}"))
+                                   location=f"surface:{surf.surface_id}", path_id=pk.path_id))
             self.paths.end_event(pk, "blocked_back_side")
             pk.alive[:] = False
             return BLOCKED_BACK
@@ -279,7 +279,7 @@ class GratingInteractions:
         if pk.medium != med_from:
             self.accounting.issue(make_issue(ErrorCode.MEDIUM_MISMATCH, Status.FAIL,
                                    f"ray is in medium {pk.medium!r} but the grating expects {med_from!r} on this side",
-                                   location=f"surface:{surf.surface_id}", tracked_medium=pk.medium, expected_medium=med_from,
+                                   location=f"surface:{surf.surface_id}", path_ids=[pk.path_id], tracked_medium=pk.medium, expected_medium=med_from,
                                    suggested_action="state the grating's media as the media on its two sides"))
             self.paths.end_event(pk, "medium_mismatch")
             pk.alive[:] = False

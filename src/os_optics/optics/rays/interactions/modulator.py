@@ -155,7 +155,7 @@ class ModulatorInteractions:
         from_pos, same_side = interfaces.side(pk, surf, h)
         if not from_pos:
             self.accounting.issue(make_issue(ErrorCode.BLOCKED_BY_BACK_SIDE, Status.WARNING, "the beam hits the back of a modulator and is blocked",
-                                   location=f"surface:{surf.surface_id}"))
+                                   location=f"surface:{surf.surface_id}", path_id=pk.path_id))
             self.paths.end_event(pk, "blocked_back_side")
             pk.alive[:] = False
             return BLOCKED_BACK
