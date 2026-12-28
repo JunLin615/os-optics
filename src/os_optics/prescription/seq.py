@@ -16,6 +16,7 @@ from . import ir
 from .csv_table import MATERIAL_ID_MAX, MATERIAL_ID_PATTERN, NUMBER_MAX, NUMBER_MIN, NUMBER_PATTERN
 from .errors import ImportWarning, PrescriptionErrorCode as E, SourceLocation, refuse
 from .moves import Move, RowFrames
+from .radial_phase import radial_phase
 
 FORMAT_ID = ".seq"
 # SO uses a large positive spacing in lens units as an alternative to the INF spelling.
@@ -31,6 +32,7 @@ _TILTS = ("ADE", "BDE", "CDE")
 _DECENTRE_TYPES = ("DAR", "BEN", "REV")
 #: A rectangular aperture by its half widths, and the decentre of the clear aperture on the surface.
 _SECTION = ("REX", "REY", "ADX", "ADY")
+_PHASE = {"DIF", "HCT", "HOR", "HWL", "HCO"}
 _FLAGS = {"STO", "SPH", "CON", "ASP", *_DECENTRE_TYPES}
 
 
@@ -119,6 +121,35 @@ def _medium(row: _Command, token: str, location: SourceLocation, private_names: 
 class _Surface:
     start: _Command
     modifiers: dict[str, _Command] = field(default_factory=dict)
+    phase_records: dict[str, _Command] = field(default_factory=dict)
+
+    def phase_modifier(self, cmd: _Command) -> None:
+        key = cmd.key
+        if key == "HCO":
+            cmd.expect(2)
+            key = cmd.args[0].upper()
+            if key not in {"C1", "C2", "C3", "C4"}:
+                raise cmd.unsupported("expected a radial coefficient C1 through C4")
+            cmd = replace(cmd, args=cmd.args[1:])
+        else:
+            cmd.expect(1)
+            if (key == "DIF" and cmd.args[0].upper() != "DOE") or (key == "HCT" and cmd.args[0].upper() != "R"):
+                raise cmd.unsupported("only DIF DOE with HCT R is supported")
+        _add(self.phase_records, cmd, key)
+
+    def phase(self, unit: str, refracting: bool) -> ir.IrDiffractive | None:
+        records = self.phase_records
+        if not records:
+            return None
+        location = next(iter(records.values())).location
+        highest = max((int(k[1]) for k in records if k.startswith("C")), default=1)
+        keys = tuple(f"C{i}" for i in range(1, highest + 1))
+        for key in ("DIF", "HCT", "HOR", "HWL", *keys):
+            if key not in records:
+                raise refuse(E.FIELD_MISSING, f"radial phase needs explicit {key}", location)
+        order, wave = records["HOR"], records["HWL"]
+        return radial_phase(records["DIF"].location, unit, refracting, order.scalar(), order.location,
+                            wave.scalar(), wave.location, 1, tuple(records[k].scalar() for k in keys))
 
     def modifier(self, cmd: _Command) -> None:
         key = cmd.key
@@ -174,6 +205,7 @@ class _Surface:
         token = row.args[2].upper() if len(row.args) == 3 else 'AIR'
         mirror = token == 'REFL'
         inert = token == 'AIR' and not in_glass
+        phase = self.phase(unit, not mirror and not inert)
         section: dict = {}
         if 'REX' in mods or 'REY' in mods:
             if 'CIR' in mods or not ('REX' in mods and 'REY' in mods):
@@ -238,7 +270,7 @@ class _Surface:
             raise (mods.get('CIR') or mods['REX']).unsupported('a clear aperture on a curved surface in air. Give a plane aperture')
         material = None if mirror or token == 'AIR' else _medium(row, token, location, private_names)
         return ir.IrSurface(label, location, clear, radius_mm=radius, thickness_mm=thickness, material=material,
-                            conic=k, aspheric_mm=tuple(coefficients), mechanical_semi_diameter_mm=edge,
+                            conic=k, diffractive=phase, aspheric_mm=tuple(coefficients), mechanical_semi_diameter_mm=edge,
                             is_stop='STO' in mods, is_mirror=mirror, hole_radius_mm=hole,
                             has_clear_aperture=inert and bounded, **section, comment=mods['SLB'].args[0] if 'SLB' in mods else None)
 
@@ -315,6 +347,17 @@ def read_seq(text: str, *, default_unit: str = 'mm', requested_unit: str | None 
             end = True
         elif key in {'SO', 'S', 'SI', 'GO'}:
             raise refuse(E.SURFACE_ORDER_INVALID, 'Expected SO, one or more S rows, then SI', cmd.location)
+        elif key in _PHASE and rows:
+            number = len(rows)
+            if cmd.args and re.fullmatch(r"S[1-9][0-9]*", cmd.args[0].upper()):
+                target = cmd.args[0][1:]
+                if len(target) > len(str(number)) or int(target) > number:
+                    raise cmd.unsupported("expected an existing optical surface")
+                number = int(target)
+                cmd = replace(cmd, args=cmd.args[1:])
+            elif image:
+                raise cmd.unsupported("phase cannot be attached to the image")
+            rows[number - 1].phase_modifier(replace(cmd, location=replace(cmd.location, surface=str(number), section="surfaces")))
         elif rows and not image:
             rows[-1].modifier(replace(cmd, location=replace(cmd.location, surface=str(len(rows)), section='surfaces')))
         elif image and key in {*_DECENTRES, *_TILTS} or image and key == 'CIR' and len(cmd.args) == 1:
