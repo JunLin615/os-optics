@@ -55,8 +55,9 @@ SI 0 0; GO""")
     assert [float(a) for a in phase.coefficients_rad] == pytest.approx([math.tau * c / 0.00055 for c in path_terms])
 
 
-def test_germanium_zone_radius_and_equivalent_power():
-    front, back = read_len(GERMANIUM).surfaces
+@pytest.mark.parametrize(("order", "efl"), [(1, 76.643439), (-1, 77.12369)])
+def test_germanium_zone_radius_and_equivalent_power(order, efl):
+    front, back = read_len(GERMANIUM.replace("DOR 1", f"DOR {order}")).surfaces
     phase = back.diffractive
     a = float(phase.coefficients_rad[0]) / float(phase.normalization_radius_mm)**2
     assert a * 10**2 == pytest.approx(-1.391286)
@@ -66,7 +67,7 @@ def test_germanium_zone_radius_and_equivalent_power():
     p1 = (n - 1) / float(front.radius_mm)
     p2 = (1 - n) / float(back.radius_mm) - phase.order * a * 0.01 / math.pi
     height = 1 - float(front.thickness_mm) * p1 / n
-    assert 1 / (p1 + height * p2) == pytest.approx(76.643439, abs=1e-5)
+    assert 1 / (p1 + height * p2) == pytest.approx(efl, abs=1e-5)
 
 
 def test_oslo_project_retains_phase_without_assuming_efficiency(tmp_path):
@@ -83,7 +84,7 @@ def test_oslo_project_retains_phase_without_assuming_efficiency(tmp_path):
 @pytest.mark.parametrize("commands", [
     "HCT R", "DIF HOE", CODE_V.replace("HCT R", "HCT X"), CODE_V.replace("C1", "C2"),
     CODE_V.replace("1.0", "1.5"), CODE_V.replace("587.5618", "0"), CODE_V + "; HCO C1 1",
-    CODE_V + "; HCO C5 1", CODE_V.replace("DIF DOE", "DIF S4 DOE"),
+    CODE_V + "; HCC C1 100", CODE_V + "; HCO C5 1", CODE_V.replace("DIF DOE", "DIF S4 DOE"),
 ])
 def test_seq_located_refusals(commands):
     with pytest.raises(PrescriptionImportError) as error:
@@ -93,7 +94,7 @@ def test_seq_located_refusals(commands):
 
 @pytest.mark.parametrize("commands", [
     "DF1 1", "DOE USER", OSLO.replace("DFR 2", "DFR 1"), OSLO + "; DF2 1",
-    OSLO.replace("10.0", "-1"), OSLO.replace("DOR 1", "DOR 101"), OSLO + "; DF1 0",
+    OSLO.replace("DWV 10.0;", ""), OSLO.replace("10.0", "-1"), OSLO.replace("DOR 1", "DOR 101"), OSLO + "; DF1 0",
 ])
 def test_len_located_refusals(commands):
     with pytest.raises(PrescriptionImportError) as error:

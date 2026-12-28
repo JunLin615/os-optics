@@ -151,7 +151,9 @@ on the control asphere and exercise [four numbered terms](https://github.com/pri
 on a test substrate. For OSLO, the [lens demos](https://lambdares.com/support-posts/lens-demos)
 supply the `germdiff.len` and `magfrenl.len` phase records. The germanium check uses the printed
 index at 10 µm to calculate equivalent power independently. These examples isolate the phase
-from unrelated solves and optimization commands.
+from unrelated solves and optimization commands. The complete source files still raise located
+errors for unsupported records, including `HCC` in the hybrid asphere, `DDM` in the four-term
+example, `PY` in the germanium design and `FRN` in the magnifier.
 
 ### Reading `.len`
 
