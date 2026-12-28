@@ -277,7 +277,7 @@ analysis for the whole run. Increase the relevant budget for a longer optical ch
 or more pair calculations. Free propagation and observation planes do not consume physical interactions; they do consume
 trace steps. The primary trace uses the stated path and step allowances. The auxiliary light probes use them too where the
 Project states a power rating or a target that reads their bound (a power, detector or two-beam irradiance target);
-otherwise each limit is at most the default (512 paths, 2,048 steps), so a larger budget does not extend them. The
+otherwise `max_probe_paths` (default 512) and `max_probe_steps` (default 2,048) cap those allowances. The
 execution result identifies which phase exhausted its budget, and the probes' notice states their allowance. The return-light analysis bounds the light the trace leaves out as
 negligible where surfaces facing each other, or a closed path of three or more surfaces, may return it; it runs only for
 a wavelength whose left-out light a power or exposure upper bound reads, and its cost grows with the reflecting surfaces
@@ -336,6 +336,11 @@ These describe work counts and scaling. The actual cost depends on the design an
   the whole beam. This can [leave a target indeterminate](../../tests/test_start_and_certain_shares.py).
 * The [exposure calculation](../../src/os_optics/validation/pipeline.py) runs up to `max_deeper_passes` (4)
   extra traces when faint light alone leaves a power rating undecided. The last supported bound stands.
+  In the [window test](../../tests/test_coherent_exposure.py), a pick-off transmitting 1e-7 of the incident power
+  required 4 probe paths and 5 steps for the initial pass. A limit of 1.04 times the traced rear-face peak
+  triggered a further 10 paths and 15 steps. On the [four-window stack](../../tests/test_probe_budget.py)
+  with a spot-size target, 256 primary paths and 400 steps, a probe allowance of 8 paths and 40 steps admitted
+  8 paths taking 36 steps. Raising the allowance to 16 paths and 80 steps admitted 15 paths taking 80 steps.
 
 For a finite point object, set `source_model.point_pupil_sine` on a `GAUSSIAN_BEAM` source (or
 `builders.laser(point_pupil_sine=...)`). This is the sine of the forward cone half-angle, strictly between 0 and 1.
@@ -712,8 +717,7 @@ checks between bodies and against unit envelopes depend on the poses and run eve
 without the session. A changed target threshold reuses every product and evaluates the targets again. Declaring or
 removing a requirement that reads the bound of the untraced light (a power rating, or a `power_W`, `coherent_power_W`,
 detector or two-beam irradiance target) can change the probes' budget of a Project whose compute budget is above the
-Engine default, and then the probe traces, the plane bounds and the exposures run again; at or below the default they are
-reused. An identical
+probe allowance. The probe traces, plane bounds and exposures run again if their effective budget changes. An identical
 candidate -- an equal Project document, or the same `ProjectDocumentV2` -- is not parsed again, and reads the ray paths
 and model-scope findings of the evaluation before it instead of making them again when its lowering holds the same
 compiled element objects (they are listed in `ev.reused`, not in `ev.executed`, and not counted in

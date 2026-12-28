@@ -205,13 +205,13 @@
     "untraced_power_W": 8.84818300260799e-06
    },
    "status": "NOT_APPLICABLE",
-   "suggested_action": "raise max_paths / max_trace_steps, or trace the reflections of the surfaces involved"
+   "suggested_action": "Raise the exhausted max_paths or max_trace_steps setting with set_compute_budget."
   }
  ],
  "layout": null,
  "manifest": {
   "design_projection_hash": "7c7771ccb9721adede2911012ef01850da215addd9e458a4f9178a07c0820d0e",
-  "input_hash_identity_masked": "a5f7362ee099842cdef2f3feed2510e72efbd0f9a498da05c560f026ce4f51f3",
+  "input_hash_identity_masked": "2ee9f7b08198a815f911f5a7bcd4c5ba7d90d46a5838bd1df48c64155c3d18c2",
   "manifest_version": "1.0.0",
   "model_scope": [
    "geometric_optics_3d: plane, sphere and sag surfaces (conic, even asphere, cylinder, off-axis sections), reflection, Snell refraction, TIR, ideal thin lens, apertures, grating order directions (vector grating equation)",
@@ -355,6 +355,8 @@
    "max_mesh_patches": 1024.0,
    "max_path_boxes": 96000000.0,
    "max_paths": 4.0,
+   "max_probe_paths": 512.0,
+   "max_probe_steps": 2048.0,
    "max_region_boxes": 600000.0,
    "max_return_analysis_work": 4000000.0,
    "max_scatter_origins": 64.0,
@@ -402,7 +404,7 @@
   "prng_id": null,
   "project_hash_identity_masked": "8ccc6bacf2d5244c19f2879b6f792647f0e65b021ee5a4fe78f7ae1fe120d156",
   "random_seed": null,
-  "result_hash": "0abe34f851a33c1c145a3b2b50e7104f97672864ef43acdd3e61a510ab37e842",
+  "result_hash": "de151a659801383089b48bc3ad69cca48f80e999425abfcbacd1cd6a8e01fd39",
   "trace_hash": "13eaacf5e40cb834b07230e482f389b1e29a504861e88ba4a8723c48d5db1069",
   "warnings": []
  },

@@ -35,7 +35,7 @@ Operations (``PROJECT_OPS``; each is ``{"op": NAME, ...}``):
   max_scatter_samples?, max_lens_live_rays?, max_fold_cones?, max_fold_widenings?, max_fold_levels?,
   max_fold_child_pairs?, max_fold_rounds?,
   max_shg_panels_1d?, max_shg_panels_2d?, max_spot_pixels?, max_coherence_intervals?, max_gradient_points?,
-  max_axial_panels?, max_combined_panels?, max_gradient_segments?} | null}``: replace persisted
+  max_axial_panels?, max_combined_panels?, max_gradient_segments?, max_probe_paths?, max_probe_steps?} | null}``: replace persisted
   resource settings (the budgets, the pupil sampling and the scatter-origin and mesh-patch limits); omitted fields use
   defaults, ``null`` resets the block;
 * ``set_numerical_settings`` ``{numerical_settings: {power_epsilon_W?, negligible_power_fraction?, gaussian_*?, ..., rating_*?,
@@ -150,7 +150,7 @@ PROJECT_OPS: dict[str, dict[str, Any]] = {
                                      "max_scatter_samples?, max_lens_live_rays?, max_fold_cones?, max_fold_widenings?, max_fold_levels?, "
                                      "max_fold_child_pairs?, max_fold_rounds?, "
                                      "max_shg_panels_1d?, max_shg_panels_2d?, max_spot_pixels?, max_coherence_intervals?, max_gradient_points?, "
-                                     "max_axial_panels?, max_combined_panels?, max_gradient_segments?} | null"},
+                                     "max_axial_panels?, max_combined_panels?, max_gradient_segments?, max_probe_paths?, max_probe_steps?} | null"},
     },
     "add_optical_model": {
         "summary": "Append a ProjectOpticalModelV1 to optical_models, with the materials / coatings it needs (an entry identical to one "

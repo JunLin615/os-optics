@@ -57,7 +57,7 @@ UPDATE_DESCRIPTION = (
     "max_scatter_samples, max_lens_live_rays, max_fold_cones, max_fold_widenings, max_fold_levels, "
     "max_fold_child_pairs, max_fold_rounds, "
     "max_shg_panels_1d, max_shg_panels_2d, max_spot_pixels, max_coherence_intervals, max_gradient_points, "
-    "max_axial_panels, max_combined_panels, max_gradient_segments} | null}, "
+    "max_axial_panels, max_combined_panels, max_gradient_segments, max_probe_paths, max_probe_steps} | null}, "
     "set_numerical_settings {numerical_settings: {power_epsilon_W, negligible_power_fraction, gaussian_*, interference_*, "
     "nonlinear_*, rating_*, capture_min_power_fraction, aperture_quad_sector_nodes, design_point: {...}} | null} (the "
     "validity limits, levels and match windows; 'capabilities' lists each with its meaning, preflight cost, default, unit and direction under "

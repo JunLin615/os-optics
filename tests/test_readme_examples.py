@@ -117,7 +117,8 @@ def test_readme_python_block_runs(index, monkeypatch, capsys, tmp_path):
             "max_fold_levels": 6, "max_fold_child_pairs": 300_000, "max_fold_rounds": 2_048,
             "max_shg_panels_1d": 8_192, "max_shg_panels_2d": 256, "max_spot_pixels": 262_144,
             "max_coherence_intervals": 2_097_152, "max_gradient_points": 8_192, "max_axial_panels": 256,
-            "max_combined_panels": 4_096, "max_gradient_segments": 256}
+            "max_combined_panels": 4_096, "max_gradient_segments": 256,
+            "max_probe_paths": 512, "max_probe_steps": 2_048}
         assert namespace["project"]["compute_budget"] == expected
     elif "set_numerical_settings" in BLOCKS[index]:
         assert namespace["edited"]["numerical_settings"]["power_epsilon_W"] == 1e-20

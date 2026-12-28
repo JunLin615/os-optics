@@ -48,7 +48,8 @@ BUDGET_RANGES: dict[str, tuple[int, int]] = {
                  "max_scatter_samples", "max_lens_live_rays", "max_fold_cones", "max_fold_widenings", "max_fold_levels",
                  "max_fold_child_pairs", "max_fold_rounds",
                  "max_shg_panels_1d", "max_shg_panels_2d", "max_spot_pixels", "max_coherence_intervals",
-                 "max_gradient_points", "max_axial_panels", "max_combined_panels", "max_gradient_segments")
+                 "max_gradient_points", "max_axial_panels", "max_combined_panels", "max_gradient_segments",
+                 "max_probe_paths", "max_probe_steps")
 }
 
 
@@ -65,6 +66,7 @@ class ComputeBudgetV1(OmitAbsentFields, StrictContractModel):
         "max_fold_child_pairs", "max_fold_rounds",
         "max_shg_panels_1d", "max_shg_panels_2d", "max_spot_pixels", "max_coherence_intervals",
         "max_gradient_points", "max_axial_panels", "max_combined_panels", "max_gradient_segments",
+        "max_probe_paths", "max_probe_steps",
     )
 
     max_interactions_per_path: int | None = Field(
@@ -203,6 +205,15 @@ class ComputeBudgetV1(OmitAbsentFields, StrictContractModel):
     max_gradient_segments: int | None = Field(
         None, strict=True, ge=8, le=MAX_EXACT_JSON_INTEGER,
         description="Line segments representing one gradient-index chief-ray leg.",
+    )
+
+    max_probe_paths: int | None = Field(
+        None, strict=True, ge=1, le=MAX_EXACT_JSON_INTEGER,
+        description="Paths per probe pass without a power rating or bound-dependent target.",
+    )
+    max_probe_steps: int | None = Field(
+        None, strict=True, ge=1, le=MAX_EXACT_JSON_INTEGER,
+        description="Steps per probe pass without a power rating or bound-dependent target.",
     )
 
     max_emitter_samples: int | None = Field(

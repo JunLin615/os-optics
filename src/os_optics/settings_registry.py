@@ -79,6 +79,8 @@ class Setting:
 
 
 _COSTS = {
+    "max_probe_paths": "One traced branch per admitted path, up to max_paths.",
+    "max_probe_steps": "Each step intersects the candidate surfaces, up to max_trace_steps.",
     "max_shg_panels_1d": "Eight nodes per panel at each refinement. Up to four overlap integrals per crossing.",
     "max_shg_panels_2d": "P panels evaluate an 8P by 8P kernel per refinement. Up to four overlap integrals per crossing.",
     "max_spot_pixels": "N weighted samples per LCOS spot require 8N bytes per float64 grid plus neighbor reads and temporary grids. The input pattern is separate.",
@@ -161,6 +163,8 @@ _TABLE: dict[str, tuple[str, SettingDirection, str]] = {
     "max_axial_panels": ("1", _W, "panels in an axial gradient-index path integral"),
     "max_combined_panels": ("1", _W, "panels in a combined radial and axial gradient-index path integral"),
     "max_gradient_segments": ("1", _W, "line segments representing one gradient-index chief-ray leg"),
+    "max_probe_paths": ("1", _W, "paths per probe pass without a power rating or bound-dependent target"),
+    "max_probe_steps": ("1", _W, "steps per probe pass without a power rating or bound-dependent target"),
     # ---- numerical_settings ---------------------------------------------------------------------------------------
     "power_epsilon_W": ("W", _L, "absolute power at or below which a path ends"),
     "negligible_power_fraction": ("1", _R, "share of a source line's power below which light is not followed, probed or listed"),

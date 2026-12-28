@@ -540,7 +540,7 @@ def _probes_run_budget(ev: _Evaluation) -> bool:
 def _probe_allowance(ev: _Evaluation) -> tuple[int, int]:
     """The (paths, steps) the probe passes trace on (``untraced.probe_budget``): a parameter of the untraced light's node
     (``PHYSICS_NODES``). A retained pass made on another budget is made again, with what read it (the plane bounds, the
-    exposures); one made on the same budget is reused, whichever rule gave it -- at or below the Engine default the run's
+    exposures); one made on the same budget is reused, whichever rule gave it -- at or below the probe allowance the run's
     budget and the allowance are the same, and so are the probes."""
     return probe_budget(ev.cfg, _probes_run_budget(ev))
 
@@ -555,8 +555,8 @@ def _untraced_light_node(ev: _Evaluation) -> _Untraced:
     # change what the run computes -- the probes, the untraced bound and the result hash. Every observation reports power,
     # including when the user declares no optional target; adding or removing a requirement must not change whether
     # missing light is followed. How far it is followed -- the probes' budget -- depends on whether the Project declares a
-    # requirement that reads its bound, ``_probes_run_budget``, and then only where the run's budget is above the Engine
-    # default (``_probe_allowance``): never on a threshold.)
+    # requirement that reads its bound, ``_probes_run_budget``, and then only where the run's budget is above the probe
+    # allowance (``_probe_allowance``): never on a threshold.)
     wants_bounded_power = bool(ev.project.observations)
     with phase("untraced_light", unit="probe paths"):
         probes = (follow_untraced(trace, lowered.scene, lowered.library, ev.cfg, watch=ev.product(BEAM_TRACE).watch,

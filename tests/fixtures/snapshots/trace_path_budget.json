@@ -169,7 +169,7 @@
  "layout": null,
  "manifest": {
   "design_projection_hash": "b73799f2464eaa8ae531f05116e97b359ae6f23943774c00d3d1a5f42e3ecf8b",
-  "input_hash_identity_masked": "c6a5a52cdfb3e924ac3cf6e52e2345d66fce4924ac14f7b9a3c793c992a914ac",
+  "input_hash_identity_masked": "ccd47abbae2fdf0dbf3594ebab29f69d091ab53a22c3f8da73ae6d431cf1c45b",
   "manifest_version": "1.0.0",
   "model_scope": [
    "geometric_optics_3d: plane, sphere and sag surfaces (conic, even asphere, cylinder, off-axis sections), reflection, Snell refraction, TIR, ideal thin lens, apertures, grating order directions (vector grating equation)",
@@ -313,6 +313,8 @@
    "max_mesh_patches": 1024.0,
    "max_path_boxes": 96000000.0,
    "max_paths": 4.0,
+   "max_probe_paths": 512.0,
+   "max_probe_steps": 2048.0,
    "max_region_boxes": 600000.0,
    "max_return_analysis_work": 4000000.0,
    "max_scatter_origins": 64.0,
