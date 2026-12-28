@@ -121,7 +121,7 @@ def placed_table(extraction, elements, sources):
         surfaces=tuple(surfaces), materials=materials, origin_z_mm=first,
         temperature_c=Decimal(environment.temperature_c), pressure_pa=Decimal(environment.pressure_pa), air_model=environment.air_model,
         wavelengths_vacuum_nm=waves, wavelength_weights=weights, primary_wavelength_index=primary,
-        field_type=field_type, fields=points, field_sources=ids,
+        field_type=field_type, fields=points, field_sources=ids, field_weights=extraction.field_weights(sources, ids),
         aperture_kind=aperture.kind if aperture else None, aperture_value=_d(aperture.value) if aperture and aperture.value is not None else None,
         object_at_infinity=infinity, object_distance_mm=distance, image_observation=observation.observation_id if observation else None,
         image_pose=image.model_dump(mode="json") if image else None,

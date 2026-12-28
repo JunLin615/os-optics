@@ -188,7 +188,7 @@ class _SeqWriter:
         if t.field_type is None:
             self.add(C.FIELDS_UNDETERMINED, REFUSED, "a .seq file states the object conjugate and its fields; the Project's are not "
                      "known (declare a system aperture and field sources)", "fields")
-        else:
+        elif not t.field_weights:
             self.add(C.FIELD_WEIGHTS_UNKNOWN, DEGRADED, "the Project carries no field weights: the file states none (no WTF), so "
                      "the target applies its default (equal weights)", "fields", "weights")
         if t.image_observation is None:
@@ -524,6 +524,8 @@ class _SeqWriter:
         x_key, y_key = ("XOB", "YOB") if t.field_type == "height" else ("XAN", "YAN")
         lines += _line(x_key, [_w(x) for x, _ in t.fields])
         lines += _line(y_key, [_w(y) for _, y in t.fields])
+        if t.field_weights:
+            lines += _line("WTF", list(t.field_weights))
         lines += self.prv
         distance = OBJECT_AT_INFINITY if t.object_at_infinity or t.object_distance_mm is None else _w(t.object_distance_mm)
         lines.append(f"SO 0 {distance}")

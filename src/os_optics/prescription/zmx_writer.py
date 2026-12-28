@@ -234,6 +234,8 @@ class _Writer:
         emit(f"FTYP {1 if t.field_type == 'height' else 0} 0 {len(fields)} {len(t.wavelengths_vacuum_nm)} 0 0 0")
         emit("XFLN " + " ".join(_w(x) for x, _ in fields))
         emit("YFLN " + " ".join(_w(y) for _, y in fields))
+        if t.field_weights:
+            emit("FWGN " + " ".join(t.field_weights))
         converted = []
         for number, (wave, weight) in enumerate(zip(t.wavelengths_vacuum_nm, t.wavelength_weights, strict=True), 1):
             air, exact = air_wavelength_um(wave, t.temperature_c, t.pressure_pa)
@@ -320,7 +322,7 @@ class _Writer:
         if t.field_type is None:
             self.add(C.FIELDS_UNDETERMINED, REFUSED, "a .zmx file states the object conjugate and its fields; the Project's are not "
                      "known (declare a system aperture and field sources)", "fields")
-        else:
+        elif not t.field_weights:
             self.add(C.FIELD_WEIGHTS_UNKNOWN, DEGRADED, "the Project carries no field weights: the file states none, so the target "
                      "applies its default (equal weights)", "fields", "weights")
         if t.image_observation is None:

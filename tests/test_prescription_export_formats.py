@@ -93,7 +93,7 @@ def test_seq_round_trip(projects, tmp_path, name, configuration):
     read_back = report["read_back"]
     assert read_back["opened"] and read_back["independent"] is False and "seq" in read_back["reader"]
     degraded = _codes(report, "DEGRADED")
-    allowed = {"FIELD_WEIGHTS_UNKNOWN", "EDGE_AS_OPAQUE_RIM", "IMAGE_DETAIL_NOT_EXPORTED"}
+    allowed = {"DESCRIPTION_CHANGED", "FIELD_WEIGHTS_UNKNOWN", "EDGE_AS_OPAQUE_RIM", "IMAGE_DETAIL_NOT_EXPORTED"}
     if name in SEQ_EXACT:
         assert degraded <= allowed and read_back["surface_table_equal"] and read_back["max_index_difference"] == 0
     else:  # a Sellmeier glass sampled as a private table: the indices at the design wavelengths to the reader's 28 digits
@@ -146,7 +146,7 @@ def test_csv_round_trip(projects, tmp_path, name, configuration):
     read_back = report["read_back"]
     assert read_back["opened"] and read_back["surface_table_equal"] and read_back["max_index_difference"] == 0
     assert read_back["not_compared"] == ["wavelengths", "fields", "aperture.kind", "aperture.value", "image.semi_diameter_mm"]
-    assert _codes(report, "DEGRADED") <= {"FIELDS_NOT_EXPORTED", "WAVELENGTHS_NOT_EXPORTED", "SYSTEM_APERTURE_NOT_EXPORTED",
+    assert _codes(report, "DEGRADED") <= {"DESCRIPTION_CHANGED", "FIELDS_NOT_EXPORTED", "WAVELENGTHS_NOT_EXPORTED", "SYSTEM_APERTURE_NOT_EXPORTED",
                                            "IMAGE_DETAIL_NOT_EXPORTED"}
     assert {"FIELDS_NOT_EXPORTED", "WAVELENGTHS_NOT_EXPORTED", "SYSTEM_APERTURE_NOT_EXPORTED"} <= _codes(report, "DEGRADED")
     assert _codes(report, "EXACT") & {"GLASS_CATALOG_NAME", "MATERIAL_DEFINED_IN_FILE"}

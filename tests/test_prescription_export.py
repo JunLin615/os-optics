@@ -77,7 +77,7 @@ def test_fixture_round_trip_reproduces_the_project(projects, tmp_path, name, con
     degraded = {e["code"] for e in report["entries"] if e["status"] == "DEGRADED"}
     # The original F/0.6 fixture passes the native pupil. Its last lens ends before an extrapolated
     # second intersection behind the image. See test_finite_last_face_does_not_clip_the_exported_pupil.
-    assert degraded == {"FIELD_WEIGHTS_UNKNOWN", "EDGE_AS_OPAQUE_RIM"}
+    assert degraded == {"EDGE_AS_OPAQUE_RIM", "DESCRIPTION_CHANGED"}
     assert report["read_back"]["opened"] and report["read_back"]["surface_table_equal"]
     assert report["read_back"]["max_index_difference"] == 0
     assert report["read_back"]["source_pose_max_difference"] <= 1e-12
@@ -112,8 +112,14 @@ def test_fixture_round_trip_reproduces_the_project(projects, tmp_path, name, con
     assert again.text == exported.text  # idempotent: export(P1) is Z byte for byte
 
 
-def test_traced_rays_agree_after_the_round_trip(projects, tmp_path):
+@pytest.mark.parametrize("focus_shift_mm", [0, 1])
+def test_traced_rays_agree_after_the_round_trip(projects, tmp_path, focus_shift_mm):
     p0, catalog = projects["5000548a"]
+    if focus_shift_mm:
+        data = copy.deepcopy(p0.payload())
+        position = data["observations"][0]["pose"]["position_mm"]
+        position[2] = float(Decimal(str(position[2])) + focus_shift_mm)
+        p0 = type(p0).model_validate(data)
     p1 = _reopen(export_prescription(p0, catalog=catalog).text, catalog, tmp_path)
     pupil = ((0.0, 0.0), (0.0, 0.9), (0.9, 0.0), (0.0, -0.9))
     for source in ("SRC1", "SRC2"):
@@ -834,6 +840,8 @@ def test_placed_table_follows_the_keck_ray_and_keeps_the_annulus(microscope):
     result = export_prescription(data, format="surface-table-json")
     assert result.ok, result.report["entries"]
     rows = json.loads(result.text)["surfaces"]
+    fields = json.loads(result.text)["fields"]
+    assert dict(zip(fields["sources"], fields["weights"], strict=True)) == {"SRC1": "40", "SRC2": "5"}
     assert [s["element"] for s in rows] == ["M1", "M2"]
     assert [s["kind"] for s in rows] == ["REFLECTIVE", "REFLECTIVE"]
     assert rows[0]["stop"] and not rows[1]["stop"]
@@ -852,3 +860,82 @@ def test_table_keeps_displaced_element_and_located_stop(projects):
     assert result.ok, result.report["entries"]
     assert result.table.stop_index == extract_surface_table(p0)[0].stop_index
     assert all(Decimal(s.pose["position_mm"][0]) == Decimal("0.05") for s in result.table.surfaces if s.element == "L2")
+
+
+@pytest.mark.parametrize(("name", "configuration"), CASES)
+def test_edited_labels_are_located_and_do_not_change_the_optics(projects, tmp_path, name, configuration):
+    project, catalog = projects[name]
+    base = project.configured(configuration) if configuration else project
+    edited = copy.deepcopy(base.payload())
+    first = _component(edited, "L1")
+    model = next(m for m in edited["optical_models"] if m["model_id"] == first["optical_model_id"])
+    model["display_name"] = "Front group"
+    first["custom_part"]["description"] = "Bench alignment reference"
+    result = export_prescription(edited, catalog=catalog)
+    assert result.ok
+    entries = [e for e in result.report["entries"] if e["code"] == "DESCRIPTION_CHANGED" and e["where"] == "L1"]
+    assert {e["field"] for e in entries} == {"display_name", "custom_part.description"}
+    assert all(e["status"] == "DEGRADED" for e in entries)
+    assert {"project": "L1", "reopened": "L1"} in result.report["read_back"]["element_correspondence"]
+    reopened = _reopen(result.text, catalog, tmp_path)
+    assert extract_surface_table(edited)[0].optics() == extract_surface_table(reopened)[0].optics()
+    assert export_prescription(reopened, catalog=catalog).text == result.text
+
+
+@pytest.mark.parametrize(("fmt", "command"), [("zmx", "FWGN"), ("seq", "WTF")])
+def test_field_merit_weight_edits_round_trip_without_changing_probe_power(microscope, tmp_path, fmt, command):
+    project = read_prescription_project(FIXTURES / "5000548a.zmx", catalog=microscope)
+    data = copy.deepcopy(project.payload())
+    for cid, value in (("SRC1", "0"), ("SRC2", "2.375")):
+        parameter, = _component(data, cid)["selected_parameters"]
+        assert parameter == {"semantic_key": "field_merit_weight", "value_kind": "DECIMAL", "value": "1"}
+        parameter["value"] = value
+    result = export_prescription(data, format=fmt, catalog=microscope)
+    assert result.ok and f"{command} 0 2.375" in result.text.splitlines()
+    assert result.report["read_back"]["surface_table_equal"]
+    assert result.report["surface_table"]["fields"]["weights"] == ["0", "2.375"]
+    reopened = _reopen(result.text, microscope, tmp_path, "edited." + fmt)
+    for cid in ("SRC1", "SRC2"):
+        before = _component(data, cid)
+        after = _component(reopened.payload(), cid)
+        assert before["selected_parameters"] == after["selected_parameters"]
+        assert before["source_model"] == after["source_model"]
+    assert export_prescription(reopened, format=fmt, catalog=microscope, read_back=False).text == result.text
+
+
+def test_partial_field_weights_are_located_and_legacy_prose_is_never_parsed(microscope):
+    data = read_prescription_project(FIXTURES / "5000548a.zmx", catalog=microscope).payload()
+    _component(data, "SRC1")["selected_parameters"][0]["value"] = "-0.25"
+    invalid, = _refused(export_prescription(data, catalog=microscope), "FIELD_WEIGHTS_INVALID")
+    assert invalid["where"] == "SRC1"
+    del _component(data, "SRC1")["selected_parameters"]
+    entry, = _refused(export_prescription(data, catalog=microscope), "FIELD_WEIGHTS_INVALID")
+    assert (entry["where"], entry["field"]) == ("SRC1", "field_merit_weight")
+    del _component(data, "SRC2")["selected_parameters"]
+    result = export_prescription(data, catalog=microscope, read_back=False)
+    assert result.ok and "FWGN" not in result.text
+    assert any(e["code"] == "FIELD_WEIGHTS_UNKNOWN" for e in result.report["entries"])
+
+
+def test_cli_optical_match_withholds_changed_glass_but_allows_renamed_lens(microscope, tmp_path, capsys):
+    data = read_prescription_project(FIXTURES / "5000548a.zmx", catalog=microscope).payload()
+    data["optical_models"][0]["display_name"] = "Bench reference"
+    project = tmp_path / "edited.json"
+    project.write_text(json.dumps(data), encoding="utf-8")
+    args = ["project", "export-prescription", str(project), "--catalog", str(MICROSCOPE), "--require-optical-match"]
+    changed = tmp_path / "changed.zmx"
+    assert main([*args, "--out", str(changed), "--glass", "model"]) == 65
+    refused = json.loads(capsys.readouterr().out)["report"]
+    assert "MODEL_GLASS" in refused["refused"] and not changed.exists()
+    assert any(e["code"] == "MODEL_GLASS" and e["where"] for e in refused["entries"])
+    out = tmp_path / "named.zmx"
+    assert main([*args, "--out", str(out)]) == 0
+    report = json.loads(capsys.readouterr().out)["report"]
+    assert report["read_back"]["prescription_hash_equal"] and out.exists()
+    assert any(e["code"] == "DESCRIPTION_CHANGED" and e["status"] == "DEGRADED" for e in report["entries"])
+
+
+def test_optical_match_requires_system_readback():
+    for options in ({"read_back": False}, {"format": "surface-table-json"}, {"format": "csv"}, {"format": "agf"}):
+        result = json_api.export_prescription({}, {**options, "require_optical_match": True})
+        assert result["text"] is None and result["report"]["refused"] == ["OPTIONS_INVALID"]

@@ -730,6 +730,11 @@ def read_zmx(text: str, *, default_unit: str = "mm", requested_unit: str | None 
             raise refuse(E.VALUE_INVALID, "the active wavelength count must be positive", ftyp.where)
         waves, weights, primary, wave_location, air_waves = _spectrum(header, declared_waves, env)
         fields, field_type = _fields(header, unit, warnings)
+        field_weights = ()
+        if "FWGN" in header and not any(w.code == "FIELD_TYPE_NOT_MODELLED" for w in warnings):
+            field_weights = tuple(header["FWGN"].number(i) for i in range(len(fields)))
+            if any(w < 0 for w in field_weights):
+                raise refuse(E.VALUE_INVALID, "expected nonnegative field merit weights", header["FWGN"].where)
     with _collect(problems):
         apertures = [header[k] for k in ("ENPD", "OBNA", "FNUM", "FLOA") if k in header]
         if len(apertures) > 1:
@@ -842,6 +847,6 @@ def read_zmx(text: str, *, default_unit: str = "mm", requested_unit: str | None 
         image_f_number=header["FNUM"].positive() if "FNUM" in header else None,
         image_semi_diameter_mm=image_radius, aperture_location=apertures[0].where if apertures else None,
         fields=fields, field_type=field_type, field_location=ftyp.where if ftyp else None, wavelength_location=wave_location,
-        field_weights=tuple(header["FWGN"].number(i) for i in range(len(fields))) if "FWGN" in header else (),
+        field_weights=field_weights,
         breaks_before_image=tuple(breaks), object_medium=object_medium,
     )

@@ -176,3 +176,12 @@ def test_private_catalog_rejects_wrong_count_and_unclosed_continuation():
     with pytest.raises(PrescriptionImportError) as exc:
         read_seq(SOURCE + 'EPD &')
     assert exc.value.codes == (E.TEXT_INVALID,)
+
+
+def test_field_weights_require_one_value_per_field():
+    assert read_seq(SOURCE + 'WTF 0 2.375').field_weights == (0, Decimal("2.375"))
+    for weights in ('1', '1 -0.5'):
+        with pytest.raises(PrescriptionImportError) as error:
+            read_seq(SOURCE + 'WTF ' + weights)
+        assert error.value.codes == (E.VALUE_INVALID,)
+        assert error.value.problems[0].location.row == 10

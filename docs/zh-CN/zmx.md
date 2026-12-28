@@ -114,6 +114,14 @@ os-optics surface sag project.json --surface S1 --at 0,3,6,9,12,13.8,14.2
 有效项缺失、求解方式不受支持或阶次超出表达范围时，错误信息会给出原始位置。
 详见[读取规则](../engine/PRESCRIPTION_IMPORT.md#reading-zmx)与[导出报告](../engine/PRESCRIPTION_EXPORT.md)。
 
+交付编辑后的 `.zmx` 时请检查导出报告。回读的面表数据一致时，`read_back.element_correspondence`
+列出原元件与回读元件的 ID 对应关系。`DESCRIPTION_CHANGED` 指明被替换的模型名称或零件说明。请另行检查光学信息的损失。
+
+运行 `os-optics project export-prescription` 时加上 `--require-optical-match`，若引擎用同一目录回读后
+无法确认所选状态的光学数据一致，就不写入 `.zmx` 或 `.seq` 文件。该检查必须回读，其他配置保留在原项目中。
+编辑各探测光源 `selected_parameters` 中无单位的非负 `DECIMAL` 参数 `field_merit_weight` 可调整导出文件的
+`FWGN` 或 `WTF` 视场权重，不改变探测光源功率。未明确记录权重的旧项目仍可在普通模式下导出并收到警告。
+
 ## 导出含位姿的面表或玻璃目录
 
 运行 `os-optics project export-prescription design.json --format surface-table-json --out table.json`

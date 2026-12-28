@@ -124,3 +124,12 @@ def test_aperture_flags_and_saved_solve():
         read_zmx(prescription(MIRROR, header="OBNA .2 1"))
     rx = read_zmx(prescription(MIRROR + "\nMAZH 0 0"))
     assert any(w.code == "FROZEN_SURFACE_SOLVE" and w.location.column == "MAZH" for w in rx.warnings)
+
+
+def test_field_weights_refer_only_to_active_modelled_fields():
+    assert read_zmx(prescription(MIRROR, header="FWGN 0 1 -2")).field_weights == (0, 1)
+    with pytest.raises(PrescriptionImportError) as error:
+        read_zmx(prescription(MIRROR, header="FWGN 1 -2"))
+    assert error.value.problems[0].location.column == "FWGN"
+    text = prescription(MIRROR, header="FWGN 4 1").replace("FTYP 0", "FTYP 2")
+    assert not read_zmx(text).field_weights
