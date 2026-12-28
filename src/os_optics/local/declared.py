@@ -15,7 +15,10 @@ from __future__ import annotations
 from typing import Any
 
 from .._vendor.shared_contracts.design_catalog import JoinedBodiesModelV1, PublicCoatingV1, PublicOpticalCatalogV2, PublicOpticalProductV2
-from .._vendor.shared_contracts.optical_design.optical_model import ProjectModelMaterialV1, ProjectOpticalModelV1
+from .._vendor.shared_contracts.common.geometry import PoseV1
+from .._vendor.shared_contracts.optical_design.optical_model import (
+    CompoundMemberV1, CompoundModelV1, ProjectModelMaterialV1, ProjectOpticalModelV1,
+)
 from ..catalog_copy import copy_catalog_material
 from .compile import CompiledElement, select_model
 from .errors import LocalRunErrorCode, fail
@@ -36,11 +39,18 @@ def declared_copy(product: PublicOpticalProductV2, catalog: PublicOpticalCatalog
     declared model ``model_id`` (default ``default_model_id``) with the materials and coatings it uses (module docstring).
     ``LocalRunError`` when the product has no single model of that kind or a reference is not published."""
 
-    model = select_model(product, model_kind)
-    if isinstance(model, JoinedBodiesModelV1):
+    models, materials, coatings = declared_models(product, catalog, model_kind=model_kind, model_id=model_id)
+    if len(models) != 1:
         raise fail(LocalRunErrorCode.SIMULATION_MODEL_UNSUPPORTED,
-                   f"{product.optical_sku} is a polarizing prism of joined bodies: a Project declares it as a COMPOUND unit of one "
-                   "SURFACE_SET model per body with its optic axes and the joints; a single declared copy of it is not made here")
+                   f"{product.optical_sku} needs a COMPOUND unit of one SURFACE_SET model per body. Use declared_models.")
+    return models[0], materials, coatings
+
+
+def declared_models(product: PublicOpticalProductV2, catalog: PublicOpticalCatalogV2, *, model_kind: str | None = None,
+                    model_id: str | None = None):
+    """All declarations for one product. The first model is the root placed by the component."""
+    model = select_model(product, model_kind)
+    key = model_id or default_model_id(product.optical_sku)
     materials = []
     for material_id in model.material_ids() if hasattr(model, "material_ids") else ():
         material = catalog.material(material_id)
@@ -53,9 +63,26 @@ def declared_copy(product: PublicOpticalProductV2, catalog: PublicOpticalCatalog
         if coating is None:
             raise fail(LocalRunErrorCode.CATALOG_INVALID, f"{product.optical_sku}: coating {coating_id} is not published")
         coatings.append(coating)
-    declared = ProjectOpticalModelV1(model_id=model_id or default_model_id(product.optical_sku), display_name=product.display_name, model=model,
+    if isinstance(model, JoinedBodiesModelV1):
+        members, copies = [], []
+        for index, body in enumerate(model.members, start=1):
+            suffix = f"-B{index}"
+            prefix = key[:MODEL_ID_MAX_LENGTH - len(suffix)].rstrip("-")
+            body_id = prefix + suffix
+            if body_id == key:
+                body_id = prefix + f"-M{index}"
+            # Both frames are the product frame. Keep the unit's narrower characterization band.
+            optical = body.model.model_copy(update={"valid_band_nm": model.valid_band_nm})
+            axes = [axis.model_dump() for axis in body.optic_axes or ()] or None
+            copies.append(ProjectOpticalModelV1(model_id=body_id, model=optical, optic_axes=axes))
+            members.append(CompoundMemberV1(member_id=body.member_id, model_id=body_id, pose=PoseV1()))
+        joints = [joint.model_dump() for joint in model.joints or ()] or None
+        unit = CompoundModelV1(members=tuple(members), envelope=product.design_geometry, joints=joints, ports=product.frame.ports)
+        root = ProjectOpticalModelV1(model_id=key, display_name=product.display_name, model=unit)
+        return (root, *copies), tuple(materials), tuple(coatings)
+    declared = ProjectOpticalModelV1(model_id=key, display_name=product.display_name, model=model,
                                      frame=product.frame, design_geometry=product.design_geometry)
-    return declared, tuple(materials), tuple(coatings)
+    return (declared,), tuple(materials), tuple(coatings)
 
 
 def declared_model_summary(elements: tuple[CompiledElement, ...]) -> list[dict[str, Any]]:
