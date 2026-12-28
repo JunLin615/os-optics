@@ -267,7 +267,12 @@ def _limit(text: str) -> float | str:
 def _limit_option(args: argparse.Namespace) -> dict[str, Any]:
     """The ``max_untraced_fraction`` keyword of an irradiance call: absent when the option is not given."""
     stated = getattr(args, "max_untraced_fraction", None)
-    return {} if stated is None else {"max_untraced_fraction": None if stated == "none" else stated}
+    options = {}
+    if stated is not None:
+        options["max_untraced_fraction"] = None if stated == "none" else stated
+    if getattr(args, "max_samples", None) is not None:
+        options["work_limits"] = {"samples": args.max_samples}
+    return options
 
 
 def _center_uv(text: str | None) -> list[float] | None:
@@ -650,6 +655,7 @@ def _geometric_psf(args: argparse.Namespace) -> int:
             pixel_pitch_mm=args.pixel_pitch_mm, center_uv_mm=tuple(args.center_uv_mm),
             launch_grid=DEFAULT_GEOMETRIC_LAUNCH_GRID if args.launch_grid is None else args.launch_grid,
             launch_radius_beam_radii=args.launch_radius_beam_radii, weighting=args.weighting,
+            work_limits=None if args.max_launch_grid is None else {"launch_grid": args.max_launch_grid},
         )
     except GeometricPSFError as exc:
         _json_out({"status": "ERROR", "error": {"code": exc.code, "message": exc.message}})
@@ -924,9 +930,10 @@ def _add_filters(parser: argparse.ArgumentParser, *, wavefront: bool, irradiance
         parser.add_argument("--half-extent-mm", type=float, default=None,
                             help="irradiance: half width of the square grid (default: every beam out to 2.5 beam radii; for sampled "
                                  "rays the active area, or the half width holding 95%% of their power)")
+        parser.add_argument("--max-samples", type=int, help="irradiance grid limit per axis (default 1001)")
         parser.add_argument("--samples", type=int, default=None,
-                            help="irradiance: grid points per axis of a beam map, bins per axis of a sampled-ray map, 2 to 1001 "
-                                 "(when not given: 101 for a beam map, or the count up to 1001 that resolves the beams' fringes; a "
+                            help="irradiance: grid points per axis of a beam map, bins per axis of a sampled-ray map, 2 to --max-samples "
+                                 "(when not given: 101 for a beam map, or the count within the limit that resolves the beams' fringes; a "
                                  "sampled-ray map takes about 16 crossings per bin). State it to fix the count")
         parser.add_argument("--max-untraced-fraction", type=_limit, default=None,
                             help="irradiance: the share of the map's light that may be missing from it (untraced_fraction) above which the "
@@ -1122,6 +1129,7 @@ def register(subparsers: argparse._SubParsersAction) -> None:
     geometric_psf.add_argument("--pixel-pitch-mm", type=float, required=True, help="detector pixel pitch")
     geometric_psf.add_argument("--center-uv-mm", nargs=2, metavar=("U", "V"), type=float, default=(0.0, 0.0),
                                help="detector raster center in the monitor's local coordinates, mm")
+    geometric_psf.add_argument("--max-launch-grid", type=int, help="launch grid limit per axis (default 512)")
     geometric_psf.add_argument("--launch-grid", type=int, help="launch samples per diameter")
     geometric_psf.add_argument("--launch-radius-beam-radii", type=float, help="override the pupil radius inferred from the clear entrance")
     geometric_psf.add_argument("--weighting", choices=("transmitted", "uniform"), default="transmitted",

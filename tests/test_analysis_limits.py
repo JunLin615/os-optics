@@ -69,8 +69,15 @@ def test_capabilities_show_the_same_defaults_and_costs_as_the_request_schemas():
     assert limits["imaging-request"]["launch_grid"]["default"] == 256
     assert limits["pupil-field-request"]["fft_size"]["default"] == 4096
     for kind, entries in limits.items():
-        assert "work_limits" in json_api.SCHEMA_MODELS[kind].model_fields
+        assert kind.endswith("-work-limits") or "work_limits" in json_api.SCHEMA_MODELS[kind].model_fields
         assert all(row["meaning"] and row["preflight_cost"] for row in entries.values())
+
+
+def test_capabilities_remains_registered_and_exposes_direct_call_limits():
+    caps, _ = json_api.call_method("capabilities")
+    assert "_analysis_work_limits" not in caps["json_api_methods"]
+    assert caps["analysis_work_limits"]["irradiance-work-limits"]["samples"]["default"] == 1001
+    assert caps["analysis_work_limits"]["forward-radiometry-work-limits"]["pilot_samples_per_stratum"]["default"] == 4096
 
 
 def test_cold_stop_point_and_layer_limits_are_independent():

@@ -460,6 +460,13 @@ JSON API 的 `capabilities()["analysis_work_limits"]` 按请求列出这些信�
   成像分析的点扩散函数加密到 `work_limits.psf_samples` 为止，该上限须为偶数。
 - 提高 `work_limits.max_bounce_order` 后可请求更多次反射。分支数可能随反射阶数呈指数增长。路径和步数预算及物理适用性检查仍生效。
 
+对 `results irradiance`，用 `--max-samples` 设置每轴点数上限（默认 1001），适用于指定网格和自动网格。
+导出辐照度、用探测器读取运行结果时也可使用该选项。例如，`--samples 257 --max-samples 300` 选取 257 × 257 网格。
+在 Python 和 JSON 查询中用 `"work_limits":{"samples":300}` 设置上限。
+对 `results geometric-psf`，使用 `--max-launch-grid`（默认 512），在 Python 中可传入 `work_limits={"launch_grid": 600}`。
+辐射度分析请求使用 `work_limits` 对象，各积分方法可用的字段分别见
+`os-optics schema reverse-radiometry-work-limits` 和 `os-optics schema forward-radiometry-work-limits`。
+
 [冷光阑分析](cold-stop.md)也支持请求级上限。在探测器模型中（包括嵌套模型），
 `"work_limits": {"pixel_count": 8192}` 允许显式指定或按图幅计算的像素数每轴最多为 8192。
 如需更长的量子效率表，请在同一对象中设置 `qe_rows`。两项上限默认为 4096。

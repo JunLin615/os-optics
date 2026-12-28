@@ -68,6 +68,10 @@ linear step response at fixed millimetre offsets to compare tail transport.
 Perform display encoding and exposure only after the linear image and energy
 ledger have been produced.
 
+Each field and wavelength considers N² pupil candidates for `launch_grid=N`.
+Both tracing and export accept a per-call `work_limits` dictionary with an optional `launch_grid` ceiling
+(default 512, CLI `--max-launch-grid`). The export records an explicit limit beside the requested count.
+
 ## Contrast at subpixel offsets
 
 At Nyquist, a chief offset of 9/16 pixel reduces Michelson modulation from
