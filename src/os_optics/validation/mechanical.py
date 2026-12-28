@@ -29,6 +29,7 @@ from typing import NamedTuple
 from ..contracts.components import ActuatorSpec
 from ..contracts.project import Target
 from ..errors import ErrorCode, Status
+from ..errors.issues import ContextValue
 
 #: metric -> (unit, kind, actuator motion).
 MECHANICAL_METRICS: dict[str, tuple[str, str, str]] = {
@@ -45,7 +46,6 @@ KIND_PARAMETERS: dict[str, tuple[str, ...]] = {
     "drift": ("temperature_span_K", "duration_h"),
     "repeatability": (),
 }
-MOTION_WORDS = {"translate": "translation", "rotate": "rotation"}
 
 
 class DeclaredValue(NamedTuple):
@@ -56,6 +56,7 @@ class DeclaredValue(NamedTuple):
     status: Status
     codes: tuple[str, ...] = ()
     message: str = ""
+    numerical_context: dict[str, ContextValue] | None = None
 
 
 def _number(t: Target, key: str) -> float | None:
@@ -82,7 +83,8 @@ def mechanical_value(t: Target, actuators: Mapping[str, tuple[ActuatorSpec, ...]
         return _undeclared(unit, f"{dof} states no travel: the adjustment is not verified (state the DOF's travel)")
     if spec.dof != motion:
         return DeclaredValue(None, unit, Status.UNKNOWN, (ErrorCode.TARGET_SELECTION_EMPTY.value,),
-                             f"{dof} is a {MOTION_WORDS[spec.dof]}; {t.metric} applies to a {MOTION_WORDS[motion]}")
+                             "The actuator motion does not match the selected metric.",
+                             {"selector": "motion", "requested": motion, "available": [spec.dof], "axis": spec.actuator_id})
     if kind == "travel":
         low, high = _number(t, "required_min"), _number(t, "required_max")
         margins = [m for m in ((spec.travel_max - high) if high is not None else None,

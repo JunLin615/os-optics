@@ -65,7 +65,7 @@ from typing import Any
 import numpy as np
 from pydantic import ValidationError
 
-from .._vendor.shared_contracts.optical_design.detector import MAX_DETECTOR_PIXELS, DetectorModelV1
+from .._vendor.shared_contracts.optical_design.detector import DetectorModelV1
 from ..validation.detection import ELEMENTARY_CHARGE_C, dark_floor, noise_bandwidth_Hz, responsivity_A_per_W
 from .handoff import mark_quantities
 from .quantity import (
@@ -104,10 +104,9 @@ MIN_CUBIC_POINTS = 3
 DETECTOR_MODEL = ("Linear detector over one exposure: photons from the irradiance integrated over each pixel's light-sensitive area, "
                   "electrons by the stated quantum efficiency, Poisson shot and dark noise, stated read noise; no pixel crosstalk, "
                   "lag, nonlinearity or ADC quantization noise.")
-NO_FLOOR = "light of unknown power that may interfere reaches this plane: its field may add to the light here or cancel it. State the element's efficiency, or composition INCOHERENT where they add in irradiance"
+NO_FLOOR = "Light of unknown power may interfere with the light on this plane and cancel its field."
 #: Why a value stands on light the plane bounds would state, in an evaluation that did not compute them.
-BOUNDS_NOT_COMPUTED = ("the plane bounds were not computed, so the light the map leaves out is not known: it may add to the light here or "
-                       "cancel it. Evaluate with plane_bounds, or read composition INCOHERENT where the light adds in irradiance")
+BOUNDS_NOT_COMPUTED = "Without plane_bounds the map cannot rule out omitted light that cancels the field on this plane."
 WITHHELD = (BEAM_POWER_UNKNOWN, UNTRACED_POWER_TOO_LARGE, NOT_COMPUTED)
 DETECTOR_INVALID = "DETECTOR_INVALID"
 #: An irradiance document that lacks a member the response reads, or holds one of the wrong form (``_irradiance_problem``).
@@ -332,8 +331,11 @@ def _pixel_power(map_: np.ndarray, grid: dict[str, Any], model: DetectorModelV1)
     if count is None:
         fitting = [int((min(span[1] - c, c - span[0]) + tolerance) // (0.5 * p)) for span, c, p in zip((u_span, v_span), center, pitch)]
         count = (fitting[0], fitting[1])
-        if not all(1 <= n <= MAX_DETECTOR_PIXELS for n in count):
-            return None, None, f"{count[0]} x {count[1]} pixels of this pitch fit the grid; state pixel_count from 1 to {MAX_DETECTOR_PIXELS}, or read another map"
+        maximum = model.limits.pixel_count
+        if min(count) < 1 or max(count) > maximum:
+            hint = "raise work_limits.pixel_count or " if min(count) >= 1 else ""
+            return None, None, (f"{count[0]} x {count[1]} pixels of this pitch fit the grid. "
+                                f"State pixel_count from 1 to {maximum}, {hint}read another map.")
     active = [p * math.sqrt(model.fill_factor) for p in pitch]  # type: ignore[arg-type]
     u_center = center[0] + (np.arange(count[0]) - 0.5 * (count[0] - 1)) * pitch[0]
     v_center = center[1] + (np.arange(count[1]) - 0.5 * (count[1] - 1)) * pitch[1]
@@ -570,6 +572,7 @@ def detector_response(irradiance: dict[str, Any], detector: Any, composition: st
         "wavelength_nm": wavelength_nm, "composition": chosen, "coherent_reason": irradiance.get("coherent_reason"),
         "irradiance_model": irradiance.get("model"), "observation_id": irradiance.get("observation_id"),
         "irradiance_grid": {key: grid[key] for key in ("u_mm", "v_mm", "shape", "order") if key in grid},
+        **({"work_limits": model.work_limits.model_dump()} if model.work_limits is not None else {}),
         "inputs": inputs, "pixels": pixels, "quantities": quantities, "unavailable_quantities": unavailable_names,
         "bounded_quantities": sorted(name for name, q in quantities.items() if q["status"] == BOUNDED), **omitted,
         "totals": totals,

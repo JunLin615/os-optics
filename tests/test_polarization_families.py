@@ -73,23 +73,20 @@ def test_a_dual_wavelength_plate_is_a_half_wave_plate_at_one_line_and_a_full_wav
     assert run_.model_scope_issues == ()
 
 
-def test_a_linear_retardance_table_interpolates_and_a_points_only_table_refuses_other_wavelengths() -> None:
+def test_a_linear_retardance_table_interpolates_and_a_points_only_table_uses_the_nearest_row() -> None:
     """LINEAR rows (700 nm: 0.25 wave, 900 nm: 0.75 wave): at 800 nm a half wave; POINTS_ONLY: 800 nm is outside the stated
-    response, the light stops at the plate (MODEL_WAVELENGTH_OUTSIDE_BAND, out of model scope, RETARDANCE_UNAVAILABLE)."""
+    response. The nearer row in a tie is the shorter wavelength, a quarter wave."""
     rows = [("700", "0.25"), ("900", "0.75")]
     analyzer = polarizer(None, transmittance="1", extinction="1000000")
     analyzer["model_id"] = "an"
     linear = run(chain(source(wavelength_nm=800.0), ("W", "waveplate", tabulated_retarder(rows, "LINEAR"), 45.0), ("A", "polarizer", analyzer, 90.0)))
     assert out_power(linear) == pytest.approx(POWER_W, rel=1e-9)
     points = run(chain(source(wavelength_nm=800.0), ("W", "waveplate", tabulated_retarder(rows), 45.0), ("A", "polarizer", analyzer, 90.0)))
-    # (behind the plate the light goes on straight with a power and polarization that are not computed, at most what arrived)
-    (behind,) = _out(points)
-    assert behind.beam.power_W is None and behind.power_upper_bound_W == pytest.approx(POWER_W, rel=1e-12)
-    codes = {i.code.value: i for i in points.result.issues}
-    assert codes["MODEL_WAVELENGTH_OUTSIDE_BAND"].status.value == "OUT_OF_MODEL_SCOPE"
-    assert "700.0, 900.0 nm exactly" in codes["MODEL_WAVELENGTH_OUTSIDE_BAND"].message
-    assert codes["MODEL_WAVELENGTH_OUTSIDE_BAND"].numerical_context["power_upper_bound_W"] == behind.power_upper_bound_W
-    assert [(p.termination, p.final_power_W) for p in points.result.paths] == [("ESCAPED", None)]
+    behind, = _out(points)
+    assert behind.beam.power_W == pytest.approx(POWER_W * 0.5 * (1 + 1e-6), rel=1e-12)
+    assert behind.value_basis["beam.power_W"].assumed[0].value == 700.0
+    assert behind.value_basis["polarization_state.s1"].validity[0].within is False
+    assert "beam.direction" not in behind.value_basis
 
 
 def test_the_tabulated_retarder_lowers_to_its_rows() -> None:

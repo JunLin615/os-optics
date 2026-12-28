@@ -10,7 +10,7 @@ import pytest
 from os_optics import builders as B
 from os_optics.config import DEFAULT_NUMERICAL_CONFIG as CFG
 from os_optics.contracts import (
-    ConstantCoating, ConstantIndexMaterial, JonesVector, ProjectSnapshot, SellmeierMaterial, TabulatedCoating, TabulatedIndexMaterial,
+    Target, ConstantCoating, ConstantIndexMaterial, JonesVector, ProjectSnapshot, SellmeierMaterial, TabulatedCoating, TabulatedIndexMaterial,
 )
 from os_optics.optics.materials import CoatingEvaluator, MaterialLibrary
 
@@ -40,7 +40,7 @@ def test_material_out_of_range_is_out_of_model_scope_not_extrapolation():
     assert n is None and issue.code.value == "MATERIAL_OUT_OF_RANGE" and issue.status.value == "OUT_OF_MODEL_SCOPE"
     assert issue.numerical_context["valid_min_nm"] == 300.0 and issue.numerical_context["valid_max_nm"] == 2500.0
     # the material's name is a fact of the issue (the Designer words it in Chinese from numerical_context, not the sentence)
-    assert issue.numerical_context["material"] == "N-BK7" and issue.message.endswith("of material N-BK7")
+    assert issue.numerical_context["material"] == "N-BK7"
     n_edge, issue_edge = lib.evaluator("N-BK7").index(300.0)  # inclusive band
     assert issue_edge is None and n_edge > 1.5
 
@@ -49,7 +49,7 @@ def test_sellmeier_pole_and_negative_n_squared_are_structured_errors():
     pole = SellmeierMaterial(material_id="pole", valid_wavelength_nm=(400.0, 900.0), b=(1.0, 0.0, 0.0), c_um2=(0.5**2, 1.0, 2.0))
     ev = MaterialLibrary((pole,), CFG).evaluator("pole")
     n, issue = ev.index(500.0)  # lambda^2 == C1 exactly
-    assert n is None and issue.code.value == "MATERIAL_INVALID" and "pole" in issue.message
+    assert n is None and issue.code.value == "MATERIAL_INVALID" and issue.numerical_context["index_failure"] == "SELLMEIER_POLE"
     neg = SellmeierMaterial(material_id="neg", valid_wavelength_nm=(400.0, 900.0), b=(-5.0, 0.0, 0.0), c_um2=(0.01, 1.0, 2.0))
     n, issue = MaterialLibrary((neg,), CFG).evaluator("neg").index(600.0)
     assert n is None and issue.code.value == "MATERIAL_INVALID"
@@ -91,15 +91,35 @@ def test_unknown_material_is_a_structured_failure_not_a_crash():
     assert res.manifest is not None and res.manifest.result_hash
 
 
-def test_beam_in_material_outside_its_band_terminates_with_structured_failure():
+def test_beam_outside_its_material_band_keeps_its_geometry_as_an_estimate():
     proj = ProjectSnapshot(
         components=(B.laser("L", wavelength_nm=250.0, waist_radius_mm=0.5, position=(0, 0, 20), direction=(1, 0, 0)),
                     B.window("W", thickness_mm=2.0, clear_radius_mm=10.0, material="N-BK7", position=(20, 0, 20))),
         observations=(B.observation_plane("d", position=(60, 0, 20), normal=(1, 0, 0), radius_mm=10.0),),
     )
-    res = run(proj)
+    targets = (Target(target_id="position", metric="position_u_mm", observation_id="d", target_value=0.0, tolerance_abs=1e-6),
+               Target(target_id="size", metric="beam_radius_x_mm", observation_id="d", maximum=1.0),
+               Target(target_id="power", metric="power_W", observation_id="d", minimum=1.0))
+    res = run(proj.model_copy(update={"targets": targets}))
     assert "MATERIAL_OUT_OF_RANGE" in issue_codes(res) and res.status.value == "OUT_OF_MODEL_SCOPE"  # (a data-coverage limit)
-    assert res.paths[0].termination == "MATERIAL_OUT_OF_RANGE" and res.observations[0].arrivals == ()
+    arrival, = res.observations[0].arrivals
+    assert arrival.beam.wavelength_nm == 250.0
+    assert res.paths[0].segments[1].refractive_index == lib.evaluator("N-BK7").index(300.0)[0]
+    for entry in [arrival.value_basis[key] for key in ("uv_mm", "beam.position_mm", "beam.direction", "beam.power_W")] + [
+        arrival.beam.gaussian.value_basis["*"]]:
+        assert entry.assumed[0].value == 300.0 and entry.validity[0].observed == 250.0 and not entry.validity[0].within
+    assert set(res.outcome.requirements.indeterminate) == {"position", "size", "power"}
+    assert all("TARGET_NOT_MET" not in t.issue_codes for t in res.targets)
+    assert all(t.value is not None and t.value_basis["value"].kind.value == "ESTIMATE" for t in res.targets)
+
+
+def test_held_source_index_affects_only_its_own_line():
+    src = B.laser("L", medium="N-BK7", spectrum=((250.0, 0.5), (550.0, 0.5)))
+    plane = B.observation_plane("d", position=(10, 0, 0), normal=(1, 0, 0), radius_mm=10.0)
+    res = run(ProjectSnapshot(components=(src,), observations=(plane,)))
+    first, second = sorted(res.observations[0].arrivals, key=lambda a: a.beam.wavelength_nm)
+    assert first.value_basis["uv_mm"].assumed[0].at == ("L",)
+    assert second.value_basis is None and second.beam.gaussian.value_basis is None
 
 
 # ---- weighted discrete wavelengths ---------------------------------------------------------------------------------------------

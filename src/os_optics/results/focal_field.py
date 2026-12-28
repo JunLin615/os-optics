@@ -144,11 +144,11 @@ ASSUMPTIONS = (
 
 
 class FocalFieldError(Exception):
-    """A request that is not valid, or an illumination no field can be built from: no analysis is made."""
+    """Invalid input or unusable illumination. ``context`` holds the affected paths and sampling facts when known."""
 
-    def __init__(self, code: str, message: str) -> None:
+    def __init__(self, code: str, message: str, **context: Any) -> None:
         super().__init__(message)
-        self.code, self.message = code, message
+        self.code, self.message, self.context = code, message, context
 
 
 def parse_request(request: Any) -> FocalFieldRequestV1:
@@ -525,7 +525,7 @@ def focal_field(request: Any, handoff: Any = None, *, run_identity: dict[str, An
     try:
         setup = _Setup(parsed, handoff)
     except _Unavailable as exc:
-        raise FocalFieldError(exc.code, exc.message) from None
+        raise FocalFieldError(exc.code, exc.message, **exc.context) from None
     return _analysis(parsed, handoff, setup, run_identity or {}, config or _handoff_config(handoff), engine_build_id)
 
 
@@ -616,8 +616,7 @@ def _analysis(request: FocalFieldRequestV1, handoff: Any, setup: _Setup, identit
         convergence=_convergence(transmitted[0], transmitted[1], polar_refine))
 
     if not in_domain:
-        message = ("the Debye integral does not hold here: " + "; ".join(f"{c.parameter} {c.observed} outside its limit" for c in checks if not c.within)
-                   + ". Use a longer focal length or a larger aperture (Fresnel number), or a smaller focal region")
+        message = "The pupil or requested focal region lies outside the validity limits of the Debye approximation."
         for quantity_id, unit in (("peak_electric_irradiance", "W/um^2"), ("fwhm_x", "um"), ("fwhm_y", "um"), ("fwhm_z", "um"),
                                   ("focal_plane_flux_W", "W"), ("electric_irradiance_maps", "W/um^2")):
             add(quantity_id, quantity_id.replace("_", " "), unit, None, state=QuantityState.OUT_OF_MODEL_SCOPE, reason="DEBYE_APPROXIMATION_INVALID", message=message)
@@ -795,8 +794,7 @@ def _gaussian_waist(add: Callable[..., None], setup: _Setup, cfg: NumericalConfi
     add("gaussian_waist_radius", "1/e^2 waist radius of the paraxial Gaussian focus, lambda F / (pi w)", "um", waist * MM_TO_UM,
         state=QuantityState.OUT_OF_MODEL_SCOPE, basis=GAUSSIAN_MODEL_ID, reason="NON_GAUSSIAN_FOCUS",
         convergence=Convergence(method=ConvergenceMethod.ANALYTIC), value_basis=ValueBasis(kind=ValueKind.ESTIMATE, validity=failed),
-        message=("the focus is not a paraxial Gaussian beam (" + ", ".join(c.parameter for c in failed) + " outside the Gaussian "
-                 "model): the value is the Gaussian formula's; the widths and encircled-energy radii describe this spot"))
+        message="The focus lies outside the paraxial Gaussian regime, so the waist radius is an estimate.")
 
 
 def _maps(focus: Focus, setup: _Setup, request: FocalFieldRequestV1, primary: str, peak: tuple[float, float, float], arrays: dict[str, Any]) -> None:

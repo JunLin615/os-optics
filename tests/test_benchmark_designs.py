@@ -1018,7 +1018,7 @@ def test_a_line_outside_the_filters_measured_curve_is_out_of_model_scope():
     assert issues and all(instance == "BPF" for instance, _ in issues), issues
     # both the element's model band and its coating's measured span are exceeded, each said once
     assert sorted(code for _, code in issues) == ["COATING_WAVELENGTH_OUTSIDE_BANDS", "MODEL_WAVELENGTH_OUTSIDE_BAND"], issues
-    assert all(f"{outside:.1f} nm" in issue.message for issue in run.model_scope_issues)
+    assert all(issue.numerical_context["wavelengths_nm"] == [outside] for issue in run.model_scope_issues)
 
 
 # =================================================================== 8. double pass through one monitor (retro prism)

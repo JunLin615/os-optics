@@ -10,7 +10,7 @@ from typing import ClassVar, Literal
 
 from pydantic import model_serializer, Field, model_validator
 
-from ..errors.issues import ValidationIssue
+from ..errors.issues import ContextValue, ValidationIssue
 from ..errors.status import QuantityState, RequirementAssessment, Status, assessment_of
 from .base import OmitAbsentFields, StrictModel, Vector2, Vector3, schema_description
 from .basis import BasisCarrier, ValidityCheck, ValueBasisField
@@ -24,7 +24,7 @@ from .outcome import ResultOutcome
 
 
 class TargetResult(BasisCarrier, OmitAbsentFields, StrictModel):
-    absent_omitted: ClassVar[tuple[str, ...]] = ("value_basis", "validity", "unvalidated_surfaces")
+    absent_omitted: ClassVar[tuple[str, ...]] = ("value_basis", "validity", "unvalidated_surfaces", "numerical_context")
 
     unvalidated_surfaces: tuple[str, ...] = ()
 
@@ -50,6 +50,7 @@ class TargetResult(BasisCarrier, OmitAbsentFields, StrictModel):
     source_revision: str | None = None
     message: str = ""
     issue_codes: tuple[str, ...] = ()
+    numerical_context: dict[str, ContextValue] | None = Field(None, description="Target diagnostic facts in the metric unit unless marked.")
     value_basis: ValueBasisField = None
     validity: tuple[ValidityCheck, ...] = Field(
         (), description="The validity checks of the model the metric needs that failed or stay open for this case: a Gaussian "
@@ -75,6 +76,9 @@ class TargetResult(BasisCarrier, OmitAbsentFields, StrictModel):
         # validators, so a status refinement must update its derived assessment too.
         if update is not None and "status" in update:
             update = {**update, "assessment": assessment_of(Status(update["status"]))}
+        if update and "issue_codes" in update and "TARGET_NOT_MET" not in update["issue_codes"] and "TARGET_NOT_MET" in self.issue_codes:
+            facts = update.get("numerical_context", self.numerical_context) or {}
+            update = {**update, "numerical_context": {k: v for k, v in facts.items() if k not in ("comparison_end", "compared_value")} or None}
         return super().model_copy(update=update, deep=deep)
 
 
@@ -89,7 +93,8 @@ class PolarizationStateSummary(StrictModel):
     ``S0 = |Ex|^2 + |Ey|^2``, ``S1 = |Ex|^2 - |Ey|^2``, ``S2 = 2 Re(conj(Ex) Ey)``, ``S3 = 2 Im(conj(Ex) Ey)``; ``s1..s3`` are
     normalized by ``S0``. ``s3 = -1`` is right circular (``JonesVector.right_circular``: clockwise viewed facing the source),
     ``+1`` left circular. ``ellipticity_deg = asin(s3) / 2`` (0 linear, -45 right circular). The major axis is given as a 3D
-    unit vector (``major_axis``, design frame; sign arbitrary) and as its angle in the observation plane
+    unit vector (``major_axis``, design frame). The first component in x, y, z order whose magnitude is within
+    1e-9 relative of the largest magnitude is positive. Its angle in the observation plane is also reported
     (``azimuth_in_plane_deg``: from the plane's u axis toward v, in [0, 180); ``None`` for circular light)."""
 
     s1: float
@@ -121,6 +126,13 @@ class FirstOrderTransfer(StrictModel):
     the handedness is preserved and the A block is not singular; ``mirror_axis_deg`` is the in-plane mirror-line angle for a
     mirrored image. ``transverse_magnification`` is ``sqrt(|det A|)`` (mm/mm).
     """
+
+    model_config = schema_description(
+        "Jacobian of plane position (u,v) in mm and direction cosines along u,v with respect to source "
+        "displacement (x,y) in mm and tilt (a,b) in radians. Computed by central differences around the chief "
+        "ray. Image orientation is viewed along propagation. See "
+        "help(os_optics.contracts.results.FirstOrderTransfer)."
+    )
 
     matrix: tuple[tuple[float, float, float, float], ...]
     reflection_count: int
@@ -214,41 +226,20 @@ class ArrivalResult(BasisCarrier, OmitAbsentFields, StrictModel):
         "crossed (k2 = lambda^3 / (2 pi) d^2n/dlambda^2; divided by c^2 the group-delay dispersion in s^2). Omitted with "
         "group_path_length_mm.")
     group_delay_unknown_at: tuple[str, ...] = Field(
-        (), description="The passes on the beam's way whose group delay the design does not state, as "
-        "'<surface_id>:<event>:<side>@<angle of incidence, deg>' (side + or -: from the surface's positive or negative "
-        "side; a thin lens also with the hit point '(u,v)' in mm, its thickness varying across it; a pass whose delay may "
-        "differ between polarizations also with the beam's polarization state there, '[s1,s2,s3]': its normalized Stokes "
-        "parameters along the pass's own axes -- s and p of a coating met obliquely, a retarder's fast and slow axes, a "
-        "polarizer's transmission and blocking axes when it passes light along both): an element without a thickness (an "
-        "ideal or tabulated thin lens, a splitter plate, a polarizer, a retarder, a Faraday rotator, a diffraction grating, an attenuator, an aperture that attenuates) "
-        "and a coating without a "
-        "stated constant phase, also where it is met beyond the critical angle ('coated_tir'). A pass through a coating "
-        "that states its phase at the line (a phase table) ends with '#phase', and one whose data bound its group delay "
-        "with that bound, '<=<bound>fs' (CoatingModel.group_delay_bound_fs), after it. Where a pass the two beams do not "
-        "share has no stated phase at the line (no '#phase'), their phase difference is stated at the interfaces' own "
-        "phases with an ESTIMATE entry (UNSTATED_PHASE_AS_INTERFACE); where such a pass states no optical path either (an "
-        "ideal or tabulated thin lens, a Faraday rotator, a diffraction grating) on the thin-element path, an ESTIMATE "
-        "entry naming it (THIN_ELEMENT_PATH), as is their optical path difference. Two "
-        "beams' relative envelope delay, and with it their degree of coherence, is known when these agree (the same passes "
-        "at the same angles, points and polarization states, in any order), and known within a bound when every pass that "
-        "differs carries one (InterferenceResult.group_delay_bound_mm); otherwise the pair states an estimate at zero added delay and the interval [0, 1]. "
-        "Omitted when there is none.")
+        (), description="Passes with unstated delay as '<surface_id>:<event>:<side>@<incidence_deg>'. Side is + or -. A thin "
+        "lens adds the hit '(u,v)' in mm. A polarization-dependent pass adds normalized Stokes '[s1,s2,s3]' in "
+        "its own axes. '#phase' marks a stated phase and '<=<bound>fs' a delay bound. Matching passes cancel in "
+        "pairs regardless of order. Unmatched passes give group_delay_bound_mm if all have bounds, otherwise a "
+        "zero-added-delay estimate with coherence in [0, 1]. Omitted when empty.")
     chief_ray_obstructed: bool = Field(
         False, description="The beam passed a central obstruction that its chief ray fell on: the beam is the annulus around it. "
         "beam.power_W is the annulus's power, the pupil rays are its geometric rays, and the chief ray is a reference axis "
         "(position, direction and path length along the axis) with no light on it in the geometric model, so beam.phase_rad is "
         "None and the Gaussian beam state is out of model scope (GAUSSIAN_CENTRAL_OBSTRUCTION).")
     power_out_of_scope_at: tuple[str, ...] = Field(
-        (), description="Surfaces on the beam's way behind which its power is out of model scope: a variable attenuator whose "
-        "optical density varies across the beam by more than ND_FOOTPRINT_OD_TOLERANCE (ND_DENSITY_VARIES_ACROSS_BEAM), where "
-        "beam.power_W is the chief ray's transmittance applied to the whole beam; an absorbing observation plane "
-        "(observation/<id>) that part of the beam met (on its active area) while its chief ray did not cross it, so that part "
-        "left the beam there while beam.power_W follows the chief ray; a physical surface that part of the beam met before "
-        "this plane on the chief ray's straight leg to it, or that reflected part of the beam beyond the plane at the leg's "
-        "start, so that part does not reach the plane with the beam; a physical surface that part of the beam met first on an "
-        "earlier leg, beside the chief ray, where that part would have reached the surface the chief ray met inside its clear "
-        "aperture (the beam still counts that light). Power-derived "
-        "targets on the beam are OUT_OF_MODEL_SCOPE. Omitted when empty.")
+        (), description="Surfaces that invalidate power-derived targets (OUT_OF_MODEL_SCOPE). The chief-ray power misses density "
+        "variation across an attenuator or light diverted by a physical surface or absorbing plane "
+        "(observation/<id>) beside the chief ray. Omitted when empty.")
     grating_orders: tuple[GratingOrderStep, ...] = Field(
         (), description="The diffraction grating orders on the beam's way, in order. Omitted when there is none.")
     power_upper_bound_W: float | None = Field(
@@ -275,12 +266,9 @@ class ArrivalResult(BasisCarrier, OmitAbsentFields, StrictModel):
         "whose cells may straddle the edges (convergence evidence of the sampled value, not a proven bound). A power target is "
         "decided only where its limit lies outside the received power plus or minus it.")
     power_taken_before_at: tuple[str, ...] = Field(
-        (), description="Surfaces that take a share of the beam before this plane on the chief ray's straight leg to it (a "
-        "physical surface the beam meets next, an absorbing observation plane as observation/<id>, the reflecting surface the "
-        "leg began at for the share it sends beyond the plane) or took one beside the chief ray on an earlier leg (a surface "
-        "pupil rays or the beam's tail meet, an absorbing plane part of the beam crosses), whose share is bounded: the power crossing the plane lies "
-        "between beam.power_W less power_taken_before_upper_W and beam.power_W less power_taken_before_lower_W (beam.power_W "
-        "without it) (POWER_TAKEN_BEFORE_PLANE). Omitted when there is none.")
+        (), description="Surfaces or absorbing planes (observation/<id>) that divert a bounded share before this crossing "
+        "(POWER_TAKEN_BEFORE_PLANE). Subtract power_taken_before_upper_W from beam.power_W for the lower "
+        "endpoint and power_taken_before_lower_W for the upper endpoint. Omitted when empty.")
     power_taken_before_upper_W: float | None = Field(
         None, ge=0.0, description="The most power the surfaces of power_taken_before_at take from the beam before this plane "
         "together: the larger of the parallel-ray and the paraxial energy-flow bounds of each share; a share taken on an "
@@ -292,12 +280,9 @@ class ArrivalResult(BasisCarrier, OmitAbsentFields, StrictModel):
         "that stops every light it meets (the back of an uncoated mirror, an absorber), before the plane. Omitted where none "
         "is certain.")
     reference_ray_promoted_at: tuple[str, ...] = Field(
-        (), description="Surfaces where the beam's chief ray fell outside the clear aperture while some of its pupil rays "
-        "passed (CLIPPED): the beam went on as those rays, and from the first of these surfaces its reference ray is the "
-        "passing pupil ray nearest their centroid. uv_mm, aoi_deg, direction_uvn, beam.position, beam.direction and "
-        "beam.optical_path_length_mm are that ray's; beam.power_W is the power that passed (the Gaussian power inside the "
-        "opening where the beam was Gaussian there, else on the geometric pupil-sample basis, power_basis); the Gaussian beam "
-        "state is not valid behind it and first_order is absent (first_order_issue). Omitted when there is none.")
+        (), description="Clear apertures blocking the chief ray while pupil rays pass (CLIPPED). The passing pupil ray nearest "
+        "their centroid supplies position, direction, incidence and optical path. Power follows power_basis. The "
+        "Gaussian state is invalid and first_order absent downstream. Omitted when empty.")
     value_basis: ValueBasisField = None
 
 
@@ -321,6 +306,13 @@ class PolarizationMixture(BasisCarrier, OmitAbsentFields, StrictModel):
     two-beam quantities between them are not formed. ``value_basis``: what its Stokes values, degree of polarization and
     ellipse are where they are not simply the model's value (the results add a model-scope finding that reaches one of
     its components); omitted when there is none."""
+
+    model_config = schema_description(
+        "Incoherent Stokes sum of a source line's polarization components with matching lineage and crossing "
+        "index. The first listed path defines the transverse basis. S0 is received power in watts. Unpolarized "
+        "light has no polarization ellipse. Check quantity_state before using the result. See "
+        "help(os_optics.contracts.results.PolarizationMixture)."
+    )
 
     absent_omitted: ClassVar[tuple[str, ...]] = ("stokes_W", "degree_of_polarization", "polarization_state", "issue_codes",
                                                  "message", "power_out_of_scope_at", "value_basis")
@@ -403,6 +395,13 @@ class CoherentSuperposition(BasisCarrier, OmitAbsentFields, StrictModel):
     an end of its range, within 1e-12 of the powers it adds (the cancellation residue of a dark port) is 0, with
     ``interference_power_W`` = -``incoherent_power_W``."""
 
+    model_config = schema_description(
+        "Power at one wavelength on one plane. Contributions in the same coherence group interfere. Different "
+        "groups add incoherently. Read total_power_W with the bounds on phase and delay uncertainty, value_basis "
+        "for estimates and issue_codes for unavailable values. See "
+        "help(os_optics.contracts.results.CoherentSuperposition)."
+    )
+
     absent_omitted: ClassVar[tuple[str, ...]] = ("total_power_min_W", "total_power_max_W", "phase_statement", "value_basis")
 
     wavelength_nm: float
@@ -436,13 +435,9 @@ class SpectralPower(BasisCarrier, OmitAbsentFields, StrictModel):
         "light of this wavelength reaches the plane). null: no traced beam of it arrives and the plane's power at it is not "
         "known (complete false).")
     complete: bool = Field(
-        True, description="True: all launched power of this wavelength was traced to a known end, none of the light the trace "
-        "does not follow can reach the plane, and no omitted faint light may add, so power_W is the model's value. False: "
-        "untraced_power_W of it was not followed (trace budget, interaction limit, a path ended out of model scope, a line not "
-        "launched, light at the power floor, or an untraced reflection / coating transmission, light passing an aperture or an "
-        "element its chief ray misses, a beam's tail beside the active area that reaches the plane, also beside its traced "
-        "beams), or omitted faint light may add, so power_W counts the traced light only (null when none arrives) and the plane "
-        "may receive more. False as well on a plane whose quantity_state is NOT_COMPUTED: the plane bounds did not run.")
+        True, description="True when this line ended entirely at known destinations and no omitted light, even faint light, may "
+        "add. Otherwise power_W counts traced light only and is null without arrivals. False when plane bounds "
+        "were skipped.")
     untraced_power_W: float | None = Field(
         0.0, ge=0.0, description="Power of this wavelength the traced value leaves out: launched power whose fate the trace does "
         "not follow, plus the power with which untraced light (followed by probe traces) arrives at the plane, also beside the "
@@ -477,26 +472,18 @@ class ObservationResult(BasisCarrier, StrictModel):
         (), description="total_power_W per vacuum wavelength: every launched wavelength, 0.0 where none of its light arrives "
         "(a known zero), null where none arrives and its power is not known.")
     power_complete: bool = Field(
-        True, description="True: every launched line was traced to a known end and none of the light the trace does not follow "
-        "can reach the plane above its lines' negligible level, so total_power_W is the model's value (0.0 is a known zero); "
-        "light left out below that level is the stated truncation of the value, and power_upper_bound_W adds the most it brings. "
-        "False: light not followed may add; power_upper_bound_W records a supported bound; total_power_W counts the traced light "
-        "only (null when none arrives). False as well where quantity_state is NOT_COMPUTED: the plane bounds did not run, "
-        "untraced_power_W is null and the bounds are absent.")
+        True, description="True when every launched line ended at a known destination and any possible extra light falls below its "
+        "line's negligible level. Otherwise total_power_W counts traced light only and is null without arrivals. "
+        "False when plane bounds were skipped.")
     untraced_power_W: float | None = Field(
         0.0, ge=0.0, description="Power the traced value leaves out (all lines): launched power whose fate the trace does not "
         "follow, plus the power with which untraced light (followed by probe traces: ghost reflections, coating transmissions, "
         "light beside an element) arrives at this plane, also beside the traced beams of the same line. null where "
         "quantity_state is NOT_COMPUTED: the plane bounds did not run, so it was not computed (never 0.0 for that).")
     power_upper_bound_W: float | None = Field(
-        None, ge=0, description="Supported upper bound of total received power: total_power_W plus untraced_power_W plus "
-        "the most the light left out below the lines' negligible level brings (beside a KNOWN or KNOWN_ZERO power that light "
-        "alone: the stated truncation of the value); on an "
-        "absorbing plane at most the power its lines launch (each watt is absorbed once). Where total_power_W is a sampled "
-        "value (power_sampling_resolution_W) no bound is taken from it: null, or on an absorbing plane the launched power; a "
-        "power_W target there is decided only where its limit lies outside total_power_W plus or minus that resolution, which "
-        "is convergence evidence, not a bound. Null: no supported finite bound. Absent in historical results. total_power_W "
-        "retains traced contributions.")
+        None, ge=0, description="Total traced power plus possible untraced and omitted faint light, capped at launched power on "
+        "absorbing planes. A sampled value supplies no bound by itself. power_sampling_resolution_W measures "
+        "convergence. Null when no finite bound is supported. Absent in historical results.")
     power_lower_bound_W: float | None = Field(
         None, ge=0, description="Where part of an arriving beam is taken before the plane by surfaces whose share is bounded "
         "(ArrivalResult.power_taken_before_upper_W): total_power_W less those bounds, the lower end of the plane's power, "
@@ -577,21 +564,11 @@ class ObservationResult(BasisCarrier, StrictModel):
         "no coherent quantity exists on the plane.")
     quantity_state: QuantityState | None = Field(
         None,
-        description="Whether the plane's power is a known scientific quantity: KNOWN (the model's value, zero or "
-        "not; a sampled value within power_sampling_resolution_W where that is stated), KNOWN_ZERO (the model's value is exactly 0 and no light reaches the plane above its lines' negligible level), BOUNDED "
-        "(a lit plane with a supported interval -- total_power_W up to power_upper_bound_W where light not followed may add, "
-        "with an open upper end where power_upper_bound_W is null and value_basis names what leaves it open; "
-        "power_lower_bound_W to total_power_W where part of a beam is taken before the "
-        "plane by a bounded share) or UNKNOWN "
-        "(part of the launched power was not followed, or light the trace followed may reach a plane no traced beam "
-        "reaches: untraced_power_W and any supported power_upper_bound_W stand beside it and do not change this state; a "
-        "power target on such a plane is graded on the interval from 0 to the bound of the followed light) or "
-        "OUT_OF_MODEL_SCOPE (the power of a beam here, or of the light a surface scattered out of one, is out of model scope: "
-        "arrivals[].power_out_of_scope_at, sampled_light[].power_out_of_scope_at) or NOT_COMPUTED (the evaluation did not "
-        "run the plane bounds: total_power_W is the traced beams' power, and whether light the trace does not follow reaches "
-        "the plane was not computed; ValidationResult.evaluation names the scope). Read it, "
-        "not total_power_W alone: a missing value and a known zero are different facts. None only on a result stored "
-        "before this field existed.",
+        description="KNOWN includes resolved samples. KNOWN_ZERO means zero within the model's truncation. BOUNDED supplies "
+        "a range, possibly open above (see value_basis). UNKNOWN may still have an upper bound. "
+        "OUT_OF_MODEL_SCOPE flags invalid beam or scattered power (power_out_of_scope_at). NOT_COMPUTED means "
+        "the evaluation skipped plane bounds and total_power_W counts traced contributions only. A missing value "
+        "differs from known zero. Null only in historical results.",
     )
     value_basis: ValueBasisField = None
 
@@ -780,26 +757,17 @@ class InterferenceResult(BasisCarrier, OmitAbsentFields, StrictModel):
         None, description="Chief path difference, including the shared orders' relative groove phase. An ESTIMATE "
         "for differing thin elements (THIN_ELEMENT_PATH). Passes made alike cancel. No value for open modulator phase.")
     phase_difference_rad: float | None = Field(
-        None, description="phi_a - phi_b of the two fields at the plane, wrapped to (-pi, pi] in steps of 1e-6 rad. Where a pass one beam makes and "
-        "the other does not has no stated phase at this wavelength (an element without a thickness, a coating that states no "
-        "phase there: ArrivalResult.group_delay_unknown_at without '#phase'), the value at the trace's default interface "
-        "phases, value_basis naming the passes (UNSTATED_PHASE_AS_INTERFACE). Where such a pass also states no optical path "
-        "(an ideal or tabulated thin lens, a Faraday rotator, a diffraction grating) the value on the thin-element path (a "
-        "lens's paraxial -n h^2/2f at the chief ray's height; at a grating both beams take in the same orders the groove phase "
-        "m K . (r_a - r_b) of their hit points; nothing for the others; no substrate path), value_basis naming "
-        "those passes (THIN_ELEMENT_PATH): the phase may be any, so combined_power_collinear_min_W / _max_W give the power's "
-        "range over every phase beside it; None (issue PHASE_UNDEFINED) behind a modulator beam of open phase. Passes both "
-        "beams make alike cancel. Where the two polarizations are orthogonal "
-        "(polarization_overlap at most energy_conservation_tol) the overlap has no phase: k0 (OPL_a - OPL_b) wrapped, "
-        "value_basis ESTIMATE naming polarization_overlap.")
+        None, description="phi_a - phi_b at the plane, wrapped to (-pi, pi] at 1e-6 rad resolution. Matching passes cancel. For "
+        "unmatched passes see value_basis for default interface phases (UNSTATED_PHASE_AS_INTERFACE) or omitted "
+        "substrate paths (THIN_ELEMENT_PATH), and combined_power_collinear_min_W / _max_W for the phase range's "
+        "effect. Null for open modulator phase (PHASE_UNDEFINED). Orthogonal polarizations have no overlap "
+        "phase, so the estimate uses wrapped k0 (OPL_a - OPL_b).")
     coherence_length_mm: float | None = None
     group_path_difference_mm: float | None = Field(
-        None, description="The difference of the two chief rays' group optical paths (sum of n_g x length from each source; "
-        "the optical path difference in media without dispersion): the relative delay of the two fields' envelopes, which "
-        "sets their degree of coherence. None when a group index is not available. Where the beams crossed different passes "
-        "whose group delay the design does not state (ArrivalResult.group_delay_unknown_at), the traced difference without "
-        "them: where their data bound it, the relative delay lies within group_delay_bound_mm of it; where not, value_basis "
-        "names the passes taken as adding no delay (UNSTATED_GROUP_DELAY_ZERO), and so do the coherence quantities read from it.")
+        None, description="Difference of chief-ray group optical paths, equal to relative envelope delay times c. Null without "
+        "group index. Unmatched passes with unstated delays contribute zero to this value. See "
+        "group_delay_bound_mm for their possible effect or value_basis for the unbounded estimate "
+        "(UNSTATED_GROUP_DELAY_ZERO).")
     group_delay_bound_mm: float | None = Field(
         None, description="Where the beams meet coatings differently whose data bound their group delay "
         "(CoatingModel.group_delay_bound_fs): the sum of the bounds of the passes that differ between them, as a group path "
@@ -811,13 +779,10 @@ class InterferenceResult(BasisCarrier, OmitAbsentFields, StrictModel):
     coherence_sensitivity_at: tuple[str, ...] = Field(
         (), description="Differing pass ids contributing to the relative delay to which coherence_sensitivity_per_mm applies.")
     coherence_factor: float | None = Field(
-        None, description="|gamma| of the Gaussian spectrum of the coherence length Lc after the relative group delay D and "
-        "group-delay dispersion B of the two paths: (1 + b^2)^(-1/4) exp(-(D / Lc)^2 / (1 + b^2)) with b = 2 B / Lc^2 "
-        "(exp(-(D / Lc)^2) without dispersion). With group_delay_bound_mm, the value at the traced delay; the degree of "
-        "coherence lies between coherence_factor_min and coherence_factor_max, and the fringe visibilities and the peak "
-        "irradiance, stated at coherence_factor, change linearly with it. Where an oblique coating of unstated phase meets a "
-        "beam in a state mixing s and p, the visibilities are at the trace's default phases there (value_basis, "
-        "UNSTATED_PHASE_AS_INTERFACE).")
+        None, description="Gaussian spectrum |gamma| = (1 + b^2)^(-1/4) exp(-(D/Lc)^2 / (1 + b^2)) at traced group delay D, with "
+        "coherence length Lc and b = 2 B / Lc^2 for relative dispersion B. Delay bounds give "
+        "coherence_factor_min and coherence_factor_max. Visibility and peak irradiance vary linearly with "
+        "|gamma|. See value_basis for default coating phases.")
     coherence_factor_min: float | None = Field(
         None, description="With group_delay_bound_mm: the least degree of coherence the coatings' group-delay bounds allow. "
         "Omitted for an assumed length behind bounded delays. With unbounded delay the lower end is 0.")
@@ -839,12 +804,10 @@ class InterferenceResult(BasisCarrier, OmitAbsentFields, StrictModel):
     peak_position_uv_mm: Vector2 | None = None
     incoherent_power_sum_W: float | None = Field(None, description="P_a + P_b.")
     combined_power_collinear_W: float | None = Field(
-        None, description="Coherent power of two (nearly) collinear beams: Pa + Pb + 2 sqrt(Pa Pb) eta_pol eta_sp Re[gamma exp(i phi)] "
-        "for beams crossing the plane in the same direction (gamma the complex degree of coherence: complex where the paths' "
-        "group-delay dispersions differ, its magnitude coherence_factor); Pa + Pb for beams crossing it in opposite directions. Pa, Pb: the "
-        "power the plane receives from each beam (on an absorbing plane its detected power). Where the beams meet passes "
-        "differently that state no phase, the value at the trace's default phases (value_basis) beside its range "
-        "combined_power_collinear_min_W / _max_W. An open modulator phase leaves no value."
+        None, description="Power Pa + Pb received from nearly collinear beams, plus 2 sqrt(Pa Pb) eta_pol eta_sp Re[gamma exp(i "
+        "phi)] for co-propagation. gamma is complex with magnitude coherence_factor. Absorbing planes use "
+        "detected powers. See value_basis and min/max fields for default phases and their range. Null for open "
+        "modulator phase."
     )
     combined_power_collinear_min_W: float | None = Field(
         None, description="Where phi or the delay is open, or where one source states a coherence length and the other none while the "
@@ -955,6 +918,13 @@ class NonlinearConversionResult(OmitAbsentFields, StrictModel):
     the wave normal and the optic axis (absent where ``dk`` changes with neither the first nor the second power of the
     angle), ``temperature_acceptance_K`` (absent without stated thermo-optic coefficients), ``spectral_acceptance_nm`` of the
     fundamental's vacuum wavelength."""
+
+    model_config = schema_description(
+        "Second harmonic generated on one Gaussian beam's pass through a crystal under the undepleted pump "
+        "model. Efficiency divides generated exit power by all entering fundamental power. OUT_OF_MODEL_SCOPE "
+        "withholds harmonic quantities. UNKNOWN indicates missing absorption data. Acceptance bandwidths are "
+        "full widths at half maximum. See help(os_optics.contracts.results.NonlinearConversionResult)."
+    )
 
     absent_omitted: ClassVar[tuple[str, ...]] = (
         "harmonic_path_id", "fundamental_power_W", "converting_power_W", "harmonic_power_W", "conversion_efficiency", "reason",
@@ -1397,6 +1367,13 @@ class CoherentExposureGroup(StrictModel):
     1 where a source declares no coherence length, the path difference is not defined (a path through an ideal or
     tabulated thin lens) or a beam's Gaussian state is not known."""
 
+    model_config = schema_description(
+        "Contributions at one surface and wavelength with nonzero mutual coherence within one coherence group. "
+        "Incidence records the sides of arrival where known. The maximum coherence factor covers the overlap "
+        "across the surface and defaults to one when unresolved. See "
+        "help(os_optics.contracts.results.CoherentExposureGroup)."
+    )
+
     coherence_group: str
     wavelength_nm: float
     incidence: Literal["ALONG_NORMAL", "AGAINST_NORMAL", "BOTH_SIDES"]
@@ -1695,13 +1672,20 @@ class ExposureReport(OmitAbsentFields, StrictModel):
 # ------------------------------------------------------------------------------------------- layout
 
 
-class LayoutIssue(StrictModel):
+class LayoutIssue(OmitAbsentFields, StrictModel):
+    absent_omitted: ClassVar[tuple[str, ...]] = ("overlap_area_mm2", "region_id", "path_id", "beam_envelope_k", "height_offset_mm")
+
     kind: str
     status: Status
     device_ids: tuple[str, ...]
     clearance_mm: float | None = None
     required_clearance_mm: float | None = None
     deficit_mm: float | None = None
+    overlap_area_mm2: float | None = None
+    region_id: str | None = None
+    path_id: str | None = None
+    beam_envelope_k: float | None = None
+    height_offset_mm: float | None = None
     contact_or_nearest_points: tuple[Vector2, ...] = ()
     rotated_bounds: dict[str, tuple[float, float, float, float]] = Field(
         default_factory=dict, description="Per device (minx, miny, maxx, maxy) of the rotated footprint."

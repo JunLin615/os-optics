@@ -297,7 +297,9 @@ def test_a_wavelength_in_the_dichroic_transition_gap_is_out_of_model_scope():
     assert result.status is LocalValidationStatusV1.OUT_OF_MODEL_SCOPE
     assert result.engine_status.value == "UNKNOWN"  # unstated N-BK7 loss; the scope violation does not rewrite physics
     assert "BULK_LOSS_NOT_ESTABLISHED" in {issue.code.value for issue in result.result.issues}
-    assert "620.0 nm" in result.model_scope_issues[0].message and "400-600 nm, 650-1100 nm" in result.model_scope_issues[0].message
+    facts = result.model_scope_issues[0].numerical_context
+    assert facts["wavelengths_nm"] == [620] and facts["bands_nm"] == [[400, 600], [650, 1100]]
+    assert facts["data_kind"] == "BANDS" and facts["tolerance_rel"] is None
 
 
 # ------------------------------------------------------------------------------------------- mirrors

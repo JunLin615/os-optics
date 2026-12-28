@@ -73,6 +73,10 @@ os-optics results targets run
 os-optics results freshness run --project project.json
 ```
 
+对于 Project 警告，可从 `details` 读取输入值和模型限制。`results targets` 按来源、代码和位置归并超出模型范围的问题。
+运行 `os-optics results describe run` 可逐条查看引擎问题的 `numerical_context` 和 `affected_targets`。
+焦场分析被拒绝时，`error.context` 可列出受影响的光束路径和可用的替代叠加方式。
+
 分别读取以下信息：
 
 | 维度 | 查看内容 | 含义 |
@@ -459,6 +463,17 @@ JSON API 的 `capabilities()["analysis_work_limits"]` 按请求列出这些信�
 - 焦场检查输出图的边长 `samples` 和请求的采样数 `grid_cells`、`quadrature_nodes`，自动增大采样数和加密可能使用更多点。
   成像分析的点扩散函数加密到 `work_limits.psf_samples` 为止，该上限须为偶数。
 - 提高 `work_limits.max_bounce_order` 后可请求更多次反射。分支数可能随反射阶数呈指数增长。路径和步数预算及物理适用性检查仍生效。
+
+对 `results irradiance`，用 `--max-samples` 设置每轴点数上限（默认 1001），适用于指定网格和自动网格。
+导出辐照度、用探测器读取运行结果时也可使用该选项。例如，`--samples 257 --max-samples 300` 选取 257 × 257 网格。
+在 Python 和 JSON 查询中用 `"work_limits":{"samples":300}` 设置上限。
+对 `results geometric-psf`，使用 `--max-launch-grid`（默认 512），在 Python 中可传入 `work_limits={"launch_grid": 600}`。
+辐射度分析请求使用 `work_limits` 对象，各积分方法可用的字段分别见
+`os-optics schema reverse-radiometry-work-limits` 和 `os-optics schema forward-radiometry-work-limits`。
+
+[冷光阑分析](cold-stop.md)也支持请求级上限。在探测器模型中（包括嵌套模型），
+`"work_limits": {"pixel_count": 8192}` 允许显式指定或按图幅计算的像素数每轴最多为 8192。
+如需更长的量子效率表，请在同一对象中设置 `qe_rows`。两项上限默认为 4096。
 
 ## 单位与约定
 

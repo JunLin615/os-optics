@@ -58,7 +58,8 @@ def test_a_leak_below_the_negligible_level_is_the_stated_truncation_of_a_known_z
         assert entry.kind.value == 'MODEL' and omitted.part.value == 'BELOW_NEGLIGIBLE_LEVEL'
         assert omitted.upper == pytest.approx(1e-12, rel=1e-12, abs=0) and omitted.setting == 'negligible_power_fraction'
         if assessment == 'INDETERMINATE':
-            assert 'between 0 W and 1e-12 W' in target.message and 'not decided' in target.message
+            assert target.numerical_context["interval_lower"] == 0.0
+            assert target.numerical_context["interval_upper"] == pytest.approx(1e-12, rel=1e-12, abs=0)
 
 
 def test_a_leak_above_the_negligible_level_is_followed_light_not_a_truncation():
@@ -192,6 +193,11 @@ def test_an_interval_value_is_graded_with_the_bound_of_the_light_left_out(monkey
     got = 'PASS' if result.status in (Status.PASS, Status.WARNING) else result.status.value
     assert got == expected and result.value == 1.0 and result.value_basis == {'value': _truncated(0.05)}
     if expected == 'UNKNOWN':
-        assert 'at most 0.05 W' in result.message and 'not decided' in result.message
+        assert result.numerical_context["left_out_upper"] == pytest.approx(0.05)
+        assert result.numerical_context["interval_lower"] == pytest.approx(0.85 if coherent else 0.9)
+        assert result.numerical_context["interval_upper"] == pytest.approx(1.05)
     else:
-        assert 'left out as negligible' not in result.message
+        assert "left_out_upper" not in result.numerical_context
+    if not coherent:
+        assert result.numerical_context["annular_lower"] == 0.9
+        assert result.numerical_context["annular_width"] == pytest.approx(0.1)

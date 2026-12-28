@@ -9,7 +9,7 @@ incidence is therefore taken from ``|n x d|`` near normal incidence and reads 0 
 resolves (``math.exact_trig.incidence_deg``), where a cosine would read such a direction as 0 or 8.5e-7 deg by rounding. The plane of incidence of a beam that met a surface just off normal incidence turns with those bits: what follows it (its transport basis, Jones and Stokes components, Gaussian axes) is resolved to ``TRANSPORT_BASIS_RESOLUTION``. The result hash is equal wherever the hashed values (9
 significant digits) are; a value that sits at a rounding boundary of those digits (a power of 2.523975625e-08 W, a target's
 error of 5e-5 mm taken from a 2 mm value) rounds by its last bit, so there the hash follows that bit while the values agree
-within rel 1e-12 + 1e-12. The references are the same operations on the unit
+within rel 1e-12 + 1e-12, subject to the stated coordinate and fold-prism resolutions. The references are the same operations on the unit
 quaternions (the Project hash, the Engine input hash and the scene hash legitimately differ: they carry the stated
 quaternion)."""
 
@@ -251,18 +251,14 @@ _TRANSPORT_BASIS = re.compile(r".*\.(basis\.e[12]|polarization\.e[xy]|gaussian\.
 
 
 def _assert_unit_result(scaled: dict, scaled_hash: str | None, reference: dict, reference_hash: str | None, *,
-                        coordinate_floor_mm: float = 0.0, basis_floor: float = 0.0) -> None:
-    """``coordinate_floor_mm``: the absolute floor of a coordinate where it is above 1e-12 mm (a system whose extent puts
-    the last bits of its coordinates above 1e-12 mm, ``_extent_floor_mm``); ``basis_floor``: the absolute floor of a leaf
-    that follows a beam's plane of incidence, given only for a design whose beams meet a surface within
-    ``NORMAL_INCIDENCE_SIN`` of normal incidence (``TRANSPORT_BASIS_RESOLUTION``); every other number keeps the
-    cross-runtime tolerance. Hashes ``None``: the result and trace hashes are not compared, and a value on one of their
-    9-digit rounding boundaries is held to the cross-runtime tolerance like any other (not to the 1e-12 that explains a
-    moved hash)."""
+                        coordinate_floor_mm: float = 0.0, fold_prism: bool = False) -> None:
+    """Compare every leaf at cross-runtime tolerance. Where 9-digit quantization differs, require
+    rel 1e-12 + 1e-12 even without hashes, subject to the coordinate floor for large systems
+    and the stated fold-prism resolutions (Numerical Conventions, section 3)."""
 
     assert scaled.keys() == reference.keys()
     numerical = DEFAULT_NUMERICAL_CONFIG
-    rounded_apart = []
+    rounded_apart = False
     for path, want in reference.items():
         if _STATED_HASHES.fullmatch(path) or (reference_hash is None and _TRACE_HASH.fullmatch(path)):
             continue
@@ -270,21 +266,32 @@ def _assert_unit_result(scaled: dict, scaled_hash: str | None, reference: dict, 
         floor = numerical.cross_runtime_abs_tol
         if _COORDINATE.fullmatch(path):
             floor = max(floor, coordinate_floor_mm)
-        if basis_floor and _TRANSPORT_BASIS.fullmatch(path):
-            floor = max(floor, basis_floor)
+        if fold_prism and _TRANSPORT_BASIS.fullmatch(path):
+            floor = max(floor, TRANSPORT_BASIS_RESOLUTION)
         if isinstance(want, float) and isinstance(got, float):
             assert _close([got], [want], numerical.cross_runtime_rel_tol, floor), (path, got, want)
         else:
             assert got == want, (path, got, want)
         if quantize(got, numerical.hash_float_sig_digits, numerical.hash_float_abs_floor) != quantize(
                 want, numerical.hash_float_sig_digits, numerical.hash_float_abs_floor):
-            rounded_apart.append((path, got, want, max(1e-12, floor)))
-    if reference_hash is None:
-        return
-    if rounded_apart:
-        assert all(_close([got], [want], 1e-12, floor) for _path, got, want, floor in rounded_apart), rounded_apart
-    else:
+            rel = 1e-12
+            if fold_prism and path.startswith(".exposures.surfaces["):
+                hit = path.rpartition(".")[0]
+                if ".untraced_hits[" in path and path.endswith(".aoi_deg"):
+                    floor = max(floor, 1e-11)
+                if ((".beside_hits[" in path and path.endswith((".beam_radius_x_mm", ".beam_radius_y_mm"))
+                     and reference[hit + ".aoi_deg"] > 89.0)
+                        or (path.endswith(".design_high") and reference.get(hit + ".condition") == "beam_diameter")):
+                    rel = 5e-10
+            assert _close([got], [want], rel, max(1e-12, floor)), (path, got, want)
+            rounded_apart = True
+    if reference_hash is not None and not rounded_apart:
         assert scaled_hash == reference_hash
+
+
+def test_quantization_boundary_is_checked_even_without_a_reference_hash():
+    with pytest.raises(AssertionError, match="power_W"):
+        _assert_unit_result({".power_W": 1.00000000501}, None, {".power_W": 1.00000000499}, None)
 
 
 def _extent_floor_mm(reference: dict) -> float:
@@ -360,7 +367,7 @@ UNIT_INDEX_SETTINGS = tuple((f"environment.{key}", value) for key, value in UNIT
 
 @cache
 def _stored_result(name: str, s: float, settings: tuple[tuple[str, float | str], ...] = (), *,
-                   clear_glass: bool = False) -> tuple[dict, str]:
+                   clear_glass: bool = False, unbounded_plane: str | None = None) -> tuple[dict, str]:
     """Run a stored design with scaled quaternions and optional settings (``section.field`` or ``numerical_settings``).
     Tests that need numeric light powers or ghost branches explicitly assume zero absorption for otherwise unspecified
     glass in their in-memory fixture. The published optics and customer Project files retain their original loss data.
@@ -370,6 +377,9 @@ def _stored_result(name: str, s: float, settings: tuple[tuple[str, float | str],
     path, workspace, targets = STORED_DESIGNS[base]
     document = json.loads(path.read_text(encoding="utf-8"))
     document = document["project"] if workspace else document
+    if unbounded_plane is not None:
+        (monitor,) = [o for o in document["observations"] if o["observation_id"] == unbounded_plane]
+        del monitor["aperture"]
     if clear_glass:
         for material in document.get("model_materials", []):
             if material.get("bulk_loss") is None and material.get("absorption_coefficient_per_mm") is None:
@@ -501,16 +511,6 @@ def test_a_dark_port_reports_a_coherent_power_of_zero_under_a_scaled_pose(s):
                 assert result[f"{q}.interference_power_W"] == -result[f"{q}.incoherent_power_W"]
 
 
-#: The floor of the basis-following leaves of the fold-prism designs, whose beams meet a surface |d x n| 4.4e-6 from normal
-#: incidence: their stated resolution, ``TRANSPORT_BASIS_RESOLUTION`` (docs/engine/NUMERICAL_CONVENTIONS.md, section 3).
-#: Their Jones components move by 4.5e-12 under a scaled pose, outside the cross-runtime 1e-12, and one unit in the last
-#: place of one component of the beam's direction or of the normal turns the exact plane of incidence by up to 2e-11 there
-#: (``test_math_foundation``, the plane of incidence just off normal): the resolution is that of the inputs, not of an
-#: evaluation order, so no arithmetic holds these leaves to 1e-12. Only these designs take it; every other design keeps the
-#: cross-runtime tolerance on those leaves.
-PRISM_FOLD_BASIS_FLOOR = TRANSPORT_BASIS_RESOLUTION
-
-
 def _part(leaves: dict, prefix: str) -> dict:
     return {path: value for path, value in leaves.items() if path.startswith(prefix)}
 
@@ -524,7 +524,7 @@ def test_a_beam_a_few_microradians_from_normal_incidence_reports_its_unit_result
 
     reference, reference_hash = _stored_result("prism_fold", 1.0)
     scaled, scaled_hash = _stored_result("prism_fold", s)
-    _assert_unit_result(scaled, scaled_hash, reference, reference_hash, basis_floor=PRISM_FOLD_BASIS_FLOOR)
+    _assert_unit_result(scaled, scaled_hash, reference, reference_hash, fold_prism=True)
     moved = [p for p in reference if _TRANSPORT_BASIS.fullmatch(p) and isinstance(reference[p], float)
              and abs(scaled[p] - reference[p]) > DEFAULT_NUMERICAL_CONFIG.cross_runtime_abs_tol]
     assert all(abs(scaled[p] - reference[p]) <= TRANSPORT_BASIS_RESOLUTION for p in moved), moved
@@ -533,11 +533,10 @@ def test_a_beam_a_few_microradians_from_normal_incidence_reports_its_unit_result
 @pytest.mark.parametrize("s", SCALES)
 def test_a_design_turned_about_a_general_axis_near_normal_and_grazing_incidence_reports_its_unit_result(s):
     """The fold prism design turned as a whole about a general axis, so that every component of every direction and normal
-    carries rounding: every record, state, code, work count and number of the result is the unit run's -- the basis-following
-    leaves within ``PRISM_FOLD_BASIS_FLOOR``. The hash is not compared (D3-A1 does not require it): the angles of incidence
-    of its ghost beams a few hundredths of a degree from normal follow the poses' last bits by about 4e-11 relative, within
-    the cross-runtime tolerance but beyond the 1e-12 at which a value on a 9-digit rounding boundary may move. Among them the exposures of its ghost beams that graze the prism's faces (|cos(AOI)| down to 5e-9): a footprint is
-    stated only where |cos(AOI)| is at least ``FOOTPRINT_COS_RESOLUTION`` (its long axis w / cos(AOI) would otherwise follow
+    carries rounding. Apply the stated transport, ghost angle and grazing exposure resolutions even to leaves
+    that straddle a 9-digit boundary. The exposures include ghost beams grazing the prism's faces (|cos(AOI)| down
+    to 5e-9). A footprint is stated only where |cos(AOI)| is at least ``FOOTPRINT_COS_RESOLUTION`` (its long axis
+    w / cos(AOI) would otherwise follow
     the rounding of the beam's direction), a beam passing beside a face it grazes has no known size there, and a rating's
     largest beam diameter is stated, or not, in every run alike."""
 
@@ -545,7 +544,7 @@ def test_a_design_turned_about_a_general_axis_near_normal_and_grazing_incidence_
 
     reference, _hash = _stored_result("prism_fold_general", 1.0, clear_glass=True)
     scaled, _hash = _stored_result("prism_fold_general", s, clear_glass=True)
-    _assert_unit_result(scaled, None, reference, None, basis_floor=PRISM_FOLD_BASIS_FLOOR)
+    _assert_unit_result(scaled, None, reference, None, fold_prism=True)
     grazing = math.degrees(math.acos(FOOTPRINT_COS_RESOLUTION))
     hits = {p.removesuffix(".aoi_deg") for p, v in reference.items()
             if re.fullmatch(r"\.exposures\.surfaces\[\d+\]\.(hits|untraced_hits|beside_hits)\[\d+\]\.aoi_deg", p) and v > grazing}
@@ -1036,9 +1035,12 @@ def test_a_major_axis_at_45_degrees_takes_its_sign_from_the_first_tied_component
     either way: the major axis is the one whose x component is positive (the first within ``MAJOR_AXIS_TIE_REL_TOL`` of the
     largest magnitude), whichever component the last bit makes larger."""
 
+    from os_optics.contracts.results import PolarizationStateSummary
     from os_optics.validation.observations import MAJOR_AXIS_TIE_REL_TOL, jones_summary
 
     assert MAJOR_AXIS_TIE_REL_TOL == 1e-9
+    description = PolarizationStateSummary.model_json_schema()["description"]
+    assert "x, y, z order" in description and "1e-9 relative" in description
     a = b = math.sqrt(0.5)
     for _ in range(abs(ulps)):
         b = math.nextafter(b, math.inf if ulps > 0 else 0.0)
@@ -1048,3 +1050,39 @@ def test_a_major_axis_at_45_degrees_takes_its_sign_from_the_first_tied_component
     assert major[0] > 0.0 and major[1] < 0.0 and major[2] == 0.0, major
     assert _close(major, (math.sqrt(0.5), -math.sqrt(0.5), 0.0), rel=0.0, floor=4e-16), major
     assert summary.azimuth_in_plane_deg == pytest.approx(135.0, abs=1e-12)
+
+
+@pytest.mark.parametrize("s", SCALES)
+def test_turned_confocal_bench_with_an_unbounded_plane(s):
+    """Ghosts leaving the bench nearly parallel to the pinhole screen make the same crossings under pose scaling."""
+    def run(scale):
+        return _stored_result("confocal_bench_general", scale, clear_glass=True, unbounded_plane="PINHOLE_APPROACH")[0]
+
+    reference = run(1.0)
+    _assert_unit_result(run(s), None, reference, None, coordinate_floor_mm=_extent_floor_mm(reference))
+
+
+@pytest.mark.parametrize("bounded", [False, True])
+@pytest.mark.parametrize("along, resolved", [(0.99e-12, False), (1.00005e-12, False), (1.01e-12, True)])
+def test_turned_plane_at_parallel_resolution(along, resolved, bounded):
+    """A rigidly turned ray and screen have a crossing roughly 2e14 mm away when their dot product is resolved."""
+    from local_helpers import plane, project, source
+
+    a = math.sqrt(0.5)
+    q = (a, -a, a * along, 0.0)  # local +Z points along (along, 1, 0) up to O(along**2)
+    monitor = plane("P", (0, 200, 0), q, radius_mm=1.0)
+    if not bounded:
+        monitor.pop("aperture")
+    laser = source(position=(0, 0, 0), power_w=1.0, wavelength_nm=633.0, waist_mm=0.5)
+    target = {"target_id": "T", "metric": "power_W", "observation_id": "P", "minimum": 0.5, "unit": "W"}
+    turned = _turned(project([laser], [monitor], [target]), GENERAL)
+    results = []
+    for scale in (1.0, *SCALES):
+        doc = json.loads(json.dumps(turned))
+        for pose in _poses(doc).values():
+            pose["quaternion_wxyz"] = _scaled(pose["quaternion_wxyz"], scale)
+        result = run_optical_project(doc).result
+        obs = result.observations[0]
+        results.append((len(obs.arrivals), obs.quantity_state.value, obs.total_power_W, result.targets[0].status.value))
+    outcome = (1, "KNOWN", 1.0, "PASS") if resolved and not bounded else (0, "KNOWN_ZERO", 0.0, "FAIL")
+    assert results == [outcome] * (1 + len(SCALES))

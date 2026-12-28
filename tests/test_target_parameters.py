@@ -125,13 +125,11 @@ def test_valid_selectors_behave_as_before():
     assert passed.status.value == "PASS" and passed.value == pytest.approx(SPOT_RADIUS_MM, rel=1e-6)
     # A crossing or a path that does not occur selects no beam: UNKNOWN with TARGET_SELECTION_EMPTY naming what the run has
     #, never a value and never "not reached" (which would read as a measured result).
-    for parameters, says in (([{"key": "crossing_index", "value": 1}], "crossing_index 1 does not occur"),   # no second crossing
-                             ([{"key": "crossing_index", "value": 1.0}], "crossing_index 1 does not occur"),  # an integer
-                             ([{"key": "crossing_index", "value": -1}], "crossing_index -1 does not occur"),
-                             ([{"key": "path_id", "value": "123"}], "path_id '123' is not a beam path")):     # no such path
+    for key, value in (("crossing_index", 1), ("crossing_index", 1.0), ("crossing_index", -1), ("path_id", "123")):
+        parameters = [{"key": key, "value": value}]
         empty = _spot(run_optical_project(_focus(parameters)))
         assert (empty.status.value, empty.value, empty.issue_codes) == ("UNKNOWN", None, ("TARGET_SELECTION_EMPTY",)), parameters
-        assert says in empty.message, empty.message
+        assert empty.numerical_context["selector"] == key and empty.numerical_context["requested"] == value
 
 
 # ------------------------------------------------------------------------------------------------- CLI and json_api
@@ -172,8 +170,9 @@ def test_json_api_check_warns_and_run_leaves_a_malformed_selector_unassessed():
     json.dumps(check, allow_nan=False)
     assert check["ok"] is True and run["ok"] is True
     (warning,) = [w for w in check["warnings"] if w["code"] == "TARGET_PARAMETER_INVALID"]
-    assert warning["location"] == "target spot_radius parameters.crossing_index" and warning["details"] == {"target_id": "spot_radius"}
-    assert warning["message"].startswith("parameter 'crossing_index' must be an integer (a JSON number without a fractional part), not '1' (a string)")
+    assert warning["location"] == "target spot_radius parameters.crossing_index"
+    assert warning["details"]["target_id"] == "spot_radius" and warning["details"]["metric"] == "beam_radius_mm"
+    assert (warning["details"]["parameter"], warning["details"]["value"]) == ("crossing_index", "1")
     spot = next(t for t in run["summary"]["targets"] if t["target_id"] == "spot_radius")
     assert (spot["status"], spot["value"], spot["issue_codes"]) == ("UNKNOWN", None, ["TARGET_PARAMETER_INVALID"])
     assert "spot_radius" in run["local_validation"]["simulation"]["outcome"]["requirements"]["indeterminate"]
