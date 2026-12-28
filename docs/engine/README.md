@@ -1640,6 +1640,12 @@ claim) at a wavelength, `--band-nm LO HI` the index at both ends and the middle 
 (`null` with the reason where no loss is stated: missing loss data is not 100 % transmission; surface reflection and
 coatings are separate).
 
+For a single material query at a listed Si, Ge or ZnSe wavelength, `other_grade_absorption_references`
+reports [supplier comparisons](../en/catalog.md#comparing-absorption-at-a-supplier-wavelength)
+separately from `ir`. The reference uses its source temperature (null when unspecified), regardless of the
+temperature selected for the material. A maximum absorption gives a lower bound on transmission from absorption alone.
+These discrete points supply neither a dispersion law nor a correction to the selected material.
+
 ```bash
 os-optics catalog materials --manufacturer CDGM --designation D-K9-25                       # one maker's grade
 os-optics catalog materials --nd 1.60 1.65 --vd 55 65                                       # crowns of a higher index
