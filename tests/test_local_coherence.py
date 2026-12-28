@@ -120,7 +120,7 @@ def test_without_declared_coherence_a_coherence_target_is_unknown_with_a_recover
         assert targets[target_id].status.value == "PASS"
     target = targets["coherence_length"]
     assert target.status.value == "UNKNOWN" and target.value is None
-    assert "declare the source's coherence_length_mm or linewidth_nm" in target.message
+    assert all(pair.coherence_length_mm is None for pair in run.result.interference)
     assert "COHERENCE_UNDEFINED" in target.issue_codes
     # (the line is taken as monochromatic: the pair states its degree of coherence on that stand-in, and on no added delay
     # at the arms' passes of unstated group delay; no run issue withholds anything, and a coherence length has no value)

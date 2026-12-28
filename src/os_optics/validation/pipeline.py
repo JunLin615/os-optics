@@ -905,10 +905,11 @@ def _interference(project, cfg, kept, obs_ids, sources, issues, interference, in
         components = component_pair_count(recs, cfg)
         unlisted = same_wavelength_pair_count([r.wavelength_nm for r in recs], cfg) - listed - components
         if components > 0:
+            noun = "pair" if components == 1 else "pairs"
             issues.append(make_issue(
                 ErrorCode.PARTIAL_POLARIZATION_COMPONENTS, Status.NOT_APPLICABLE,
-                f"This plane counts {components} beam pairs from mutually incoherent polarization components "
-                "of the same spectral line, whose powers add without fringes.",
+                f"This plane counts {components} beam {noun} from mutually incoherent polarization components "
+                "whose powers add without fringes.",
                 location=f"observation:{oid}", observation_id=oid, pair_count=components))
         if unlisted > 0:
             # (the sources' coherence groups; where the sources share one, the group of a partially polarized source's
@@ -917,9 +918,10 @@ def _interference(project, cfg, kept, obs_ids, sources, issues, interference, in
             if groups < 2:
                 groups = len({r.coherence_group for r in recs})
             incoherent.append(IncoherentPairs(observation_id=oid, pair_count=unlisted, coherence_group_count=groups))
+            noun = "pair" if unlisted == 1 else "pairs"
             issues.append(make_issue(
                 ErrorCode.INCOHERENT_SOURCES, Status.NOT_APPLICABLE,
-                f"This plane counts {unlisted} same-wavelength beam pairs across {groups} coherence groups "
+                f"This plane has {groups} coherence groups and counts {unlisted} same-wavelength beam {noun} "
                 "whose irradiances add without fringes.",
                 location=f"observation:{oid}", observation_id=oid, pair_count=unlisted, coherence_group_count=groups))
 
@@ -970,7 +972,7 @@ def return_work_issues(gains: Mapping[float, ReturnGains] | None, scene: Scene) 
     action = "raise compute_budget.max_return_analysis_work to continue the analysis"
     return [make_issue(
         ErrorCode.RETURN_ANALYSIS_BUDGET, Status.NOT_APPLICABLE,
-        f"The return-light analysis reached its work limit of {limit} units, leaving some upper bounds unavailable.",
+        f"The {limit}-unit work budget cannot cover the return-light analysis needed for some upper bounds.",
         phase="return_analysis", budget=["max_return_analysis_work"], limit=limit,
         wavelength_nm=[g.wavelength_nm for g in spent], work_done=[g.work.steps for g in spent],
         stage=[g.work.stage for g in spent], skipped_pair_work_min=[g.work.skipped_pair_work_min for g in spent],
@@ -1160,8 +1162,12 @@ def _manifest(
     body = model_parts(result, update={"manifest": None})
     tolerances = {k: float(v) for k, v in cfg.model_dump().items() if isinstance(v, (int, float)) and not isinstance(v, bool)}
     # the WARNING issues, and the rating notices (informational: they do not change the run's status)
-    warnings = tuple(sorted({f"{i.code.value}: {i.message}" for i in issues
-                             if i.status is Status.WARNING or i.code in MANIFEST_NOTICE_CODES}))
+    # Short findings can coincide at multiple locations. Keep one warning per affected surface or plane.
+    warnings = tuple(sorted({
+        f"{i.code.value}: {i.location}: {i.message}" if i.code in MANIFEST_NOTICE_CODES and i.location else
+        f"{i.code.value}: {i.message}"
+        for i in issues if i.status is Status.WARNING or i.code in MANIFEST_NOTICE_CODES
+    }))
     return ValidationManifest(
         engine_version=ENGINE_VERSION,
         engine_build_id=build_id if build_id is not None else engine_build_id(),
@@ -1202,7 +1208,8 @@ def _surface_profiles(scene: Scene, solver: dict[str, SolverRecord]) -> tuple[tu
         if non_converged_rays:
             issues.append(make_issue(
                 ErrorCode.SAG_INTERSECTION_NOT_CONVERGED, Status.UNKNOWN,
-                f"The solver treated {non_converged_rays} unresolved ray intersections as misses after up to {max_iterations} steps.",
+                f"the solver treated {non_converged_rays} unresolved ray-surface intersections as misses "
+                f"after up to {max_iterations} refinement steps",
                 location=f"surface:{surface.surface_id}", non_converged_rays=non_converged_rays, max_iterations=max_iterations,
                 suggested_action="Raise sag_max_iterations in the numerical configuration."))
     return tuple(profiles), issues
@@ -1536,13 +1543,12 @@ def _bounds_not_computed(observations: list[ObservationResult], issues: list[Val
             text = ("The trace stopped at the source power floor and plane bounds were not evaluated."
                     if issue.code is ErrorCode.ZERO_POWER else
                     "No beam was counted on this plane and the evaluation omitted the bounds on untraced light.")
-            update = {"status": Status.NOT_APPLICABLE, "message": text,
-                      "numerical_context": {**issue.numerical_context, "plane_bounds_evaluated": False}}
+            context = {**issue.numerical_context, "plane_bounds_evaluated": False}
+            update = {"status": Status.NOT_APPLICABLE, "message": text, "numerical_context": context}
             if oid in partial:
                 names = sorted({s for s in partial[oid] if s})
                 update["message"] = "Part of a beam crosses this plane away from its chief ray and plane bounds were not evaluated."
-                update["numerical_context"].update(partial_before_surface_id=names[0] if names else None,
-                                                   partial_before_surface_ids=names)
+                context.update(partial_before_surface_id=names[0] if names else None, partial_before_surface_ids=names)
                 if issue.code is ErrorCode.OBSERVATION_NOT_REACHED:
                     update["suggested_action"] = PARTIAL_BOUNDS_ACTION
             issue = issue.model_copy(update=update)
@@ -1653,12 +1659,14 @@ def validate_json(text: str | bytes) -> str:
     except ValidationError as exc:
         raw = text if isinstance(text, str) else text.decode("utf-8", errors="replace")
         cfg = NumericalConfig()
-        errors = [f"{'.'.join(str(p) for p in e['loc'])}: {e['msg']}" for e in exc.errors()[:MAX_REPORTED_CONTRACT_ERRORS]]
+        fields = exc.errors()[:MAX_REPORTED_CONTRACT_ERRORS]
+        errors = [f"{'.'.join(str(p) for p in e['loc'])}: {e['msg']}" for e in fields]
+        first = ".".join(str(p) for p in fields[0]["loc"]) if fields else None
+        message = (f"The request failed validation at {first}." if first and len(first) <= 140
+                   and all(part.isidentifier() for part in first.split(".")) else "The request failed validation.")
         issue = make_issue(
             ErrorCode.INVALID_INPUT, Status.FAIL,
-            f"The request failed validation with {exc.error_count()} field errors." if exc.error_count() > 1 else
-            "The request failed validation.", errors=errors, error_count=exc.error_count(),
-            first_field=".".join(str(p) for p in exc.errors()[0]["loc"]) if errors else None,
+            message, errors=errors, error_count=exc.error_count(), first_field=first,
         )
         result = _failure_result(hash_exact(raw), cfg, issue)
         return result.model_dump_json()

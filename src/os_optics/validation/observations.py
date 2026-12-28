@@ -623,8 +623,8 @@ def _met_first_issue(oid: str, rec: ArrivalRecord) -> ValidationIssue:
     computed (``ArrivalResult.power_out_of_scope_at``; the plane's power is ``OUT_OF_MODEL_SCOPE``)."""
     return make_issue(
         ErrorCode.OUT_OF_MODEL_SCOPE, Status.OUT_OF_MODEL_SCOPE,
-        "Part of this beam interacts with a surface on a different side of the plane than its chief ray, "
-        "so the recorded whole-beam power cannot determine the power here.",
+        "A surface intercepts or redirects part of the beam away from its chief ray, so the recorded whole-beam power "
+        "cannot determine the power at this plane.",
         location=f"observation:{oid}", path_id=rec.path_id, surface_ids=sorted({*rec.met_first, *rec.left_beyond}),
         met_first_surface_ids=list(rec.met_first), left_beyond_surface_ids=list(rec.left_beyond),
         suggested_action="read the power at a plane before that surface")
@@ -1037,7 +1037,8 @@ def grade_unlit_planes(observations: list[ObservationResult], issues: list[Valid
             if issue.code is ErrorCode.OBSERVATION_NOT_REACHED:
                 action = PARTIAL_CROSSING_ACTION if fate.partial_only else follow
         elif fate.unbounded_sources:
-            status, text = Status.UNKNOWN, plane.message
+            status = Status.UNKNOWN
+            text = "The power at this plane is unknown because sample emission may reach it without a supported upper bound."
             action = "Check the samples' excitation_unbounded_reason and the light reaching their excitation planes."
             context.update(untraced_power_W=fate.untraced_W, untraced_causes=list(fate.cause_codes()), untraced_light=fate.causes(),
                            unbounded_sample_sources=list(fate.unbounded_sources))

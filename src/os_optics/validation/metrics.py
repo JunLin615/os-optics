@@ -1790,30 +1790,23 @@ def _measure(
             if m in OPTICAL_PATH_PAIR_METRICS and ({ErrorCode.PHASE_UNDEFINED.value, ErrorCode.INCOHERENT_SOURCES.value} & set(r.issue_codes)
                                                    or _thin_element_phase(r)):
                 return MetricValue(None, unit, Status.UNKNOWN, tuple(sorted({*r.issue_codes, ErrorCode.PHASE_UNDEFINED.value})),
-                                   "the optical path difference of the two beams has no value: one beam crosses an ideal or tabulated thin "
-                                   "lens, a Faraday rotator or a diffraction grating, whose model states no optical path, and the other does not; "
-                                   "model the element with its surfaces and material")
+                                   "An unshared pass states no optical path, so the beams' optical path difference is unknown.")
             if m == "phase_difference_rad" and ErrorCode.PHASE_UNDEFINED.value in r.issue_codes:
                 return MetricValue(None, unit, Status.UNKNOWN, r.issue_codes,
-                                   "the phase difference of the two beams is not known: one beam crosses an ideal or tabulated "
-                                   "thin lens, a Faraday rotator or a diffraction grating, which states neither a phase nor an "
-                                   "optical path, and the other does not; model the element with its surfaces and material")
+                                   "The beams' phase difference is unknown because an unshared pass supplies neither phase nor optical path.")
             if (m in COHERENCE_METRICS and ErrorCode.COHERENCE_UNDEFINED.value in r.issue_codes and r.coherence_length_mm is not None
                     and r.group_path_difference_mm is not None):
                 return MetricValue(None, unit, st, r.issue_codes,
-                                   f"{m} depends on the beams' degree of coherence, which their pulse train leaves open at this "
-                                   "delay: its pulses may be mutually coherent, and near a whole multiple of its period length "
-                                   "c / f_rep one beam's pulse overlaps a later pulse of the other")
+                                   f"The pulse train may produce overlapping pulses from different periods at this delay, leaving {m} unknown.")
             if m in COHERENCE_METRICS and ErrorCode.COHERENCE_UNDEFINED.value in r.issue_codes and r.coherence_length_mm is not None:
                 return MetricValue(None, unit, st, r.issue_codes,
-                                   f"{m} depends on the beams' degree of coherence, which is not computed: a medium on a beam's "
-                                   "path states no group index at the wavelength; state the medium's dispersion there")
+                                   f"A medium on the beam path lacks a group index at this wavelength, leaving {m} unknown.")
             if m in COHERENCE_METRICS and (ErrorCode.COHERENCE_UNDEFINED.value in r.issue_codes or _full_coherence_assumed(r)):
                 # (also a pair whose source states no coherence and is taken as monochromatic: it has no coherence length,
                 # so no margin against one)
-                return MetricValue(None, unit, st, tuple(sorted({*r.issue_codes, ErrorCode.COHERENCE_UNDEFINED.value})),
-                                   f"{m} depends on the source coherence, which is not declared: declare the source's "
-                                   "coherence_length_mm or linewidth_nm")
+                reason = (f"The source lacks a declared coherence_length_mm or linewidth_nm, leaving {m} unknown."
+                          if _full_coherence_assumed(r) else f"The pair's coherence is unresolved, leaving {m} unknown.")
+                return MetricValue(None, unit, st, tuple(sorted({*r.issue_codes, ErrorCode.COHERENCE_UNDEFINED.value})), reason)
             return MetricValue(None, unit, st, r.issue_codes, "metric is not available for this beam pair (see issue codes)")
         status = Status.WARNING if r.status is Status.WARNING else Status.PASS
         note = INCOHERENT_NOTE if incoherent else ""

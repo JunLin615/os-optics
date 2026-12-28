@@ -422,6 +422,7 @@ def test_a_pair_refusal_names_each_surface_at_run_level():
     face = next(s for s in result.exposures.surfaces if s.surface_id == "L1/front")
     assert "FAINT_LIGHT_RECIRCULATES" in face.reason_codes and face.ratings[0].exposure_upper_bound is None
     assert result.summary.issue_counts["EXPOSURE_BOUND_WITHHELD"] == 2
+    assert len([w for w in result.manifest.warnings if w.startswith("EXPOSURE_BOUND_WITHHELD")]) == 2
 
 
 def test_the_notice_changes_no_status_and_names_its_undecided_target():

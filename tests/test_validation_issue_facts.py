@@ -85,3 +85,15 @@ def test_annular_power_and_pupil_counts():
            pupil_ray_count=RINGS * PER_RING)
     _check(result.issues, ErrorCode.ANNULAR_BEAM_NOT_FOLLOWED, path_id="SRC#0",
            power_upper_bound_W=power, untraced_power_W=power)
+
+
+def test_many_pairs_and_wavelengths_keep_one_short_message():
+    from os_optics.validation.exposures import NAMED_RETURNS, _Withheld, _withheld_notices
+
+    pairs = tuple((f"front_{n:03}", f"back_{n:03}") for n in range(40))
+    wavelengths = [float(400 + n) for n in range(50)]
+    (notice,) = _withheld_notices("element/face", "element", _Withheld(pairs=tuple((w, pairs) for w in wavelengths)))
+    _follows_the_rule(notice)
+    assert notice.numerical_context["wavelength_nm"] == wavelengths
+    assert notice.numerical_context["return_pair_count"] == len(pairs)
+    assert notice.numerical_context["return_pair_surfaces"] == [", ".join(p) for p in sorted(pairs)[:NAMED_RETURNS]]
