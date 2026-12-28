@@ -431,6 +431,8 @@ def mark_truncation(state: GState, loss_fraction: float, cfg: NumericalConfig) -
         return state, None
     limit = Limit("gaussian_clip_scope_fraction", "truncated_power_fraction", "1", loss_fraction, cfg.gaussian_clip_scope_fraction,
                   ErrorCode.GAUSSIAN_SEVERE_TRUNCATION)
+    if loss_fraction > cfg.gaussian_clip_warn_fraction or round(loss_fraction / cfg.power_ledger_fraction_resolution) > 0:
+        state = state.with_(truncated=True)
     if loss_fraction > cfg.gaussian_clip_scope_fraction:
         return (
             state.limited(limit, f"aperture truncates {loss_fraction:.3g} of the power; the truncated beam is not Gaussian"),

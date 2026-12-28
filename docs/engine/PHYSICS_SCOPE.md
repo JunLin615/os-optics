@@ -1358,7 +1358,11 @@ which bounds the field overlap for any curvature and tilt and equals it for two 
 bounds: their footprints on the face (the chief rays' points, each beam's larger radius over its obliquity to the face, both from
 valid Gaussian states of M² 1 within their stated crystal error) and their plane-wave spectra over the face's tangential wave vector
 (the offset of the two waves' tangential wave vectors, the incident beam's spectral half width `λ/(π w₀)` on the split face over each
-wave's obliquity to it, `1/|S·N|`); every width is widened by `birefringent_gaussian_rel_tol`. A wave the face sends on carries the
+wave's obliquity to it, `1/|S·N|`); every width is widened by `birefringent_gaussian_rel_tol`.
+Neither bound applies after a hard aperture cuts either beam by a share above `gaussian_clip_warn_fraction` or
+resolvable in the power ledger. Even when q remains valid, diffraction at the edge changes both the footprint and the
+spectrum. [The crystal tests](../../tests/test_crystal_interface.py) cover a 3.4% cut before a tilted face and the
+interference of two unclipped beams recombined by a reversed displacer and a 45° analyzer. A wave the face sends on carries the
 two fields' cross term, at most that overlap times the line's power: where this is at most the line's negligible level the two are
 apart there and go on as two beams of their own, for every later face and surface (where later optics bring them together again,
 they are two beams of one source, as an interferometer's arms are, with their interference stated at the observation planes). A

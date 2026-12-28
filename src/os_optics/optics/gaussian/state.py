@@ -77,6 +77,8 @@ class GState:
     passed: tuple[Limit, ...] = ()
     failed_alignment: GaussianAlignment | None = None
     failed_alignment_at: str | None = None
+    # A valid q may still describe a clipped beam. Its magnitude and spectrum need not be Gaussian.
+    truncated: bool = False
 
     # --- derived quantities (mm, rad) ------------------------------------------------------------
     def _lam_mm(self) -> float:
