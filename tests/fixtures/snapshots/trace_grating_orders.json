@@ -1399,7 +1399,7 @@
   "prng_id": null,
   "project_hash_identity_masked": "7ea36b0810f801eed0070ea5cb44125bb823835e3e8748510eb52784057f32ed",
   "random_seed": null,
-  "result_hash": "91a62b5d47db3ae1f0d7bf50230055bd9104cd39826a822a0ceae39a8739564b",
+  "result_hash": "4ef861ebcae529bc93af38a04bec91065bfa16f99452b2d6d7adafb20e6a1be6",
   "trace_hash": "b0292a3ff16c1fc795bfd73fd8bba1c477cf3b3e0629ca514470f3e4796622b4",
   "warnings": []
  },
@@ -1475,7 +1475,7 @@
        "wavelength_nm": 633.0
       },
       "geometric_length_mm": 130.5560144244644,
-      "optical_path_length_mm": null,
+      "optical_path_length_mm": 130.5560144244644,
       "path_id": "S#0.0",
       "phase_rad": null,
       "polarization": null,
@@ -1565,6 +1565,19 @@
       -5.802587139205789,
       0.0
      ],
+     "value_basis": {
+      "beam.optical_path_length_mm": {
+       "assumed": [
+        {
+         "at": [
+          "G/grating:grating_order_-1:-"
+         ],
+         "input": "THIN_ELEMENT_PATH"
+        }
+       ],
+       "kind": "ESTIMATE"
+      }
+     },
      "within_acceptance": null
     },
     {
@@ -1636,7 +1649,7 @@
        "wavelength_nm": 633.0
       },
       "geometric_length_mm": 130.0,
-      "optical_path_length_mm": null,
+      "optical_path_length_mm": 130.0,
       "path_id": "S#0.1",
       "phase_rad": null,
       "polarization": null,
@@ -1725,6 +1738,19 @@
       0.0,
       0.0
      ],
+     "value_basis": {
+      "beam.optical_path_length_mm": {
+       "assumed": [
+        {
+         "at": [
+          "G/grating:grating_order_+0:-"
+         ],
+         "input": "THIN_ELEMENT_PATH"
+        }
+       ],
+       "kind": "ESTIMATE"
+      }
+     },
      "within_acceptance": null
     },
     {
@@ -1796,7 +1822,7 @@
        "wavelength_nm": 633.0
       },
       "geometric_length_mm": 130.5560144244644,
-      "optical_path_length_mm": null,
+      "optical_path_length_mm": 130.5560144244644,
       "path_id": "S#0.2",
       "phase_rad": null,
       "polarization": null,
@@ -1885,6 +1911,19 @@
       5.802587139205789,
       0.0
      ],
+     "value_basis": {
+      "beam.optical_path_length_mm": {
+       "assumed": [
+        {
+         "at": [
+          "G/grating:grating_order_+1:-"
+         ],
+         "input": "THIN_ELEMENT_PATH"
+        }
+       ],
+       "kind": "ESTIMATE"
+      }
+     },
      "within_acceptance": null
     }
    ],
@@ -2031,7 +2070,7 @@
        "wavelength_nm": 633.0
       },
       "geometric_length_mm": 222.22405769785757,
-      "optical_path_length_mm": null,
+      "optical_path_length_mm": 222.22405769785757,
       "path_id": "S#0.0.0",
       "phase_rad": null,
       "polarization": null,
@@ -2127,6 +2166,20 @@
       -23.210348556823156,
       0.0
      ],
+     "value_basis": {
+      "beam.optical_path_length_mm": {
+       "assumed": [
+        {
+         "at": [
+          "G/grating:grating_order_-1:-",
+          "H/grating:grating_order_+0:-"
+         ],
+         "input": "THIN_ELEMENT_PATH"
+        }
+       ],
+       "kind": "ESTIMATE"
+      }
+     },
      "within_acceptance": null
     },
     {
@@ -2198,7 +2251,7 @@
        "wavelength_nm": 633.0
       },
       "geometric_length_mm": 220.0,
-      "optical_path_length_mm": null,
+      "optical_path_length_mm": 220.0,
       "path_id": "S#0.1.0",
       "phase_rad": null,
       "polarization": null,
@@ -2294,6 +2347,20 @@
       0.0,
       0.0
      ],
+     "value_basis": {
+      "beam.optical_path_length_mm": {
+       "assumed": [
+        {
+         "at": [
+          "G/grating:grating_order_+0:-",
+          "H/grating:grating_order_+0:-"
+         ],
+         "input": "THIN_ELEMENT_PATH"
+        }
+       ],
+       "kind": "ESTIMATE"
+      }
+     },
      "within_acceptance": null
     },
     {
@@ -2365,7 +2432,7 @@
        "wavelength_nm": 633.0
       },
       "geometric_length_mm": 222.22405769785757,
-      "optical_path_length_mm": null,
+      "optical_path_length_mm": 222.22405769785757,
       "path_id": "S#0.2.0",
       "phase_rad": null,
       "polarization": null,
@@ -2461,6 +2528,20 @@
       23.210348556823156,
       0.0
      ],
+     "value_basis": {
+      "beam.optical_path_length_mm": {
+       "assumed": [
+        {
+         "at": [
+          "G/grating:grating_order_+1:-",
+          "H/grating:grating_order_+0:-"
+         ],
+         "input": "THIN_ELEMENT_PATH"
+        }
+       ],
+       "kind": "ESTIMATE"
+      }
+     },
      "within_acceptance": null
     }
    ],

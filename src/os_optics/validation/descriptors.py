@@ -163,14 +163,14 @@ DESCRIPTORS: tuple[MetricDescriptor, ...] = (
     _obs("aoi_deg", "deg", "Angle between the chief ray and the plane normal, in [0, 90]." + _PROMOTED, frame=PLANE_FRAME),
     _obs("optical_path_length_mm", "mm", "Optical path length of the chief ray from the source to the plane: sum of n x geometric length "
          "over every segment (including ancestor paths of a branch). "
-         "No value behind an ideal or tabulated thin lens, a Faraday rotator or a diffraction grating, whose model states no optical path."),
+         "The target refuses a thin lens, Faraday rotator or grating path. The arrival can give a THIN_ELEMENT_PATH estimate."),
     _obs("geometric_path_length_mm", "mm", "Geometric length of the chief ray from the source to the plane."),
     _obs("phase_rad", "rad", "Plane-wave phase of the chief-ray field: k0 x OPL + arg(Ex), or + arg(Ey) where |Ey|^2 exceeds |Ex|^2 by more "
          "than rel 1e-9, wrapped and reported in steps of "
          "1e-6 rad in (-pi, pi] (-pi reads +3.141593) (the digits the optical path length determines). "
          "The Jones phase refers to the beam's own transported basis (beam.basis), whose orientation depends on the path: "
          "the phases of two beams are not directly comparable; use the pair metric phase_difference_rad for interference. "
-         "No value behind an ideal or tabulated thin lens, a Faraday rotator or a diffraction grating, whose model states no optical path.",
+         "The target refuses a thin lens, Faraday rotator or grating path. The arrival can give a THIN_ELEMENT_PATH estimate.",
          sign="field convention E ~ exp[i(k.r - w t)]; the Gaussian Gouy phase is not included", basis=CHIEF + "; " + JONES),
     _obs("position_u_mm", "mm", "Chief-ray hit point coordinate along the plane's u axis." + _PROMOTED + _CENTROID, frame=PLANE_FRAME),
     _obs("position_v_mm", "mm", "Chief-ray hit point coordinate along the plane's v axis." + _PROMOTED + _CENTROID, frame=PLANE_FRAME),
@@ -236,7 +236,7 @@ DESCRIPTORS: tuple[MetricDescriptor, ...] = (
           validity="null for (nearly) collinear beams (NO_FRINGES); " + NO_OVERLAP_GEOMETRY),
     _pair("fringe_spacing_3d_nm", "nm", "Fringe-plane spacing lambda / (2 n sin(alpha/2)) perpendicular to the fringe planes.",
           validity=NO_OVERLAP_GEOMETRY),
-    _pair("optical_path_difference_mm", "mm", "OPL(a) - OPL(b) of the two chief rays at the plane.",
+    _pair("optical_path_difference_mm", "mm", "OPL(a) - OPL(b) of the two chief rays at the plane. Differing thin passes give an estimate that decides no target.",
           sign="positive = beam a has the longer optical path", operands=TWO_BEAM_ORDER),
     _pair("optical_path_difference_abs_mm", "mm", "|OPL(a) - OPL(b)|: the magnitude of the optical path difference (use it for "
           "'|OPD| below a limit' targets).", sign="never negative"),

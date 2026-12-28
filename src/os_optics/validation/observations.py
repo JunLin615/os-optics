@@ -51,6 +51,7 @@ from ..math.vectors import correctly_rounded_sum, dot, matvec
 from ..optics.gaussian.truncation import transmission_fraction
 from ..optics.rays.sampled import SampledTrace
 from ..optics.interference.source_coherence import SourceCoherence
+from ..optics.interference.two_beam import chief_path
 from ..optics.rays.tracer import REFLECTION_EVENTS, SINK_ESCAPED, SINK_PATH_LIMIT, ArrivalRecord
 from ..optics.rays.tracer import ZERO_POWER as ZERO_POWER_TERMINATION
 from ..optics.surfaces.geometry import aperture_miss_distance
@@ -198,7 +199,7 @@ def orthonormal_basis(d: Array, e1: Array, e2: Array) -> tuple[Array, Array, Arr
 DOMINANT_COMPONENT_REL_TOL = 1e-9
 
 
-def beam_state(rec: ArrivalRecord, cfg: NumericalConfig, issues: list[ValidationIssue]) -> BeamState:
+def beam_state(rec: ArrivalRecord, cfg: NumericalConfig, issues: list[ValidationIssue]) -> tuple[BeamState, ValueBasis | None]:
     d, e1, e2, dev = orthonormal_basis(rec.direction, rec.e1, rec.e2)
     if dev > cfg.basis_orthonormality_tol:
         issues.append(make_issue(ErrorCode.POLARIZATION_BASIS_DRIFT, Status.WARNING, "transported polarization basis drifted from orthonormality; re-orthonormalized",
@@ -209,21 +210,23 @@ def beam_state(rec: ArrivalRecord, cfg: NumericalConfig, issues: list[Validation
     p0, p1 = j0.real * j0.real + j0.imag * j0.imag, j1.real * j1.real + j1.imag * j1.imag
     dominant = j1 if p1 > p0 * (1.0 + DOMINANT_COMPONENT_REL_TOL) else j0
     phase = None
-    # (behind a central obstruction no light is at the chief point; a thin lens, Faraday rotator or grating states no optical path)
-    if dominant != 0 and not rec.chief_obstructed and rec.ray_opl_defined:
-        wrapped = (k0 * rec.opl_mm + float(atan2(dominant.imag, dominant.real)) + math.pi) % (2.0 * math.pi) - math.pi
+    path, basis = chief_path(rec)
+    # A missing bulk transmission leaves the carrier phase intact. A grating order without a field does not.
+    order_open = rec.grating_steps and (rec.polarization_open or rec.power_bound_W is not None)
+    if dominant != 0 and not rec.chief_obstructed and path is not None and not order_open:
+        wrapped = (k0 * path + float(atan2(dominant.imag, dominant.real)) + math.pi) % (2.0 * math.pi) - math.pi
         phase = reported_phase(wrapped)  # the digits the optical path length determines (math.phase)
     return BeamState(
         source_id=rec.source_id, path_id=rec.path_id, spectral_index=rec.spectral_index, wavelength_nm=rec.wavelength_nm,
         position_mm=tuple(float(x) for x in rec.position), direction=tuple(float(x) for x in d),  # type: ignore[arg-type]
         power_W=None if rec.power_bound_W is not None else rec.power_W, geometric_length_mm=rec.length_mm,
-        optical_path_length_mm=rec.opl_mm if rec.ray_opl_defined else None,
+        optical_path_length_mm=path,
         phase_rad=phase,
         polarization=None if rec.power_bound_W is not None or rec.polarization_open else JonesVector(
             ex=(float(jones[0].real), float(jones[0].imag)), ey=(float(jones[1].real), float(jones[1].imag))),
         basis=PolarizationBasis(direction=tuple(float(x) for x in d), e1=tuple(float(x) for x in e1), e2=tuple(float(x) for x in e2)),  # type: ignore[arg-type]
         gaussian=rec.gstate.to_contract(),
-    )
+    ), basis
 
 
 def _capture_margin(rec: ArrivalRecord, ap: ApertureG, cfg: NumericalConfig) -> float | None:
@@ -389,7 +392,7 @@ def build_observation_results(
         statuses: list[Status] = []
         for rec in recs:
             checkpoint()  # (one more arrival: the run's monitor may stop the run here, os_optics/run_control.py)
-            state = beam_state(rec, cfg, issues)
+            state, path_basis = beam_state(rec, cfg, issues)
             if rec.met_first or rec.left_beyond:
                 statuses.append(Status.OUT_OF_MODEL_SCOPE)
                 issues.append(_met_first_issue(oid, rec))
@@ -431,6 +434,10 @@ def build_observation_results(
             held = held_basis(rec.power_scope, rec.held)
             bases = {} if held is None else {key: held for key, number in (
                 ("beam.power_W", state.power_W), ("detected_power_W", rec.detected_power_W)) if number is not None}
+            if path_basis is not None:
+                bases["beam.optical_path_length_mm"] = path_basis
+                if state.phase_rad is not None:
+                    bases["beam.phase_rad"] = path_basis
             arr_results.append(
                 ArrivalResult(
                     value_basis={**bases, **(_samples_basis(rec, rms) or {})}, beam=state, uv_mm=rec.uv, aoi_deg=rec.aoi_deg, within_acceptance=within, acceptance_margin_deg=margin_deg,
