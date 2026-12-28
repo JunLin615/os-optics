@@ -237,6 +237,7 @@ class SourceInput:
     # a line a crystal generates (a second harmonic): the line it is generated from (``<source>#<index>``); its power is
     # the harmonic power generated, booked on that line as ``NONLINEAR_CONVERSION``
     generated_from: str | None = None
+    emission_unbounded_reason: str | None = None
 
 
 @dataclass
