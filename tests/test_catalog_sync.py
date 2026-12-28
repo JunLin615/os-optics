@@ -835,3 +835,52 @@ def test_a_stored_release_in_a_newer_schema_is_not_called_an_earlier_format(empt
     catalog_api.import_release(FIXTURE_BYTES)
     _mark_schema(CatalogStore(empty_catalog_store), TEST_CATALOG_VERSION, "4.0")
     assert exact_catalog_lookup(TEST_CATALOG_VERSION) == (None, "ENGINE_UPGRADE_REQUIRED")
+
+
+def test_check_on_read_only_store(online, stub, monkeypatch, capsys):
+    import os
+
+    stub.state.publish(FIXTURE_BYTES)
+    catalog_api.sync()
+    _age_last_check(online)
+    stub.state.publish(NEXT_BYTES, published_at="2026-10-02T00:00:00Z")
+    root = online.root
+    before = {p: p.read_bytes() for p in root.rglob("*") if p.is_file()}
+    lock = root / "store.lock"
+    mode = root.stat().st_mode
+    lock_mode = lock.stat().st_mode
+    try:
+        lock.chmod(0o444)
+        root.chmod(0o555)
+        if os.name == "nt" or os.access(lock, os.W_OK):
+            # Emulate a denied open where mode bits alone cannot restrict the process.
+            original = os.open
+
+            def denied(path, *args, **kwargs):
+                if path == lock:
+                    raise PermissionError()
+                return original(path, *args, **kwargs)
+
+            monkeypatch.setattr(os, "open", denied)
+        code, report = _cli("catalog", "check")
+        assert code == 0 and report["up_to_date"] is False
+        assert report["service"]["current"]["catalog_version"] == NEXT_VERSION
+        assert "read-only" in report["notes"][0]
+        assert catalog_api.status().up_to_date is True  # previous recorded answer
+        count = len(stub.state.requests)
+        assert load_public_catalog().catalog_version == TEST_CATALOG_VERSION
+        assert len(stub.state.requests) == count
+        assert "read-only" in capsys.readouterr().err
+        with pytest.raises(CatalogError) as refused:
+            catalog_api.sync()
+        assert refused.value.code is CatalogErrorCode.CATALOG_STORE_READ_ONLY
+        assert refused.value.details["store"] == str(root)
+        monkeypatch.setenv("OPENSCI_CATALOG_URL", f"http://127.0.0.1:{_free_port()}")
+        offline = catalog_api.check()
+        assert offline.reachable is False and offline.up_to_date is None
+        assert offline.problems[0]["code"] == "CATALOG_SERVICE_UNREACHABLE"
+        assert "read-only" in offline.notes[0]
+        assert {p: p.read_bytes() for p in root.rglob("*") if p.is_file()} == before
+    finally:
+        root.chmod(mode)
+        lock.chmod(lock_mode)

@@ -128,6 +128,7 @@ catalog corrections arrive without a new engine release:
   stale answer), `catalog sync` (download the current release and make it active), `catalog verify` (re-check the
   stored files). From Python: `from os_optics import catalog; catalog.status(); catalog.check(); catalog.sync();
   catalog.verify()`.
+* **Read-only stores.** When lock creation is denied, [catalog checks](../../src/os_optics/catalog/service.py) apply the manifest response to an in-memory snapshot and report the restriction in `notes`. Stored releases still undergo integrity checks. Writes require the lock and report `CATALOG_STORE_READ_ONLY`. Lock contention retains its bounded wait and `CATALOG_STORE_BUSY` ([tests](../../tests/test_catalog_sync.py)).
 * **Which recovery command.** `catalog sync` downloads the service's current release and makes it active (the usual
   fix); `catalog sync --release V` fetches one release the service still distributes (it becomes active only when no
   release is active); `catalog use V` selects a release already stored on this computer; `catalog import FILE` adds a

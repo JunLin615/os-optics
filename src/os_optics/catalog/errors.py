@@ -27,6 +27,7 @@ class CatalogErrorCode(StrEnum):
       answered with something that is not a valid catalog manifest / release.
     * ``CATALOG_ORIGIN_INVALID``: ``OPENSCI_CATALOG_URL`` / ``OPENSCI_API_URL`` is not a usable service URL.
     * ``CATALOG_STORE_ERROR``: the local catalog store cannot be read or written.
+    * ``CATALOG_STORE_READ_ONLY``: this process cannot acquire write access to the store.
     * ``CATALOG_STORE_BUSY``: another os-optics operation kept the local catalog store locked for longer than the
       bounded wait; nothing was changed, try again.
     * ``CATALOG_SYNC_UNAVAILABLE``: retained for clients reading errors from earlier releases.
@@ -43,6 +44,7 @@ class CatalogErrorCode(StrEnum):
     CATALOG_SERVICE_ERROR = "CATALOG_SERVICE_ERROR"
     CATALOG_ORIGIN_INVALID = "CATALOG_ORIGIN_INVALID"
     CATALOG_STORE_ERROR = "CATALOG_STORE_ERROR"
+    CATALOG_STORE_READ_ONLY = "CATALOG_STORE_READ_ONLY"
     CATALOG_STORE_BUSY = "CATALOG_STORE_BUSY"
     CATALOG_SYNC_UNAVAILABLE = "CATALOG_SYNC_UNAVAILABLE"
 

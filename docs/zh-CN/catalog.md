@@ -38,6 +38,8 @@ for lens in lenses[:5]:
 
 目录默认保存在 `~/.opensci/catalog/`，也可以通过 `OPENSCI_CATALOG_DIR` 指定位置。第一次使用设计命令时会按需下载目录，后续命令复用本地数据并定期检查更新。已保存的版本支持离线使用。
 
+目录库只读时，查询使用本地保存的版本并跳过自动更新。`catalog check` 仍会查询服务并在内存中返回结果，`notes` 会说明检查结果未保存的原因。`catalog sync` 等写入操作会返回 `CATALOG_STORE_READ_ONLY`。请使用管理该目录库的程序进行更新。
+
 ## 用本地 AGF 文件打开处方
 
 传入原始字节和已核准版本记录里的 SHA-256 摘要。将 `LAB-A` 换成处方中的目录标签，将 `TEST-A`
