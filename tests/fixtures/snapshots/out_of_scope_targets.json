@@ -26,6 +26,8 @@
    "location": "source:L",
    "message": "far-field half angle 0.4297 rad exceeds the paraxial Gaussian scope limit 0.3 rad",
    "numerical_context": {
+    "far_field_half_angle_rad": 0.4297183463481174,
+    "gaussian_scope_divergence_rad": 0.3,
     "wavelength_nm": 405.0
    },
    "status": "OUT_OF_MODEL_SCOPE",
@@ -211,7 +213,7 @@
   "prng_id": null,
   "project_hash_identity_masked": "d3c20fa8fe0c43d5ba24837d821f7f34cbff2a04b00fde39a32c3a466946357e",
   "random_seed": null,
-  "result_hash": "a45ff4bfffd13cc5e31b806a78fac8c59677cb3610c16162c68d110c8556e5de",
+  "result_hash": "dc669a64995ddc2476ffb081d74f9a74626fb7a23ed9d6026fca9f5585a25ad7",
   "trace_hash": "49dfb656f4de23f32db2105baa5c743c963dac1aad5606d32ca94f9fea87bfbb",
   "warnings": []
  },

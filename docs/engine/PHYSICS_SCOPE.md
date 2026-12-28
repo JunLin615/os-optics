@@ -1145,6 +1145,12 @@ launches none.
    compares the beam radius with the smallest local radius of curvature
    `1/max|κ|`; `GAUSSIAN_LARGE_AOI` applies as for spheres.
 
+   Gaussian notices report the measured divergence, radius ratio or incidence angle and the active
+   configuration limit in `numerical_context`. For `GAUSSIAN_LARGE_AOI`, `gaussian_check` distinguishes
+   an incidence limit from a grazing exit or a rod transfer failure. The attenuator check identifies
+   the footprint basis (`GAUSSIAN` or `PUPIL_RAYS`) and whether density was defined across it.
+   A later aperture reusing a Gaussian refusal code carries the original measurements too.
+
    For `GAUSSIAN_TWISTED_ASTIGMATISM`, the [Gaussian operations](../../src/os_optics/optics/gaussian/ops.py)
    and [gradient-index transfer](../../src/os_optics/optics/rays/propagation/grin.py) keep the failed check
    on the [beam state](../../src/os_optics/optics/gaussian/state.py). The

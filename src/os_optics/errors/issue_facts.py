@@ -62,6 +62,27 @@ class GaussianAlignment(StrEnum):
 _TRUNCATION = (IssueFact("loss_fraction", None, "share of the beam's power the aperture takes"),)
 
 ISSUE_FACTS: Mapping[ErrorCode, tuple[IssueFact, ...]] = {
+    ErrorCode.GAUSSIAN_HIGH_NA: (
+        IssueFact("far_field_half_angle_rad", "rad", "larger far-field half angle of the two beam axes"),
+        IssueFact("gaussian_scope_divergence_rad", "rad", "paraxial divergence limit in force"),
+    ),
+    ErrorCode.GAUSSIAN_NEAR_HIGH_NA: (
+        IssueFact("far_field_half_angle_rad", "rad", "larger far-field half angle of the two beam axes"),
+        IssueFact("gaussian_warn_divergence_rad", "rad", "paraxial divergence warning threshold in force"),
+    ),
+    ErrorCode.GAUSSIAN_SURFACE_TOO_STRONG: (
+        IssueFact("beam_radius_mm", "mm", "larger beam radius on the focusing surface"),
+        IssueFact("focusing_length_mm", "mm", "smallest absolute local radius of curvature or diffractive focal length"),
+        IssueFact("beam_radius_over_surface_radius", None, "beam radius divided by the focusing length"),
+        IssueFact("gaussian_max_w_over_radius", None, "largest allowed ratio in the Gaussian model"),
+    ),
+    ErrorCode.GAUSSIAN_LARGE_AOI: (
+        IssueFact("gaussian_check", None, "INCIDENCE, GRAZING_EXIT, GRIN_GRAZING or GRIN_TRANSFER"),
+        IssueFact("aoi_deg", "deg", "incidence angle for INCIDENCE, otherwise null"),
+        IssueFact("gaussian_max_aoi_deg", "deg", "incidence limit for INCIDENCE, otherwise null"),
+        IssueFact("transfer_determinant", None, "first-order determinant for GRIN_TRANSFER, otherwise null"),
+        IssueFact("determinant_tolerance", None, "maximum deviation from unity for GRIN_TRANSFER, otherwise null"),
+    ),
     ErrorCode.GAUSSIAN_TRUNCATION: _TRUNCATION,
     ErrorCode.GAUSSIAN_SEVERE_TRUNCATION: _TRUNCATION,
     ErrorCode.GAUSSIAN_TWISTED_ASTIGMATISM: (
@@ -79,6 +100,9 @@ ISSUE_FACTS: Mapping[ErrorCode, tuple[IssueFact, ...]] = {
         IssueFact("power_factor_max", None, "largest multiple of the stated power the passed beam may have, over every phase of the layer"),
     ),
     ErrorCode.ND_DENSITY_VARIES_ACROSS_BEAM: (
+        IssueFact("footprint_basis", None, "GAUSSIAN for a 1/e² footprint or PUPIL_RAYS for the live pupil samples"),
+        IssueFact("density_defined", None, "whether density was available throughout the sampled footprint"),
+        IssueFact("transmission_error_estimate", None, "relative transmission error estimate for a linear gradient when defined"),
         IssueFact("od_min", None, "least optical density across the beam's footprint"),
         IssueFact("od_max", None, "greatest optical density across the beam's footprint"),
         IssueFact("od_variation", None, "od_max - od_min"),
