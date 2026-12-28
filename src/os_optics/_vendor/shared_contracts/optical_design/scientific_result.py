@@ -222,6 +222,7 @@ class ModelScopeApplicabilityV1(StrictContractModel):
     message: str
     surface_id: str | None = None
     member_id: str | None = None
+    held_design_point: Literal[True] | None = None
     affected_observation_ids: tuple[str, ...] = ()
     affected_target_ids: tuple[str, ...] = ()
     affected_element_ids: tuple[str, ...] | None = None

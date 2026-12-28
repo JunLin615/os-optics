@@ -397,6 +397,10 @@ class ModelScopeIssue:
             data["member_id"] = self.member_id
         if self.details is not None:
             data["details"] = self.details
+            facts = self.details.get("design_point", {})
+            if (self.code in HELD_POINT_CODES and len(facts.get("design_values", ())) == 1
+                    and facts.get("assumed") == AssumedInput.HELD_AT_NEAREST_STATED_POINT.value):
+                data["held_design_point"] = True
         if self.affected_arrivals:
             data["affected_arrivals"] = [{"observation_id": oid, "path_id": path_id, "crossing_index": crossing}
                                          for oid, path_id, crossing in self.affected_arrivals]
@@ -927,7 +931,8 @@ def design_point_facts(element: CompiledElement, envelope: SurfaceEnvelope | Non
         setting = wavelength_tolerance_setting(element)
         facts = {"quantity": WAVELENGTH_NM, "design_values": [float(Decimal(element.valid_band_nm.min_nm))],
                  "observed": sorted(float(v) for v in values), "tolerance_rel": float(wavelength_tolerance(element))}
-        held = setting == WAVELENGTH_SETTING
+        held = (setting == WAVELENGTH_SETTING and isinstance(element.model, PolarizationElementModelV1)
+                and element.model.retardance_waves is not None and not element.model.retardance_rows)
     elif code == COATING_WAVELENGTH_OUTSIDE_BANDS and envelope is not None and envelope.coating is not None \
             and envelope.coating.spectrum is None and envelope.coating.angular_spectrum is None and envelope.coating.bands \
             and all(Decimal(b.min_nm) == Decimal(b.max_nm) for b in envelope.coating.bands):
@@ -964,7 +969,7 @@ def _nearest_stated_point(design_values, observed: float) -> float | None:
 
 #: The findings at a coating's single design point whose published coefficients the Engine computes with, held at that
 #: point (``design_point_facts``: ``assumed``): the power and polarization behind the surface rest on them.
-HELD_POINT_CODES = frozenset({COATING_AOI_OUTSIDE_RANGE, COATING_WAVELENGTH_OUTSIDE_BANDS})
+HELD_POINT_CODES = frozenset({COATING_AOI_OUTSIDE_RANGE, COATING_WAVELENGTH_OUTSIDE_BANDS, MODEL_WAVELENGTH_OUTSIDE_BAND})
 
 
 def held_assumptions(row: dict, checks: Iterable[ValidityCheck]) -> tuple[Assumed, ...]:

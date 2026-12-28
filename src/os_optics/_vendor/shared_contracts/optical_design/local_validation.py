@@ -249,7 +249,7 @@ class SimulationSummaryV1(StrictContractModel):
                     raise ValueError("model applicability refers to unrecorded observations or targets")
                 for oid in issue.affected_observation_ids:
                     q = quantities[oid]
-                    if q.quantity_state != "OUT_OF_MODEL_SCOPE" or issue.code not in q.issue_codes:
+                    if (not issue.held_design_point and q.quantity_state != "OUT_OF_MODEL_SCOPE") or issue.code not in q.issue_codes:
                         raise ValueError("model applicability contradicts observation evidence")
             for target in self.target_outcomes:
                 codes = {i.code for i in self.model_scope_issues if target.target_id in i.affected_target_ids}
