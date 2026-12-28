@@ -483,7 +483,12 @@ there. Its row in `members` lists that face as `(object space)` or `(image space
   ... and the glasses between them, its first surface at its own origin.
 - **Aperture stop.** A stop row with air on both sides becomes an `APERTURE_STOP` model: an opaque plate in that plane
   with a circular opening of the stop's semi-diameter. A stop on a refracting surface is that surface's clear aperture.
-- **Other air surfaces.** A surface with air on both sides that is not the stop (a dummy or reference surface) has no
+- **Freestanding coated plane.** A plane with a coating and air on both sides becomes a one-face
+  `SURFACE_SEQUENCE` with no substrate. Its coating acts on the transmitted branch, including any
+  specified transmission phase. Reflection is not followed. A marked stop uses this same face for
+  the pupil and the coating. A stated mechanical radius sets its opaque outline. For a stop or an
+  explicit aperture without a wider outline, the importer adds a 2% rim and reports `STOP_PLATE_SIZED`.
+- **Other air surfaces.** An uncoated surface with air on both sides and no explicit aperture or stop (a dummy or reference surface) has no
   effect; it is not imported and the spacing continues to the next surface. The report lists it.
 - **Outline.** Each surface with a `mech_semi_diameter` is edged there: its profile reaches that radius, and beyond
   it the surface continues as a flat face at its rim height (the ground flange) out to the outline of its glass. The
@@ -648,7 +653,7 @@ These are refused with an `UNSUPPORTED_FEATURE` error naming the row:
 - profiles other than plane, sphere, conic, radial asphere, axicon, cylinder, Zernike, XY polynomial, biconic and toroid
   (extended polynomial, Chebyshev, Q-type, ...).
 - a tilted image inside a medium other than air, and an evacuated object or image space;
-- a coated surface with air on both sides, an aperture stop included (its coating would have no substrate);
+- a freestanding coating inside a vacuum gap or on a curved face;
 - more than 16 surfaces in one element or more than 64 elements and stops in one lens.
 
 ## Errors

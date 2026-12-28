@@ -46,6 +46,10 @@ mechanical outline or chip zone uses the two stated annular radii and reports an
 
 ## Check the stop and side walls
 
+An air plane with a resolved coating keeps its coating and adds no substrate. Only the transmitted
+branch is traced. If it is the stop, the opening also sets the pupil. Check the reported outline
+for `STOP_PLATE_SIZED` when the file gives no wider plate.
+
 Mark only one surface with `STOP`. If two rows describe the same cemented interface at zero spacing,
 mark either row. The reader retains its label and uses the smaller clear radius of the pair.
 
