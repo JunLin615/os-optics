@@ -25,6 +25,7 @@ from ...polarization.phases import PhaseValues, mirror_reflection, mirror_transm
 from ...surfaces import Hits, reflect_dir, refract
 from ...surfaces.sag import principal_curvatures
 from ..hits import HeldData
+from ..held import index_point
 from ..operations import PacketOperations, TraceAccounting
 from ..packet import _Packet
 from ..propagation import grin
@@ -85,7 +86,8 @@ def local_curvature(surf: SurfaceG, h: Hits, d_in: Array, convention: str) -> Lo
             ErrorCode.GAUSSIAN_UNDEFINED_AFTER_FACETS,
             f"the beam meets {surf.surface_id}, a flat facet of {surf.facet.mesh_id}, whose facets approximate a curved surface "
             f"(TESSELLATED_FROM_CAD, chord deviation {chord:g} mm): flat facets carry none of its curvature, so behind them the "
-            "Gaussian beam metrics are out of model scope (rays and powers are traced on the facets)"))
+            "Gaussian beam metrics are out of model scope (rays and powers are traced on the facets)"),
+            undefined_facts=(("facet_surface", surf.facet.mesh_id), ("max_chord_deviation_mm", chord)))
     if surf.geometry != "sag":
         return None
     if surf.linear != 0.0:  # a cone has no curvature the Gaussian model can use (its apex is a point, its sides a cone)
@@ -138,7 +140,7 @@ def hold_coating(accounting: TraceAccounting, pk: _Packet, surf: SurfaceG, value
     (``_live_coating``): the surface joins the packet's ``power_scope`` and ``held``, once, with a notice that names the
     path, the wavelength and angle asked for, the data's range and the point the values were read at."""
     point = values.held
-    if point is None or any(item.surface_id == surf.surface_id for item in pk.held):
+    if point is None or any(item.surface_id == surf.surface_id and item.code == ErrorCode.COATING_OUT_OF_RANGE.value for item in pk.held):
         return
     parameters = []
     if point.wavelength_nm != point.asked_wavelength_nm:
@@ -266,7 +268,7 @@ class Interfaces:
           (``CoatingCoefficients.held``): where the light goes does not depend on them, its power does, so the surface
           joins ``power_scope`` and ``held`` (every power behind it is an estimate that names the surface and the data's
           range) and a ``COATING_OUT_OF_RANGE`` notice is recorded. A trace that keeps no such mark per ray
-          (``hold_coating_data`` false: sampled rays, probes, analyses) ends the path there instead (``None``: the issue is
+          (``hold_coating_data`` false) ends the path there instead (``None``: the issue is
           recorded and every ray retired).
 
         ``aoi_deg``: the rays' angles of incidence from ``incidence_deg`` (``+ - x /`` and sqrt only: the same table value in every
@@ -328,7 +330,9 @@ class Interfaces:
         if pk.crystal is not None or crystal_optics.crystal_face(self.scene, surf):
             return self.crystal.cross_face(pk, surf, h, inter, from_pos, med_to)
         n1 = pk.n
-        n2, issue = self.library.evaluator(med_to).index(pk.wavelength_nm, location=f"surface:{surf.surface_id}")
+        evaluator = self.library.evaluator(med_to)
+        wave = index_point(pk, evaluator, surf.surface_id, self.accounting.issue)
+        n2, issue = evaluator.index(wave, location=f"surface:{surf.surface_id}")
         if issue is not None or n2 is None:
             if issue is not None:
                 self.accounting.issue(issue)

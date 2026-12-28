@@ -527,7 +527,9 @@ class GhostTracer(Tracer):
             return None
         n2, issue = self.library.evaluator(med_to).index(pk.wavelength_nm, location=f"surface:{surf.surface_id}")
         if issue is not None or n2 is None:
-            return None  # (the trace ends the path here: MATERIAL_RANGE)
+            # The trace may continue with a held index. These cells cannot certify a bound from that estimate.
+            cells.located, cells.met = False, None
+            return None
         if cells.met is None:
             return None
         other = (dot(cells.d, cells.met.normal) < 0.0) != from_pos

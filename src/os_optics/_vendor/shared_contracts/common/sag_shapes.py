@@ -42,6 +42,7 @@ where the shape is defined; ``z`` and the slopes are meaningless elsewhere.
 from __future__ import annotations
 
 import math
+from collections import Counter
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
 from decimal import Decimal
@@ -142,31 +143,62 @@ def zernike_norm_squared(normalization: str, n: int, m: int) -> int:
 # ------------------------------------------------------------------------------------------------ term checks
 
 
-def zernike_terms_problem(indexing: str, normalization: str, indices: Sequence[int]) -> str | None:
-    """Why these Zernike terms are not accepted, with its reason code (``None``: they are)."""
+@dataclass(frozen=True)
+class SagTermProblem:
+    """A refused term and the inputs or bounds needed to explain it without parsing the message."""
 
+    code: str
+    message: str
+    facts: dict[str, Any]
+
+    def __str__(self) -> str:
+        return f"{self.code}: {self.message}"
+
+
+def _term_problem(family: str, terms: Sequence[tuple[int, ...]], lower: int, upper: int) -> SagTermProblem | None:
+    # Keep duplicate checks first, including for repeated out-of-range terms.
+    term = next((t for t, count in Counter(terms).items() if count > 1), None)
+    duplicate = term is not None
+    if term is None:
+        term = next((t for t in terms if min(t) < lower or sum(t) > upper), None)
+        if term is None:
+            return None
+    label = f"{family} index {term[0]}" if len(term) == 1 else f"x^{term[0]} y^{term[1]}"
+    if duplicate:
+        message = f"{label} appears more than once"
+    elif family == XY_POLYNOMIAL:
+        message = f"{label} is outside the powers i, j >= {lower}, i + j <= {upper}"
+    else:
+        message = f"{label} is outside {lower} .. {upper}"
+    return SagTermProblem(SAG_TERM_NOT_SUPPORTED, message, dict(
+        term_family=family, term=list(term), term_min=lower, term_max=upper,
+        term_problem="DUPLICATE" if duplicate else "OUT_OF_RANGE"))
+
+
+def check_zernike_terms(indexing: str, normalization: str, indices: Sequence[int]) -> SagTermProblem | None:
     expected = NORMALIZATION_OF_INDEXING[indexing]
     if normalization != expected:
-        return (f"{SAG_NORMALIZATION_MISMATCH}: {indexing} coefficients are published with {expected} normalization, not {normalization}; "
-                "another pairing would rescale every coefficient")
+        return SagTermProblem(SAG_NORMALIZATION_MISMATCH,
+                              f"{indexing} coefficients require {expected} normalization but state {normalization}",
+                              dict(indexing=indexing, expected_normalization=expected, normalization=normalization))
     limit = MAX_NOLL_INDEX if indexing == NOLL else MAX_FRINGE_INDEX
-    if len(set(indices)) != len(indices):
-        return f"{SAG_TERM_NOT_SUPPORTED}: a {indexing} index appears twice"
-    for index in indices:
-        if not 1 <= index <= limit:
-            return f"{SAG_TERM_NOT_SUPPORTED}: {indexing} index {index} is outside 1 .. {limit}"
-    return None
+    return _term_problem(indexing, [(index,) for index in indices], 1, limit)
+
+
+def check_xy_terms(powers: Sequence[tuple[int, int]]) -> SagTermProblem | None:
+    return _term_problem(XY_POLYNOMIAL, powers, 0, MAX_RADIAL_ORDER)
+
+
+def zernike_terms_problem(indexing: str, normalization: str, indices: Sequence[int]) -> str | None:
+    """Catalog validation message, including the reason code."""
+    problem = check_zernike_terms(indexing, normalization, indices)
+    return str(problem) if problem else None
 
 
 def xy_terms_problem(powers: Sequence[tuple[int, int]]) -> str | None:
-    """Why these XY monomial powers are not accepted, with its reason code (``None``: they are)."""
-
-    if len(set(powers)) != len(powers):
-        return f"{SAG_TERM_NOT_SUPPORTED}: an XY monomial appears twice"
-    for i, j in powers:
-        if i < 0 or j < 0 or i + j > MAX_RADIAL_ORDER:
-            return f"{SAG_TERM_NOT_SUPPORTED}: x^{i} y^{j} is outside the powers i, j >= 0, i + j <= {MAX_RADIAL_ORDER}"
-    return None
+    """Catalog validation message, including the reason code."""
+    problem = check_xy_terms(powers)
+    return str(problem) if problem else None
 
 
 # ------------------------------------------------------------------------------------------------- arithmetic
@@ -421,6 +453,9 @@ __all__ = [
     "sag_shape_text",
     "sag_slopes",
     "sag_value",
+    "check_xy_terms",
+    "check_zernike_terms",
+    "SagTermProblem",
     "xy_terms_problem",
     "zernike_monomials",
     "zernike_norm_squared",

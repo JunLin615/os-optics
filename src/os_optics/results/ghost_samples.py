@@ -167,7 +167,9 @@ class GhostSampleTracer(SampleTracer):
         row = self.samples.responses.setdefault(key, {"data_aoi_deg": list(coating.aoi_range()),
                                                       "data_wavelength_nm": list(coating.wavelength_range())})
         values = {"aoi_deg": angle}
-        if result is not None and not refusal:
+        if result is not None and result.held is not None:
+            self.samples.failures.add(ErrorCode.COATING_OUT_OF_RANGE.value)
+        elif result is not None and not refusal:
             rs, rp, ts, tp = (float(x[0]) for x in (result.rs, result.rp, result.ts, result.tp))
             values.update(R_s=rs, R_p=rp, T_s=ts, T_p=tp, A_s=max(0.0, 1 - rs - ts), A_p=max(0.0, 1 - rp - tp))
         for name, value in values.items():
@@ -203,7 +205,7 @@ class GhostSampleTracer(SampleTracer):
         return term
 
     def _interact(self, pk: _Packet, surf: SurfaceG, h: Hits) -> str | None:
-        if pk.power_bound_W is not None or pk.power_scope:
+        if pk.power_bound_W is not None or set(pk.power_scope).difference(h.surface_id for h in pk.held):
             self.samples.failures.add("POWER_NOT_KNOWN")
         if surf.surface_id == self.plane.surface_id:
             return self._sensor(pk, surf, h)
