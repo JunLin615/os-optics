@@ -251,6 +251,11 @@ JSON 文档，包含各物理量的状态、区间和收敛依据、模型有效
 默认请求返回 `GHOSTS_INVALID`（退出码 1）。若显式指定的视场或波长没有匹配任何光束谱线，
 文档会保留相应的视场诊断，并将 `completeness.proven` 设为 `false`，将 `unenumerated_power_upper_W` 设为 `null`。
 
+每条成像曲线的 JSON `scope` 都给出视场。声明系统孔径时，`field_reference` 为 `DESIGN_Z`。
+无限远物体的 `field_angle_deg` 为光束与 +Z 的夹角，有限距离物体的 `object_height_mm` 为物点到 Z 轴的径向距离。
+未声明系统孔径时，`SOURCE_AXIS` 表示相对于本次运行第一束光（`field_reference_source_id`）的夹角，
+该光束本身也可能离轴。夹角均无正负号。
+
 要查看 50 或 100 线对/毫米处的 MTF，可在 `results imaging` 后加 `--format text`。
 每个通过 `values_ref` 引用数组的物理量占一行，显示状态和采样点数。MTF 和 OTF 曲线还显示频率范围，
 以及可读取的 `@50` 和 `@100` 数值。多色 OTF 在每个频率处算一个点，按 `(实部,虚部)` 显示。

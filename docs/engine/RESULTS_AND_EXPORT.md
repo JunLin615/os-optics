@@ -1574,6 +1574,15 @@ the share of the beam its cold stop cuts, for every configuration of a design.
 
 ## Imaging analysis
 
+[Imaging](../../src/os_optics/results/imaging.py) gives every line and combined spectrum the same object-side field
+coordinates on its quantities' `scope`. With a system aperture, `field_reference` is `DESIGN_Z` and the aperture's
+`object_conjugate` enters the analysis settings. For a finite field, `object_height_mm` is the launch point's radial
+distance from Z. For an infinite field, `field_angle_deg` is the unsigned angle of the launched beam from +Z.
+Without that declaration the angle is relative to the first beam in Engine request order (`SOURCE_AXIS`,
+`field_reference_source_id`), regardless of the fields requested or transmitted. This relative angle makes no claim
+that the first beam is the optical axis. See the [off-axis double Gauss](../../tests/test_imaging.py) and
+[declared fields](../../tests/test_imaging_selection.py).
+
 `RunResults.imaging(monitor, request=None, catalog=None)`, `os-optics results imaging RUN --monitor ID [--request R.json] [--catalog FILE] [--format json|text]` and `json_api.run_results(files, {"kind": "imaging", "monitor", "request"})`
 trace the run's fields again with a dense pupil grid (`os-optics schema imaging-request`; `PHYSICS_SCOPE.md`, P10h). The request states `fields` (the run's beam sources, the components with a `source`, named by their `source.source_id`: an extended emitter, a sample's emission among them, is not traced again, and named it is a `<source>.field` quantity `NOT_APPLICABLE` with reason `FIELD_NOT_A_BEAM_SOURCE`, as an unknown id is), `wavelengths_nm`,
 `crossing_index`, `launch_grid`, `launch_radius_beam_radii` (the pupil, when stated), `max_launch_radius_beam_radii` (how far the search for the system's aperture grows the launch disc, default 16 beam radii; where

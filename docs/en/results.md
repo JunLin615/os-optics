@@ -291,6 +291,11 @@ including sample emission. With no beam source, the default request returns `GHO
 If explicit field or wavelength selections match no beam line, the document keeps any field diagnostics
 and reports `completeness.proven` as `false` and `unenumerated_power_upper_W` as `null`.
 
+Each imaging curve’s JSON `scope` identifies the field. With a system aperture, `field_reference` is
+`DESIGN_Z`. Read `field_angle_deg` from +Z for an infinite object or radial `object_height_mm` from Z for a
+finite object. Without a system aperture, `SOURCE_AXIS` gives the angle relative to the first beam in the run
+(`field_reference_source_id`), which may itself be off axis. Angles are unsigned.
+
 To read the MTF at 50 or 100 cycles/mm, use `results imaging` with `--format text`.
 Each quantity with a `values_ref` gets one line with its state and point count. MTF and OTF
 lines show the frequency range and `@50` and `@100` values where available. Each polychromatic
