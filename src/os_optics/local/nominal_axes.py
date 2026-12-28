@@ -112,7 +112,7 @@ def _through_rod(rod: Any, o: np.ndarray, v: np.ndarray, scene: Any, cfg: Any, l
         return None
     rel = o - rod.origin
     local = np.stack([dot(v, rod.ex), dot(v, rod.ey), dot(v, rod.axis)], axis=-1)
-    leg, along = gradient.legs(profile, dot(rel, rod.ex), dot(rel, rod.ey), dot(rel, rod.axis), local, rod.z_lo, rod.z_hi)
+    leg, along = gradient.legs(profile, dot(rel, rod.ex), dot(rel, rod.ey), dot(rel, rod.axis), local, rod.z_lo, rod.z_hi, cfg)
     ahead = float(leg.sign[0]) > 0.0
     reached = along
     with np.errstate(invalid="ignore", divide="ignore"):
@@ -171,7 +171,10 @@ def _axis(start: np.ndarray, direction: np.ndarray, source_id: str, scene: Any, 
     for _ in range(MAX_MEETINGS_PER_SURFACE * len(surfaces) + 1):
         best = None
         if medium in rod_of:
-            through = _through_rod(rod_of[medium], o, v, scene, cfg, library, wavelength_nm)
+            try:
+                through = _through_rod(rod_of[medium], o, v, scene, cfg, library, wavelength_nm)
+            except gradient.GradientPanelLimit:
+                through = None
             if through is not None:
                 reached, v, face = through
                 # (the face's own intersection, from just short of where the rod's leg ends, as the trace takes it)

@@ -74,6 +74,7 @@ from ..math.pose import Pose
 from ..optics.interference import analyse_pair
 from ..optics.materials.library import MaterialLibrary
 from ..optics.gaussian.truncation import QuadratureRuleTooLarge
+from ..optics.rays.gradient import GradientPanelLimit
 from ..optics.rays.tracer import ArrivalRecord, TraceObserver, TraceOutput, Tracer
 from ..run_control import checkpoint, phase, traced
 from ..scene.lower import lower_scene
@@ -406,6 +407,15 @@ def _scene_node(ev: _Evaluation) -> _Lowered:
     return _Lowered(scene, library, tuple(scene.notices), tuple(s for s in scene.surfaces if s.freeform is not None), metric_scope)
 
 
+def _panel_limit_issue(exc: GradientPanelLimit, line: tuple[str, int] | None = None) -> ValidationIssue:
+    return make_issue(ErrorCode.NUMERICAL_FAILURE, Status.FAIL if line is None else Status.UNKNOWN, str(exc),
+                      location=exc.setting if line is None else f"source:{line[0]}",
+                      stage="gradient_integral", error=type(exc).__name__, reason="PANEL_BUDGET_EXHAUSTED",
+                      setting=exc.setting, limit=exc.limit,
+                      suggested_action=f"Raise compute_budget.{exc.setting} to allow more panels.",
+                      **({"discarded_line": True, "spectral_index": line[1]} if line is not None else {}))
+
+
 def _beam_trace_node(ev: _Evaluation) -> _Traced:
     lowered: _Lowered = ev.product(SCENE)
     # with power ratings, the rated surfaces are watched for beams whose chief ray misses them while their footprint reaches
@@ -414,7 +424,7 @@ def _beam_trace_node(ev: _Evaluation) -> _Traced:
     # (a ray-path recorder keeps the record of the trace that starts here, and of no earlier one)
     ev.state.start_recording(ev.recorder)
     started = getattr(ev.recorder, "beam_trace_started", None)
-    omitted: dict[tuple[str, int], str] = {}
+    omitted: dict[tuple[str, int], str | ValidationIssue] = {}
     with phase("trace", unit="beam paths"):
         while True:
             if started is not None:
@@ -431,7 +441,7 @@ def _beam_trace_node(ev: _Evaluation) -> _Traced:
                 line = tracer.failed_line
                 if line is None or line in omitted or (ev.recorder is not None and started is None):
                     raise
-                omitted[line] = type(exc).__name__
+                omitted[line] = _panel_limit_issue(exc, line) if isinstance(exc, GradientPanelLimit) else type(exc).__name__
                 if len(omitted) >= sum(len(src.spectrum) for src in lowered.scene.sources):
                     raise
                 _take_solver_stats(lowered.freeform)
@@ -1324,6 +1334,9 @@ def _evaluate_request(request: ValidationRequest, plan: EvaluationPlan, state: E
                            **{k: v for k, v in exc.context.items() if isinstance(v, (int, float, str, bool, list))})
         return _failure_result(None, cfg, issue, input_hash, declared=bool(project.targets), build_id=build_id,
                                failure=TerminationReason.OUT_OF_MODEL_SCOPE if scope else TerminationReason.INVALID_INPUT)
+    except GradientPanelLimit as exc:
+        return _failure_result(None, cfg, _panel_limit_issue(exc), input_hash, failure=TerminationReason.NUMERICAL_FAILURE,
+                               declared=bool(project.targets), build_id=build_id)
     except QuadratureRuleTooLarge as exc:  # (a node count whose rule the machine cannot hold: the caller's setting, named)
         issue = make_issue(ErrorCode.INVALID_INPUT, Status.FAIL, "the Gauss-Legendre rule exceeds the available memory",
                            location=QUADRATURE_SETTING, reason="QUADRATURE_MEMORY", nodes=exc.nodes,

@@ -40,9 +40,6 @@ if TYPE_CHECKING:
     from .bounds import FootprintBounds
     from .clipping import ApertureClipping
 
-#: The chief ray's leg in a gradient-index rod is recorded as this many straight pieces per period of its path (at most
-#: ``GRADIENT_MAX_SEGMENTS``); the first-order transfer of the Gaussian beam is taken by central differences of this step
-#: (mm across the chief ray, rad of tilt) and must be symplectic to ``GRADIENT_SYMPLECTIC_TOL``.
 #: Corners of an element's projected support outline and of a hole's outline in the shadow check (``obstruction.holes_in_shadow``),
 #: and the fewest annulus rays the affine map is fitted from.
 SHADOW_RING_SEGMENTS = 128
