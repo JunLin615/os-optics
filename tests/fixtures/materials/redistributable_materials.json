@@ -1,5 +1,5 @@
 {
- "description": "Public material records the Engine tests evaluate, in the public material form a catalog release carries (PublicMaterialV1), from public sources. Each record's basis names its source: OHARA S-FPL53, L-BBH2 and S-APL1 from the refractiveindex.info database (CC0 1.0, page named in each record); CDGM HWS9, D-ZK79 and D-ZK79-25 from the CDGM optical glass catalogue (public download); Si and Ge from NASA CHARMS (Frey, Leviton and Madison, Proc. SPIE 6273, 62732J (2006), NASA NTRS 20070021411, a work of the United States Government).",
+ "description": "Public material records the Engine tests evaluate, in the public material form a catalog release carries (PublicMaterialV1), from public sources. Each record's basis names its source: OHARA S-FPL53, L-BBH2 and S-APL1 from the refractiveindex.info database (CC0 1.0, page named in each record); CDGM HWS9, D-ZK79 and D-ZK79-25 from the CDGM optical glass catalogue (public download); Si and Ge from NASA CHARMS (Frey, Leviton and Madison, Proc. SPIE 6273, 62732J (2006), NASA NTRS 20070021411, a work of the United States Government). Fairfield PVD ZnSe from Howe et al. (2026), Supplement 1 v2 (CC BY 4.0), checked against article Table 3.",
  "records": [
   {
    "material_id": "OHARA_S-FPL53",
@@ -1049,6 +1049,91 @@
      "lambda_tk_um": "0.312",
      "reference_temperature_c": "20",
      "basis": "Schott dn/dT coefficients of CDGM D-ZK79-25 (the catalogue's TD line), reference temperature 20 C"
+    }
+   }
+  },
+  {
+   "material_id": "ZNSE_HOWE2026_FAIRFIELD",
+   "public": {
+    "material_id": "ZNSE_HOWE2026_FAIRFIELD",
+    "display_name": "Fairfield PVD single-crystal ZnSe, Howe 2026 (NASA CHARMS, 30-325 K)",
+    "dispersion": {
+     "kind": "TEMPERATURE_SELLMEIER",
+     "s_coefficients": [
+      [
+       "1.9392885",
+       "0.0073499986",
+       "0.000011086211",
+       "0.000000015123166",
+       "-0.0000000001426377"
+      ],
+      [
+       "2.9218136",
+       "-0.0073344417",
+       "-0.0000093999176",
+       "-0.000000020026699",
+       "0.00000000014816209"
+      ],
+      [
+       "1.7082083",
+       "-0.02081211",
+       "0.00018223952",
+       "-0.00000068575088",
+       "0.00000000090366833"
+      ]
+     ],
+     "pole_coefficients_um": [
+      [
+       "0.080708777",
+       "0.0012471672",
+       "-0.0000077236458",
+       "0.000000027134567",
+       "-0.000000000035908144"
+      ],
+      [
+       "0.27996627",
+       "0.0000074302312",
+       "0.00000097011872",
+       "0.0000000026985612",
+       "-0.0000000000083251129"
+      ],
+      [
+       "37.616755",
+       "-0.28555007",
+       "0.0025258437",
+       "-0.0000096252727",
+       "0.000000012802105"
+      ]
+     ],
+     "temperature_k_range": [
+      "30",
+      "325"
+     ],
+     "reference_temperature_k": "295"
+    },
+    "valid_band_nm": {
+     "min_nm": "1000",
+     "max_nm": "4500",
+     "status": "SPECIFIED"
+    },
+    "status": "SPECIFIED",
+    "basis": "Absolute index of the Fairfield PVD single-crystal ZnSe prism, NASA CHARMS, 1-4.5 um in vacuum and 30-325 K. No bulk loss stated. The record sets a 295 K reference temperature. Adapted from Howe et al., Supplement 1 v2, p. 2 (https://doi.org/10.6084/m9.figshare.31975719.v2, CC BY 4.0, https://creativecommons.org/licenses/by/4.0/). Transposed the Fairfield table into polynomials in ascending powers of kelvin, strengths dimensionless and poles in um. Restored missing negative exponent signs per article Table 3 (https://doi.org/10.1364/OE.589723) for S3 at powers 1 and 3 and for both lambda1 and lambda2 at all powers 0 through 4.",
+    "identity": {
+     "manufacturer": "Fairfield Crystal",
+     "designation": "ZnSe (PVD single crystal)",
+     "aliases": [],
+     "catalogue_tags": [],
+     "source_edition": "Andrew Howe, Romain Gaume, Kathleen A. Richardson, Andrew Dotson, John Hall, Douglas B. Leviton and Manuel A. Quijada, Refractive index and thermo-optic coefficients of single- and poly-crystalline ZnSe, Optics Express 34(9), 16238 (2026), https://doi.org/10.1364/OE.589723, Table 3 and Supplement 1 v2, https://doi.org/10.6084/m9.figshare.31975719.v2 (CC BY 4.0)."
+    },
+    "index_reference": {
+     "wavelength": "VACUUM",
+     "index": "ABSOLUTE",
+     "source_band_nm": [
+      "1000",
+      "4500"
+     ],
+     "stated_by": "SOURCE_TEXT",
+     "basis": "Howe et al. (2026), Table 3 wavelength range. The authors apply an air correction only for comparison with historical data in Fig. 4. For the CHARMS high vacuum measurement convention see NASA NTRS 20150021065, p. 2."
     }
    }
   }
