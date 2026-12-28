@@ -172,8 +172,9 @@ def test_json_api_check_warns_and_run_leaves_a_malformed_selector_unassessed():
     json.dumps(check, allow_nan=False)
     assert check["ok"] is True and run["ok"] is True
     (warning,) = [w for w in check["warnings"] if w["code"] == "TARGET_PARAMETER_INVALID"]
-    assert warning["location"] == "target spot_radius parameters.crossing_index" and warning["details"] == {"target_id": "spot_radius"}
-    assert warning["message"].startswith("parameter 'crossing_index' must be an integer (a JSON number without a fractional part), not '1' (a string)")
+    assert warning["location"] == "target spot_radius parameters.crossing_index"
+    assert warning["details"]["target_id"] == "spot_radius" and warning["details"]["metric"] == "beam_radius_mm"
+    assert (warning["details"]["parameter"], warning["details"]["value"]) == ("crossing_index", "1")
     spot = next(t for t in run["summary"]["targets"] if t["target_id"] == "spot_radius")
     assert (spot["status"], spot["value"], spot["issue_codes"]) == ("UNKNOWN", None, ["TARGET_PARAMETER_INVALID"])
     assert "spot_radius" in run["local_validation"]["simulation"]["outcome"]["requirements"]["indeterminate"]

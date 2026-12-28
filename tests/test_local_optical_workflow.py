@@ -713,7 +713,7 @@ def test_inputs_the_simulation_does_not_read_are_passed_over_and_listed(referenc
     assert [(w["location"], w["details"]) for w in warnings] == [
         ("materials", {"field": "materials", "key": "my_glass"}),
         ("component L1", {"field": "selected_parameters", "key": "focal_length_mm"})]
-    assert "'focal_length_mm' of component L1 is not simulation input" in warnings[1]["message"]
+    assert all(len(w["message"]) <= 220 and w["message"].count(".") == 1 for w in warnings)
     assert "INPUT_NOT_SIMULATED" in json_api.capabilities()["check_warnings"]
     write_run_artifacts(run, tmp_path / "run")
     assert verify_run_artifacts(tmp_path / "run") == ()

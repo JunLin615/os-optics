@@ -3202,7 +3202,10 @@ def focal_field(request: Any, handoff: Any = None) -> dict[str, Any]:
     try:
         doc = _focal_field(request, handoff)
     except FocalFieldError as exc:
-        return _drawing_error(exc.code, exc.message)
+        reply = _drawing_error(exc.code, exc.message)
+        if exc.context:
+            reply["error"]["problems"][0]["context"] = exc.context
+        return reply
     return {"ok": True, **doc.model_dump(mode="json", by_alias=True)}
 
 

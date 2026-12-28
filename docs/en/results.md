@@ -76,6 +76,11 @@ os-optics results targets run
 os-optics results freshness run --project project.json
 ```
 
+For a Project warning, read `details` for the input values and model limits. For a run, `results targets` groups
+out-of-model findings by source, code and location. Use `os-optics results describe run` to read every Engine
+issue with its `numerical_context` and `affected_targets`. A focal-field refusal can also give `error.context`
+with affected beam paths and the alternative composition when available.
+
 Read these dimensions separately:
 
 | Dimension | What to inspect | Meaning |
