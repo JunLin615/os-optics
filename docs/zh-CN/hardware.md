@@ -101,6 +101,6 @@ os-optics order quote bom.json --confirm bom.review.json --address ADDRESS_ID
 
 装配图由本地方案生成（`os-optics assembly plan draw`），默认英文，加 `--locale zh-CN` 为中文，格式为 SVG 和 PDF，不会上传。如果方案中的零件全部是你自己的，图纸就没有可标注的尺寸：此时 draw 以退出码 65 和 `DRAWING_NOTHING_TO_DIMENSION` 结束，并列出 OpenSci 可以安装的光学元件；而有阻断性发现项的方案以退出码 65 和 `PLAN_HAS_FINDINGS` 结束。
 
-OpenSci 不再按设计下单、选配镜架，也不再在线提供预览、图纸、布局图和安装单。`resolve`、`assembly preview` 和 `assembly drawing` 命令保留给旧版服务；对当前服务，它们会给出替代的本地命令。
+已停用的 `resolve`、`assembly preview`、`assembly drawing`、`view --resolution`、在线布局图和安装单命令及 `artifacts` 会返回退出码 67、`USE_LOCAL_PLAN` 和本地操作提示。即使有令牌也不会发送请求。服务会以 `ORDER_OPTION_RETIRED` 拒绝 `resolve-parts --mechanics derived`。请在采购 BOM 中列出所有零件。
 
 更多平台信息与产品请访问 **[opensci-optics.com](https://opensci-optics.com/)**。

@@ -1,7 +1,4 @@
-"""Commands whose service routes the BOM-only OpenSci service retired (DESIGN_E 3.4, DESIGN_P I5/I6): each refusal
-(410 ``ORDERING_BASIS_RETIRED`` / ``ROUTE_RETIRED``, 422 ``ORDER_OPTION_RETIRED``) has the recovery ``USE_LOCAL_PLAN``,
-the hint of the local command that replaces it and exit 67; without a token the request is sent anonymously (the service
-answers 410 before authentication), and only an earlier service's 401 leads to the token handoff."""
+"""Retired hosted design commands return local guidance without contacting OpenSci."""
 
 from __future__ import annotations
 
@@ -11,7 +8,6 @@ import pytest
 
 from commerce_stub import StubServer
 from os_optics.cli import main
-from os_optics.client import api as client_api
 from os_optics.client.errors import RETIREMENT_CODES, Recovery, error_from_response
 from test_commerce_cli import token_file
 from test_commerce_client import AGENT, RESOLUTION_ID, new_state
@@ -35,8 +31,6 @@ def env(stub, tmp_path, monkeypatch):
     monkeypatch.setenv("HOME", str(home))
     monkeypatch.setenv("USERPROFILE", str(home))
     monkeypatch.setenv("OPENSCI_API_URL", stub.url)
-    # (resolve builds its submission from a verified run directory first; here a minimal stand-in: the service retires it)
-    monkeypatch.setattr(client_api, "submission_document", lambda run, **kw: {"schema": "opensci.commercial_submission"})
     return home
 
 
@@ -74,10 +68,8 @@ def test_every_retired_command_names_its_local_replacement(env, stub, capsys, tm
         code, doc = _run(capsys, argv)
         error = doc["error"]
         assert code == 67 and error["code"] == expected and error["recovery"] == "USE_LOCAL_PLAN", argv
-        assert phrase in error["hint"] and error["family"] == "GONE" and error["http_status"] == 410, argv
-        assert error["details"]["service_recovery"] in ("USE_LOCAL_PLAN", "PURCHASE_BOM"), argv
-        sent = stub.state.requests[before:]
-        assert sent and all(("Authorization" in r["headers"]) is with_token for r in sent), argv
+        assert phrase in error["hint"] and error["family"] == "GONE" and error["http_status"] is None, argv
+        assert len(stub.state.requests) == before, argv
     assert not (tmp_path / "out").exists() and stub.state.artifact_sets == {}
 
 
@@ -97,35 +89,10 @@ def test_order_create_of_a_design_resolution_and_derived_mechanics_name_the_bom_
     assert code == 0 and doc["resolution_id"]
 
 
-def test_without_a_token_an_earlier_service_leads_to_the_handoff(env, stub, capsys, tmp_path):
-    stub.state.retired = False  # a 0.14-era service: it authenticates before anything else
-    code, doc = _run(capsys, ["assembly", "preview", RESOLUTION_ID])
-    assert code == 77 and doc["error"]["code"] == "TOKEN_MISSING" and "handoff" in doc["error"]["details"]
-    assert all("Authorization" not in r["headers"] for r in stub.state.requests)
-
-
-@pytest.mark.parametrize("retired", [True, False], ids=["bom-only-service", "earlier-service"])
-def test_resolve_without_a_token_never_sends_the_design(env, stub, capsys, tmp_path, monkeypatch, retired):
-    built = []
-
-    def design(run, **kw):
-        built.append(run)
-        return {"schema": "opensci.commercial_submission", "project": "MY-PRIVATE-DESIGN"}
-
-    monkeypatch.setattr(client_api, "submission_document", design)
-    stub.state.retired = retired
-    code = main(["resolve", str(tmp_path)])
-    captured = capsys.readouterr()
-    error = json.loads(captured.out)["error"]
-    sent = stub.state.requests
-    assert [(r["method"], r["path"]) for r in sent] == [("POST", "/api/v1/commercial-submissions")]
-    assert json.loads(sent[0]["body"]) == {} and "Authorization" not in sent[0]["headers"]
-    assert not built and all(b"MY-PRIVATE-DESIGN" not in (r["body"] or b"") for r in sent)
-    if retired:  # the retirement still reaches the user
-        assert code == 67 and error["code"] == "ORDERING_BASIS_RETIRED" and error["recovery"] == "USE_LOCAL_PLAN"
-    else:  # the earlier service wants a token: the handoff, and its "Nothing was sent" holds for the design
-        assert code == 77 and error["code"] == "TOKEN_MISSING" and "handoff" in error["details"]
-        assert captured.err.startswith("No OpenSci Account token on this device. Nothing was sent.")
+def test_resolve_does_not_require_a_service_or_open_a_run(env, capsys, tmp_path, monkeypatch):
+    monkeypatch.delenv("OPENSCI_API_URL")
+    code, doc = _run(capsys, ["resolve", str(tmp_path / "missing"), "--token-file", "absent", "--mounting", "absent"])
+    assert code == 67 and doc["error"]["recovery"] == "USE_LOCAL_PLAN"
 
 
 def test_retirement_is_mapped_by_code_whatever_the_status():
@@ -145,3 +112,4 @@ def test_resolve_parts_help_points_to_order_quote(capsys):
         main(["resolve-parts", "--help"])
     text = " ".join(capsys.readouterr().out.split())
     assert "ORDER_OPTION_RETIRED" in text and "order quote BOM.json" in text
+    assert "refuses derived (ORDER_OPTION_RETIRED)" in text

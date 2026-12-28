@@ -79,13 +79,11 @@ Local assembly check (``os_optics.assembly``) of an Assembly Preview Package Ope
   are read and strictly verified; any other entry is reported under ``warnings``).
 
 Commercial workflow with the OpenSci service (``os_optics.cli_commerce``, ``os_optics.client``):
-``account``, ``resolve`` (a validated design), ``resolve-parts`` (a part list), ``products mechanical``,
-``resolution``, ``order``, ``assembly preview``, ``assembly drawing`` and ``artifacts``; ``feedback submit`` sends a
-problem or a suggestion to OpenSci.
+``account``, ``resolve-parts`` (a part list), ``products mechanical``, ``resolution show``, ``order`` and ``feedback submit``.
+Use ``assembly plan`` for local previews and drawings.
 
 Optical Layout Drawing of a design bought without OpenSci mechanics (``os_optics.optical_layout``): ``os-optics layout draw
-optical-layout.json --out layout [--locale zh-CN|en]`` renders a package file offline; ``order layout ORDER_ID`` /
-``resolution layout RESOLUTION_ID`` fetch it from the OpenSci service first.
+optical-layout.json --out layout [--locale zh-CN|en]`` renders a saved package file offline.
 
 Low-level Engine: ``os-optics validate request.json`` runs one ``ValidationRequest``. The CLI reads and writes
 the files; the physics engine itself performs no I/O.
@@ -147,8 +145,7 @@ ASSEMBLY_DESCRIPTION = (
     "(poses, part geometry, support attachment, breadboard containment and fixation, support engagement, part-to-part "
     "collision, beam-axis clearance) on this device and prints (or with --out writes) the assembly check result as JSON: "
     "status, every check with its basis, issues, per-part status, the tolerances used and a summary. PACKAGE is the .zip "
-    "archive or a directory holding manifest.json, scene.json and geometry/*.glb. The package of a resolution is "
-    "checked in memory, without writing it to disk, by 'os-optics assembly preview RESOLUTION_ID'."
+    "archive or a directory holding manifest.json, scene.json and geometry/*.glb."
 )
 VERIFY_FAILED = 66
 DRAWING_DESCRIPTION = (
@@ -162,7 +159,7 @@ DRAWING_DESCRIPTION = (
     "(exit 65, the JSON error lists the issues); with --diagnostic a diagnostic sheet with a banner, a watermark and the "
     "issues behind the status is written instead, not ready for delivery (exit 2). The JSON reply names the sheet "
     "(status, delivery_ready). An earlier drawing's four files in --out are replaced. Reads both packages "
-    "from disk; the drawing of a resolution's delivered packages is 'os-optics assembly drawing RESOLUTION_ID'."
+    "from disk. For a local plan use 'os-optics assembly plan draw PLAN --out DIR'."
 )
 MAIN_DESCRIPTION = (
     "OpenSci optical engine: local pure-optical design on this device. Typical flow: 'catalog list' -> 'catalog show "

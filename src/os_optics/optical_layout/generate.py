@@ -250,8 +250,7 @@ def package_required(what: str) -> OpticalLayoutError:
 
     return OpticalLayoutError(OpticalLayoutErrorCode.PACKAGE_REQUIRED, (
         f"{what}: the Optical Layout Drawing is rendered from an Optical Layout Package (optical-layout.json)",
-        "'os-optics order layout ORDER_ID --out DIR' or 'os-optics resolution layout RESOLUTION_ID --out DIR' writes that "
-        "file for an optics-only purchase",
+        "use a saved package. Hosted 'order layout' and 'resolution layout' are retired",
         "for the 2D layout of a run directory use 'os-optics view RUN_DIR --section ALL --snapshot DIR'",
     ))
 
