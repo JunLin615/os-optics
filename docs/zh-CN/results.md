@@ -116,6 +116,12 @@ os-optics results freshness run --project project.json
 针对单束光或一对光束的目标读取穿过透镜的光；若要读取透镜旁边的光，请指定其 `path_id`（光束对用 `path_id_a` 或 `path_id_b`）。
 `power_W` 和 `coherent_power_W` 目标则计入两束光。
 
+在 `ray_data.json` 中查找 `branch_kind` 为 `BESIDE` 的路径。`branch_surface_id` 标出它绕过的面。
+在完整记录中，可用该路径的 `parent_path_id` 和每条瞳面采样光线的 `ray_index` 匹配父路径中
+标记为 `NOT_FOLLOWED` 的光线。该标记仅表示父路径停止追迹，子路径继续追迹同一条采样光线。
+子路径的轴线仅作参考，因此每一步的 `chief.physical` 均为 `false`。统计表面入射光时请跳过这些点。
+旧版记录可能缺少分支信息和主光线标记。
+
 同一束光可能在多段光路上分别贡献上界。即使观测面吸收光，这些上界的合计也可能超过输入功率。
 请勿将诊断值与 `total_power_W` 相加或当作损耗。核对能量守恒请看 `results power-budget`。
 判断观测面功率时请看 `quantity_state` 和给出的上下界。功率超出模型范围，或
