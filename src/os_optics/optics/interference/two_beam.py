@@ -49,7 +49,6 @@ from .coherence import (NO_OPTICAL_PATH_EVENTS, REVIVAL_NEGLIGIBLE, THIN_PATH_EV
                         relative_delay_bound, unstated_delay_passes)
 from .source_coherence import (MIXED_SPECTRA, LineCoherence, SourceCoherence, SpectrumCoherence, abs_complex, in_phase,
                                pair_model)
-from .spectrum import PAIR_MAX_INTERVALS
 
 Array = NDArray[np.float64]
 
@@ -338,7 +337,7 @@ def _analyse_pair(a: ArrivalRecord, b: ArrivalRecord, cfg: NumericalConfig,
         if unstated:
             bases["group_path_difference_mm"] = ValueBasis(kind=ValueKind.ESTIMATE, assumed=tuple(assumed))
     lc_candidates = [x for x in (a.coherence_length_mm, b.coherence_length_mm) if x is not None]
-    model = pair_model(sources, a.source_id, b.source_id, lam_nm, lc_candidates)
+    model = pair_model(sources, a.source_id, b.source_id, lam_nm, lc_candidates, cfg=cfg)
     complex_gamma: complex | None = None  # (a continuous spectrum's degree of coherence, relative to the phase at the line)
     share = 1.0 if sources is None else sources.polarized_share(a.source_id, a.polarization_component, b.source_id,
                                                                 b.polarization_component)
@@ -358,7 +357,13 @@ def _analyse_pair(a: ArrivalRecord, b: ArrivalRecord, cfg: NumericalConfig,
             fields["coherence_sensitivity_at"] = tuple(sorted({pass_id(x) for x in differing_passes(a.delays, b.delays)}))
         if mixed:
             assumed.append(Assumed(input=AssumedInput.UNSTATED_PHASE_AS_INTERFACE, at=mixed))
-        if revival is None or revival >= REVIVAL_NEGLIGIBLE:
+        if isinstance(model, SpectrumCoherence) and revival is None and not bound:
+            fields.update(_length(model))
+            issue(ErrorCode.COHERENCE_UNDEFINED, Status.NOT_APPLICABLE,
+                  "The pulse train revival check exceeds the integration interval budget for the continuous spectrum.",
+                  source_ids=sorted({a.source_id, b.source_id}), period_length_mm=min(trains), group_path_difference_mm=delay,
+                  delay_mm=abs(delay), setting="max_coherence_intervals", max_intervals=cfg.max_coherence_intervals)
+        elif revival is None or revival >= REVIVAL_NEGLIGIBLE:
             # (the margin 1 - |D| / L_c says whether the beams interfere; near a revival they may, whatever its value)
             fields.update(_length(model))
             issue(ErrorCode.COHERENCE_UNDEFINED, Status.NOT_APPLICABLE,
@@ -371,10 +376,9 @@ def _analyse_pair(a: ArrivalRecord, b: ArrivalRecord, cfg: NumericalConfig,
             if value is None:
                 fields.update(_length(model))
                 issue(ErrorCode.COHERENCE_UNDEFINED, Status.NOT_APPLICABLE,
-                      f"the continuous spectrum's coherence at the pair's delay of {abs(delay):.6g} mm needs more than "
-                      f"{PAIR_MAX_INTERVALS} intervals of its integral, so the pair's coherence quantities are not computed",
+                      "The pair's continuous-spectrum coherence integral exceeds its interval budget at this delay.",
                       source_ids=sorted({a.source_id, b.source_id}), group_path_difference_mm=delay, delay_mm=abs(delay),
-                      max_intervals=PAIR_MAX_INTERVALS)
+                      setting="max_coherence_intervals", max_intervals=cfg.max_coherence_intervals)
             else:
                 if isinstance(value, complex):
                     complex_gamma = complex(value.real * share, value.imag * share)
