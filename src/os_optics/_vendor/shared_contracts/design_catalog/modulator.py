@@ -17,7 +17,7 @@ Mechanisms (``mechanism``):
 
 Frame and pixel conventions (the element frame of the model is the active-face frame):
 
-* The origin is the centre of the pixel array; +Z is the outward normal of the active face, so light arrives from the
+* The pixel array is centred at (0, 0, plane_z_mm); +Z is the outward normal of the active face, so light arrives from the
   +Z side (light from the -Z side meets the back of the device and is blocked).
 * Pixel arrays are ``[row][column]``. Column ``c`` (``0 .. Nx-1``) is centred at ``x = (c - (Nx - 1) / 2) * pitch_x``
   and row ``r`` (``0 .. Ny-1``) at ``y = ((Ny - 1) / 2 - r) * pitch_y``: seen from +Z with +Y up, pixel ``(0, 0)`` is the
@@ -287,8 +287,6 @@ class ModulatorModelV1(StrictContractModel):
 
     @model_validator(mode="after")
     def _consistent(self) -> ModulatorModelV1:
-        if _decimal(self.plane_z_mm) != 0:
-            raise ValueError("a modulator lies in its frame's z = 0 plane: plane_z_mm is 0 (place the component at the plane)")
         if not all(1 <= n <= MAX_MODULATOR_PIXELS_PER_AXIS for n in self.pixel_count):
             raise ValueError(f"a modulator has 1 to {MAX_MODULATOR_PIXELS_PER_AXIS} pixels along each axis")
         if any(_decimal(p) <= 0 for p in self.pitch_mm):

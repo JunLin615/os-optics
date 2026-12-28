@@ -261,7 +261,7 @@ from .._vendor.shared_contracts.design_catalog import (
     OpticalFrameV1,
     OpticalSymmetry,
 )
-from .._vendor.shared_contracts.design_catalog.optical_catalog import DECIMAL_CONTEXT, RESERVED_MEDIA, VACUUM, TabulatedDispersionV1
+from .._vendor.shared_contracts.design_catalog.optical_catalog import DECIMAL_CONTEXT, MAX_POLYHEDRON_VERTICES, RESERVED_MEDIA, VACUUM, TabulatedDispersionV1
 from .._vendor.shared_contracts.design_catalog.material_physics import (
     ExtinctionCoefficientLossV1,
     HerzbergerDispersionV1,
@@ -2570,68 +2570,63 @@ def _coated_face(model: SurfaceSetModelV1, propagation: str | None = None):
                  and _face_propagation(s.traced) is not None and (propagation is None or _face_propagation(s.traced) == propagation)), None)
 
 
-def _derived_frame(model, symmetry: OpticalSymmetry) -> OpticalFrameV1 | None:
-    """The frame by rule (``declared_frame``), or None when no rule applies."""
+def _derived_frame(model, symmetry: OpticalSymmetry) -> OpticalFrameV1:
+    """Describe the supplied coordinates without translating either the model or the component pose."""
 
+    propagation = None
     if isinstance(model, SurfaceSequenceModelV1):
         first, last = model.surfaces[0], model.surfaces[-1]
         propagation = _face_propagation(last.traced)
-        if Decimal(last.vertex_z_mm) == 0 and propagation is not None:  # every other vertex lies at z < 0
-            return _face_frame(propagation, symmetry)
-        return _transmissive_frame(symmetry) if Decimal(first.vertex_z_mm) == 0 else None
-    if isinstance(model, SurfaceSetModelV1):
+        at_origin = Decimal(last.vertex_z_mm if propagation else first.vertex_z_mm) == 0
+        if not at_origin and Decimal(first.vertex_z_mm) == 0:
+            return _transmissive_frame(symmetry)  # retain the first-vertex convention for a back-coated plate
+    elif isinstance(model, SurfaceSetModelV1):
         face = _coated_face(model)
-        if face is not None:
-            return _face_frame(_face_propagation(face.traced), symmetry)  # type: ignore[arg-type]
-        return _transmissive_frame(symmetry) if _decimals(model.surfaces[0].origin_mm) == ORIGIN else None
-    if isinstance(model, ModulatorModelV1):  # (its active face at the origin, normal +Z: the light it returns is reflected)
-        return _face_frame("REFLECTED_ABOUT_+Z", symmetry)
-    return _transmissive_frame(symmetry)
+        if face is None and _decimals(model.surfaces[0].origin_mm) != ORIGIN:
+            face = next((s for s in model.surfaces if _decimals(s.normal) == PLUS_Z and _face_propagation(s.traced)), None)
+        propagation = _face_propagation(face.traced) if face else None
+        at_origin = _decimals((face or model.surfaces[0]).origin_mm) == ORIGIN
+    else:
+        at_origin = Decimal(model.plane_z_mm) == 0
+        if isinstance(model, ModulatorModelV1) or (isinstance(model, DiffractionGratingModelV1) and model.mode == "REFLECTION"):
+            propagation = "REFLECTED_ABOUT_+Z"
+    frame = _face_frame(propagation, symmetry) if propagation else _transmissive_frame(symmetry)
+    return frame if at_origin else frame.model_copy(update={"origin": FrameOrigin.MODEL_ORIGIN})
 
 
 def _frame_problem(model, frame: OpticalFrameV1) -> str | None:
     """Why ``frame`` does not describe ``model`` (the catalog's frame rules that do not depend on a product form), or None."""
 
-    symmetric = model.is_rotationally_symmetric
-    if (frame.symmetry is OpticalSymmetry.NONE) == symmetric:
-        return ("symmetry is NONE exactly when the element is not rotationally symmetric about local Z (an in-plane axis, a "
-                "cylindrical surface, a rectangular or decentred aperture or outline, posed surfaces)")
+    own = frame.origin is FrameOrigin.MODEL_ORIGIN
+    if frame.has_ports:
+        if isinstance(model, SurfaceSetModelV1):
+            return _ports_problem(model, frame)
+        return None if own else "ports without a posed body use MODEL_ORIGIN"
     if isinstance(model, ModulatorModelV1):
+        if not own and Decimal(model.plane_z_mm) != 0:
+            return "an offset modulator uses MODEL_ORIGIN"
         return None if frame.is_reflector and frame.nominal_propagation == "REFLECTED_ABOUT_+Z" else (
             "a modulator's frame is face-normal: its active face at the origin, normal +Z, the light it returns reflected about +Z")
     if isinstance(model, (PolarizationElementModelV1, NeutralDensityModelV1)):
         what = "a polarization element" if isinstance(model, PolarizationElementModelV1) else "a neutral-density attenuator"
         if frame.reference_axis is not None:
             return f"{what} has a transmissive frame (no reference_axis)"
-        return None if Decimal(model.plane_z_mm) == 0 else _plane_problem(what, model.plane_z_mm)
+        return None if own or Decimal(model.plane_z_mm) == 0 else f"an offset plane of {what} uses MODEL_ORIGIN"
     if isinstance(model, SurfaceSequenceModelV1):
-        if frame.has_ports:
-            return "an element placed by its ports is a SURFACE_SET model"
         if frame.is_reflector:
             last = model.surfaces[-1]
-            if Decimal(last.vertex_z_mm) != 0 or _face_propagation(last.traced) != frame.nominal_propagation:
-                return (f"a face-normal frame's coated face is the last surface, at z = 0, traced "
+            if (not own and Decimal(last.vertex_z_mm) != 0) or _face_propagation(last.traced) != frame.nominal_propagation:
+                return (f"a face-normal frame's coated face is the last surface, at z = 0 unless using MODEL_ORIGIN, traced "
                         f"{'REFLECTED' if frame.nominal_propagation == 'REFLECTED_ABOUT_+Z' else 'TRANSMITTED_AND_REFLECTED'}")
             return None
-        return None if Decimal(model.surfaces[0].vertex_z_mm) == 0 else "a transmissive frame's origin is the first surface vertex (z = 0)"
+        return None if own or Decimal(model.surfaces[0].vertex_z_mm) == 0 else "a transmissive frame's origin is the first surface vertex (z = 0)"
     if frame.reference_axis is None:
-        return None if _decimals(model.surfaces[0].origin_mm) == ORIGIN else "a transmissive frame's origin is the first surface vertex (0, 0, 0)"
-    if frame.is_reflector:
-        return None if _coated_face(model, frame.nominal_propagation) is not None else (
-            "a face-normal frame's coated face is a reflecting or splitting surface at the origin with normal (0, 0, 1)")
-    return _ports_problem(model, frame)
-
-
-def _plane_problem(what: str, plane_z_mm: str) -> str:
-    """The rule a declared thin element's plane follows, stated plainly. For a polarization element it is the Engine's rule
-    for declared models: the shared contract keeps ``plane_z_mm`` free because it is also the public catalog's field."""
-
-    rule = (f"in a declared model, {what}'s plane is its frame origin, so plane_z_mm must be 0 (it is {plane_z_mm}): set "
-            f"plane_z_mm to 0 and move the component {plane_z_mm} mm along its local +Z instead (its nominal pose places the plane)")
-    if what == "a polarization element":
-        rule += ("; this is the Engine's rule for declared polarization elements -- the contract field also describes catalog "
-                 "products, whose published plane may lie elsewhere in their frame")
-    return rule
+        return None if own or _decimals(model.surfaces[0].origin_mm) == ORIGIN else "a transmissive frame's origin is the first surface vertex (0, 0, 0)"
+    if own:
+        return None if any(_decimals(s.normal) == PLUS_Z and _face_propagation(s.traced) == frame.nominal_propagation
+                           for s in model.surfaces) else "a face-normal frame needs a matching coated face with normal +Z"
+    return None if _coated_face(model, frame.nominal_propagation) is not None else (
+        "a face-normal frame's coated face is a reflecting or splitting surface at the origin with normal (0, 0, 1)")
 
 
 def _ports_problem(model: SurfaceSetModelV1, frame: OpticalFrameV1) -> str | None:
@@ -2645,7 +2640,7 @@ def _ports_problem(model: SurfaceSetModelV1, frame: OpticalFrameV1) -> str | Non
                 centre = (ZERO, ZERO, centre[2])
             if any(abs(c) > FRAME_TOLERANCE_MM for c in centre):
                 return "a BODY_CENTER frame's origin is the centroid of the model's body (on the axis of a round body)"
-        elif not any(s.aperture_center_mm is not None and all(abs(c) <= FRAME_TOLERANCE_MM for c in s.aperture_center_point())
+        elif frame.origin is FrameOrigin.APERTURE_CENTER and not any(s.aperture_center_mm is not None and all(abs(c) <= FRAME_TOLERANCE_MM for c in s.aperture_center_point())
                      for s in model.surfaces):
             return "an APERTURE_CENTER frame's origin is the centre of a decentred surface's clear aperture"
         if body is not None:
@@ -2663,24 +2658,11 @@ def _ports_problem(model: SurfaceSetModelV1, frame: OpticalFrameV1) -> str | Non
 def declared_frame(declared: ProjectOpticalModelV1, where: str = "optical_models") -> OpticalFrameV1 | None:
     """The element frame of a declared model, stated (``frame``, checked against the model) or derived by rule:
 
-    * ``SURFACE_SEQUENCE``: the face-normal frame of a reflector or plate splitter when its last surface lies at z = 0 and
-      reflects (``REFLECTED_ABOUT_+Z``) or splits (``SPLIT_ABOUT_+Z``; a single surface, or a plate whose first surface
-      lies at z < 0); otherwise the transmissive frame (origin ``FIRST_SURFACE_VERTEX``) when the first vertex is at z = 0;
-    * ``SURFACE_SET``: the face-normal frame when a reflecting or splitting surface lies at the origin with normal +Z, else
-      the transmissive frame when the first surface lies at the origin; an element placed by its ports states its frame;
-    * ``POLARIZATION_ELEMENT``, ``APERTURE_STOP``, ``IDEAL_THIN_LENS``, ``TABULATED_THIN_LENS``, ``FARADAY_ROTATOR``: the
-      transmissive frame (local +Z the axis), whose origin is the element's plane: ``plane_z_mm`` must be 0 (a stop, thin
-      lens or Faraday rotator states no frame);
-    * ``DIFFRACTION_GRATING``: a reflection grating the face-normal frame (local +Z the ruled face's outward normal), a
-      transmission grating the transmissive frame, both with the origin on its plane (a stated frame only names its ports);
-    * ``COMPOUND``: no element frame (each member has its own; the unit is placed by its frame and ports);
-    * ``FACET_SOLID``: the frame of its corners (the component's pose places it); a stated frame only names its ports.
-
-    ``symmetry`` is ``ROTATIONAL_ABOUT_LOCAL_Z`` exactly when the model is rotationally symmetric about local Z: the model
-    decides it, so a stated frame (other than a ports frame, which is ``NONE``) whose flag differs is used with the derived
-    one (``declared_model_notices``: ``FRAME_SYMMETRY_DERIVED``). A stated frame must satisfy the other rules (and, for a
-    ports frame, the catalog's body-centre / aperture-centre and port rules). ``LocalRunError`` ``OPTICAL_MODEL_INVALID``
-    when no rule applies or a stated frame contradicts the model."""
+    The component pose places local (0, 0, 0). Keep a first-vertex or coated-face frame where it applies.
+    Otherwise the origin is MODEL_ORIGIN. Named ports break rotational symmetry of the placement, even
+    for a symmetric optic. Without ports the model determines symmetry. Compound members have their own
+    frames and a facet solid's corners supply its coordinates directly.
+    """
 
     if isinstance(declared.model, NonlinearCrystalModelV1):  # (its slab: a transmissive surface sequence)
         declared = declared.model_copy(update={"model": declared.model.as_surface_sequence()})
@@ -2694,32 +2676,20 @@ def declared_frame(declared: ProjectOpticalModelV1, where: str = "optical_models
         return declared.frame
     if isinstance(model, DiffractionGratingModelV1):
         if declared.frame is not None:
-            if not declared.frame.has_ports or declared.frame.origin is not FrameOrigin.APERTURE_CENTER:
-                raise _invalid(where, declared.model_id, "frame: a diffraction grating's frame follows from its mode: state one only to name its "
-                                                         "ports (origin APERTURE_CENTER, reference_axis PORTS)")
+            expected = FrameOrigin.MODEL_ORIGIN if Decimal(model.plane_z_mm) else FrameOrigin.APERTURE_CENTER
+            if not declared.frame.has_ports or declared.frame.origin not in (expected, FrameOrigin.MODEL_ORIGIN):
+                raise _invalid(where, declared.model_id, f"frame: a diffraction grating follows from its mode and names ports with origin {expected.value}, reference_axis PORTS")
             return declared.frame
-        if model.mode == "REFLECTION":
-            return _face_frame("REFLECTED_ABOUT_+Z", OpticalSymmetry.NONE)
-        return _transmissive_frame(OpticalSymmetry.NONE)
+        return _derived_frame(model, OpticalSymmetry.NONE)
     if isinstance(model, (ApertureStopModelV1, IdealThinLensModelV1, TabulatedThinLensModelV1, FaradayRotatorModelV1)):
         symmetric = isinstance(model, (IdealThinLensModelV1, TabulatedThinLensModelV1, FaradayRotatorModelV1)) or (
             model.opening_radius_mm is not None and model.opening_center_mm is None and model.edge_radius_mm is not None and model.sample is None)
-        frame = _transmissive_frame(OpticalSymmetry.ROTATIONAL_ABOUT_LOCAL_Z if symmetric else OpticalSymmetry.NONE)
-        what = ("an ideal thin lens" if isinstance(model, IdealThinLensModelV1) else
-                "a tabulated thin lens" if isinstance(model, TabulatedThinLensModelV1) else
-                "a Faraday rotator" if isinstance(model, FaradayRotatorModelV1) else "an aperture stop")
-        if Decimal(model.plane_z_mm) != 0:  # (the contract refuses a stated frame for these kinds)
-            raise _invalid(where, declared.model_id, f"frame: {_plane_problem(what, model.plane_z_mm)}")
-        return frame
+        return _derived_frame(model, OpticalSymmetry.ROTATIONAL_ABOUT_LOCAL_Z if symmetric else OpticalSymmetry.NONE)
     symmetry = OpticalSymmetry.ROTATIONAL_ABOUT_LOCAL_Z if model.is_rotationally_symmetric else OpticalSymmetry.NONE
     frame = declared.frame if declared.frame is not None else _derived_frame(model, symmetry)
     if frame is not None and not frame.has_ports and frame.symmetry is not symmetry:
         # (the model decides the symmetry: a stated flag that differs is replaced; declared_model_notices states both)
         frame = OpticalFrameV1.model_validate({**frame.model_dump(mode="json"), "symmetry": symmetry.value})
-    if frame is None:
-        raise _invalid(where, declared.model_id, "state its frame: no frame follows from the model (a transmissive element has its first "
-                                                 "surface vertex at the origin; a reflector its coated face at the origin, normal +Z; an "
-                                                 "element placed by its ports names them)")
     problem = _frame_problem(model, frame)
     if problem is not None:
         raise _invalid(where, declared.model_id, f"frame: {problem}")
@@ -2805,10 +2775,41 @@ def _plane_points(model) -> list[tuple[Decimal, Decimal, Decimal]]:
     return points
 
 
-def _extended(geometry: DesignGeometryV1, points: list[tuple[Decimal, Decimal, Decimal]]) -> DesignGeometryV1 | None:
-    """The smallest body of ``geometry``'s kind that contains ``geometry`` and ``points`` (element frame), rounded outward to
-    ``BODY_QUANTUM`` (status ``NOMINAL``): a cylinder about local Z, an axis-aligned box. ``None`` for a convex polyhedron
-    (no union of its kind is formed)."""
+def _support_corners(points):
+    """The corners of the axial envelope. Include the full rim between sampled azimuths."""
+    x, y = (max(abs(p[k]) for p in points) for k in (0, 1))
+    return [(a, b, z) for a in (-x, x) for b in (-y, y)
+            for z in sorted({min(p[2] for p in points), max(p[2] for p in points)})]
+
+
+def _union_hull(geometry: ConvexPolyhedronGeometryV1, points) -> ConvexPolyhedronGeometryV1:
+    """Find extreme corners in a scaled frame, retain the supplied decimals and check containment in the contract."""
+    from scipy.spatial import ConvexHull, QhullError
+
+    vertices = sorted(set([_decimals(v) for v in geometry.vertices_mm] + points))
+    coords = np.array(vertices, dtype=float)
+    try:
+        scale = np.ptp(coords, axis=0)
+        if np.all(scale > 0) and np.all(np.isfinite(scale)):
+            indices = ConvexHull((coords - coords.min(axis=0)) / scale).vertices
+            if len(indices) <= MAX_POLYHEDRON_VERTICES:
+                hull = ConvexPolyhedronGeometryV1(vertices_mm=tuple(tuple(decimal_to_string(c) for c in vertices[i]) for i in indices),
+                                                  status=FactStatus.NOMINAL)
+                if all(hull.contains(point) for point in vertices):
+                    return hull
+    except (QhullError, ValueError):
+        # A float corner can be unresolved under the contract's decimal plane tolerance.
+        pass
+    # Bound the union conservatively when the wire format cannot represent all its extreme corners.
+    bounds = [(min(v[k] for v in vertices), max(v[k] for v in vertices)) for k in range(3)]
+    return ConvexPolyhedronGeometryV1(vertices_mm=tuple((decimal_to_string(x), decimal_to_string(y), decimal_to_string(z))
+                                                       for x in bounds[0] for y in bounds[1] for z in bounds[2]), status=FactStatus.NOMINAL)
+
+
+def _extended(geometry: DesignGeometryV1, points: list[tuple[Decimal, Decimal, Decimal]]) -> DesignGeometryV1:
+    """An envelope of ``geometry``'s kind that contains ``geometry`` and ``points`` (element frame), rounded outward to
+    ``BODY_QUANTUM`` (status ``NOMINAL``): a cylinder about local Z, an axis-aligned box or the hull
+    of both sets of corners (``_union_hull``)."""
 
     with localcontext(DECIMAL_CONTEXT):
         if isinstance(geometry, CylinderGeometryV1):
@@ -2824,16 +2825,16 @@ def _extended(geometry: DesignGeometryV1, points: list[tuple[Decimal, Decimal, D
             return BoxGeometryV1(center_mm=tuple(decimal_to_string((lo + hi) / 2) for lo, hi in zip(low, high)),  # type: ignore[arg-type]
                                  half_extents_mm=tuple(decimal_to_string((hi - lo) / 2) for lo, hi in zip(low, high)),  # type: ignore[arg-type]
                                  status=FactStatus.NOMINAL)
-    return None
+        return _union_hull(geometry, points)
 
 
 def declared_design_geometry(declared: ProjectOpticalModelV1, where: str = "optical_models") -> DesignGeometryV1 | None:
     """The outer body of a declared element (element frame): ``design_geometry`` as stated when it contains the model (every
     surface vertex and the outline there, a surface sequence's surfaces over its whole outline
-    (``SurfaceSequenceModelV1.outline_points_mm``), a surface set's body); a stated cylinder or box that does not is extended
+    (``SurfaceSequenceModelV1.outline_points_mm``), a surface set's body); a stated body that does not is extended
     to the smallest body of its kind that contains both (``_extended``; ``declared_model_notices``:
     ``DESIGN_GEOMETRY_EXTENDED``), so the solid check and every reserved envelope work with a body that holds the glass
-    (a stated polyhedron that does not is refused); a ``COMPOUND`` unit's ``envelope``, or derived from the
+    (polyhedra include the axial envelope of a round or curved element); a ``COMPOUND`` unit's ``envelope``, or derived from the
     model (``status`` ``NOMINAL``): a surface sequence's outline (a cylinder of the edge diameter, a box of the edge half
     widths) between the smallest and largest z of its surfaces over the outline, rounded outward to ``BODY_QUANTUM``; a
     surface set's body (its cylinder, or the polyhedron of its corners). ``None``: an element of zero thickness without a
@@ -2850,10 +2851,7 @@ def declared_design_geometry(declared: ProjectOpticalModelV1, where: str = "opti
     if isinstance(model, FacetSolidModelV1):
         corners = [_decimals(v) for v in model.vertices_mm]
         if not all(geometry.contains(v) for v in corners):
-            extended = _extended(geometry, corners)
-            if extended is not None:
-                return extended
-            raise _invalid(where, declared.model_id, "design_geometry must contain every corner of the facets (omit it to have it derived)")
+            return _extended(geometry, corners)
         return geometry
     if isinstance(model, SurfaceSetModelV1):
         body = model.body
@@ -2867,30 +2865,20 @@ def declared_design_geometry(declared: ProjectOpticalModelV1, where: str = "opti
             else:
                 points = list(body.vertices_mm())
                 inside = all(geometry.contains(v) for v in points)
+            if isinstance(geometry, ConvexPolyhedronGeometryV1) and body.is_round:
+                points = _support_corners(points)
+                inside = all(geometry.contains(p) for p in points)
             if not inside:
-                extended = _extended(geometry, points)
-                if extended is None:
-                    raise _invalid(where, declared.model_id, "design_geometry must contain the model's body")
-                return extended
+                return _extended(geometry, points)
         return geometry
-    points = _plane_points(model) + (list(model.outline_points_mm()) if isinstance(model, SurfaceSequenceModelV1) else [])
-    if not all(geometry.contains(p) for p in points):
-        extended = _extended(geometry, points)
-        if extended is not None:
-            return extended
-    if not all(geometry.contains(p) for p in _plane_points(model)):
-        raise _invalid(where, declared.model_id, "design_geometry must contain every surface vertex and the element's outline there")
-    if isinstance(model, SurfaceSequenceModelV1):
-        missed = [p for p in model.outline_points_mm() if not geometry.contains(p)]
-        if missed:
-            outside = max(missed, key=lambda p: (abs(p[2]), p[0] * p[0] + p[1] * p[1]))  # the farthest surface point it misses
-            low, high = model.outline_z_range_mm()
-            raise _invalid(where, declared.model_id,
-                           f"design_geometry must contain the element's surfaces over its whole outline: they reach z = "
-                           f"{decimal_to_string(outside[2].quantize(Decimal('1e-6')))} mm at (x, y) = ({decimal_to_string(outside[0].quantize(Decimal('1e-6')))}, "
-                           f"{decimal_to_string(outside[1].quantize(Decimal('1e-6')))}) mm; the surfaces span z = {decimal_to_string(low)} .. "
-                           f"{decimal_to_string(high)} mm (omit design_geometry to have it derived)")
-    return geometry
+    points = _plane_points(model)
+    if isinstance(geometry, ConvexPolyhedronGeometryV1):
+        if isinstance(model, SurfaceSequenceModelV1):
+            points.extend((ZERO, ZERO, z) for z in model.outline_z_range_mm())
+        points = _support_corners(points)
+    elif isinstance(model, SurfaceSequenceModelV1):
+        points.extend(model.outline_points_mm())
+    return geometry if all(geometry.contains(p) for p in points) else _extended(geometry, points)
 
 
 #: A stated frame's symmetry flag differs from the model's: the derived one is used (``declared_frame``).
@@ -2941,14 +2929,14 @@ def _multiply(a: Matrix, b: Matrix) -> Matrix:
 
 
 def lone_mirror_face(model: Any) -> PosedSurfaceV1 | None:
-    """The face of a ``SURFACE_SET`` model that is one reflecting face about the element's own axis: its vertex at the frame origin,
+    """The face of a ``SURFACE_SET`` model that is one reflecting face about the element's own axis: its vertex on local Z,
     its normal along +Z, no body. Its clear aperture may be any section of that surface, so its first-order numbers are those of
     the parent surface; ``None`` for every other model."""
 
     if not isinstance(model, SurfaceSetModelV1) or model.body is not None or len(model.surfaces) != 1:
         return None
     face = model.surfaces[0]
-    centred = all(Decimal(c) == 0 for c in (*face.origin_mm, *face.normal[:2])) and Decimal(face.normal[2]) == 1
+    centred = all(Decimal(c) == 0 for c in (*face.origin_mm[:2], *face.normal[:2])) and Decimal(face.normal[2]) == 1
     along = [abs(Decimal(c)) for c in face.u_axis] == [1, 0, 0]
     return face if centred and along and face.traced is TracedBranches.REFLECTED else None
 
@@ -2956,7 +2944,7 @@ def lone_mirror_face(model: Any) -> PosedSurfaceV1 | None:
 def reflector_vertex_z_mm(surface: PrescriptionSurfaceV1 | PosedSurfaceV1) -> float:
     """Local z of a reflector's vertex (``reflecting_surface``)."""
 
-    return float(Decimal(getattr(surface, "vertex_z_mm", 0)))
+    return float(Decimal(surface.origin_mm[2] if isinstance(surface, PosedSurfaceV1) else surface.vertex_z_mm))
 
 
 def reflecting_surface(element: CompiledElement) -> PrescriptionSurfaceV1 | PosedSurfaceV1 | None:

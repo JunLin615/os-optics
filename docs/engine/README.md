@@ -1939,10 +1939,16 @@ the 3D view as its real body. A Project made only of declared models needs no ca
   an aperture stop is an `aperture`, a thin lens a `lens`, a retarder a `waveplate`, a polarizer a `polarizer`, an attenuator a `filter`, a Faraday rotator or a diffraction grating
   `other_optical`; surface
   models and compound units may play any optical role; `other_optical` fits every model.
-* `frame` and `design_geometry` are optional. Without a frame, a transmissive element has its first surface vertex at
-  the origin and a reflector or plate splitter its coated face (the last surface, at z = 0); an element placed by its
-  ports states its frame. Without a design geometry, the body is the outline between the surfaces' extreme z
-  (`NOMINAL`); thin elements (stops, thin lenses, polarization elements, a single plane) have zero thickness.
+* A component pose places the origin of its supplied coordinates. The [compiler](../../src/os_optics/local/compile.py)
+  infers `frame.origin` from a first vertex or coated face at zero. Offset surfaces and nonzero `plane_z_mm` use
+  `MODEL_ORIGIN`. A named ports frame can use that origin even on a round lens. Its symmetry is `NONE` because
+  the port locations and directions also rotate with the frame. Catalog products keep their mounting conventions.
+* Without a `design_geometry`, the default envelope spans the outline and axial range of a surface sequence.
+  Thin elements have zero thickness. If a declared polyhedron misses the glass, the compiler takes the convex hull
+  of its vertices and the model body vertices. Round and curved bodies use their axial bounding prism so a chord
+  cannot cut inside the rim. The new body is `NOMINAL`. A hull exceeding 64 corners or unresolved at the contract’s
+  decimal tolerance uses the outer box corners. `DESIGN_GEOMETRY_EXTENDED` shows the supplied and used vertices.
+  See the [placement and hull tests](../../tests/test_declared_models.py).
 * `design_intent`: `LAB_ASSEMBLY` (the meaning when absent: a layout built from individually mounted components) or
   `OPTICAL_SYSTEM` (an optical design simulated, inspected and exported without laboratory mechanics). The run summary
   records it; physics does not depend on it.

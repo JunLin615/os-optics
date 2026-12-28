@@ -187,3 +187,10 @@ The Si estimate agrees at the reported precision. The Ge budgets require much
 higher attenuation than the reference specimen. Their grade, temperature and
 measurement basis remain unspecified. These comparisons cannot validate a
 catalog record or establish zero loss.
+
+## Place a declared model
+
+The component pose places the local coordinate origin. To keep an offset first vertex, coated face or thin
+plane, omit the optional frame or set `frame.origin` to `MODEL_ORIGIN` where a frame is accepted. For example,
+`plane_z_mm: 2` places a thin lens 2 mm along local +Z. The project check reports `DESIGN_GEOMETRY_EXTENDED`
+when it enlarges the declared body to contain the optic. Compare `details.stated` with `details.used`.

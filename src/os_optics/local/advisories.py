@@ -28,7 +28,7 @@
 
 * ``FRAME_SYMMETRY_DERIVED`` and ``DESIGN_GEOMETRY_EXTENDED`` (location ``optical model <model_id>``): a declared
   model's stated frame symmetry differs from what the model is (the derived one is used: ``details.stated``,
-  ``details.derived``), or its stated cylinder or box ``design_geometry`` does not hold its surfaces (the smallest body
+  ``details.derived``), or its stated ``design_geometry`` does not hold its surfaces (a larger body
   of that kind that holds both is used: ``details.stated``, ``details.used``) (``lowering.model_notices``). The
   Engine request does not contain either, so the run's numbers are those of the Project stating the used facts.
 
@@ -221,7 +221,7 @@ def _model_warnings(lowered: Any) -> list[dict[str, Any]]:
                        f"the view and the solid check use {notice['derived']}. Set frame.symmetry to {notice['derived']}.")
         else:
             message = (f"the design_geometry of model {model_id} does not hold its surfaces over the whole outline: the solid "
-                       f"check, the view and the reserved envelope use the smallest {notice['used']['kind'].lower()} that holds "
+                       f"check, the view and the reserved envelope use an extended {notice['used']['kind'].lower()} that holds "
                        "both (details.used). Omit design_geometry to have it derived, or state a body that holds the surfaces.")
         out.append({"code": notice["code"], "message": message, "location": f"optical model {model_id}", "details": details})
     return out
