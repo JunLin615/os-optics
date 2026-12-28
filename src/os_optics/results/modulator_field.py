@@ -155,9 +155,9 @@ order cell (``|alpha - alpha_p| <= lambda / (2 P_x pitch_x)``, likewise along be
 ceil(N / P))`` points per cell (``N`` the region's pixels along that axis: one lattice period holds ``N`` samples, which
 sums its trigonometric polynomial exactly), and at 256 per lattice period where ``N`` is less and the table small
 (``ORDER_PERIOD_SAMPLES``: the obliquity's end at the horizon); a table of more bins than one evaluation holds
-(``MAX_GRID_POINTS``: a period of one pixel under a wide beam) is taken one lattice period at a time, each beam's array factors
+(``work_limits.grid_points``: a period of one pixel under a wide beam) is taken one lattice period at a time, each beam's array factors
 on the first period alone, which repeat over the others up to a phase its fields share (``_order_cells``), the same bins and
-sums, up to ``ORDER_TABLE_MAX_POINTS`` bins; ``COLLECTION`` the bin powers whose ray from the beam's hit point lands inside
+sums, up to ``work_limits.order_table_points`` bins; ``COLLECTION`` the bin powers whose ray from the beam's hit point lands inside
 the plane's aperture (bins of ``lambda / (N pitch)``, finer where the aperture's directions span fewer than
 ``COLLECTION_MIN_BINS_ACROSS`` of them; ``step`` per beam), valid in the far field only (below); ``DEVICE_PLANE`` the reflected relative field at the pixel centres
 (its aperture moments' values there), normalized as the far field is: ``sum |E|^2 a_x a_y`` is the delivered relative power to
@@ -209,6 +209,7 @@ from ..contracts.modulator_field import (
     DevicePlaneOutputV1,
     DirectionsOutputV1,
     FourierLensOutputV1,
+    ModulatorFieldLimits,
     ModulatorFieldRequestV1,
     OrdersOutputV1,
 )
@@ -321,15 +322,11 @@ LCOS = "lcos_phase"
 DMD = "dmd_binary_tilt"
 CONTENTS = {LCOS: ("phase_rad", "levels"), DMD: ("binary",)}
 
-#: The least and the most samples per lattice period, along each axis, of the obliquity-weighted envelope whose Fourier
+#: The minimum number of samples per lattice period, along each axis, of the obliquity-weighted envelope whose Fourier
 #: coefficients give the propagating integral (powers of two, ``_zone_samples``). The horizon, where the obliquity falls to zero
 #: as a square root, gives the envelope lags of every order, falling slowly: the more samples, the more lags enter and the less
 #: they alias.
 NORMALIZATION_ZONE_SAMPLES_MIN = 64
-NORMALIZATION_ZONE_SAMPLES_MAX = 1024
-#: The envelope evaluations one propagating integral's weights may take above ``NORMALIZATION_ZONE_SAMPLES_MIN`` samples. A pitch
-#: of 2 wavelengths gets 512 samples, one of 16 wavelengths 128: there the horizon holds a small part of the light.
-NORMALIZATION_ZONE_BUDGET = 1 << 24
 #: A beam's radius along each pixel axis (its amplitude's 1/e half width there) is at least this many pitches, else its
 #: values are out of the model's domain (``BEAM_BELOW_PIXEL_SCALE``; module docstring, step 2: the aperture moments resolve
 #: a flat beam to their tolerance down to about 2.5 pitches).
@@ -357,16 +354,10 @@ BASIS_ZERO_TOLERANCE = 1e-12
 WEIGHT_CHUNK_SAMPLES = 1 << 22
 #: The fewest samples per order cell of an order table.
 MIN_SAMPLES_PER_ORDER = 4
-#: The fewest samples per lattice period and axis of an order table of at most ``ORDER_FINE_POINTS`` directions. As many samples
+#: The fewest samples per lattice period and axis of an order table of at most ``work_limits.order_fine_points`` directions. As many samples
 #: as the region has pixels sum ``|AF|^2`` exactly, but not its product with the obliquity, which ends at the horizon as a
 #: square root: a small region's orders there need more.
 ORDER_PERIOD_SAMPLES = 256
-ORDER_FINE_POINTS = 1 << 20
-#: The most points one evaluation computes (a collection grid, a narrow beam's samples, one part of an order table).
-MAX_GRID_POINTS = 4194304
-#: The most direction bins of an order table. A table of more than ``MAX_GRID_POINTS`` is taken one lattice period at a time
-#: (``_order_cells``): each beam's array factors once, on the first period, every other period as a shift of it.
-ORDER_TABLE_MAX_POINTS = 1 << 28
 #: Points per side of the bounding box of an aperture traced to directions (the box of a projected aperture).
 COLLECTION_EDGE_POINTS = 64
 #: Bins added on each side of a collection grid beyond the aperture's directions.
@@ -470,6 +461,7 @@ class _Device:
     off_tilt_deg: float | None = None
     tilt_axis_angle_deg: float | None = None
     #: the normalization weights of this device's lattice under one light, which the fields of a beam share
+    limits: ModulatorFieldLimits = field(default_factory=ModulatorFieldLimits)
     weights: _Weights = field(default_factory=lambda: _Weights(), compare=False, repr=False)
 
 
@@ -795,7 +787,8 @@ def _pixel_radii(beam: IncidentBeam, a1: Array, a2: Array) -> tuple[float, float
 
 
 def _incident(beam: IncidentBeam, d: Array, a1: Array, a2: Array, x: Array, y: Array, k: float, pitch: tuple[float, float],
-              aperture: tuple[float, float]) -> tuple[CArray, tuple[tuple[int, int], ...], CArray, tuple[int, int], tuple[float, float], float | None]:
+              aperture: tuple[float, float], limits: ModulatorFieldLimits = ModulatorFieldLimits(),
+              ) -> tuple[CArray, tuple[tuple[int, int], ...], CArray, tuple[int, int], tuple[float, float], float | None]:
     """The beam's unit-power field over the pixels ``[rows][columns]`` without its specular tilt (module docstring, step 2):
     the tilt ``exp(i k (alpha_0 x + beta_0 y))`` is the demodulation the array factor is taken about. Returns its aperture
     moments ``[moment][rows][columns]`` over each pixel's active ``aperture`` and the moments they are (``_aperture_moments``),
@@ -828,7 +821,7 @@ def _incident(beam: IncidentBeam, d: Array, a1: Array, a2: Array, x: Array, y: A
         g = np.sqrt(flux) * np.exp(-(t1 * t1 / (w1 * w1) + t2 * t2 / (w2 * w2))) * np.exp(1j * phase)
         moments, orders, omitted = _aperture_moments(beam, a1, a2, x, y, k, aperture, g)
         return moments, orders, g, samples, radii, omitted
-    _check_points(x.size * y.size * samples[0] * samples[1], "sampling a beam narrower than the pixels")
+    _check_points(x.size * y.size * samples[0] * samples[1], "sampling a beam narrower than the pixels", limits.grid_points)
     parts_x = ((np.arange(samples[0]) + 0.5) / samples[0] - 0.5) * pitch[0]
     parts_y = ((np.arange(samples[1]) + 0.5) / samples[1] - 0.5) * pitch[1]
     irradiance = np.zeros(phase.shape)
@@ -961,22 +954,23 @@ def _replicas(light_dir: tuple[float, float], pitch: tuple[float, float], wavele
             np.arange(math.floor((-1.0 - beta0) / gy) - 1, math.ceil((1.0 - beta0) / gy) + 1))
 
 
-def _zone_samples(evaluations: int) -> int:
+def _zone_samples(evaluations: int, limits: ModulatorFieldLimits) -> int:
     """The samples per lattice period and axis for weights of ``evaluations`` envelope evaluations per sample: the largest power
-    of two within ``NORMALIZATION_ZONE_BUDGET``, between the least and the most. The light and the lattice alone set it, never
+    of two within ``work_limits.zone_evaluations``, between the least and the most. The light and the lattice alone set it, never
     the pattern: every field of a beam is integrated by one quadrature."""
 
     zone = NORMALIZATION_ZONE_SAMPLES_MIN
-    while zone < NORMALIZATION_ZONE_SAMPLES_MAX and 4 * zone * zone * evaluations <= NORMALIZATION_ZONE_BUDGET:
+    while 2 * zone <= limits.zone_samples and 4 * zone * zone * evaluations <= limits.zone_evaluations:
         zone *= 2
     return zone
 
 
 #: The sampling settings the weights depend on beside their arguments (``_SharedWeights``' keys).
-_WEIGHT_SETTINGS = (_zone_samples, NORMALIZATION_ZONE_SAMPLES_MIN, NORMALIZATION_ZONE_SAMPLES_MAX, NORMALIZATION_ZONE_BUDGET)
+_WEIGHT_SETTINGS = (_zone_samples, NORMALIZATION_ZONE_SAMPLES_MIN)
 
 
-def _lattice_plan(light_dir: tuple[float, float], pitch: tuple[float, float], wavelength: float) -> tuple[Array, Array, NDArray[np.bool_], int]:
+def _lattice_plan(light_dir: tuple[float, float], pitch: tuple[float, float], wavelength: float,
+                  limits: ModulatorFieldLimits = ModulatorFieldLimits()) -> tuple[Array, Array, NDArray[np.bool_], int]:
     """The lattice replicas along x and y that reach the propagating directions (``_replicas``), the cells of them whose
     directions nearest the normal propagate (``[y replica][x replica]``) and the weights' samples per lattice period and
     axis (``_zone_samples``) under the light ``light_dir``."""
@@ -987,7 +981,7 @@ def _lattice_plan(light_dir: tuple[float, float], pitch: tuple[float, float], wa
     near_x = np.maximum(np.maximum(alpha0 + gx * mx, -(alpha0 + gx * (mx + 1))), 0.0)
     near_y = np.maximum(np.maximum(beta0 + gy * my, -(beta0 + gy * (my + 1))), 0.0)
     inside = near_x[None, :] ** 2 + near_y[:, None] ** 2 < 1.0
-    return mx, my, inside, _zone_samples(int(np.count_nonzero(inside)))
+    return mx, my, inside, _zone_samples(int(np.count_nonzero(inside)), limits)
 
 
 #: A pair of envelopes as the normalization weights see it (``_envelope_pair``): along x the two (centre, moment) and along
@@ -1263,7 +1257,7 @@ def _propagating_terms(states: list[_State], light_dir: tuple[float, float], dev
 
     rows, columns = states[0].values.shape
     light = (light_dir, device.pitch_mm, aperture, wavelength)
-    zone = _lattice_plan(light_dir, device.pitch_mm, wavelength)[3]
+    zone = _lattice_plan(light_dir, device.pitch_mm, wavelength, device.limits)[3]
     scale = (wavelength / device.pitch_mm[0]) * (wavelength / device.pitch_mm[1]) * (aperture[0] * aperture[1] / wavelength) ** 2
     powers = [_state_power(s, aperture) / scale for s in states]
     reference = math.fsum(powers)
@@ -1462,7 +1456,7 @@ def _fine_values(states: list[_State], sub: _Sub, order: tuple[int, int] | None 
 
 def _subpixel_weights(light_dir: tuple[float, float], pitch: tuple[float, float], aperture: tuple[float, float], wavelength: float,
                       oversampling: tuple[int, int], k: float, orders: tuple[tuple[int, int], tuple[int, int]] = ((0, 0), (0, 0)),
-                      shape: tuple[int, int] | None = None) -> tuple[CArray | _Gathered, ...]:
+                      shape: tuple[int, int] | None = None, limits: ModulatorFieldLimits = ModulatorFieldLimits()) -> tuple[CArray | _Gathered, ...]:
     """The weights of ``_subpixel_propagating_total`` for each offset ``(d_i, d_j)`` between two samples of a pixel, ``[d_i + s_y -
     1, d_j + s_x - 1]``: the obliquity-weighted product of the sample envelopes of the aperture moments ``orders``, ``E_i
     conj(E_j)`` (``E_s^2`` for the zeroth), times the offset's phase, summed over every lattice replica and sampled at
@@ -1475,7 +1469,7 @@ def _subpixel_weights(light_dir: tuple[float, float], pitch: tuple[float, float]
     ax, ay = aperture
     mx, my = _replicas(light_dir, pitch, wavelength)
     columns_apart, rows_apart = np.arange(-(sx - 1), sx), np.arange(-(sy - 1), sy)
-    zone = _zone_samples(my.size * columns_apart.size * (mx.size + rows_apart.size))
+    zone = _zone_samples(my.size * columns_apart.size * (mx.size + rows_apart.size), limits)
     zeroth = orders == ((0, 0), (0, 0))
     alpha = alpha0 + (np.arange(zone) * (gx / zone))[:, None] + gx * mx
     beta = beta0 + (np.arange(zone) * (gy / zone))[:, None] + gy * my
@@ -1533,7 +1527,7 @@ def _subpixel_propagating_total(states: list[_State], light_dir: tuple[float, fl
     for (first_order, second_order, di, dj), spectrum in cross.items():
         pair = (first_order, second_order)
         weights = device.weights.of(_subpixel_weights, (light_dir, device.pitch_mm, sub.aperture, wavelength), sub.oversampling, k, pair,
-                                    (rows, columns))
+                                    (rows, columns), device.limits)
         total += _lag_sums(np.fft.ifft2(spectrum), [level.at(di + sy - 1, dj + sx - 1) for level in weights], (rows, columns))
     prefactor = ax * ay / wavelength
     return total.real * (gx * gy * prefactor * prefactor)
@@ -1588,7 +1582,7 @@ def _lights(beams: list[IncidentBeam], device: _Device, pattern: float | NDArray
                                          device.on_tilt_deg, device.off_tilt_deg)  # type: ignore[arg-type]
     lights = []
     for beam, d, a1, a2 in frames:
-        g, orders, at_centres, samples, radius_pitches, omitted = _incident(beam, d, a1, a2, xs, ys, k, sample_pitch, aperture)
+        g, orders, at_centres, samples, radius_pitches, omitted = _incident(beam, d, a1, a2, xs, ys, k, sample_pitch, aperture, device.limits)
         if sub is not None:  # (the domain is stated in pixel pitches)
             radius_pitches = (radius_pitches[0] / sub.oversampling[0], radius_pitches[1] / sub.oversampling[1])
         # (g: the field's aperture moments, [moment][rows][columns]; the pixel-sampled power on the array, and each pixel's mean
@@ -1707,10 +1701,6 @@ KAPPA_RANK_FLOOR = 512.0 * float(np.finfo(np.float64).eps)
 #: How far, relative to the largest value it can take, a summed power's interval over the polarizations of a beam through a
 #: coupling matrix may exceed that power's exact extremes (``_polarization_extremes``); it never falls inside them.
 POLARIZATION_BOUND_RTOL = 1e-8
-#: The most sphere cells ``_polarization_extremes`` bounds at once (the quarters of those whose bounds reach furthest), and the
-#: most rounds of them: past the last it keeps the bound it holds (still an enclosure, only less tight).
-POLARIZATION_BOUND_MAX_CELLS = 4096
-POLARIZATION_BOUND_MAX_ROUNDS = 40
 #: The cells ``_polarization_extremes`` starts from: rows in the polar angle by columns in the azimuth of the Stokes sphere.
 POLARIZATION_BOUND_START_CELLS = (8, 16)
 
@@ -2112,7 +2102,7 @@ def _share_on_caps(terms: list[tuple[_Ratio, Array]], centres: Array, radius: Ar
     return value + value_low, value + value_high, low - rest + extra_low, high + rest + extra_high
 
 
-def _polarization_extremes(terms: list[tuple[_Ratio, Array]]) -> tuple[float, float]:
+def _polarization_extremes(terms: list[tuple[_Ratio, Array]], limits: ModulatorFieldLimits = ModulatorFieldLimits()) -> tuple[float, float]:
     """The least and the most over every unit polarization (Stokes ``s`` on the sphere) of ``v(s) = sum_o kappa_o(s) Q_o(s)``,
     the share an LCOS beam through a coupling matrix puts into a summed power: each output ``o`` with its normalization
     ``kappa_o`` (``_Ratio``) and its summed form ``Q_o`` (``_stokes``, non-negative). An enclosure: with ``kappa_o`` between its
@@ -2141,10 +2131,10 @@ def _polarization_extremes(terms: list[tuple[_Ratio, Array]]) -> tuple[float, fl
     # (the search takes a moving output with its own bounds on each cell, so it only adds the rounding widenings)
     fixed = math.fsum(r.residual.bound(q, r.delivered) for r, q in terms if r.residual is not None and not r.residual.moves)
     tolerance = POLARIZATION_BOUND_RTOL * scale
-    return (max(least - widen, _search(terms, -1.0, tolerance) - fixed), min(most + widen, _search(terms, 1.0, tolerance) + fixed))
+    return (max(least - widen, _search(terms, -1.0, tolerance, limits) - fixed), min(most + widen, _search(terms, 1.0, tolerance, limits) + fixed))
 
 
-def _search(terms: list[tuple[_Ratio, Array]], sign: float, tolerance: float) -> float:
+def _search(terms: list[tuple[_Ratio, Array]], sign: float, tolerance: float, limits: ModulatorFieldLimits) -> float:
     """The most of ``v`` (``sign`` 1) or the least (``sign`` -1) over the sphere, from above / below (``_polarization_extremes``)."""
 
     rows, columns = POLARIZATION_BOUND_START_CELLS
@@ -2153,7 +2143,7 @@ def _search(terms: list[tuple[_Ratio, Array]], sign: float, tolerance: float) ->
     d_theta, d_phi = np.full(theta.size, math.pi / rows), np.full(theta.size, math.tau / columns)
     best = reached = -math.inf  # (reached: the most any cell done with may hold)
     open_cells = np.empty((5, 0))  # (theta, phi, d_theta, d_phi and the bound of every cell still to refine)
-    for _round in range(POLARIZATION_BOUND_MAX_ROUNDS):
+    for _round in range(limits.polarization_rounds):
         mid_t, mid_p = theta + 0.5 * d_theta, phi + 0.5 * d_phi
         sin_t = np.sin(mid_t)
         centres = np.stack([np.cos(mid_t), sin_t * np.cos(mid_p), sin_t * np.sin(mid_p)], axis=1)
@@ -2170,7 +2160,7 @@ def _search(terms: list[tuple[_Ratio, Array]], sign: float, tolerance: float) ->
         if open_cells.shape[1] == 0:
             return sign * reached
         order = np.argsort(-open_cells[4], kind="stable")
-        chosen, open_cells = open_cells[:, order[:POLARIZATION_BOUND_MAX_CELLS // 4]], open_cells[:, order[POLARIZATION_BOUND_MAX_CELLS // 4:]]
+        chosen, open_cells = open_cells[:, order[:limits.polarization_cells // 4]], open_cells[:, order[limits.polarization_cells // 4:]]
         theta, phi, d_theta, d_phi, bounds = chosen[0], chosen[1], 0.5 * chosen[2], 0.5 * chosen[3], chosen[4]
         theta = np.concatenate([theta, theta + d_theta, theta, theta + d_theta])
         phi = np.concatenate([phi, phi, phi + d_phi, phi + d_phi])
@@ -2316,6 +2306,7 @@ class _Spread:
     diff: Array | None = None
     mean: Array | None = None
     outputs: list[tuple[_Ratio, tuple[Array, Array, CArray]]] = field(default_factory=list)
+    limits: ModulatorFieldLimits = field(default_factory=ModulatorFieldLimits)
 
     def interval(self, select: Any = None, scale: float = 1.0) -> tuple[float, float]:
         """How far below and above its estimate the sum over ``select`` (all of the grid when ``None``; a cell's index) can lie
@@ -2331,14 +2322,14 @@ class _Spread:
         mean = float(summed(self.mean))
         if not self.outputs:
             return 0.0, 0.0
-        least, most = _polarization_extremes([(ratio, _stokes(*(summed(v) for v in form))) for ratio, form in self.outputs])
+        least, most = _polarization_extremes([(ratio, _stokes(*(summed(v) for v in form))) for ratio, form in self.outputs], self.limits)
         return max(mean - least, 0.0), max(most - mean, 0.0)
 
     def binned(self, fold: Any) -> _Spread:
         """Every density through ``fold`` (a sum into cells)."""
 
         return _Spread(None if self.diff is None else fold(self.diff), None if self.mean is None else fold(self.mean),
-                       [(ratio, (fold(form[0]), fold(form[1]), fold(form[2]))) for ratio, form in self.outputs])
+                       [(ratio, (fold(form[0]), fold(form[1]), fold(form[2]))) for ratio, form in self.outputs], self.limits)
 
 
 def _maps(lights: list[_Light], alpha: Array, beta: Array, device: _Device, wavelength: float, k: float, x: Array, y: Array,
@@ -2370,7 +2361,7 @@ def _maps(lights: list[_Light], alpha: Array, beta: Array, device: _Device, wave
         coupled = light.ratios is not None and any(f.name in ("field_ab", "field_ba") for f in light.fields)
         far: dict[str, CArray] = {}  # (coupled: each half's far field, without its normalization, for the output forms)
         if light.open_split:
-            spreads.append(_Spread(mean=np.zeros((beta.size, alpha.size))) if coupled else _Spread(np.zeros((beta.size, alpha.size))))
+            spreads.append(_Spread(mean=np.zeros((beta.size, alpha.size)), limits=device.limits) if coupled else _Spread(np.zeros((beta.size, alpha.size))))
         for field_index, f in enumerate(light.fields):
             total = np.zeros((beta.size, alpha.size), dtype=np.complex128)
             if sub is not None and factors is None:  # (every sample shares its envelope: one transform over the sample positions per moment)
@@ -2522,10 +2513,9 @@ def _pair(value: Any) -> tuple[Any, Any]:
     return (value[0], value[1]) if isinstance(value, tuple) else (value, value)
 
 
-def _check_points(count: int, what: str, limit: int = MAX_GRID_POINTS) -> None:
+def _check_points(count: int, what: str, limit: int, key: str = "grid_points") -> None:
     if count > limit:
-        raise ModulatorFieldError(GRID_TOO_LARGE, f"{what} needs {count} direction bins, more than {limit}: narrow the "
-                                                  "beam or the region it reaches, or ask for fewer orders")
+        raise ModulatorFieldError(GRID_TOO_LARGE, f"{what} needs {count} samples, more than {limit}. Reduce sampling or raise work_limits.{key}")
 
 
 def _sine(alpha: Array, beta: Array) -> float:
@@ -2600,15 +2590,15 @@ def _orders(output: OrdersOutputV1, lights: list[_Light], reference: _Light, ctx
                      for pixels, period in ((roi.columns, period_x), (roi.rows, period_y)))
 
     per_x, per_y = samples(ORDER_PERIOD_SAMPLES)
-    if cells_x * per_x * cells_y * per_y > ORDER_FINE_POINTS:  # (a large table: the pixels' own resolution)
+    if cells_x * per_x * cells_y * per_y > device.limits.order_fine_points:  # (a large table: the pixels' own resolution)
         per_x, per_y = samples(1)
     points = cells_x * per_x * cells_y * per_y
-    _check_points(points, "the order table", ORDER_TABLE_MAX_POINTS)
+    _check_points(points, "the order table", device.limits.order_table_points, "order_table_points")
     sa = (np.arange(cells_x * per_x) + 0.5) * (step_x / per_x) - (max_p + 0.5) * step_x
     sb = (np.arange(cells_y * per_y) + 0.5) * (step_y / per_y) - (max_q + 0.5) * step_y
     alpha0, beta0 = float(reference.direction[0]), float(reference.direction[1])
     measure = (step_x / per_x) * (step_y / per_y)
-    if points <= MAX_GRID_POINTS:
+    if points <= device.limits.grid_points:
         density, _, spreads = _maps(lights, alpha0 + sa, beta0 + sb, device, wavelength, ctx["k"], ctx["x"], ctx["y"], False, ctx.get("sub"))
         cells = density.reshape(cells_y, per_y, cells_x, per_x).sum(axis=(1, 3)) * measure
         # (per beam of unknown polarization, the difference of its modulated and orthogonal powers in each cell)
@@ -2660,16 +2650,16 @@ def _add_spreads(held: list[_Spread], new: list[_Spread]) -> list[_Spread]:
         return new
     return [_Spread(None if a.diff is None else a.diff + b.diff, None if a.mean is None else a.mean + b.mean,  # type: ignore[operator]
                     [(ratio, tuple(x + y for x, y in zip(form, other)))  # type: ignore[misc]
-                     for (ratio, form), (_ratio_b, other) in zip(a.outputs, b.outputs)]) for a, b in zip(held, new)]
+                     for (ratio, form), (_ratio_b, other) in zip(a.outputs, b.outputs)], a.limits) for a, b in zip(held, new)]
 
 
 def _order_cells(lights: list[_Light], grid: tuple[Array, Array], period: tuple[int, int], per: tuple[int, int], shape: tuple[int, int],
                  ctx: dict[str, Any]) -> tuple[Array, list[_Spread]]:
     """The summed densities (not yet times the bin measure) of the order cells ``shape`` ``[cells_y][cells_x]`` on ``grid`` (the
     table's direction cosines along alpha and beta, ``per`` samples per cell) and the cells' spreads, for a table of more bins
-    than one evaluation holds (``MAX_GRID_POINTS``). ``period`` cells are one lattice period ``lambda / pitch`` along each axis:
+    than one evaluation holds (``work_limits.grid_points``). ``period`` cells are one lattice period ``lambda / pitch`` along each axis:
     the table is taken one period at a time, the array factors of each beam on the first period (in strips of rows within
-    ``MAX_GRID_POINTS`` for all of them, ``_maps``' ``factors``) and every other period as a shift of it. The bins and their
+    ``work_limits.grid_points`` for all of them, ``_maps``' ``factors``) and every other period as a shift of it. The bins and their
     sums are those of the table taken at once."""
 
     device: _Device = ctx["device"]
@@ -2679,7 +2669,7 @@ def _order_cells(lights: list[_Light], grid: tuple[Array, Array], period: tuple[
     block_x, block_y = min(period_x, cells_x) * per_x, min(period_y, cells_y) * per_y  # (samples in one period)
     blocks_x, blocks_y = math.ceil(cells_x / period_x), math.ceil(cells_y / period_y)
     held = sum(len(f.states) for light in lights for f in light.fields)  # (array factors kept per strip)
-    strip = max(1, MAX_GRID_POINTS // (block_x * max(held, 1)))
+    strip = max(1, device.limits.grid_points // (block_x * max(held, 1)))
     cells = np.zeros(shape)
     spreads: list[_Spread] = []
     for r0 in range(0, block_y, strip):
@@ -2740,7 +2730,7 @@ def _collection(output: CollectionOutputV1, plane: CollectionPlane | None, light
         b_lo = float(np.min(directions[:, 1])) - COLLECTION_MARGIN_BINS * step_b
         b_hi = float(np.max(directions[:, 1])) + COLLECTION_MARGIN_BINS * step_b
         n_a, n_b = math.ceil((a_hi - a_lo) / step_a), math.ceil((b_hi - b_lo) / step_b)
-        _check_points(n_a * n_b, "the collection grid")
+        _check_points(n_a * n_b, "the collection grid", device.limits.grid_points)
         alpha = a_lo + (np.arange(n_a) + 0.5) * step_a
         beta = b_lo + (np.arange(n_b) + 0.5) * step_b
         gamma = np.sqrt(np.maximum(1.0 - (alpha * alpha)[None, :] - (beta * beta)[:, None], 0.0))
@@ -3000,7 +2990,7 @@ def modulator_field(device: ModulatorModelV1 | ModulatorInteraction | ModulatorG
     (module docstring, step 7). Raises ``ModulatorFieldError`` when no field can be built."""
 
     req = parse_request(request)
-    dev = device_of(device)
+    dev = replace(device_of(device), limits=req.limits)
     content = _content(content, dev)
     wavelength_nm, chosen = _select(list(beams), req.wavelength_nm)
     response = None

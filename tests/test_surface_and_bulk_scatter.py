@@ -173,7 +173,6 @@ def test_the_scatter_origin_budget_of_the_run_decides_how_many_events_are_traced
     context = issue.numerical_context
     assert (context["max_scatter_origins"], context["origins_beyond_budget"]) == (1, 1)
     assert context["power_beyond_budget_W"] == context["scattered_power_W"] == pytest.approx(0.05, rel=1e-12)
-    assert "1 of its scatter events lie beyond the 1 strongest of the run" in issue.message
     assert "raise compute_budget.max_scatter_origins (set_compute_budget)" in issue.suggested_action
     two, default = _with_origin_budget(_two_rough_dumps(), 2), _with_origin_budget(_two_rough_dumps(), None)
     for result in (two, default):

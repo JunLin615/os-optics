@@ -148,34 +148,32 @@ def response_shares(g: GratingG, wavelength_nm: float, *, from_pos: bool, incide
     r = g.response
     if r is None:
         if known_power:
-            report_unavailable("NO_RESPONSE", "it states no order response", "state the grating's response per wavelength, "
+            report_unavailable("NO_RESPONSE", "the grating has no order response", "state the grating's response per wavelength, "
                                "angle of incidence and order to obtain the order powers")
         return GratingShares()
     if not g.reflection and from_pos:
         if known_power:
-            report_unavailable("OTHER_SIDE", "its response holds for light travelling along its local +Z, and this light travels "
-                               "against it", "state the measured response for this side")
+            report_unavailable("OTHER_SIDE", "the response covers only incidence from the other side", "state the measured response for this side")
         return GratingShares()
     if not conical <= r.max_conical_angle_deg + AOI_MATCH_DEG:
         if known_power:
-            report_unavailable("CONICAL", f"the chief ray arrives {conical:.6g} deg from the plane perpendicular to the grooves, and "
-                               f"its response holds up to {r.max_conical_angle_deg:g} deg",
+            report_unavailable("CONICAL", "the conical angle exceeds the response limit",
                                "state the conical angle the response holds for (max_conical_angle_deg)")
         return GratingShares()
     reading = r.at(wavelength_nm, incidence)
     if reading is None:
         if known_power:
-            report_unavailable("OUT_OF_DOMAIN", f"at {incidence:.6g} deg it lies outside the response, stated for {r.domain_text()}",
+            report_unavailable("OUT_OF_DOMAIN", "the angle or wavelength lies outside the response table",
                                "state the response at this wavelength and angle")
         return GratingShares()
     if r.normalization == "relative":
         if known_power:
-            report_unavailable("RELATIVE", "its response is relative, not a fraction of the incident power",
+            report_unavailable("RELATIVE", "the response gives relative efficiencies",
                                "state an absolute response to obtain the order powers")
         return GratingShares(relative=dict(reading.efficiency_te))
     if r.polarization_basis == "unpolarized":
         if known_power:
-            report_unavailable("UNPOLARIZED", "its response states the mean of TE and TM, and the traced beam is fully polarized",
+            report_unavailable("UNPOLARIZED", "the response gives only the TE and TM mean for a polarized beam",
                                "state the TE and TM response (equal, where the response does not depend on the polarization)")
         return GratingShares(
             bounds={m: min(1.0, 2.0 * v) for m, v in reading.efficiency_te.items()},
@@ -318,7 +316,7 @@ class GratingInteractions:
         followed = tuple(m for m in g.orders if m in propagating) if g.all_propagating else g.orders
         shares = response_shares(
             g, pk.wavelength_nm, from_pos=from_pos, incidence=incidence, conical=conical, j_s=j_s, j_p=j_p,
-            known_power=known, report_unavailable=partial(self.grating_issue, pk, surf, power),
+            known_power=known, report_unavailable=partial(self.grating_issue, pk, surf, power, g, incidence, conical),
         )
         basis = "NONE" if g.response is None else g.response.data_kind.upper()
         rows: dict[int, dict[str, Any]] = {}
@@ -332,8 +330,8 @@ class GratingInteractions:
                     if key not in self.grating_reported:
                         self.grating_reported.add(key)
                         self.accounting.issue(make_issue(ErrorCode.GRATING_ORDER_NONPROPAGATING, Status.WARNING,
-                                               f"order {m:+d} of the grating {surf.surface_id} does not propagate at {pk.wavelength_nm!r} nm and "
-                                               f"{incidence:.6g} deg: its tangential wavevector exceeds the exit medium's, so it is not traced",
+                                               f"Order {m:+d} cannot propagate at {pk.wavelength_nm:g} nm and {incidence:.6g} deg "
+                                               "because its tangential wavevector exceeds the exit medium's wavenumber.",
                                                location=f"surface:{surf.surface_id}", path_id=pk.path_id, wavelength_nm=pk.wavelength_nm, order=m,
                                                incidence_deg=incidence))
                 continue
@@ -365,17 +363,25 @@ class GratingInteractions:
         pk.alive[:] = False
         return GRATING_ORDERS
 
-    def grating_issue(self, pk: _Packet, surf: SurfaceG, power: float, what: str, message: str, action: str) -> None:
+    def grating_issue(self, pk: _Packet, surf: SurfaceG, power: float, g: GratingG, incidence: float, conical: float,
+                      what: str, message: str, action: str) -> None:
         """Why a grating's order powers are not known at this wavelength, once per surface, wavelength and reason."""
         key = (surf.surface_id, pk.wavelength_nm, what)
         if key in self.grating_reported:
             return
         self.grating_reported.add(key)
-        self.accounting.issue(make_issue(ErrorCode.GRATING_RESPONSE_UNAVAILABLE, Status.UNKNOWN,
-                               f"{pk.wavelength_nm!r} nm light meets the grating {surf.surface_id}: {message}; the orders' directions are traced, "
-                               f"their powers are not known and together at most {power:.6g} W",
-                               location=f"surface:{surf.surface_id}", path_id=pk.path_id, wavelength_nm=pk.wavelength_nm, incident_power_W=power,
-                               reason=what, suggested_action=action))
+        context: dict[str, object] = {}
+        if g.response is not None:
+            if what == "CONICAL":
+                context.update(conical_angle_deg=conical, max_conical_angle_deg=g.response.max_conical_angle_deg)
+            if what == "OUT_OF_DOMAIN":
+                context.update(incidence_deg=incidence, response_wavelength_nm=g.response.wavelength_nm,
+                               response_incidence_deg=g.response.aoi_deg, interpolation=g.response.interpolation)
+        self.accounting.issue(make_issue(
+            ErrorCode.GRATING_RESPONSE_UNAVAILABLE, Status.UNKNOWN,
+            f"Order directions are traced at {pk.wavelength_nm:g} nm but power is unknown because {message}.",
+            location=f"surface:{surf.surface_id}", path_id=pk.path_id, wavelength_nm=pk.wavelength_nm,
+            incident_power_W=power, reason=what, suggested_action=action, **context))
 
     def record_orders(self, pk: _Packet, surf: SurfaceG, g: GratingG, rows: dict[int, dict[str, Any]], propagating: tuple[int, ...], followed: tuple[int, ...],
                        shares: GratingShares, power: float, incidence: float, conical: float, basis: str) -> None:

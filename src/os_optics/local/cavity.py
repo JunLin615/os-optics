@@ -202,7 +202,7 @@ etalon is marginal) and with it the injection quantities, and a tilted or offset
 Refused: a cavity shorter than ``MIN_LENGTH_WAVELENGTHS`` wavelengths (``CAVITY_TOO_SHORT``) and a detuning at or above the light's
 frequency.
 
-Execution. The analysis has no budget and no early stop: every document it returns has ``execution`` ``COMPLETED``. A quantity that is
+Execution. Request work_limits control refinement and input sizes. The analysis has no early stop: every document it returns has ``execution`` ``COMPLETED``. A quantity that is
 not known or outside the model says so in its own state, reason and message.
 """
 
@@ -216,6 +216,7 @@ from enum import StrEnum
 from typing import Any
 
 import numpy as np
+from pydantic import ValidationError
 
 from ..analysis import completed, document, settings_hash
 from ..config import DEFAULT_NUMERICAL_CONFIG, NumericalConfig
@@ -233,6 +234,7 @@ from ..contracts.analysis import (
 )
 from ..contracts.basis import Assumed, Omitted, ValueBasis, merge_bases
 from ..contracts.optics import CircularAperture, OpticalPath, RectangularAperture
+from ..contracts.result_limits import CavityWorkLimits
 from ..errors import ValidationIssue
 from ..errors.status import AssumedInput, OmittedPart, QuantityState, RequirementAssessment, ValueKind
 from ..math.exact_erf import erfc_float
@@ -246,7 +248,7 @@ from ..optics.materials.index import build_evaluator, law_material
 from ..optics.rays.tracer import BLOCKED_BACK, OBSERVATION_PREFIX
 from ..validation.scope import CAVITY_METRIC_UNITS, CAVITY_METRICS
 from .catalog import load_project
-from .cavity_build_up import (CHANNELS, MAX_MODE_ORDER, MAX_SCAN_POINTS, TARGET_KEYS, Coupler, judge, lg_fractions, mode_fractions, steady_state,
+from .cavity_build_up import (CHANNELS, TARGET_KEYS, Coupler, judge, lg_fractions, mode_fractions, steady_state,
                               sum_left, swept_extremes, unresolved_bounds, unresolved_fraction)
 from .cavity_screen import CLEAR_RADII, Disc, HalfPlanes, Section, Shape, is_clear, mode_content, open_share
 from .compile import AIR, VACUUM, CompiledElement, Matrix, _media, _multiply, in_air, reflecting_surface, surrounding_index
@@ -284,7 +286,7 @@ CAVITY_TOO_SHORT = CavityErrorCode.CAVITY_TOO_SHORT.value
 MIN_LENGTH_WAVELENGTHS = 10.0
 REQUEST_KEYS = frozenset({"components", "wavelength_nm", "axis", "reflectances", "transmittances", "round_trip_loss", "input_beam", "polarization",
                           "configuration_id",
-                          "injection", "targets", "aperture_over_mode_min", "coaxial_tolerance"})
+                          "injection", "targets", "aperture_over_mode_min", "coaxial_tolerance", "work_limits"})
 #: The eigen-polarizations of the cavity's crystals a request may choose (module docstring).
 POLARIZATIONS = ("ORDINARY", "EXTRAORDINARY")
 #: The polarizations a request may choose for a cavity whose tilted mirrors share one plane of incidence: perpendicular to that plane
@@ -451,9 +453,16 @@ class _Extra:
     injection: dict[str, Any] | None
     targets: tuple[dict[str, Any], ...]
     aperture_over_mode_min: float
+    work_limits: CavityWorkLimits
 
 
 def _extra_request(request: Mapping[str, Any], wavelength_nm: float) -> _Extra:
+    try:
+        limits = CavityWorkLimits.model_validate(request.get("work_limits", {}))
+    except ValidationError as exc:
+        error = exc.errors(include_url=False)[0]
+        location = ".".join(("work_limits", *map(str, error["loc"])))
+        raise _refuse(REQUEST_INVALID, f"{location}: {error['msg']}", location) from exc
     stated = request.get("transmittances") or {}
     if not isinstance(stated, Mapping):
         raise _refuse(REQUEST_INVALID, "transmittances is an object {instance_id: T}", "transmittances")
@@ -483,15 +492,15 @@ def _extra_request(request: Mapping[str, Any], wavelength_nm: float) -> _Extra:
             raise _refuse(REQUEST_INVALID, "injection states the detuning once: detuning_Hz (from the nearest TEM00 resonance), or length_offset_nm "
                           "(the cavity's length less the length of that resonance)", "injection")
         order = given.get("mode_order_max", DEFAULT_MODE_ORDER)
-        if isinstance(order, bool) or not isinstance(order, int) or not 0 <= order <= MAX_MODE_ORDER:
-            raise _refuse(REQUEST_INVALID, f"injection.mode_order_max is an integer from 0 to {MAX_MODE_ORDER}, not {order!r}", "injection.mode_order_max")
+        if isinstance(order, bool) or not isinstance(order, int) or not 0 <= order <= limits.mode_order_max:
+            raise _refuse(REQUEST_INVALID, f"injection.mode_order_max is an integer from 0 to {limits.mode_order_max} (work_limits.mode_order_max), not {order!r}", "injection.mode_order_max")
         scan = given.get("scan")
         if scan is not None:
             if not isinstance(scan, Mapping) or set(scan) != SCAN_KEYS:
                 raise _refuse(REQUEST_INVALID, f"injection.scan is an object with {sorted(SCAN_KEYS)}", "injection.scan")
             points = scan["points"]
-            if isinstance(points, bool) or not isinstance(points, int) or not 2 <= points <= MAX_SCAN_POINTS:
-                raise _refuse(REQUEST_INVALID, f"injection.scan.points is an integer from 2 to {MAX_SCAN_POINTS}, not {points!r}", "injection.scan.points")
+            if isinstance(points, bool) or not isinstance(points, int) or not 2 <= points <= limits.scan_points:
+                raise _refuse(REQUEST_INVALID, f"injection.scan.points is an integer from 2 to {limits.scan_points} (work_limits.scan_points), not {points!r}", "injection.scan.points")
             low, high = _signed(scan["from_Hz"], "injection.scan.from_Hz"), _signed(scan["to_Hz"], "injection.scan.to_Hz")
             if not high > low:
                 raise _refuse(REQUEST_INVALID, "injection.scan.to_Hz is above from_Hz", "injection.scan")
@@ -539,7 +548,7 @@ def _extra_request(request: Mapping[str, Any], wavelength_nm: float) -> _Extra:
         raise _refuse(REQUEST_INVALID, "targets repeats a target_id", "targets")
     ratio = request.get("aperture_over_mode_min")
     return _Extra(transmittances, round_trip_loss, injection, tuple(checked),
-                  APERTURE_OVER_MODE_MIN if ratio is None else _number(ratio, "aperture_over_mode_min"))
+                  APERTURE_OVER_MODE_MIN if ratio is None else _number(ratio, "aperture_over_mode_min"), limits)
 
 
 # ------------------------------------------------------------------------------------------------ matrices and modes
@@ -1031,7 +1040,7 @@ def cavity_analysis(project: Any, request: Any, *, catalog: Any = None, run_resu
         raise _cavity_refuse(CAVITY_TOO_SHORT, f"the cavity is {cavity_length:.6g} mm long, {cavity_length / wavelength_mm:.6g} wavelengths: the paraxial "
                              f"Gaussian eigenmode and the Airy resonances need at least {MIN_LENGTH_WAVELENGTHS:g} wavelengths", "components")
     source = None if more.injection is None or more.injection["source_id"] is None else _injected_source(project, more.injection["source_id"], layout,
-                                                                                                        wavelength_nm, wavelength_mm)
+                                                                                                        wavelength_nm, wavelength_mm, more.work_limits)
     q_input = None if input_beam is None else _input_q(input_beam, wavelength_mm)
     if source is not None:
         if q_input is not None:
@@ -1122,10 +1131,10 @@ def cavity_analysis(project: Any, request: Any, *, catalog: Any = None, run_resu
     if source is not None and source["screen"] is not None and mode_exists and all(modes[s]["q"] is not None for s in SECTIONS):
         assert more.injection is not None
         order = more.injection["mode_order_max"]
-        screened = _screen_content(source, modes, order, wavelength_mm)
+        screened = _screen_content(source, modes, order, wavelength_mm, more.work_limits)
         while screened is None and order > 0:  # (fewer orders need fewer nodes and clear an edge they would reach)
             order //= 2
-            screened = _screen_content(source, modes, order, wavelength_mm)
+            screened = _screen_content(source, modes, order, wavelength_mm, more.work_limits)
         if screened is None:
             unsupported = (CAVITY_SOURCE_UNSUPPORTED, "The analysis cannot resolve the beam's mode content behind the screen")
             source = {**source, "problem": unsupported}
@@ -1429,6 +1438,8 @@ def cavity_analysis(project: Any, request: Any, *, catalog: Any = None, run_resu
     if more.round_trip_loss is not None:
         settings["round_trip_loss"] = more.round_trip_loss
     # the limits and levels in force that a quantity's value_basis or a model's validity may name (their ``setting``): the Project's
+    if "work_limits" in request:
+        settings["work_limits"] = more.work_limits.model_dump()
     # numerical settings the analysis reads and the request's own limits
     settings["limits"] = {"gaussian_scope_divergence_rad": cfg.gaussian_scope_divergence_rad, "gaussian_max_w_over_radius": cfg.gaussian_max_w_over_radius,
                           "aperture_over_mode_min": aperture_min, "coaxial_tolerance.lateral_mm": tolerance.lateral_mm,
@@ -1654,7 +1665,8 @@ class _Screen:
     along_mm: float  # its plane, from the reference plane along the light (negative: before it)
     shapes: tuple[tuple[float, Shape], ...]
     share: float  # of the undisturbed beam's power in its open part (1.0 where that is not computed: the most it can be)
-    computed: bool  # every opening and plate is at least ``SCREEN_MIN_WAVELENGTHS`` wide, the limit of Kirchhoff's thin screen
+    computed: bool
+    over_budget: bool
     clear: bool  # of the undisturbed beam: it changes nothing (``cavity_screen.CLEAR_RADII``)
 
 
@@ -1673,7 +1685,7 @@ def _shape(aperture: Any, centre: tuple[float, float], u: tuple[float, float], v
 
 
 def _screens(layout: Any, first: _Placed, origin: Sequence[float], direction: Sequence[float], waist_mm: float, radii: tuple[float, float],
-             wavelength_mm: float) -> tuple[_Screen, ...]:
+             wavelength_mm: float, limits: CavityWorkLimits) -> tuple[_Screen, ...]:
     """The thin opaque screens normal to the beam between the source and the first mirror, in the order the light meets them: aperture
     stops (round or rectangular opening and plate, no sample) and the active areas of absorbing observation planes in the
     surrounding medium. Any other element on the way is left to the trace. ``radii``: the source's waist radii along the sections,
@@ -1732,8 +1744,10 @@ def _screens(layout: Any, first: _Placed, origin: Sequence[float], direction: Se
                 shapes.append((-sign, Disc(disc.cx, disc.cy, obstruction)))
                 smallest = min(smallest, obstruction)
         at_plane = tuple(_radius(complex(along - waist_mm, math.pi * w * w / wavelength_mm), wavelength_mm) for w in radii)
-        share = open_share(shapes, at_plane) if smallest >= SCREEN_MIN_WAVELENGTHS * wavelength_mm else None
-        screens.append(_Screen(surface_id, along, tuple(shapes), 1.0 if share is None else share, share is not None, is_clear(shapes, at_plane)))
+        too_small = smallest < SCREEN_MIN_WAVELENGTHS * wavelength_mm
+        share = None if too_small else open_share(shapes, at_plane, limits)
+        screens.append(_Screen(surface_id, along, tuple(shapes), 1.0 if share is None else share, share is not None,
+                               not too_small and share is None, is_clear(shapes, at_plane)))
     return tuple(sorted(screens, key=lambda screen: (screen.along_mm, screen.surface_id)))
 
 
@@ -1823,7 +1837,7 @@ def _traced_cut(layout: Any, source_id: str, first: _Placed, emitted: float, tra
 
 
 def _screen_content(source: Mapping[str, Any], modes: Mapping[str, Mapping[str, Any]], order: int,
-                    wavelength_mm: float) -> tuple[list[tuple[int, int, float]], int] | None:
+                    wavelength_mm: float, limits: CavityWorkLimits) -> tuple[list[tuple[int, int, float]], int] | None:
     """The mode fractions up to ``order`` of the source's light behind the screen that cuts it (``cavity_screen.mode_content``), with
     the order; ``None`` where it is not decomposed. A further screen between that one and the first mirror, clear of the source's beam, must
     also be clear of the modes (``cavity_screen.is_clear`` at the order's classical radius)."""
@@ -1844,7 +1858,7 @@ def _screen_content(source: Mapping[str, Any], modes: Mapping[str, Mapping[str, 
     for radii, other in zip(behind, source["screens_behind"]):
         if not is_clear(other.shapes, (radii[0], radii[1])):
             return None
-    content = mode_content(screen.shapes, (sections[0], sections[1]), (etas[0], etas[1]), order, screen.share)
+    content = mode_content(screen.shapes, (sections[0], sections[1]), (etas[0], etas[1]), order, screen.share, limits)
     return None if content is None else (content, order)
 
 
@@ -1994,7 +2008,7 @@ def _traced_arrival(layout: Any, source_id: str, first: _Placed, emitted: float,
         ((at_most, taken) if arrives and not found and at_most is not None else None)
 
 
-def _injected_source(project: Any, source_id: str, layout: Any, wavelength_nm: float, wavelength_mm: float) -> dict[str, Any]:
+def _injected_source(project: Any, source_id: str, layout: Any, wavelength_nm: float, wavelength_mm: float, limits: CavityWorkLimits) -> dict[str, Any]:
     """The Project's source that feeds the cavity through its first mirror (module docstring): its arriving power, linewidth, kind, beam
     at the reference plane (``q`` per section) and polarization in the section frame, its light traced to the mirror.
 
@@ -2061,7 +2075,7 @@ def _injected_source(project: Any, source_id: str, layout: Any, wavelength_nm: f
             problems.append("The astigmatic beam axes differ from the cavity section axes")
     emitted = float(model.power_w)
     cfg = layout.lowered.request.configuration.numerical
-    screens = _screens(layout, first, origin, direction, waist_z, radii, wavelength_mm) if m2 <= 1.0 and not problems else ()
+    screens = _screens(layout, first, origin, direction, waist_z, radii, wavelength_mm, limits) if m2 <= 1.0 and not problems else ()
     names = [screen.surface_id for screen in screens]
     before = {s: complex(-waist_z, math.pi * w * w / wavelength_mm) for s, w in zip(SECTIONS, radii)}  # (q along the axis, 0 at the reference plane)
     # (a mirror whose edge the undisturbed beam reaches would take light from the trace that the screen has already taken)
@@ -2092,7 +2106,12 @@ def _injected_source(project: Any, source_id: str, layout: Any, wavelength_nm: f
             arriving, partly = None, True
             arrival["cutting_surfaces"] = [s.surface_id for s in cutting]
             if on_the_way is None:
-                on_the_way = "The input screens cut the beam outside the range of the diffraction model"
+                over_budget = [s.surface_id for s in cutting if s.over_budget]
+                if over_budget:
+                    on_the_way = "The input screen quadrature exceeds the node budget"
+                    arrival.update(screen_nodes=limits.screen_nodes, screen_nodes_exceeded=over_budget)
+                else:
+                    on_the_way = "The input screens cut the beam outside the range of the diffraction model"
                 arrival.update(screen_min_wavelengths=SCREEN_MIN_WAVELENGTHS, reaches_mirror_edge=reaches_edge,
                                openings_resolved=all(s.computed for s in cutting))
         elif (arriving is not None or bounded is not None) and (obstacles := _opaque_on_the_way(layout, first, origin)):
@@ -2243,7 +2262,9 @@ def _order_limit(ctx: _Context) -> tuple[int, str]:
             ratio = widest[item.instance_id] / abs(float(Decimal(surface.radius_mm)))
             limits.append(((cfg.gaussian_max_w_over_radius / ratio) ** 2 - 1.0, f"the mode radius over the radius of curvature of {item.instance_id!r}"))
     value, what = min(limits, key=lambda pair: pair[0])
-    return (-1 if value < 0.0 else int(min(value, float(MAX_MODE_ORDER)))), what
+    if value >= ctx.extra.work_limits.mode_order_max + 1:
+        return ctx.extra.work_limits.mode_order_max, "work_limits.mode_order_max"
+    return (-1 if value < 0.0 else int(value)), what
 
 
 def _arriving_least(ctx: _Context, power: float) -> float:
@@ -2652,7 +2673,7 @@ def _inject(ctx: _Context, out: _Quantities) -> tuple[dict[str, Any], tuple[Vali
         q_in = ctx.q_input
         etas = (_overlap_1d(q_in["X"], ctx.modes["X"]["q"]), _overlap_1d(q_in["Y"], ctx.modes["Y"]["q"]))
         content = mode_fractions(etas[0], etas[1], resolved_order) if resolved_order >= 0 else []
-        unresolved = unresolved_fraction(etas[0], etas[1], resolved_order)
+        unresolved = unresolved_fraction(etas[0], etas[1], resolved_order, ctx.extra.work_limits)
     else:
         content, unresolved = [], 1.0
     higher = sum_left([f for m, n, f in content if m + n > 0])
@@ -2735,7 +2756,7 @@ def _inject(ctx: _Context, out: _Quantities) -> tuple[dict[str, Any], tuple[Vali
         powers = [f * followed for _m, _n, f in content]
         shifts = [m * theta_x + n * theta_y for m, n, _f in content]
         for key in keys:
-            low[key], high[key] = swept_extremes(coupler, powers, shifts, key)
+            low[key], high[key] = swept_extremes(coupler, powers, shifts, key, ctx.extra.work_limits)
         if not spectral:
             at_resonance = _channels(coupler, content, followed, 0.0, theta_x, theta_y)
             record["at_tem00_resonance"] = {**{key: sum_left([state[key] for state in at_resonance]) for key in CHANNELS},

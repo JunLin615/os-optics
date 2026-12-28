@@ -149,8 +149,8 @@ def lit_reach_issues(targets: Sequence[Target], results: Sequence[TargetResult],
         total = correctly_rounded_sum(kinds.values())
         out.extend(make_issue(
             ErrorCode.INCOMPLETE_TRACE, Status.UNKNOWN,
-            f"Up to {total:.4g} W of additional light may reach the plane, leaving the power requirement undecided.",
-            location=f"target:{t.target_id}", observation_id=oid, untraced_power_W=total,
+            f"Up to {total:.4g} W of untraced light can reach the plane alongside the traced beams, "
+            "leaving the power requirement undecided.", location=f"target:{t.target_id}", observation_id=oid, untraced_power_W=total,
             untraced_causes=list(causes), untraced_light=sorted(kinds),
-            suggested_action="trace the reflection or transmission involved") for t in undecided)
+            suggested_action="Inspect untraced_light and untraced_power_W for the affected observation.") for t in undecided)
     return out

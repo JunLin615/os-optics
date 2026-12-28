@@ -585,7 +585,7 @@ def _lower_surface(owner: str, surf: co.OpticalSurface, pose: Pose, cfg: Numeric
             u_len = math.sqrt(float(dot(u_raw, u_raw)))
             tilt = math.asin(min(1.0, abs(float(dot(u_raw, normal))) / u_len)) if u_len > 0.0 else 0.0
             if tilt > cfg.unit_vector_tol and notices is not None:
-                notices.append(_u_axis_notice(surf, tilt, cfg, loc, "aperture_u_axis", "The aperture's u direction"))
+                notices.append(_u_axis_notice(tilt, cfg, loc, "aperture_u_axis"))
             u_axis = u[0]
             v_axis = np.cross(normal, u_axis)
         else:
@@ -755,17 +755,15 @@ def _lower_freeform(surf: co.SagSurface, ap: ApertureG, cfg: NumericalConfig, lo
                      getattr(shape, "normalization_radius_mm", None), float(sag_value(form, 0.0, 0.0)[0]) + 0.0, aperture_reach=reach)
 
 
-def _u_axis_notice(surf: co.SagSurface | co.PlaneSurface, tilt_rad: float, cfg: NumericalConfig, loc: str,
-                   field: str = "u_axis", what: str = "The profile's u direction"):
+def _u_axis_notice(tilt_rad: float, cfg: NumericalConfig, loc: str, field: str = "u_axis"):
     """The notice (``U_AXIS_PROJECTED``, NOT_APPLICABLE) for a surface whose stated in-plane axis (a sag surface's
     ``u_axis``, a plane's ``aperture_u_axis``) lies ``tilt_rad`` out of the surface plane: the direction used is the axis'
     projection onto the plane, the tilt removed."""
     degrees = math.degrees(tilt_rad)
     return make_issue(
         ErrorCode.U_AXIS_PROJECTED, Status.NOT_APPLICABLE,
-        f"surface {surf.surface_id}: {field} lies {degrees:.6g} deg out of the surface plane. {what} is its "
-        "projection onto that plane.",
-        location=loc, suggested_action=f"state {field} perpendicular to the surface normal",
+        f"The engine projected {field} onto the surface plane, removing a tilt of {degrees:.6g} deg.",
+        location=loc,
         axis_field=field, tilt_deg=degrees, tolerance_rad=cfg.unit_vector_tol)
 
 
@@ -783,7 +781,7 @@ def _lower_sag(owner: str, surf: co.SagSurface, pose: Pose, cfg: NumericalConfig
                                reason="PROFILE_AXIS_PARALLEL")
     tilt = math.asin(min(1.0, abs(float(dot(u_raw, normal)))))
     if tilt > cfg.unit_vector_tol and notices is not None:
-        notices.append(_u_axis_notice(surf, tilt, cfg, loc))
+        notices.append(_u_axis_notice(tilt, cfg, loc))
     u_axis = u[0]
     v_axis = np.cross(normal, u_axis)
     ap, outline = _with_holes(_lower_aperture(surf.aperture), _lower_outline(surf.mount_outline), surf.mount_margin_mm, surf.holes,
@@ -900,17 +898,15 @@ def _lower_pattern(spec: ExtendedEmitter, cfg: NumericalConfig, library: Materia
     if worst_step > MAX_PHASE_STEP_RAD:
         return replace(pattern, out_of_scope=make_issue(
             ErrorCode.SOURCE_FIELD_UNDERSAMPLED, Status.OUT_OF_MODEL_SCOPE,
-            f"source {spec.source_id}: the field's phase changes by {worst_step:.4g} rad between neighbouring lit grid points"
-            + (f" (realization {where})" if pattern.realizations > 1 else "")
-            + f"; its rays need at most {MAX_PHASE_STEP_RAD:.4g} rad (four grid points per 2 pi of phase), so this source is not traced",
+            f"The source was not traced because the largest phase step between adjacent lit grid points "
+            f"was {worst_step:.4g} rad, above the limit of {MAX_PHASE_STEP_RAD:.4g} rad.",
             location=loc, suggested_action="Resample the stated field on a finer grid and check largest_phase_step_rad.",
             largest_phase_step_rad=worst_step, phase_step_limit_rad=MAX_PHASE_STEP_RAD, realization=where, **context))
     if worst_sine >= 1.0:
         return replace(pattern, out_of_scope=make_issue(
             ErrorCode.SOURCE_FIELD_EVANESCENT, Status.OUT_OF_MODEL_SCOPE,
-            f"source {spec.source_id}: the field's phase gradient reaches {worst_sine:.4g} times the medium's wavenumber at a grid "
-            "point the rays take their directions from (a point of an emitting cell or its neighbour): that light is evanescent "
-            "and does not propagate, so this source is not traced", location=loc,
+            f"The source was not traced because the phase gradient at a grid point used for ray directions "
+            f"reaches {worst_sine:.4g} times the medium's wavenumber.", location=loc,
             largest_transverse_sine=worst_sine, **context))
     return pattern
 
