@@ -7,7 +7,8 @@ visited like an OpenSci optic of that category. A ray visits the nearest element
 within that element's half-size of the ray (a flat mirror or a plate beamsplitter is visited where the ray meets
 its face plane; a lens when the ray runs along its optical axis or crosses it at a tilt up to ``lens_tilt_cosine``, a
 flat transmissive plate up to ``plate_tilt_cosine``; within ``AXIAL_COSINE`` always). A flat mirror reflects about its face normal (local +Z); a plate beamsplitter continues and also
-spawns the reflected branch; every other element transmits. Observation planes are visited and passed. Each point
+spawns the reflected branch. An undefined exit ends the path on entry to the declared bounding cylinder.
+Other elements transmit. Observation planes are visited and passed. Each point
 records what the beam does there (``BeamPathV2.steps``), so a caller can follow each spectral line through the
 elements' published spectral data (``beam_lines``).
 
@@ -38,7 +39,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 
 from .geometry import Vec3, add, cross, dot, norm, rotate, scale, sub, unit
-from .models import BeamPathV2, ExternalRequest, ObservationRequest, OpticRequest, PortRequest
+from .models import BeamPathV2, BeamStop, ExternalRequest, ObservationRequest, OpticRequest, PortRequest
 
 # ---- named numeric constants of this module (tolerances, digits and work caps)
 #: Lines whose direction cross product is shorter than this are parallel.
@@ -72,6 +73,7 @@ PORTED_CATEGORIES = frozenset({PORTS_CATEGORY, "BEAMSPLITTER_CUBE"})
 #: An output line and the input ray meet when they pass this close (mm), beyond the input ray's own offset from ``IN``.
 PORT_MEET_MM = 1e-3
 #: What the beam does at a point of its path (``BeamPathV2.steps``).
+STEP_STOP = "STOP"  # the nominal exit is unknown
 STEP_EMIT = "EMIT"  # it leaves the light source
 STEP_TRANSMIT = "TRANSMIT"  # it passes a transmissive element (lens, filter, window, ...)
 STEP_REFLECT = "REFLECT"  # a mirror folds it
@@ -95,10 +97,11 @@ class _Target:
     position: Vec3
     normal: Vec3  # local +Z in the design frame
     radius: float
-    kind: str  # MIRROR | SPLITTER_PLATE | TRANSMIT | OBSERVATION | PORTS
+    kind: str  # MIRROR | SPLITTER_PLATE | TRANSMIT | OBSERVATION | PORTS | STOP
     axial_cosine: float = AXIAL_COSINE  # TRANSMIT: the beam must run at least this close to the optic's axis
     entry: _Port | None = None  # PORTS: the IN port
     outputs: tuple[_Port, ...] = ()  # PORTS: the OUT ports, by port id
+    stop: BeamStop | None = None
 
 
 def cube_ports(size_mm: float) -> tuple[PortRequest, ...]:
@@ -141,7 +144,13 @@ def _targets(optics: tuple[OpticRequest, ...], observations: tuple[ObservationRe
             out.append(target)
     for external in externals:
         # a customer-supplied optical component of known category is visited like an OpenSci optic of that category
-        if external.role != "source" and external.beam_category is not None and external.size_mm is not None:
+        if external.role == "source":
+            continue
+        if external.beam_stop is not None:
+            axis = rotate(external.rotation_design, (0.0, 0.0, 1.0))
+            out.append(_Target(external.instance_id, external.position_design, axis, external.beam_stop.radius_mm,
+                               "STOP", stop=external.beam_stop))
+        elif external.beam_category is not None and external.size_mm is not None:
             target = _target(external.instance_id, external.position_design, external.rotation_design, external.beam_category,
                              external.size_mm, plate_tilt_cosine, external.ports, lens_tilt_cosine)
             if target is not None:
@@ -152,9 +161,43 @@ def _targets(optics: tuple[OpticRequest, ...], observations: tuple[ObservationRe
     return out
 
 
+def _stop_entry(origin: Vec3, direction: Vec3, target: _Target) -> tuple[float, Vec3] | None:
+    """Intersect the forward ray with the axial slab and radial disc, including a zero-thickness face."""
+
+    stop = target.stop
+    assert stop is not None
+    offset = sub(origin, target.position)
+    lo, hi = 0.0, math.inf
+    z, dz = dot(offset, target.normal), dot(direction, target.normal)
+    if abs(dz) < _SINGULAR:
+        if not stop.z_min_mm - EPS <= z <= stop.z_max_mm + EPS:
+            return None
+    else:
+        near, hi = sorted(((stop.z_min_mm - z) / dz, (stop.z_max_mm - z) / dz))
+        lo = max(lo, near)
+    # Crossing with the cylinder axis preserves distances in its transverse plane.
+    radial, velocity = cross(offset, target.normal), cross(direction, target.normal)
+    speed = norm(velocity)
+    if speed < _SINGULAR:
+        if norm(radial) > target.radius + EPS:
+            return None
+    else:
+        closest = -dot(radial, velocity) / (speed * speed)
+        distance = norm(add(radial, scale(velocity, closest)))
+        if distance > target.radius + EPS:
+            return None
+        half = math.sqrt(max(0.0, target.radius**2 - distance**2)) / speed
+        lo, hi = max(lo, closest - half), min(hi, closest + half)
+    if hi + EPS < lo:
+        return None
+    return lo, add(origin, scale(direction, lo))
+
+
 def _hit(origin: Vec3, direction: Vec3, target: _Target) -> tuple[float, Vec3] | None:
     """Distance along the ray to the target's visit point, and that point (a ports element: where the ray enters)."""
 
+    if target.stop is not None:
+        return _stop_entry(origin, direction, target)
     if target.kind == "PORTS":
         assert target.entry is not None
         if dot(direction, target.entry.direction) < AXIAL_COSINE:
@@ -333,12 +376,14 @@ def trace_beam_paths(
                                                                                    _hit(points[-1], direction, target))
                     else:
                         hit = _hit(points[-1], direction, target)
-                    if hit is not None and (best is None or (hit[0], target.key) < (best[0], best[2].key)):
+                    if hit is not None and (best is None or (hit[0], target.stop is None, target.key) < (best[0], best[2].stop is None, best[2].key)):
                         best = (hit[0], hit[1], target)
                         backward = None if reverse is None else (reverse[2], reverse[3])
                 if best is None:
                     break
-                _, point, target = best
+                distance, point, target = best
+                if target.stop is not None and distance == 0.0:
+                    break  # already inside, no new segment
                 if at_cap:
                     stopped(key, TRUNCATED_POINTS, target.key)  # the path goes on beyond the cap
                     break
@@ -387,6 +432,9 @@ def trace_beam_paths(
                     continue
                 points.append(point)
                 names.append(target.key)
+                if target.stop is not None:
+                    steps.append(STEP_STOP)
+                    break
                 steps.append(_STEP_BY_KIND.get(target.kind, STEP_TRANSMIT))
                 if target.kind == "MIRROR":
                     turned = _reflect(direction, target.normal)

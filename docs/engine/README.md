@@ -2264,7 +2264,10 @@ A retained DOF the hardware does not deliver states the kernel's reason as it is
 mount delivers it with the optic's other retained DOFs (was stated as `NO_COMPATIBLE_HARDWARE`, with the kernel's reason
 only in the derive finding's `details.kernel_reason`). A component whose declared optical model does not say where the
 beam leaves it (`declared.declared_optic`: `beam_path_undefined` `FRAME_REQUIRED` or `PORTS_REQUIRED`) is placed as a
-position-only anchor, as before, and the PLAN_OPTICS check now reports it (`_declared_exit_finding` in
+design anchor. In `assembly_plan/kernel/beam.py`, both derive and check end each nominal path on first entry to
+its local bounding cylinder (a disc for a single plane), before following any downstream optics or branches.
+A missed cylinder leaves the path unchanged. This conservative extent can include space outside the actual faces.
+The PLAN_OPTICS check reports it (`_declared_exit_finding` in
 `assembly_plan/interfaces.py`): `DECLARED_OPTIC_BEAM_PATH_UNDEFINED` (UNKNOWN, the component's item, with `instance_id`,
 `reason` and `fields`, the model field to declare), so derive, reopen and check give the same finding and the plan reads
 `INCOMPLETE`. Both values are additive in plan schema `os-optics.assembly_plan` 1.0
