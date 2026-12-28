@@ -97,3 +97,38 @@ def test_an_imported_release_is_what_the_commands_use_without_a_file():
     assert status["store"]["active"]["mechanical_version"] == OPENSCI_VERSION
     code, listed = _cli("catalog", "mechanical", "list", "--kind", "MOUNT")
     assert code == 0 and listed["documents"][0]["source"] == "STORE" and listed["total"] > 0
+
+
+@pytest.mark.parametrize("kind", ["ADAPTER", "OTHER"])
+def test_generic_user_inventory_with_legacy_opensci_catalog(tmp_path, kind):
+    from mechanical_fixture import fixture_document
+    from os_optics.assembly_plan.kernel.catalog import KernelCatalog
+    from os_optics.assembly_plan.mechanical import MechanicalSources
+
+    doc = fixture_document(USER_FIXTURE)
+    row = doc["identities"][0]
+    for key in ("diameter_mm", "length_mm", "top_thread"):
+        del row[key]
+    sku = f"USER-MECH-TEST-{kind}"
+    row.update(kind=kind, opensci_sku=sku, display_name="Customer part", display_name_zh_cn="客户零件")
+    path = tmp_path / "generic.json"
+    seal = ("catalog", "mechanical", "seal", str(path), "--out", str(path))
+    path.write_text(json.dumps(doc))
+    assert _cli(*seal)[0] == 65  # legacy 1.0
+    doc["schema_version"] = "1.4"
+    path.write_text(json.dumps(doc))
+    assert _cli(*seal)[0] == 0
+    args = ("catalog", "mechanical", "list", "--mechanical", OPENSCI, "--mechanical", str(path))
+    code, all_rows = _cli(*args)
+    assert code == 0 and any(i["opensci_sku"].startswith("OS-MECH-TEST-") for i in all_rows["identities"])
+    code, listed = _cli(*args, "--kind", kind)
+    assert code == 0
+    item, = listed["identities"]
+    assert (item["opensci_sku"], item["publisher"], item["facts"]) == (sku, "USER", {})
+    public = fixture_path(OPENSCI_FIXTURE).read_bytes()
+    assert KernelCatalog.from_sources(MechanicalSources.of(public, path.read_bytes())) == (
+        KernelCatalog.from_sources(MechanicalSources.of(public))
+    )
+    row["internal_thread"] = "M4"
+    path.write_text(json.dumps(doc))
+    assert _cli(*seal)[0] == 65

@@ -2360,6 +2360,10 @@ cover all four values. The printed commands can mount the optics by editing the 
 table, recorded settings and bound run. Historical revisions get read-only commands and a draw of the head.
 Preview, view and the design BOM still work for these plans.
 
+The [mechanical reader](../../src/os_optics/assembly_plan/mechanical/model.py) accepts USER schema 1.4 for
+inventory-only `ADAPTER` and `OTHER` rows. The [mixed catalog test](../../tests/test_cli_catalog_mechanical.py)
+checks that they appear in discovery while leaving the placement candidate pool unchanged.
+
 The mechanical catalog in effect is the active release `catalog sync` or `catalog import` stored, or the documents you
 name with `--mechanical FILE` (repeatable) or `OS_OPTICS_MECHANICAL_CATALOG`, including your own hardware (`USER-MECH-*`,
 publisher `USER`); `os-optics catalog mechanical list | show | status` reads it and `catalog mechanical seal FILE

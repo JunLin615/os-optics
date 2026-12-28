@@ -102,12 +102,12 @@ def test_the_content_digest_is_checked(doc):
     _refused(canonicalize_osc1_bytes(doc), E.MECHANICAL_CATALOG_DIGEST_MISMATCH)
 
 
-@pytest.mark.parametrize("version", ["1.4", "2.0", None])
+@pytest.mark.parametrize("version", ["1.5", "2.0", None])
 def test_an_unsupported_schema_version_is_refused_with_the_supported_ones(doc, version):
     doc["schema_version"] = version
     error = _refused(_bytes(doc), E.MECHANICAL_SCHEMA_UNSUPPORTED)
-    assert error.details["supported"] == list(SUPPORTED_MECHANICAL_SCHEMA_VERSIONS) == ["1.0", "1.1", "1.2", "1.3"]
-    assert error.details["newest_supported"] == "1.3"
+    assert error.details["supported"] == list(SUPPORTED_MECHANICAL_SCHEMA_VERSIONS) == ["1.0", "1.1", "1.2", "1.3", "1.4"]
+    assert error.details["newest_supported"] == "1.4"
 
 
 @pytest.mark.parametrize("data", [b"\xff\xfe", b"[1, 2]", b"{\"schema\": \"opensci.public_optical_catalog\"}", b"not json"])

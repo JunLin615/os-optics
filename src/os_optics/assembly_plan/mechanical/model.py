@@ -1,4 +1,4 @@
-"""The public mechanical catalog: ``opensci.public_mechanical_catalog`` 1.0 through 1.3 (a contract the Engine itself owns).
+"""The public mechanical catalog: ``opensci.public_mechanical_catalog`` 1.0 through 1.4 (a contract the Engine itself owns).
 
 The document lists the mechanical hardware a local assembly plan may use, one entry per OpenSci identity
 (``OS-MECH-*``; a customer's own hardware document uses ``USER-MECH-*``), described only by the engineering parameters
@@ -57,9 +57,9 @@ from ..._vendor.shared_contracts.common.timestamps import UtcTimestamp
 from ..collision import CollisionCatalog, CollisionGeometry
 
 MECHANICAL_CATALOG_SCHEMA_ID = "opensci.public_mechanical_catalog"
-MECHANICAL_CATALOG_SCHEMA_VERSION = "1.3"
+MECHANICAL_CATALOG_SCHEMA_VERSION = "1.4"
 #: The document schema versions this Engine reads (a newer minor version is refused, never read partly).
-SUPPORTED_MECHANICAL_SCHEMA_VERSIONS = ("1.0", "1.1", "1.2", "1.3")
+SUPPORTED_MECHANICAL_SCHEMA_VERSIONS = ("1.0", "1.1", "1.2", "1.3", "1.4")
 MECHANICAL_PART_FRAMES = "opensci.mechanical_part_frames.v1"
 MECHANICAL_MANIFEST_SCHEMA_ID = "opensci.public_mechanical_catalog.manifest"
 MECHANICAL_MANIFEST_VERSION = "1.0"
@@ -183,7 +183,7 @@ class MechanicalCatalogError(ValueError):
 
 
 class MechanicalKindV1(StrEnum):
-    """The identity kinds of schemas 1.0 through 1.2 (``ADAPTER`` / ``OTHER`` are reserved for a later minor version)."""
+    """The identity kinds of schemas 1.0 through 1.4."""
 
     POST = "POST"
     POST_HOLDER = "POST_HOLDER"
@@ -196,6 +196,8 @@ class MechanicalKindV1(StrEnum):
     DETECTOR_ADAPTER = "DETECTOR_ADAPTER"
     OBSERVATION_SCREEN = "OBSERVATION_SCREEN"
     THREAD_ADAPTER = "THREAD_ADAPTER"
+    ADAPTER = "ADAPTER"
+    OTHER = "OTHER"
     TRANSLATION_STAGE = "TRANSLATION_STAGE"
     BREADBOARD = "BREADBOARD"
 
@@ -282,6 +284,8 @@ _TRANSLATION_STAGE_DATASHEET_KEYS = frozenset({
 
 #: The parameters (basis keys) of each kind: exactly what the assembly resolver reads.
 PARAM_KEYS = {
+    MechanicalKindV1.ADAPTER: frozenset(),
+    MechanicalKindV1.OTHER: frozenset(),
     MechanicalKindV1.FORK_CLAMP: frozenset({"compatible_tube_diameter_mm", "fork.opening_diameter_mm", "fork.step_diameter_mm",
                                             "fork.step_height_mm", "slot.width_mm", "slot.end_centers_mm", "fastener.thread",
                                             "fastener.included", "envelope"}),
@@ -1688,13 +1692,30 @@ class DetectorAdapterIdentityV1(MechanicalIdentityBaseV1):
         return self
 
 
+class AdapterIdentityV1(MechanicalIdentityBaseV1):
+    """Customer adapter without a modeled thread or detector interface."""
+
+    KIND: ClassVar[MechanicalKindV1] = MechanicalKindV1.ADAPTER
+    kind: Literal["ADAPTER"]
+
+
+class OtherIdentityV1(MechanicalIdentityBaseV1):
+    """Customer hardware with no modeled interface."""
+
+    KIND: ClassVar[MechanicalKindV1] = MechanicalKindV1.OTHER
+    kind: Literal["OTHER"]
+
+
 MechanicalIdentityV1 = Annotated[
     Union[PostIdentityV1, PostHolderIdentityV1, ForkClampIdentityV1, MountIdentityV1, BreadboardIdentityV1,
           LensTubeIdentityV1, TubeClampIdentityV1, IrisDiaphragmIdentityV1, LaserClampIdentityV1,
-          TranslationStageIdentityV1, ThreadAdapterIdentityV1, ObservationScreenIdentityV1, DetectorAdapterIdentityV1],
+          TranslationStageIdentityV1, ThreadAdapterIdentityV1, ObservationScreenIdentityV1, DetectorAdapterIdentityV1,
+          AdapterIdentityV1, OtherIdentityV1],
     Field(discriminator="kind"),
 ]
-IDENTITY_MODELS = {MechanicalKindV1.FORK_CLAMP: ForkClampIdentityV1,
+IDENTITY_MODELS = {MechanicalKindV1.ADAPTER: AdapterIdentityV1,
+                   MechanicalKindV1.OTHER: OtherIdentityV1,
+                   MechanicalKindV1.FORK_CLAMP: ForkClampIdentityV1,
                    MechanicalKindV1.POST: PostIdentityV1, MechanicalKindV1.POST_HOLDER: PostHolderIdentityV1,
                    MechanicalKindV1.MOUNT: MountIdentityV1, MechanicalKindV1.BREADBOARD: BreadboardIdentityV1,
                    MechanicalKindV1.LENS_TUBE: LensTubeIdentityV1, MechanicalKindV1.TUBE_CLAMP: TubeClampIdentityV1,
@@ -1757,6 +1778,13 @@ class PublicMechanicalCatalogV1(StrictContractModel):
     parsed JSON by ``load_mechanical_catalog`` (a model dump may add defaults a USER document left out)."""
 
     model_config = ConfigDict(json_schema_extra={
+        "allOf": [{
+            "if": {"properties": {"schema_version": {"const": "1.4"}}},
+            "then": {"properties": {"publisher": {"const": "USER"}}},
+            "else": {"properties": {"identities": {"items": {"properties": {
+                "kind": {"not": {"enum": ["ADAPTER", "OTHER"]}},
+            }}}}},
+        }],
         "if": {"properties": {"schema_version": {"const": "1.3"}}},
         "then": {"properties": {
             "publisher": {"const": "OPENSCI"},
@@ -1768,7 +1796,7 @@ class PublicMechanicalCatalogV1(StrictContractModel):
     })
 
     schema_id: Literal["opensci.public_mechanical_catalog"] = Field(alias="schema")
-    schema_version: Literal["1.0", "1.1", "1.2", "1.3"]
+    schema_version: Literal["1.0", "1.1", "1.2", "1.3", "1.4"]
     publisher: Publisher
     mechanical_version: MechanicalVersion
     frames: Literal["opensci.mechanical_part_frames.v1"]
@@ -1778,6 +1806,11 @@ class PublicMechanicalCatalogV1(StrictContractModel):
 
     @model_validator(mode="after")
     def _document_rules(self) -> PublicMechanicalCatalogV1:
+        if self.schema_version == "1.4":
+            if self.publisher != PUBLISHER_USER:
+                raise ValueError("mechanical schema 1.4 requires a USER document")
+        elif any(isinstance(i, (AdapterIdentityV1, OtherIdentityV1)) for i in self.identities):
+            raise ValueError("ADAPTER and OTHER require mechanical schema 1.4")
         if self.schema_version == "1.3":
             self._validate_collision()
             self._validate_compatible_posts()
@@ -1905,7 +1938,7 @@ class PublicMechanicalCatalogV1(StrictContractModel):
     def payload(self) -> dict[str, Any]:
         """Keep the original field set so a default on a legacy BOX cannot invalidate its digest."""
 
-        preserve_field_set = self.schema_version in ("1.2", "1.3")
+        preserve_field_set = self.schema_version in ("1.2", "1.3", "1.4")
         payload = self.model_dump(mode="json", by_alias=True, exclude_none=True,
                                   exclude_unset=preserve_field_set)
         if preserve_field_set:
@@ -1946,7 +1979,7 @@ def canonical_mechanical_bytes(document: Mapping[str, Any] | PublicMechanicalCat
 
 
 def mechanical_catalog_json_schema() -> dict[str, Any]:
-    """The JSON Schema of ``opensci.public_mechanical_catalog`` 1.0 through 1.3 (``os-optics schema public-mechanical-catalog``)."""
+    """The JSON Schema of ``opensci.public_mechanical_catalog`` 1.0 through 1.4 (``os-optics schema public-mechanical-catalog``)."""
 
     return PublicMechanicalCatalogV1.model_json_schema(by_alias=True)
 

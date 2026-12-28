@@ -1,4 +1,4 @@
-"""The public mechanical catalog (``opensci.public_mechanical_catalog`` 1.0 through 1.3) a local assembly plan selects hardware from.
+"""The public mechanical catalog (``opensci.public_mechanical_catalog`` 1.0 through 1.4) a local assembly plan selects hardware from.
 
 Pure: documents arrive as bytes (``load_mechanical_catalog``, ``load_mechanical_document``) and the set one command
 uses is a ``MechanicalSources``. Reading the local store, ``--mechanical`` files and ``OS_OPTICS_MECHANICAL_CATALOG``
