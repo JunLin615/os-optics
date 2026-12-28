@@ -109,8 +109,9 @@ LOCAL_VALIDATION_FILE = "local_validation.json"
 RUN_MANIFEST_SCHEMA = "opensci.local_run"
 # 1.2: ``engine_run.engine_package``, the distribution that produced the run (``os-optics``; the record's
 # ``runtime.engine_package``). A 1.1 directory (os-optics 0.10.0 / 0.11.0) has none and still verifies.
-RUN_MANIFEST_VERSION = "1.2"
-RUN_MANIFEST_READ_VERSIONS = ("1.1", RUN_MANIFEST_VERSION)
+# 1.3: optional inputs_not_simulated lists unused Project inputs.
+RUN_MANIFEST_VERSION = "1.3"
+RUN_MANIFEST_READ_VERSIONS = ("1.1", "1.2", RUN_MANIFEST_VERSION)
 RAY_DATA_ROLE = "ray_data"
 #: The record of a run that stopped before it completed (``StoppedRun``), written into the directory the run was given:
 #: beside an earlier run there, which stays as it was, or alone.

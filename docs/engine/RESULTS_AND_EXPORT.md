@@ -9,7 +9,7 @@ ghost and field analyses trace the run's own request again with their own sampli
 |---|---|
 | `simulation_result.json` | the Engine `ValidationResult`: observation planes with their resolved frame and every arrival's beam state, beam paths and segments, two-beam interference, coherent superpositions, power budget, per-surface exposures and power-rating comparisons, targets, issues, manifest; per surface with a two-variable sag shape, its normalization and what the intersection solver did on it (`surface_profiles`) |
 | `ray_data.json` | `opensci.ray_data` 2.0: per beam path, the chief ray and every pupil ray at each step of the trace (source or branch point, every surface reached): point, direction, optical path length, surface id; ring layout, launch offsets, equal power weight, how each ray ended. Bound to the result by `input_hash` / `trace_hash` |
-| `manifest.json` | schema 1.2: status, identities (`engine_run.engine_package`: the distribution that produced the run, `os-optics`), every file with its SHA-256, the ray data's trace hash; a 1.1 manifest (os-optics 0.10.0 / 0.11.0, without `engine_package`) still verifies |
+| `manifest.json` | schema 1.3: status, optional `inputs_not_simulated`, identities (`engine_run.engine_package`: the distribution that produced the run, `os-optics`), every file with its SHA-256, the ray data's trace hash; a 1.1 manifest (os-optics 0.10.0 / 0.11.0, without `engine_package`) still verifies |
 
 The [run summary](../../src/os_optics/local/run.py) and [manifest](../../src/os_optics/local/artifacts.py) share a
 top-level `status_note`. It explains why a passing target can appear beside a more severe run status. The summary's
@@ -20,8 +20,14 @@ and `local_validation.json`'s `simulation.target_outcomes[].assessment` tell whe
 cover both outputs and verification of manifests without the note.
 
 `os-optics project verify RUN` / `verify_run_artifacts(RUN)` check every hash and cross-reference, including that
-the ray data belongs to the Engine result. The verifier accepts manifests 1.1 and 1.2 with or without
+the ray data belongs to the Engine result. The verifier accepts manifests 1.1, 1.2 and 1.3 with or without
 `status_note`. It rejects version 1.0, which predates `ray_data.json`.
+
+When fluorescence exceeds the thin-sample limit or Raman scattering exceeds the single-scattering limit,
+the [model scope check](../../src/os_optics/local/validity.py) carries the sample record’s failed check
+in `value_basis` as an `ESTIMATE` for counted lines, their wavelength powers, plane totals and detector readings
+of their light. Those detector estimates have no proven interval. Dark noise and bandwidth remain independent
+of the sample. See the [weak signal tests](../../tests/test_weak_signal_chain.py).
 
 ## Python
 
