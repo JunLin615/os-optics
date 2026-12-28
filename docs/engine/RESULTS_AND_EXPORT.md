@@ -2000,7 +2000,11 @@ quantity's relative standard error from the lines' `collection_fraction_sigma`, 
 (times `|H(f)|`, `detector_response_at_modulation`), in photocurrent units. `os-optics results detection RUN
 [--monitor ID]`, `RunResults.detection(monitor)` and json_api `run_results` kind `detection` print it. `os-optics results
 sample-emission RUN` (kind `sample_emission`) prints how each fluorescence or Raman sample's line powers follow from its
-excitation (`PHYSICS_SCOPE.md` P9c).
+excitation (`PHYSICS_SCOPE.md` P9c). Where `excitation_unbounded_reason` is present, the sample record gives
+the power traced from the least excitation. Each affected power budget line carries `emission_unbounded_reason`.
+The plane's aggregate `untraced_power_W` accounts for launched power only. The emission wavelength's
+`untraced_power_W` is null and `complete` is false. Plane and detection values that read this light name the
+sample in the omission `SOURCE_NOT_DERIVED` without a finite upper end.
 
 What a number leaves out (`PHYSICS_SCOPE.md` P9d derives each case). `value_basis["value"]` gives the kind and the causes:
 

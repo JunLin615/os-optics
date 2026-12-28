@@ -3226,8 +3226,8 @@ def _coherence_length(project: ProjectSnapshot, source_id: str, wavelength_nm: f
 
 def _unfinished(power_budget: PowerBudget | None, unfollowed: dict[LineKey, dict[str, float]],
                 unfollowed_root: dict[LineKey, dict[str, float]] | None = None) -> tuple[set[LineKey], dict[LineKey, float], dict[LineKey, float]]:
-    """The source lines part of whose light met the per-path interaction limit (the ledger's or a probe's: it may be stored
-    in a cavity), and per line the power of unknown fate of every other cause (the trace's or the probes' budget, a path
+    """The lines of unbounded power (open sample emission or light stopped at the per-path interaction limit
+    that may be stored in a cavity), and per line the power of unknown fate of every other cause (the trace's or the probes' budget, a path
     ended out of model scope, a line not launched, the light a tabulated thin lens does not deliver): known power -- with
     the sum of the square roots of its pieces' powers (each ledger entry, each probe flow)."""
     stored: set[LineKey] = set()
@@ -3235,6 +3235,8 @@ def _unfinished(power_budget: PowerBudget | None, unfollowed: dict[LineKey, dict
     roots: dict[LineKey, float] = {}
     for line in (power_budget.lines if power_budget is not None else ()):
         key = (line.source_id, line.spectral_index)
+        if line.emission_unbounded_reason:
+            stored.add(key)  # unbounded incident power, as for light stored in a cavity
         for kind in UNKNOWN_FATE_SINKS:
             power = line.sinks.get(kind, 0.0)
             if power <= 0.0:

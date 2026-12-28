@@ -2088,17 +2088,22 @@ usually just before it) and the excitation's vacuum wavelength `lambda_ex`.
 
 1. The Project without the samples' emission and without targets is traced (the excitation trace, identified by
    `excitation_input_hash`). The power `P_ex` of `lambda_ex` arriving at the plane is read from `power_by_wavelength` (every
-   source that emits `lambda_ex` adds; the other wavelengths do not excite the sample). It is known, or lies between two ends:
+   source that emits `lambda_ex` adds; the other wavelengths do not excite the sample). It may be known or bounded between two ends:
    the light the trace does not follow, such as the reflections between the faces of a lens before the sample, may arrive too, up to
    the plane's `power_upper_bound_W`, and a share taken before the plane or beside its active area may not. The emission is linear in
    `P_ex`, so it is traced from the least excitation (`excitation_power_W`); what the rest may add (`excitation_power_max_W`,
    `power_max_W` of each line) is part of the emission line's input and booked as the ledger's `SOURCE_NOT_DERIVED`, power of unknown fate.
    Every reading of the emission is then a lower bound with that part named in its `value_basis`; an excitation that may be 0 traces no
-   emission and leaves the emission's planes undecided up to that power. Where nothing bounds the excitation from above (light that may
-   cross a transparent plane again and again; an absorbing excitation plane receives it once), or a beam of it is out of model scope, the Project is refused
-   with `SAMPLE_EXCITATION_NOT_KNOWN` (`details`: `observation_id`, `wavelength_nm`, `quantity_state`): the emission is never
-   guessed. A source that emits no `lambda_ex` is refused the same way; light that does not reach the plane is a known zero,
-   and the sample then emits nothing.
+   emission and leaves the emission's planes undecided up to that power. When a transparent plane may receive light
+   repeatedly, the upper end can remain open. The sample still emits from the supported lower end. If the excitation
+   itself is outside model scope, that lower end is zero. `excitation_unbounded_reason` explains both cases. The ledger
+   balances only the launched power and marks each affected line with `emission_unbounded_reason`. The additional emission
+   may reach any plane, even an absorbing one. Readings that include the line name the sample under `SOURCE_NOT_DERIVED`
+   and have no finite upper bound on that extra light. Power and detection targets on it are indeterminate. A target
+   selecting a different source or wavelength still uses its own lines. See the bare lens and grating controls in
+   [test_weak_signal_chain.py](../../tests/test_weak_signal_chain.py).
+   If no source emits `lambda_ex`, the run reports `SAMPLE_EXCITATION_NOT_KNOWN`. Light known to miss the plane
+   yields a known zero, and the sample then emits nothing.
 2. Photon numbers: the excitation photon rate is `N_ex = P_ex lambda_ex / (h c)` (exact SI `h`, `c`).
    * Fluorescence: the absorbed share is `a = 1 - 10^-A` from the decadic `absorbance` `A`, or `absorbed_fraction` as stated.
      When both are supplied, the reader keeps absorbance if the fraction agrees within four ulps of
