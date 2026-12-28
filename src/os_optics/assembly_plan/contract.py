@@ -766,9 +766,17 @@ class StageRequestV1(StrictContractModel):
     occupied: tuple[BoardHole, ...] = ()
     obstacles: tuple[StageObstacleV1, ...] = ()
     assume_midstroke: StrictBool = False
-    assume_reference_at_min: StrictBool = Field(default=False, exclude_if=lambda value: not value)
+    assume_reference_at_min: StrictBool = False
     control: Literal["MANUAL"] = "MANUAL"
     require_lock: StrictBool = False
+
+    @model_serializer(mode="wrap")
+    def _recorded_stage_request(self, handler: SerializerFunctionWrapHandler):
+        # Pydantic 2.11 treats Field(exclude_if=...) as schema metadata. Keep the original payload and digest.
+        data = handler(self)
+        if not self.assume_reference_at_min:
+            data.pop("assume_reference_at_min", None)
+        return data
 
 
 class StagePlacementV1(StrictContractModel):
@@ -1287,10 +1295,19 @@ class IdCountersV1(StrictContractModel):
     mnt: NonNegativeInt = 0
     pst: NonNegativeInt = 0
     hld: NonNegativeInt = 0
-    clp: NonNegativeInt = Field(default=0, exclude_if=lambda value: value == 0)
-    stg: NonNegativeInt = Field(default=0, exclude_if=lambda value: value == 0)
+    clp: NonNegativeInt = 0
+    stg: NonNegativeInt = 0
     brd: NonNegativeInt = 0
     env: NonNegativeInt = 0
+
+    @model_serializer(mode="wrap")
+    def _recorded_counters(self, handler: SerializerFunctionWrapHandler):
+        # Earlier plans have no clamp or stage counters until the first such id is issued.
+        data = handler(self)
+        for key in ("clp", "stg"):
+            if data.get(key) == 0:
+                data.pop(key)
+        return data
 
     def of(self, prefix: ItemPrefixV1) -> int:
         return int(getattr(self, prefix.value))

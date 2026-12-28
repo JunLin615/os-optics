@@ -186,6 +186,27 @@ def test_the_json_schema_is_generated():
     json.dumps(schema)
 
 
+def test_optional_counters_and_stage_assumption_preserve_the_recorded_plan():
+    original = content()
+    explicit = content()
+    explicit["id_counters"].update(clp=0, stg=0)
+    revision = build(explicit)
+    assert revision.content()["id_counters"] == original["id_counters"]
+    assert revision.content_digest == build(original).content_digest
+    assert c.IdCountersV1(clp=2, stg=1).model_dump(include={"clp", "stg"}) == {"clp": 2, "stg": 1}
+
+    request = {"observation_id": "P", "board_sku": "OS-MECH-TEST", "payload": "VIRTUAL_PLATE_50X50X8",
+               "required_normal": "+Z", "local_axes": ["Z"]}
+    for assumed in (False, True):
+        options = c.DeriveOptionsV1(**original["derive_options"], translation_stage={**request, "assume_reference_at_min": assumed})
+        recorded = json.loads(options.model_dump_json())["translation_stage"]
+        if assumed:
+            assert recorded["assume_reference_at_min"] is True
+        else:
+            assert "assume_reference_at_min" not in recorded
+        assert recorded["assume_midstroke"] is False
+
+
 # ------------------------------------------------------------------------------------------------ ids
 
 
