@@ -116,3 +116,8 @@ os-optics surface sag project.json --surface S1 --at 0,3,6,9,12,13.8,14.2
 可保留偏心元件和单面反射镜的位姿。折叠系统需要各视场探测光线以相同顺序经过所有表面。
 用 `--format agf --out glasses.agf` 导出面表使用的玻璃，支持以 20 °C、101325 Pa
 空气为基准的 AGF 公式 1 至 3。详见[导出限制](../engine/PRESCRIPTION_EXPORT.md#what-is-exported)。
+
+## 读取楔形平板
+
+在两个圆形平面之间用坐标变换设置楔形平板的后表面。对于背镀反射镜，将后表面写为反射面，
+并在回程中重复入口面，保持几何与镀膜一致。详见[位置与方向](../engine/PRESCRIPTION_IMPORT.md#reading-zmx)。

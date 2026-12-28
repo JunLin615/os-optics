@@ -133,3 +133,9 @@ to keep the poses of displaced elements and single-face mirrors. Folded systems 
 that traverse all faces in the same order. Use `--format agf --out glasses.agf` for the table's glasses
 in AGF formulas 1 to 3, relative to air at 20 °C and 101325 Pa. See the
 [export limits](../engine/PRESCRIPTION_EXPORT.md#what-is-exported).
+
+## Read a wedged plate
+
+A coordinate break between circular plane faces sets the rear face of a round wedge.
+For a silvered plate, write the rear face as a mirror and repeat the entrance window
+on the return leg with matching geometry and coating. See [placement](../engine/PRESCRIPTION_IMPORT.md#reading-zmx).

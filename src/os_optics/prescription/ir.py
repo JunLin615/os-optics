@@ -366,6 +366,7 @@ class IrSurface:
     breaks_before: tuple[IrBreak, ...] = ()  # between the previous row's spacing and this vertex
     #: A rectangular clear aperture along the surface's X and Y; ``clear_semi_diameter_mm`` is then its half diagonal.
     clear_half_widths_mm: tuple[Decimal, Decimal] | None = None
+    elliptical: bool = False  # the ellipse inscribed in those bounds
     aperture_center_mm: tuple[Decimal, Decimal] | None = None  # of the clear aperture, from the vertex; ``None``: centred
     diffractive: IrDiffractive | None = None
 
@@ -486,6 +487,11 @@ class Prescription:
     breaks_before_image: tuple[IrBreak, ...] = ()  # between the last surface's spacing and the image vertex
     object_medium: MaterialRef | None = None  # the medium of the object space; ``None``: air
     lead_mm: Decimal = Decimal(0)  # how far the first row stands before the origin (``spaces.enclosed``)
+
+    @property
+    def image_medium(self) -> MaterialRef | None:
+        """Reflection leaves the light in the incident space."""
+        return next((s.material for s in reversed(self.surfaces) if not s.is_mirror), self.object_medium)
 
     @property
     def media(self) -> tuple[MaterialRef, ...]:
