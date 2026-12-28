@@ -152,12 +152,12 @@ def test_drawing_recovery_keeps_the_customer_table_and_settings(tmp_path, monkey
     code, drawn = run(*PLAN[1:], "draw", plan, "--out", str(tmp_path / "refused"), *mech())
     assert code == 65 and drawn["error"]["code"] == "DRAWING_NOTHING_TO_DIMENSION"
     p = command_path(plan)
-    assert drawn["next_argv"][0] == [*PLAN, "edit", p, *inputs(), "--expect-base", before["content_digest"], "--require-check",
+    assert drawn["error"]["details"]["next_argv"][0] == [*PLAN, "edit", p, *inputs(), "--expect-base", before["content_digest"], "--require-check",
                                      "--op", json.dumps(SUPPLY), "--op", json.dumps(CHAIN)]
-    assert not any(is_command(argv, "derive") for argv in drawn["next_argv"])
-    assert [argv[:4] for argv in drawn["next_argv"][1:]] == [
+    assert not any(is_command(argv, "derive") for argv in drawn["error"]["details"]["next_argv"])
+    assert [argv[:4] for argv in drawn["error"]["details"]["next_argv"][1:]] == [
         [*PLAN, "draw"], [*PLAN, "preview"], ["os-optics", "view", p, "--mechanical"], [*PLAN, "bom"]]
-    for argv in drawn["next_argv"]:
+    for argv in drawn["error"]["details"]["next_argv"]:
         code, doc = follow(argv, tmp_path, DRAWING_DIR=str(tmp_path / "drawing"))
         assert code == 0, (argv, doc)
     assert (tmp_path / "drawing" / "assembly_drawing.svg").is_file()
@@ -184,7 +184,7 @@ def test_drawing_recovery_on_a_catalog_board_still_mounts_the_optic(tmp_path, mo
     assert board(before)["identity"]["opensci_sku"] == BOARD_150
     code, drawn = run(*PLAN[1:], "draw", plan, "--out", str(tmp_path / "refused"), *mech())
     assert code == 65 and drawn["error"]["code"] == "DRAWING_NOTHING_TO_DIMENSION"
-    for argv in drawn["next_argv"]:
+    for argv in drawn["error"]["details"]["next_argv"]:
         code, doc = follow(argv, tmp_path, DRAWING_DIR=str(tmp_path / "drawing"))
         assert code == 0, (argv, doc)
     after = shown(plan)
@@ -204,7 +204,7 @@ def test_drawing_fallback_keeps_the_focus_board_when_the_lens_becomes_mounted(tm
     original = shown(plan)
     code, refused = run(*PLAN[1:], "draw", plan, "--out", str(tmp_path / "refused"), *mech())
     assert code == 65 and refused["error"]["code"] == "DRAWING_NOTHING_TO_DIMENSION"
-    derive, draw = refused["next_argv"][:2]
+    derive, draw = refused["error"]["details"]["next_argv"][:2]
     assert is_command(derive, "derive") and is_command(draw, "draw")
     new_plan = (tmp_path / "mounted").as_posix()
     code, derived = follow(derive, tmp_path, NEW_PLAN_DIR=new_plan)
@@ -222,7 +222,7 @@ def test_unreachable_mount_height_keeps_the_board_and_reports_the_failed_chain(t
     before = shown(plan)
     code, refused = run(*PLAN[1:], "draw", plan, "--out", str(tmp_path / "refused"), *mech())
     assert code == 65 and refused["error"]["code"] == "DRAWING_NOTHING_TO_DIMENSION"
-    derive = refused["next_argv"][0]
+    derive = refused["error"]["details"]["next_argv"][0]
     assert is_command(derive, "derive")
     separate = (tmp_path / "unreachable").as_posix()
     code, candidate = follow(derive, tmp_path, NEW_PLAN_DIR=separate)
@@ -241,22 +241,22 @@ def test_drawing_a_historical_revision_offers_read_only_commands(tmp_path, monke
     r2 = shown(plan)
     code, drawn = run(*PLAN[1:], "draw", plan, "--revision", "1", "--out", str(tmp_path / "refused"), *mech())
     assert code == 65 and drawn["error"]["code"] == "DRAWING_NOTHING_TO_DIMENSION"
-    commands = drawn["next_argv"]
+    commands = drawn["error"]["details"]["next_argv"]
     assert not any(is_command(argv, "edit") or is_command(argv, "derive") for argv in commands)
     read_only = [argv for argv in commands if not is_command(argv, "draw")]
     assert [argv[:4] if argv[1] != "view" else argv[:2] for argv in read_only] == [
         [*PLAN, "preview"], ["os-optics", "view"], [*PLAN, "bom"]]
     assert all(argv[argv.index("--revision") + 1] == "1" for argv in read_only)
     assert commands[-1] == [*PLAN, "draw", command_path(plan), "--out", "DRAWING_DIR", *inputs()]  # the head
-    assert "Revision 1 is not the head (2)" in drawn["next_note"]
+    assert "Revision 1 is not the head (2)" in drawn["error"]["details"]["next_note"]
     for argv in commands:
         code, doc = follow(argv, tmp_path, DRAWING_DIR=str(tmp_path / "drawing"))
         assert code == (65 if is_command(argv, "draw") else 0), (argv, doc)  # the head draw refuses r2 as well
     assert shown(plan)["content_digest"] == r2["content_digest"]
     # the head's own recovery keeps the head's change
     code, drawn = run(*PLAN[1:], "draw", plan, "--out", str(tmp_path / "refused"), *mech())
-    assert code == 65 and drawn["next_argv"][0][:4] == [*PLAN, "edit"]
-    for argv in drawn["next_argv"][:2]:
+    assert code == 65 and drawn["error"]["details"]["next_argv"][0][:4] == [*PLAN, "edit"]
+    for argv in drawn["error"]["details"]["next_argv"][:2]:
         code, doc = follow(argv, tmp_path, DRAWING_DIR=str(tmp_path / "head-drawing"))
         assert code in (0, 2), (argv, doc)
     r3 = shown(plan)
@@ -270,7 +270,7 @@ def test_a_head_recovery_followed_after_the_head_moved_keeps_the_newer_head(tmp_
     plan = derive_focus(tmp_path, "moved", "--customer-owned", "L1", *TABLE_FLAGS[:3])
     code, drawn = run(*PLAN[1:], "draw", plan, "--out", str(tmp_path / "refused"), *mech())
     assert code == 65
-    kept = drawn["next_argv"]
+    kept = drawn["error"]["details"]["next_argv"]
     code, _ = run(*PLAN[1:], "edit", plan, "--op", json.dumps(MOVE), *mech())
     assert code == 0
     r2 = shown(plan)
@@ -284,7 +284,7 @@ def test_a_head_recovery_followed_after_the_head_moved_keeps_the_newer_head(tmp_
     assert replies[1]["error"]["code"] == "DRAWING_NOTHING_TO_DIMENSION"
     assert shown(plan)["content_digest"] == r2["content_digest"]  # the move survives
     # the draw printed r2's own recovery: follow it
-    again = replies[1]["next_argv"]
+    again = replies[1]["error"]["details"]["next_argv"]
     assert again[0][again[0].index("--expect-base") + 1] == r2["content_digest"]
     for argv in again[:2]:
         code, doc = follow(argv, tmp_path, DRAWING_DIR=str(tmp_path / "drawing-r2"))
@@ -301,7 +301,7 @@ def test_a_head_recovery_followed_after_the_head_moved_keeps_the_newer_head(tmp_
     for target in (anchor, fresh):
         code, drawn = run(*PLAN[1:], "draw", target, "--out", str(tmp_path / "refused"), *mech())
         assert code == 65 and drawn["error"]["details"]["mountable"] == [{"item_id": "opt-1", "ops": []}]
-        edit = drawn["next_argv"][0]
+        edit = drawn["error"]["details"]["next_argv"][0]
         assert edit == [*PLAN, "edit", command_path(target), *inputs(), "--expect-base", shown(target)["content_digest"],
                         "--require-check", "--op", json.dumps(REBIND), "--op", json.dumps(CHAIN)]
         if target == anchor:  # replayed after a move: refused, the move survives
@@ -313,7 +313,7 @@ def test_a_head_recovery_followed_after_the_head_moved_keeps_the_newer_head(tmp_
             continue
         before = shown(target)
         assert "MOUNT_NOT_FOUND" in {f["code"] for f in before["findings"]}
-        for argv in drawn["next_argv"][:2]:
+        for argv in drawn["error"]["details"]["next_argv"][:2]:
             code, doc = follow(argv, tmp_path, DRAWING_DIR=str(tmp_path / "anchor-drawing"))
             assert code in (0, 2), (argv, doc)
         after = shown(target)
@@ -681,7 +681,7 @@ def test_printed_recovery_runs_verbatim_in_shells(runner, tmp_path):
     before = shown(root / "p 4")
     code, drawn, err = sh(typed("assembly", "plan", "draw", "p 4", "--out", "refused", "--mechanical", "mech cat.json"))
     assert code == 65 and drawn["error"]["code"] == "DRAWING_NOTHING_TO_DIMENSION", err
-    edit, draw = texts(drawn)[:2]
+    edit, draw = texts(drawn["error"]["details"])[:2]
     code, doc, err = sh(edit)
     assert code == 0 and doc["revision"] == 2 and doc["status"] == "READY" and doc["findings"] == [], (edit, doc, err)
     code, doc, err = sh(_substituted(draw, **places))

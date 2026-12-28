@@ -336,7 +336,7 @@ MAX_BODY_FACES = 32
 #: Faces of a round body (``ConvexBodyV1.side_radius_mm``): its front and back face.
 ROUND_BODY_FACES = 2
 MIN_POLYHEDRON_VERTICES = 4
-MAX_POLYHEDRON_VERTICES = 32
+MAX_POLYHEDRON_VERTICES = 64
 MAX_PORTS = 8
 #: A unit vector's length may differ from 1 by this much (published decimals of irrational components).
 UNIT_TOLERANCE = Decimal("1e-9")
@@ -2346,7 +2346,8 @@ class PrescriptionSurfaceV1(_SurfaceProfile, OmitAbsentFields, StrictContractMod
     linear_sag_coefficient: OpticalDecimal | None = None
     cylinder_axis: CylinderAxis | None = None
     sag: SagShapeV1 | None = None
-    _omit_when_none = ("surface_quality", "odd_aspheric_coefficients", "rim_finish")
+    _omit_when_none = ("surface_quality", "odd_aspheric_coefficients", "rim_finish", "substrate_free")
+    substrate_free: Literal[True] | None = Field(None, description="Single transmitting sheet with no material behind its surface.")
     surface_quality: SurfaceQualityV1 | None = None
     clear_radius_mm: OpticalDecimal | None = None
     clear_half_widths_mm: DecimalPair | None = None
@@ -2524,9 +2525,12 @@ class SurfaceSequenceModelV1(StrictContractModel):
                 for x, y in points:
                     if back_z + back.sag_at(x, y) - front_z - front.sag_at(x, y) <= 0:
                         raise ValueError(f"surfaces {front.surface_id} and {back.surface_id} intersect inside the clear aperture")
-        if len(self.surfaces) == 1 and not self.surfaces[0].is_plane and self.surfaces[0].traced is not TracedBranches.REFLECTED:
+        if any(s.substrate_free for s in self.surfaces):
+            if len(self.surfaces) != 1 or self.surfaces[0].traced is not TracedBranches.TRANSMITTED:
+                raise ValueError("substrate_free requires one transmitting surface")
+        elif len(self.surfaces) == 1 and not self.surfaces[0].is_plane and self.surfaces[0].traced is not TracedBranches.REFLECTED:
             raise ValueError(f"surface {self.surfaces[0].surface_id}: a single curved surface has no glass behind it: trace it REFLECTED "
-                             "(a mirror), or add the second surface of the lens; a single transmitting surface is a coated plane")
+                             "(a mirror), declare a substrate_free sheet, or add the second surface of the lens")
         cylinder_axes = {s.cylinder_axis for s in self.surfaces if s.cylinder_axis is not None}
         if len(cylinder_axes) > 1:
             raise ValueError("the cylindrical surfaces of one element share one cylinder_axis")
@@ -3857,7 +3861,7 @@ _ROTARY_LAWS = (LinearRotaryDensityV1, SteppedRotaryDensityV1)
 
 
 class NeutralDensityModelV1(StrictContractModel):
-    """An attenuator at the plane ``z = plane_z_mm`` (0, the frame origin) of the element frame, axis local +Z.
+    """An attenuator at the plane ``z = plane_z_mm`` of the element frame, axis local +Z.
 
     ``law`` gives the optical density ``OD`` at each point where light crosses the plane, so for a position-dependent
     law the attenuation varies across a beam's footprint: power transmittance ``10^-OD``. ``FIXED``: one density;
@@ -3905,8 +3909,6 @@ class NeutralDensityModelV1(StrictContractModel):
     @model_validator(mode="after")
     @_decimal_check
     def _consistent(self) -> NeutralDensityModelV1:
-        if Decimal(self.plane_z_mm) != 0:
-            raise ValueError("a neutral-density element lies in its frame's z = 0 plane: plane_z_mm is 0 (place the element at the plane)")
         if (self.clear_radius_mm is None) == (self.clear_half_widths_mm is None):
             raise ValueError("a neutral-density element has exactly one of clear_radius_mm and clear_half_widths_mm")
         if (self.edge_radius_mm is None) == (self.edge_half_widths_mm is None):
@@ -4066,6 +4068,9 @@ class FramePortV1(StrictContractModel):
 class OpticalFrameV1(StrictContractModel):
     """The element's local frame.
 
+    A declared model may use MODEL_ORIGIN with any of the axes below. The component pose then places the origin
+    of the supplied coordinates, independent of the surface, plane or port locations.
+
     * A transmissive element (``reference_axis`` absent): local +Z is the optical axis and the nominal propagation
       direction; the origin is the first surface vertex (``FIRST_SURFACE_VERTEX``).
     * A reflector or plate splitter (``reference_axis = FACE_NORMAL``): local +Z is the outward normal of the coated
@@ -4106,8 +4111,8 @@ class OpticalFrameV1(StrictContractModel):
         face = self.reference_axis is FrameReferenceAxis.FACE_NORMAL
         ported = self.reference_axis is FrameReferenceAxis.PORTS
         if ported:
-            if self.nominal_propagation != "PORTS" or self.origin not in (FrameOrigin.BODY_CENTER, FrameOrigin.APERTURE_CENTER):
-                raise ValueError("a ports frame has nominal_propagation PORTS and origin BODY_CENTER or APERTURE_CENTER")
+            if self.nominal_propagation != "PORTS" or self.origin not in (FrameOrigin.BODY_CENTER, FrameOrigin.APERTURE_CENTER, FrameOrigin.MODEL_ORIGIN):
+                raise ValueError("a ports frame has nominal_propagation PORTS and origin BODY_CENTER, APERTURE_CENTER or MODEL_ORIGIN")
             ids = [port.port_id for port in self.ports or ()]
             if len(set(ids)) != len(ids):
                 raise ValueError("duplicate port_id")
@@ -4118,15 +4123,11 @@ class OpticalFrameV1(StrictContractModel):
             return self
         if self.ports is not None:
             raise ValueError("only a ports frame (reference_axis PORTS) has ports")
-        if (self.nominal_propagation not in ("REFLECTED_ABOUT_+Z", "SPLIT_ABOUT_+Z")) == face or (
-            self.origin is FrameOrigin.REFLECTING_FACE_CENTER
-        ) != face:
-            raise ValueError(
-                "a face-normal frame has reference_axis FACE_NORMAL, a reflected / split nominal propagation and origin "
-                "REFLECTING_FACE_CENTER together; a transmissive frame has none of them"
-            )
-        if not face and self.origin is not FrameOrigin.FIRST_SURFACE_VERTEX:
-            raise ValueError("a transmissive frame's origin is FIRST_SURFACE_VERTEX")
+        if face != (self.nominal_propagation in ("REFLECTED_ABOUT_+Z", "SPLIT_ABOUT_+Z")) or self.nominal_propagation == "PORTS":
+            raise ValueError("a reflected or split nominal propagation needs FACE_NORMAL, and PORTS needs the ports axis")
+        expected = FrameOrigin.REFLECTING_FACE_CENTER if face else FrameOrigin.FIRST_SURFACE_VERTEX
+        if self.origin not in (expected, FrameOrigin.MODEL_ORIGIN):
+            raise ValueError(f"this frame needs origin {expected.value} or MODEL_ORIGIN")
         return self
 
     @property
@@ -4198,7 +4199,7 @@ class BoxGeometryV1(StrictContractModel):
 
 
 class ConvexPolyhedronGeometryV1(StrictContractModel):
-    """Design geometry: the convex hull of ``vertices_mm`` (4 to 32 corners, each an extreme corner of the hull, in
+    """Design geometry: the convex hull of ``vertices_mm`` (4 to 64 corners, each an extreme corner of the hull, in
     ascending (x, y, z) order) -- for example a prism's outline."""
 
     kind: Literal["CONVEX_POLYHEDRON"] = "CONVEX_POLYHEDRON"
@@ -4638,6 +4639,8 @@ class PublicOpticalProductV2(StrictContractModel):
         return self
 
     def _check_frame(self) -> None:
+        if self.frame.origin is FrameOrigin.MODEL_ORIGIN:
+            raise ValueError("MODEL_ORIGIN applies only to declared models")
         face = self.form in FACE_NORMAL_FORMS
         ported = self.form in PORTS_FORMS
         if self.frame.is_reflector != face:
@@ -4654,6 +4657,8 @@ class PublicOpticalProductV2(StrictContractModel):
     def _check_model(self, model: SurfaceSequenceModelV1 | SurfaceSetModelV1 | PolarizationElementModelV1 | NeutralDensityModelV1
                      | JoinedBodiesModelV1 | ModulatorModelV1) -> None:
         spec = self.specifications
+        if isinstance(model, (NeutralDensityModelV1, ModulatorModelV1)) and Decimal(model.plane_z_mm) != 0:
+            raise ValueError("a catalog modulator or attenuator has its face at the frame origin")
         if isinstance(model, ModulatorModelV1):
             self._check_modulator(model)
             return

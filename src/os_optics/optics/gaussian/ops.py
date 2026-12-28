@@ -52,7 +52,9 @@ def _strength_limit(state: GState, w_max: float, radius_mm: float, exceeded: boo
     """The beam radius against the surface's radius of curvature (``gaussian_max_w_over_radius``): an accuracy limit."""
     limit = Limit("gaussian_max_w_over_radius", "beam_radius_over_surface_radius", "1", w_max / radius_mm if radius_mm > 0.0 else math.inf,
                   cfg.gaussian_max_w_over_radius, ErrorCode.GAUSSIAN_SURFACE_TOO_STRONG)
-    return state.limited(limit, text) if exceeded else state.within(limit, cfg)
+    if exceeded:
+        return state.limited(limit, text, beam_radius_mm=w_max, focusing_length_mm=radius_mm)
+    return state.within(limit, cfg)
 
 
 def _transport_frame(state: GState, d_in: Array, d_out: Array, cfg: NumericalConfig) -> tuple[Array, Array]:

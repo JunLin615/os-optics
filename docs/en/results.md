@@ -8,6 +8,11 @@ For source-qualified infrared throughput scenarios, see [infrared material budge
 
 ## Read the run directory
 
+A completed `project run --out-dir RUN` replaces the previous run at that location. Choose a new directory
+to keep both. After an interruption, use `project verify RUN` to check the saved files and
+`results freshness RUN --project P` to compare them with the Project. See the
+[run directory reference](../engine/RESULTS_AND_EXPORT.md#run-directory-replacement-and-recovery).
+
 | File | Contents |
 | --- | --- |
 | `manifest.json` | Overall status, target outcomes, identities, and file hashes |
@@ -134,6 +139,13 @@ Gaussian beam values. Diffraction at the edge of the lens is not modelled. A tar
 a pair of beams reads the light through the lens. To read the light beside it, name its `path_id`
 (`path_id_a` or `path_id_b` for a pair). A `power_W` or `coherent_power_W` target takes both beams.
 
+In `ray_data.json`, find the path with `branch_kind` equal to `BESIDE`. Its `branch_surface_id`
+identifies the face it passed beside. In a full recording, match its `parent_path_id` and each pupil
+sample's `ray_index` to the parent ray marked `NOT_FOLLOWED`. That end applies to the parent path.
+The child continues the sample. The child's `chief.physical` is false at each step because its
+axis is only a reference. Skip these points when counting light incident on a surface.
+Older recordings can lack the branch and physical flags.
+
 The same beam can contribute bounds on several legs of its path. Their sum can exceed
 the launched power even at an absorbing detector. Never add this diagnostic to
 `total_power_W` or treat it as a loss. Check conservation in `results power-budget`.
@@ -202,6 +214,11 @@ part. `outcome.execution.budgets.exhausted_by_phase.untraced_light` names the Pr
 the probe budget comes from, `max_paths` or `max_trace_steps`. To follow ghost light further,
 declare the power target it matters for, or use `os-optics results ghosts`.
 
+The Project's `compute_budget` also controls source sampling. An input that exceeds a sampling limit is refused.
+Use `os-optics capabilities` to see the meaning and preflight cost of each setting. Increase `max_lower_boxes`,
+`max_region_boxes` or `max_path_boxes` for tighter bounds on light intercepted before a plane. Increase
+`max_deeper_passes` to allow more probe traces when faint light leaves a power rating undecided.
+
 A valid request that states something outside the traced model is refused with status
 `OUT_OF_MODEL_SCOPE`: exit 3 under `requirements` and `aggregate`, 1 under `execution`.
 `validate` exits 1 for input that is not a valid request, under every contract.
@@ -246,6 +263,18 @@ os-optics view run
 os-optics view run --write-html view.html
 os-optics view run --snapshot shots
 ```
+
+Use `os-optics project evaluate --describe` to compare output costs, or
+`os-optics project evaluate --describe untraced_light` for one descriptor.
+`description` contains English and Simplified Chinese text. `cost` gives a measured time class,
+reference milliseconds, monitored phases and a benchmark command. The reference selection includes
+its prerequisites. Your design and machine may take a different amount of time.
+
+To draw the beam trace and its footprints without tracing extended emitters or scattered light, run
+`os-optics project evaluate project.json --outputs primary_view --scene-out preview.json`.
+The scene reports `beam_scope: PRIMARY_ONLY`. A design lit only by an extended emitter has no beams in
+this preview. Select `view` to include sampled rays. Both modes keep the usual export mesh for `--glb-out`.
+For a lighter on-screen copy, pass `display=True` to `json_api.optical_scene_glb(scene)`.
 
 The browser viewer includes camera presets, selectable components, beam visibility controls, and English/Chinese labels. It follows the system's light or dark appearance, 3D scene included; add `?theme=light` or `?theme=dark` to the page address to choose one. On the light scene each beam keeps its wavelength's colour, darkened only as far as it needs to stay readable. **Save PNG** and `--snapshot` always draw the run's own figure colours, whichever theme the page shows. Snapshots include orthographic PNG views, `scene_summary.json`, and a legend.
 
@@ -484,6 +513,25 @@ print(results.describe())
 print(results.power_budget())
 Path("arrivals.csv").write_bytes(results.export("arrivals", "csv"))
 ```
+
+## Analysis work limits
+
+Imaging, through-focus imaging, sensor imaging, ghost paths, pupil field, focal field and sampled source field accept an optional
+`work_limits` object. Supply positive integers to change individual limits for that request. For example, to trace one 300-wide launch
+grid in an imaging request, use `{"launch_grid":300,"convergence":false,"work_limits":{"launch_grid":300}}`. A higher limit alone
+does not request more rays. Each disc has 90,000 candidate sites, plus 360,000 on a doubled grid if convergence is enabled.
+Through-focus requests put these options inside `imaging` and set `work_limits.focus_offsets_mm` at the top level for the number of positions.
+
+Use `os-optics schema imaging-request` or the corresponding request schema to see the default counts and `preflight_cost`.
+The JSON API lists these by request in `capabilities()["analysis_work_limits"]`. Costs describe individual operations.
+They exclude other buffers, repeated passes and interpreter overhead. Check memory and sampling before increasing limits.
+
+- Pupil field checks `fft_size` per axis including automatic padding. A 4098 × 16 complex128 plane alone takes 1,049,088 bytes.
+  `output_points` bounds the returned rectangle. Source field has separate `padding`, `map_points` and `field_points` limits.
+- Focal field checks the requested map width (`samples`) and input sampling (`grid_cells`, `quadrature_nodes`). Automatic increases
+  and refinement may use more sites. Imaging PSF refinement stops at `work_limits.psf_samples`, which must be even.
+- Raising `work_limits.max_bounce_order` permits a larger ghost order. Branch counts can grow exponentially with order.
+  The path and step budgets still apply, as do all physical validity checks.
 
 ## Units and conventions
 

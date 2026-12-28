@@ -368,7 +368,7 @@ def test_a_power_target_through_an_attenuator_whose_density_varies_across_the_be
     run = run_optical_project(_gradient_nd_document(with_axicon))
     (issue,) = [i for i in run.result.issues if i.code.value == "ND_DENSITY_VARIES_ACROSS_BEAM"]
     assert issue.status.value == "OUT_OF_MODEL_SCOPE" and issue.numerical_context["od_variation"] > 0.2
-    assert ("pupil rays" in issue.message) == with_axicon
+    assert issue.numerical_context["footprint_basis"] == ("PUPIL_RAYS" if with_axicon else "GAUSSIAN")
     (arrival,) = run.result.observations[0].arrivals
     assert arrival.power_out_of_scope_at == ("ND/attenuator",)
     (target,) = run.result.targets

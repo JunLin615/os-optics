@@ -211,6 +211,16 @@ Current runs use a native CPython process, including runs submitted through the 
 | `interference_det_tol` | `1e-30` | Determinant floor for the summed envelope matrix. |
 | `max_scatter_origins` | `64` | Work budget: scattering origins whose scattered light the run traces as rays, the strongest first; the light of the others stays booked as scattered at its surface (SCATTERED_LIGHT_NOT_FOLLOWED on the planes it may reach). |
 | `max_mesh_patches` | `1024` | Work budget: traced planar patches one faceted surface may have; a surface with more is refused. |
+| `max_lower_boxes` | `1500000` | Boxes across the whole leg for one refinement of a possible surface crossing. |
+| `max_region_boxes` | `600000` | Boxes examined in a sag surface region before using a coarser bound. |
+| `max_path_boxes` | `96000000` | Boxes examined over all surface crossing bounds on one beam path. |
+| `max_deeper_passes` | `4` | Extra probe passes to decide a power rating limited by faint light. |
+| `max_emitter_samples` | `65536` | Sampled rays per emitter spectral line. |
+| `max_density_lines` | `256` | Quadrature lines per continuous spectrum. |
+| `max_density_rows` | `4096` | Input rows per tabulated spectral density. |
+| `max_source_grid_samples` | `256` | Points per axis of a sampled intensity or field grid. |
+| `max_speckle_grid_samples` | `1024` | Points per axis of a generated speckle field. |
+| `max_speckle_realizations` | `256` | Realizations per speckle source. |
 | `rating_wavelength_tol_rel` | `0.02` | Relative distance from a rating's test wavelength within which the light's matches it. |
 | `rating_pulse_duration_tol_rel` | `0.1` | Relative distance from a rating's test pulse duration within which the light's matches it. |
 | `rating_repetition_rate_tol_rel` | `0.1` | Relative distance from a rating's test repetition rate within which the light's matches it. |
@@ -269,7 +279,7 @@ computation as `q / |q|`, which may differ from the unit quaternion in its last 
   (`validation.resonance.SIDE_ABS_TOL_MM`, `SIDE_REL_TOL`); within it the answer is that the surface lies on either side
   and meets the hull. Coplanar faces (a window's, a cube splitter's) sit exactly level or a few 1e-14 mm apart by
   rounding, and the screen's work count and outcome do not follow that bit;
-* the iterations of a solid's first-return sums and of their certificate stop where a round moves no entry by more than
+* the iterations of a solid's closed-walk sums and of their certificate stop where a round moves no entry by more than
   1e-12 of the largest (`validation.solid_folds.CERTIFY_RESOLUTION`), not where the sums repeat bit for bit: they
   converge geometrically, so the round where they stop, and the return analysis's work count, do not follow the last
   bits of the poses. The certificate keeps its margin (`MARGIN`, 1e-9) and its row check wherever the iteration stops;

@@ -39,6 +39,7 @@ from .._vendor.shared_contracts.assembly_detail import (
     DimensionBasisV1,
     DimensionKindV1,
     DimensionV1,
+    DrawingPlanFindingV1,
     MeasureAxisV1,
     PointKindV1,
     PointRefV1,
@@ -51,7 +52,7 @@ from .._vendor.shared_contracts.assembly_preview import AssemblyPreviewPackageV1
 from .._vendor.shared_contracts.assembly_preview.scene import (OPTICAL_CENTRE_DATUM, AssemblyPreviewSceneV1, PartCategoryV1,
                                                                 SettingKindV1, SupportRelationV1)
 from ..assembly_drawing.errors import AssemblyDrawingError, DrawingErrorCode
-from .contract import (AssemblyPlanError, AssemblyPlanErrorCode, AssemblyPlanRevisionV1, ItemIdentityKindV1, ItemRoleV1,
+from .contract import (AssemblyPlanError, AssemblyPlanErrorCode, AssemblyPlanRevisionV1, FindingCheckV1, ItemIdentityKindV1, ItemRoleV1,
                        MountingV1, PlanFactBasisV1, PlanItemV1, SupplyReasonV1, SupplyV1)
 from .projection import SETTING_BASIS
 
@@ -332,9 +333,12 @@ def project_plan_detail(package: AssemblyPreviewPackageV1, revision: AssemblyPla
                 f"{recorded.get((setting.part_ref, setting.kind.value))!r} in the plan revision",
                 {"code": "DETAIL_PROVENANCE_MISMATCH", "part_ref": setting.part_ref, "kind": setting.kind.value})
     dimensions = plan_dimensions(package, revision, context)
+    findings = tuple(DrawingPlanFindingV1(finding_id=f.finding_id, code=f.code.value, severity=f.severity.value, item_ids=f.item_ids)
+                     for f in revision.findings if f.check is not FindingCheckV1.LAYOUT_VALIDATION)
     design_bom = getattr(context, "design_bom", None) or {}
     try:
         return build_assembly_detail(preview=package, release=LOCAL_RELEASE, dimensions=dimensions,
+                                     plan_findings=findings,
                                      customer_supplied_models=customer_supplied_models(package, revision),
                                      line_display_names_zh_cn=line_names_zh_cn(package, design_bom))
     except AssemblyDetailPackageError as exc:

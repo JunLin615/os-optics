@@ -431,10 +431,7 @@ class AssemblyChecker:
         return out
 
     def _reserved_spaces(self, out: CheckOutcome) -> None:
-        """No part may intrude into the space reserved for a customer-supplied component (its reserved envelope: the
-        cylinder about the component's local +Z, ``customer_supply.reserved_envelope``). A part intrudes when one of its
-        mesh vertices lies inside the cylinder, or when the cylinder's axis runs through the part's solid, by more than
-        the overlap noise (``RESERVED_SPACE_INTRUSION``, FAIL)."""
+        """Test mesh vertices and the axial line through each local cylinder or box centre."""
 
         noise = self.tol.overlap_noise_mm
         for anchor in sorted(self.scene.beam_reference.design_anchors, key=lambda a: a.instance_id):
@@ -444,15 +441,25 @@ class AssemblyChecker:
                 continue
             frame = Rigid.from_pose(tuple(anchor.position_mm), tuple(supply.orientation_wxyz))  # type: ignore[arg-type]
             inverse = frame.inverse()
-            radius, z0, z1 = envelope.diameter_mm / 2.0, envelope.z_min_mm, envelope.z_max_mm
-            axis_start = frame.apply((0.0, 0.0, z0))
-            column = frame_along(axis_start, sub(frame.apply((0.0, 0.0, z1)), axis_start))
+            box = envelope.shape == "BOX"
+            if box:
+                lo, hi = envelope.min_mm, envelope.max_mm
+                x, y = (lo[0] + hi[0]) / 2, (lo[1] + hi[1]) / 2
+                z0, z1 = lo[2], hi[2]
+            else:
+                x = y = 0.0
+                radius, z0, z1 = envelope.diameter_mm / 2.0, envelope.z_min_mm, envelope.z_max_mm
+            axis_start = frame.apply((x, y, z0))
+            column = frame_along(axis_start, sub(frame.apply((x, y, z1)), axis_start))
             for ref in sorted(self.parts):
                 entry = self.parts[ref]
                 if not entry.placed:
                     continue
                 local = inverse.apply_all(entry.world)  # type: ignore[arg-type]
-                inside = any(z0 + noise < p[2] < z1 - noise and math.hypot(p[0], p[1]) < radius - noise for p in local)
+                if box:
+                    inside = any(all(lo[k] + noise < p[k] < hi[k] - noise for k in range(3)) for p in local)
+                else:
+                    inside = any(z0 + noise < p[2] < z1 - noise and math.hypot(p[0], p[1]) < radius - noise for p in local)
                 if not inside and not entry.solid:
                     continue  # the axis test needs a solid; the vertex test found nothing
                 out.evaluated += 1

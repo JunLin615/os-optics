@@ -17,7 +17,8 @@ the user's device from a local assembly plan and public catalog data. It names t
 scene's ``commercial_line_ref`` values are) instead of a resolution, a commercial submission, a Customer Purchase BOM
 or an Order, and it carries the local terms of use (``LocalUsageTermsV1``: viewing, checking and drawing; the user may
 pass it on). A manifest states 3.0 exactly for the commercial binding and 3.1 exactly for the local one, so every 3.0
-package keeps its bytes and its hash.
+package keeps its bytes and its hash. The LOCAL_PLAN usage declaration is advisory. The viewer uses it to offer
+HTML export. The content hash establishes internal consistency and cannot authenticate provenance or grant rights.
 
 The package is plain bytes addressed by relative paths. The protected delivery (``protected_assembly_delivery``)
 wraps the archive bytes in an encrypted envelope bound to one Project and resolution; the inner

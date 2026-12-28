@@ -1,6 +1,6 @@
 """The vendored contract minor versions of a package generated on this device from a local assembly plan: preview
 manifest 3.1 (binding LOCAL_PLAN, ``LocalUsageTermsV1``), Local Validation 2.1, detail 3.2 (release LOCAL_PLAN) and
-drawing 4.2 (legend source DESIGN_BOM with a supply on every row) -- and that every committed 3.0 / 3.1 / 4.1 document
+drawing 4.3 (legend source DESIGN_BOM with a supply on every row) -- and that every committed 3.0 / 3.1 / 4.1 document
 still reads and dumps to exactly its bytes."""
 
 from __future__ import annotations
@@ -210,13 +210,13 @@ def test_a_local_detail_is_refused_against_another_package(local_outcome):
                               dimensions=outcome.detail.dimensions)
 
 
-# ------------------------------------------------------------------------------------------------ drawing 4.2
+# ------------------------------------------------------------------------------------------------ drawing 4.3
 
 
-def test_a_local_drawing_is_4_2_with_the_design_bom_legend(local_outcome):
+def test_a_local_drawing_is_4_3_with_the_design_bom_legend(local_outcome):
     _, ctx, outcome = local_outcome
     result = outcome.drawing.result
-    assert result.schema_version == "4.2" and outcome.drawing.manifest.schema_version == "4.2"
+    assert result.schema_version == "4.3" and outcome.drawing.manifest.schema_version == "4.3"
     assert result.description == LOCAL_DRAWING_DESCRIPTION
     legend = result.parts_legend
     assert legend.source == "DESIGN_BOM" and legend.commercial_bom is None

@@ -334,6 +334,9 @@ def test_a_project_without_total_pulses_keeps_its_hashes():
     # as its first material; with it taken out the request hashes to the pin, nothing else changed)
     request = lower_project(_document()).request
     masked = mask_request_identity(request)
+    from identity_mask import restore_pre_box_budgets
+
+    restore_pre_box_budgets(masked)
     assert masked["project"]["materials"][0] == environment_air().model_dump(mode="json")
     masked["project"]["materials"] = masked["project"]["materials"][1:]
     assert hash_exact(masked) == "55eff1041034c2578f951b335ec9e7d02222e8d0e39436c409ebae441451d56a"

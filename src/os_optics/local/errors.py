@@ -38,8 +38,8 @@ class LocalRunErrorCode(StrEnum):
 
     Declared optical models (``ProjectDocumentV2.optical_models``): ``OPTICAL_MODEL_INVALID`` (location ``component
     <instance_id>`` or ``... member <member_id>``): a declared model the runtime cannot place truthfully -- its stated
-    frame contradicts the model (other than in its symmetry flag, which the model decides), no frame follows from it, or
-    its stated convex-polyhedron design geometry does not contain it (a cylinder or box is extended to hold it);
+    frame contradicts the model (other than in its symmetry flag, which the model decides), or it lacks the geometry
+    needed to bound a posed set of surfaces without a body;
     ``OPTICAL_MODEL_ROLE_MISMATCH``: the component's ``optical_role`` is not one the model kind can play
     (``lowering.declared_model_roles``). ``CUSTOM_PART_UNSUPPORTED``: a user-defined optical element without an
     ``optical_model_id``. ``BIREFRINGENT_MEDIUM_UNSUPPORTED``: an observation plane whose ``medium`` is a declared crystal
@@ -64,10 +64,9 @@ class LocalRunErrorCode(StrEnum):
     solids, not lab mechanics: mounts, posts and boards are never required.
 
     Sample emission (``FLUORESCENCE`` / ``RAMAN`` sources): ``SAMPLE_EXCITATION_NOT_KNOWN`` (location ``component
-    <instance_id>``): the power of the excitation wavelength arriving at the sample's plane is neither known nor bounded in the trace
-    of the Project's other sources (nothing bounds how much reaches it, a beam of it is out of model scope, the trace of the
-    excitation failed, or the trace with the samples' emission delivers a different excitation), so the emission it derives is
-    not known either; ``details``: ``observation_id``, ``wavelength_nm``, ``quantity_state``.
+    <instance_id>``): the requested excitation wavelength is missing, the excitation trace failed, or adding the
+    samples' emission changed the excitation used to derive it. Details include ``observation_id``, ``wavelength_nm``
+    and ``quantity_state``.
 
     Configurations (``ProjectDocumentV2.configurations``): ``CONFIGURATION_NOT_SELECTED`` (a Project that declares
     configurations given to an evaluation of one state -- a paraxial or network analysis, a workspace run, a single run:

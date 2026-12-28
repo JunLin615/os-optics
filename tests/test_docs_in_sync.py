@@ -70,3 +70,25 @@ def test_readme_states_the_json_api_version_the_runtime_reports():
         stated += [(doc.name, v) for v in re.findall(r"opensci\.local_json_api`? (\d+\.\d+)", doc.read_text(encoding="utf-8"))]
     assert stated, "the README states the JSON API version"
     assert [(name, v) for name, v in stated if v != JSON_API_VERSION] == []
+
+
+def test_output_recovery_details_live_in_the_reference(capsys):
+    import pytest
+
+    from os_optics.cli import main
+
+    docs = ROOT / "docs" / "engine"
+    readme = (docs / "README.md").read_text(encoding="utf-8")
+    reference = (docs / "RESULTS_AND_EXPORT.md").read_text(encoding="utf-8")
+    for anchor in ("exit-codes-and-exceptions", "run-directory-replacement-and-recovery", "review-output-checks"):
+        assert f"RESULTS_AND_EXPORT.md#{anchor}" in readme
+    for words in ("Exit codes of `project run`", ".manifest.json.earlier", ".manifest.json.partial",
+                  ".manifest.json.leftover", "details.staged_path"):
+        assert words in reference and words not in readme
+    for command in (["project", "run"], ["order", "quote"]):
+        with pytest.raises(SystemExit) as exit_info:
+            main([*command, "--help"])
+        assert exit_info.value.code == 0
+        help_text = " ".join(capsys.readouterr().out.split())
+        assert "temporary name" not in help_text and ".manifest.json." not in help_text
+        assert "removes the run files" not in help_text

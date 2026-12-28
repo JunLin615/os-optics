@@ -1024,7 +1024,7 @@ class PowerBudgetLine(OmitAbsentFields, StrictModel):
     generates (a second harmonic, ``NonlinearConversionResult``) names the line it is generated from (``generated_from``,
     ``<source>#<index>``): its input is the harmonic power generated, which that line books as ``NONLINEAR_CONVERSION``."""
 
-    absent_omitted: ClassVar[tuple[str, ...]] = ("generated_from", "observed_out_of_scope_at")
+    absent_omitted: ClassVar[tuple[str, ...]] = ("generated_from", "observed_out_of_scope_at", "emission_unbounded_reason")
 
     source_id: str
     spectral_index: int
@@ -1042,6 +1042,8 @@ class PowerBudgetLine(OmitAbsentFields, StrictModel):
     residual_W: float = 0.0
     conserved: bool = True
     generated_from: str | None = None
+    emission_unbounded_reason: str | None = Field(
+        None, min_length=1, description="Sample emission has no upper bound. Input, sinks and conservation describe only the power launched.")
 
 
 class ElementPowerLine(StrictModel):

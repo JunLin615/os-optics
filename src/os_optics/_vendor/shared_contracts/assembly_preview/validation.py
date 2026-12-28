@@ -36,7 +36,7 @@ from ..common.identifiers import BuildVersion, InstanceKey, OpenSciId
 from ..optical_design.local_validation import (ENGINE_PACKAGE_NAME, EnginePackageName, LocalRuntimeKindV1, LocalValidationStatusV1,
                                                 ValidatedProjectRefV1, status_severity)
 from .manifest import LocalPlanRefV1, ResolutionRefV1
-from .scene import GeometryFidelityV1, PartCategoryV1, PartRef
+from .scene import GeometryFidelityV1, PartCategoryV1, PartRef, PartSku
 
 
 ASSEMBLY_LOCAL_VALIDATION_SCHEMA_ID: Literal["opensci.assembly_local_validation"] = "opensci.assembly_local_validation"
@@ -324,7 +324,7 @@ class PartValidationV1(StrictContractModel):
 
     part_ref: PartRef
     category: PartCategoryV1
-    opensci_sku: Annotated[str, StringConstraints(strict=True, pattern=r"^OS(-[A-Z0-9]+)+$", max_length=120)]
+    opensci_sku: PartSku
     commercial_line_ref: Annotated[str, StringConstraints(strict=True, pattern=r"^[A-Za-z0-9][A-Za-z0-9._-]*$", max_length=64)] | None = None
     geometry_fidelity: GeometryFidelityV1
     status: LocalValidationStatusV1
@@ -460,6 +460,8 @@ class AssemblyLocalValidationV1(StrictContractModel):
     def _check(self) -> AssemblyLocalValidationV1:  # noqa: C901 - one flat list of consistency rules
         if self.schema_version != validation_schema_version_for(self.package):
             raise ValueError("a result states 2.0 exactly for a commercial package and 2.1 exactly for a LOCAL_PLAN package")
+        if self.package.local_plan is None and any(p.opensci_sku.startswith("USER-MECH-") for p in self.parts):
+            raise ValueError("USER-MECH hardware needs a local package")
         if tuple(c.check for c in self.checks) != ASSEMBLY_CHECK_ORDER:
             raise ValueError("checks must list every AssemblyCheckKindV1 once, in ASSEMBLY_CHECK_ORDER")
         for check in self.checks:

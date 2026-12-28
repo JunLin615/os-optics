@@ -80,7 +80,7 @@ def test_draw_refuses_a_failed_layout_unless_diagnostic(tmp_path, project_file):
     plan = tmp_path / "plan"
     run("assembly", "plan", "derive", str(project_file), "--out", str(plan))
     code, doc, _ = run("assembly", "plan", "draw", str(plan), "--out", str(tmp_path / "ok"))
-    assert code == 0 and doc["delivery_ready"] is True and doc["schema_version"] == "4.2"
+    assert code == 0 and doc["delivery_ready"] is True and doc["schema_version"] == "4.3"
     run("assembly", "plan", "edit", str(plan), "--op", json.dumps({"op": "set_hardware", "item_id": "mnt-2", "opensci_sku": ROTATION_MOUNT}))
     code, doc, _ = run("assembly", "plan", "draw", str(plan), "--out", str(tmp_path / "refused"))
     assert code == 65 and doc["error"]["code"] == "DRAWING_REFUSED_VALIDATION_FAILED"
@@ -161,17 +161,36 @@ def test_rederive_reports_repair_even_when_the_output_is_refused(tmp_path, proje
         assert (source / "plan.json").read_bytes() == (source / "revisions" / "r0001.json").read_bytes()
 
 
-def test_user_hardware_makes_the_plan_incomplete_and_preview_refused(tmp_path, project_file):
+def test_user_hardware_appears_in_preview_and_drawing(tmp_path, project_file):
     plan = tmp_path / "plan"
     run("assembly", "plan", "derive", str(project_file), "--out", str(plan), mechanical=USER_MECHANICAL)
     op = json.dumps({"op": "set_hardware", "item_id": "pst-1", "opensci_sku": "USER-MECH-TEST-POST-D12P7-L60"})
     code, doc, _ = run("assembly", "plan", "edit", str(plan), "--op", op, mechanical=USER_MECHANICAL)
-    assert code in (1, 2) and any(f["code"] == "LAYOUT_NOT_EVALUATED" for f in doc["findings"])
+    assert code == 0 and all(f["code"] != "LAYOUT_NOT_EVALUATED" for f in doc["findings"])
     _, checked, _ = run("assembly", "plan", "check", str(plan), mechanical=USER_MECHANICAL)
-    assert checked["drawable"] is False and checked["drawing_refusal"] == "PLAN_HAS_FINDINGS"
-    assert "remedy" not in checked and "diagnostic_available" not in checked
+    assert checked["drawable"]
     code, doc, _ = run("assembly", "plan", "preview", str(plan), "--out", str(tmp_path / "p.zip"), mechanical=USER_MECHANICAL)
-    assert code == 65 and doc["error"]["code"] == "PLAN_USER_HARDWARE_NOT_PROJECTABLE"
+    assert code == 0 and (tmp_path / "p.zip").exists()
+    directory = tmp_path / "draw"
+    code, doc, _ = run("assembly", "plan", "draw", str(plan), "--out", str(directory), mechanical=USER_MECHANICAL)
+    assert code == 0 and doc["delivery_ready"]
+    rows = json.loads((directory / "drawing_result.json").read_text())["parts_legend"]["rows"]
+    assert any(r["opensci_sku"] == "USER-MECH-TEST-POST-D12P7-L60" and r["supply"] == "CUSTOMER_OWNED" for r in rows)
+
+
+def test_plan_fixation_finding_on_diagnostic_sheet(tmp_path, project_file):
+    plan, directory = tmp_path / "plan", tmp_path / "draw"
+    run("assembly", "plan", "derive", str(project_file), "--out", str(plan))
+    op = json.dumps({"op": "set_fixation", "item_id": "hld-1", "hole": [0, 0], "base_yaw_deg": 0})
+    run("assembly", "plan", "edit", str(plan), "--op", op)
+    _, checked, _ = run("assembly", "plan", "check", str(plan))
+    assert checked["drawing_refusal"] == "PLAN_HAS_FINDINGS" and checked["diagnostic_available"]
+    code, doc, _ = run("assembly", "plan", "draw", str(plan), "--out", str(directory), "--diagnostic")
+    assert code == 2 and not doc["delivery_ready"]
+    findings = json.loads((directory / "drawing_result.json").read_text())["validation"]["plan_findings"]
+    assert any("hld-1" in row["item_ids"] and row["code"] == "FIXATION_HOLE_INVALID" for row in findings)
+    assert "FIXATION_HOLE_INVALID" in (directory / "assembly_drawing.svg").read_text()
+    assert json.loads((directory / "assembly-detail.json").read_text())["plan_findings"] == findings
 
 
 @pytest.mark.parametrize("kind", ["assembly-plan", "assembly-plan-ops", "design-bom", "purchase-bom", "bom-review",
@@ -296,16 +315,18 @@ def test_draw_of_an_in_bounds_customer_owned_plan_says_there_is_nothing_to_dimen
     p, inputs = command_path(plan), _inputs()
     ops = [{"op": "set_supply", "item_id": "opt-1", "supply": "OPENSCI"},
            {"op": "set_mounting", "item_id": "opt-1", "mounting": "CHAIN"}]
-    assert doc["next_argv"] == [
+    assert not any(k.startswith("next") for k in doc)
+    details = doc["error"]["details"]
+    assert details["next_argv"] == [
         ["os-optics", "assembly", "plan", "edit", p, *inputs, "--expect-base", revision["content_digest"], "--require-check",
          *[word for op in ops for word in ("--op", json.dumps(op))]],
         ["os-optics", "assembly", "plan", "draw", p, "--out", "DRAWING_DIR", *inputs],
         ["os-optics", "assembly", "plan", "preview", p, "--out", "preview.zip", *inputs],
         ["os-optics", "view", p, *inputs],
         ["os-optics", "assembly", "plan", "bom", p, "--design", *inputs]]
-    assert len(doc["next"]) == 5 and "next_note" not in doc
+    assert len(details["next"]) == 5 and "next_note" not in details
     places = {"DRAWING_DIR": str(tmp_path / "remedy-drawing")}
-    edit, draw, preview, view, bom = (_command(argv, **places) for argv in doc["next_argv"])
+    edit, draw, preview, view, bom = (_command(argv, **places) for argv in details["next_argv"])
     code, doc, _ = run(*edit, mechanical=None)
     assert code == 0 and doc["revision"] == 2 and doc["status"] == "READY" and doc["findings"] == [], doc
     code, items, _ = run("assembly", "plan", "show", plan, "--items")
@@ -352,12 +373,12 @@ def test_draw_of_an_imported_prescription_plan_says_there_is_nothing_to_dimensio
     assert details["mountable"] == []
     p, inputs = command_path(plan), _inputs(catalog_file=catalog_file)
     # no edit or derive: nothing OpenSci can mount; view reads the same --catalog file (#160)
-    assert doc["next_argv"] == [["os-optics", "assembly", "plan", "preview", p, "--out", "preview.zip", *inputs],
+    assert details["next_argv"] == [["os-optics", "assembly", "plan", "preview", p, "--out", "preview.zip", *inputs],
                                 ["os-optics", "view", p, *inputs],
                                 ["os-optics", "assembly", "plan", "bom", p, "--design", *inputs]]
-    assert "next_note" not in doc
+    assert "next_note" not in details
     monkeypatch.chdir(tmp_path)
-    for argv in doc["next_argv"]:
+    for argv in details["next_argv"]:
         # (the viewer opens a browser: its command is checked by writing its page instead)
         extra = ["--write-html", str(tmp_path / "view.html")] if argv[1] == "view" else []
         code, out, err = run(*_command(argv), *extra, mechanical=None)

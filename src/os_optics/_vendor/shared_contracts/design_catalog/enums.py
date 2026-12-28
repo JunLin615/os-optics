@@ -201,6 +201,7 @@ class OpticalSymmetry(StrEnum):
 class FrameOrigin(StrEnum):
     """Where the element's local frame origin sits. Local +Z is always the optical/reference axis.
 
+    ``MODEL_ORIGIN``: the origin of a declared model’s coordinates, independent of its surfaces.
     ``FIRST_SURFACE_VERTEX``: the vertex of a transmissive element's first surface (light arrives from local -Z).
     ``REFLECTING_FACE_CENTER``: the centre of a reflector's (or plate splitter's) coated face, on its face normal.
     ``BODY_CENTER``: the centroid (centre of volume) of a solid element's body (a cube, a prism); for a round body (a
@@ -208,6 +209,7 @@ class FrameOrigin(StrEnum):
     ``APERTURE_CENTER``: the centre of a decentred surface's clear aperture, on the surface (an off-axis mirror section).
     """
 
+    MODEL_ORIGIN = "MODEL_ORIGIN"
     FIRST_SURFACE_VERTEX = "FIRST_SURFACE_VERTEX"
     REFLECTING_FACE_CENTER = "REFLECTING_FACE_CENTER"
     BODY_CENTER = "BODY_CENTER"

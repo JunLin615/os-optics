@@ -332,11 +332,16 @@ def test_capabilities_list_every_setting_with_its_range_default_and_home():
     assert block["operation"] == "set_numerical_settings" and block["persistence"] == "Project.numerical_settings"
     assert list(block["fields"]) == list(SETTING_NAMES)
     assert {name: f["default"] for name, f in block["fields"].items()} == J.check_project(_project())["numerical_settings"]
-    assert block["fields"]["power_epsilon_W"] == {"default": 1e-15, "unit": "W", "direction": "LOWER_ACCEPTS_MORE"}
+    for name, setting in SETTINGS.items():
+        field = caps[setting.home.value]["fields"][name]
+        assert field["meaning"] == setting.meaning
+        assert field["preflight_cost"] == setting.preflight_cost and field["preflight_cost"].strip()
+    assert "quadratic" in block["fields"]["aperture_quad_sector_nodes"]["preflight_cost"]
+    assert block["fields"]["power_epsilon_W"].items() >= {"default": 1e-15, "unit": "W", "direction": "LOWER_ACCEPTS_MORE"}.items()
     assert block["fields"]["design_point_angle_beamsplitter_deg"]["path"] ==         "numerical_settings.design_point.single_angle_deg.beamsplitter"
     assert "set_numerical_settings" in caps["project_ops"]["ops"] and "numerical_settings" in caps["project_features"]
-    assert caps["compute_budget"]["fields"]["pupil_ring_count"] == {"minimum": 1, "maximum": 2**53 - 1, "default": 8}
-    assert caps["compute_budget"]["fields"]["max_scatter_origins"] == {"minimum": 1, "maximum": 2**53 - 1, "default": 64}
+    assert caps["compute_budget"]["fields"]["pupil_ring_count"].items() >= {"minimum": 1, "maximum": 2**53 - 1, "default": 8}.items()
+    assert caps["compute_budget"]["fields"]["max_scatter_origins"].items() >= {"minimum": 1, "maximum": 2**53 - 1, "default": 64}.items()
 
 
 def test_a_capability_descriptor_names_the_controls_a_project_sets():
@@ -353,11 +358,14 @@ def test_a_capability_descriptor_names_the_controls_a_project_sets():
         assert set(row["compute_budget"]) | set(row["numerical_settings"]) == {c for c in row["controls"] if c in settable}
     trace = capability_descriptor("beam_trace")
     assert {"power_epsilon_W", "gaussian_scope_divergence_rad"} <= set(trace["numerical_settings"])
+    assert {"max_lower_boxes", "max_region_boxes", "max_path_boxes"} <= set(trace["compute_budget"])
+    assert "max_deeper_passes" in capability_descriptor("surface_exposures")["compute_budget"]
     pairs = capability_descriptor("beam_pairs")
     assert {"interference_wavelength_tol_nm", "interference_min_overlap"} <= set(pairs["numerical_settings"])
     assert pairs["compute_budget"] == ["max_interference_pairs"]
     # (the two work budgets the lowering and the scatter rays read)
-    assert capability_descriptor("scene")["compute_budget"] == ["max_mesh_patches"]
+    assert {"max_mesh_patches", "max_emitter_samples", "max_density_lines", "max_speckle_realizations"} <= set(
+        capability_descriptor("scene")["compute_budget"])
     assert capability_descriptor("secondary_rays")["compute_budget"] == ["max_scatter_origins"]
     assert "laboratory_reach_mm" in capability_descriptor("plane_bounds")["controls"]
     assert "laboratory_reach_mm" not in capability_descriptor("plane_bounds")["numerical_settings"]

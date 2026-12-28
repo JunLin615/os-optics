@@ -36,7 +36,9 @@ BUDGET_RANGES: dict[str, tuple[int, int]] = {
     name: (1, MAX_EXACT_JSON_INTEGER)
     for name in ("max_interactions_per_path", "max_paths", "max_trace_steps", "max_interference_pairs",
                  "max_return_analysis_work", "pupil_ring_count", "pupil_points_per_ring", "max_scatter_origins",
-                 "max_mesh_patches")
+                 "max_mesh_patches", "max_lower_boxes", "max_region_boxes", "max_path_boxes", "max_deeper_passes",
+                 "max_emitter_samples", "max_density_lines", "max_density_rows", "max_source_grid_samples",
+                 "max_speckle_grid_samples", "max_speckle_realizations")
 }
 
 
@@ -44,8 +46,12 @@ class ComputeBudgetV1(OmitAbsentFields, StrictContractModel):
     """Which local computation budgets this Project overrides, and with what."""
 
     # Serialized only when given: a document without them keeps its earlier payload and hash.
-    _omit_when_none: ClassVar[tuple[str, ...]] = ("pupil_ring_count", "pupil_points_per_ring", "max_scatter_origins",
-                                                  "max_mesh_patches")
+    _omit_when_none: ClassVar[tuple[str, ...]] = (
+        "pupil_ring_count", "pupil_points_per_ring", "max_scatter_origins", "max_mesh_patches",
+        "max_lower_boxes", "max_region_boxes", "max_path_boxes", "max_deeper_passes",
+        "max_emitter_samples", "max_density_lines", "max_density_rows", "max_source_grid_samples",
+        "max_speckle_grid_samples", "max_speckle_realizations",
+    )
 
     max_interactions_per_path: int | None = Field(
         None, strict=True, ge=BUDGET_RANGES["max_interactions_per_path"][0], le=BUDGET_RANGES["max_interactions_per_path"][1],
@@ -108,6 +114,38 @@ class ComputeBudgetV1(OmitAbsentFields, StrictContractModel):
         description="Traced patches one faceted surface may have (Engine default 1024); a surface with more is refused. "
         "Each patch is intersected on every crossing, so the trace's time grows about in proportion. The Engine default "
         "applies when absent.",
+    )
+
+    max_lower_boxes: int | None = Field(
+        None, strict=True, ge=1, le=MAX_EXACT_JSON_INTEGER, description="Boxes across the whole leg for one refinement of a possible surface crossing."
+    )
+    max_region_boxes: int | None = Field(
+        None, strict=True, ge=1, le=MAX_EXACT_JSON_INTEGER, description="Boxes examined in a sag surface region before using a coarser bound."
+    )
+    max_path_boxes: int | None = Field(
+        None, strict=True, ge=1, le=MAX_EXACT_JSON_INTEGER, description="Boxes examined over all surface crossing bounds on one beam path."
+    )
+    max_deeper_passes: int | None = Field(
+        None, strict=True, ge=1, le=MAX_EXACT_JSON_INTEGER, description="Extra probe passes to decide a power rating limited by faint light."
+    )
+
+    max_emitter_samples: int | None = Field(
+        None, strict=True, ge=1, le=MAX_EXACT_JSON_INTEGER, description="Sampled rays per emitter spectral line."
+    )
+    max_density_lines: int | None = Field(
+        None, strict=True, ge=1, le=MAX_EXACT_JSON_INTEGER, description="Quadrature lines per continuous spectrum."
+    )
+    max_density_rows: int | None = Field(
+        None, strict=True, ge=1, le=MAX_EXACT_JSON_INTEGER, description="Input rows per tabulated spectral density."
+    )
+    max_source_grid_samples: int | None = Field(
+        None, strict=True, ge=1, le=MAX_EXACT_JSON_INTEGER, description="Points per axis of a sampled intensity or field grid."
+    )
+    max_speckle_grid_samples: int | None = Field(
+        None, strict=True, ge=1, le=MAX_EXACT_JSON_INTEGER, description="Points per axis of a generated speckle field."
+    )
+    max_speckle_realizations: int | None = Field(
+        None, strict=True, ge=1, le=MAX_EXACT_JSON_INTEGER, description="Realizations per speckle source."
     )
 
     def overrides(self) -> dict[str, int]:

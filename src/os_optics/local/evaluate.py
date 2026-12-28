@@ -102,6 +102,7 @@ from ..evaluation.capabilities import (
     PLANE_BOUNDS,
     PLANE_READINGS,
     PRESETS,
+    PRIMARY_VIEW,
     RAY_PATHS,
     READINGS,
     RECORD,
@@ -115,6 +116,7 @@ from ..evaluation.capabilities import (
     not_computed_produces,
 )
 from ..evaluation.plan import EXCLUDED_CAPABILITY_REQUIRED, EvaluationPlan, EvaluationPlanError, plan_evaluation
+from ..evaluation.reference_costs import describe
 from ..evaluation.state import EvaluationState
 from ..manifest import engine_build_id
 from ..monitor_providers import EVALUATE, RUN, providing
@@ -144,7 +146,7 @@ def _members(names: tuple[str, ...]) -> set[str]:
     out: set[str] = set()
     for name in names:
         if name == COMPLETE:
-            out.update(row.id for row in level_capabilities(LOCAL))
+            out.update(row.id for row in level_capabilities(LOCAL) if row.id != PRIMARY_VIEW)
         elif name in PRESETS:
             out.update(LOCAL_PRESET_MEMBERS[name])
             out.add(PLANE_READINGS)
@@ -212,6 +214,7 @@ class EvaluationSession:
         # ray paths and model-scope findings of the latest evaluation, and the hash of the latest Project identified)
         self._parsed: _Parsed | None = None
         self._pupil: _PupilLowering | None = None
+        self._checked: Any = None  # latest pending check for run_project
         self._derived: _Derived | None = None
         self._hashed: tuple[ProjectDocumentV2, str] | None = None
         self._counts["reposed"] = 0
@@ -538,6 +541,12 @@ class EvaluationSession:
             assert scope_issues is not None
             record = stages.run_record(document, lowered, result, scope_issues, runtime_kind=self.runtime_kind)
             did(RECORD)
+        primary = None
+        if plan.runs(PRIMARY_VIEW):
+            assert ray_paths is not None
+            primary = stages.run_view(document, catalog, lowered, result, ray_paths, view_settings=view_settings,
+                                      model_kind=self.model_kind, primary_state=self.state)
+            did(PRIMARY_VIEW)
         scene = None
         if plan.runs(VIEW):
             assert ray_paths is not None
@@ -560,7 +569,7 @@ class EvaluationSession:
                                       configuration_id=prepared.configuration_id if prepared is not None else configuration_id)
         return Evaluation(
             session=self, project=document, catalog=catalog, lowered=lowered, scope=plan, result=result, ray_paths=ray_paths,
-            model_scope_issues=scope_issues, local_validation=record, optical_view=scene, targets=target_ids,
+            model_scope_issues=scope_issues, local_validation=record, optical_view=scene, primary_view=primary, targets=target_ids,
             view_settings=view_settings, material_budgets=budgets,
             executed=(*self.state.last_executed, *ran), reused=(*self.state.last_reused, *read_again),
             configuration_id=prepared.configuration_id if prepared is not None else configuration_id,
@@ -658,6 +667,8 @@ class Evaluation:
     #: (``ReadingResultV1``: a ``Quantity``, or the refusal of that reading alone). ``extend`` reads them again.
     reading_requests: tuple[Any, ...] | None = None
     readings: tuple[Any, ...] | None = None
+    #: Optional preview. A run always takes the complete scene from optical_view.
+    primary_view: OpticalSimulationSceneV1 | None = None
 
     @property
     def request(self) -> ValidationRequest:
@@ -946,15 +957,20 @@ def capability_index() -> dict[str, Any]:
     describes in full, and ``preset_descriptor`` for a preset. The layout checks and the control analysis are capabilities
     of an Engine request only (``os_optics.evaluate``) and are not listed."""
 
-    return {"capabilities": [{"id": row.id, "level": row.level, "kind": row.kind, "summary": row.summary,
+    return {"capabilities": [{"id": row.id, "level": row.level, "kind": row.kind, **describe(row.id, row.summary),
                               "requires": list(row.requires),
                               **({"local_requires": list(row.local_requires)} if row.local_requires else {})}
                              for row in level_capabilities(LOCAL)],
-            "presets": {name: {"summary": PRESET_SUMMARIES[name], "members": _preset_members(name)} for name in PRESETS},
-            "analyses": [{"id": row.id, "summary": row.summary, "requires": list(row.requires), "entry_point": row.entry_point,
+            "presets": {name: _preset_summary(name) for name in PRESETS},
+            "analyses": [{"id": row.id, **describe(row.id, row.summary), "requires": list(row.requires), "entry_point": row.entry_point,
                           "command": row.command} for row in analyses()],
-            "exports": [{"id": row.id, "summary": row.summary, "requires": list(row.requires), "entry_point": row.entry_point,
+            "exports": [{"id": row.id, **describe(row.id, row.summary), "requires": list(row.requires), "entry_point": row.entry_point,
                          "command": row.command} for row in exports()]}
+
+
+def _preset_summary(name: str) -> dict[str, Any]:
+    members = _preset_members(name)
+    return {**describe(name, PRESET_SUMMARIES[name], tuple(members)), "members": members}
 
 
 def preset_descriptor(preset_id: str) -> dict[str, Any]:
@@ -964,13 +980,14 @@ def preset_descriptor(preset_id: str) -> dict[str, Any]:
 
     if not isinstance(preset_id, str) or preset_id not in PRESETS:
         raise KeyError(preset_id)
-    members = _preset_members(preset_id)
-    return {"id": preset_id, "summary": PRESET_SUMMARIES[preset_id], "members": members,
-            "leaves_out": [row.id for row in level_capabilities(LOCAL) if row.id not in members]}
+    preset = _preset_summary(preset_id)
+    return {"id": preset_id, **preset,
+            "leaves_out": [row.id for row in level_capabilities(LOCAL) if row.id not in preset["members"]]}
 
 
 def capability_descriptor(capability_id: str) -> dict[str, Any]:
     """One capability, analysis or export of a Project evaluation in full: ``id``, ``level`` (``engine`` / ``local``),
+    ``description`` (English and Simplified Chinese), ``cost`` (reference time, class, scope, phases and benchmark),
     ``kind`` (``computation``, ``recording``, ``presentation``, ``analysis`` or ``export``), ``summary``, ``requires``
     (and ``traced_requires``: what it reads as well when the request traces; ``rated_requires``: what it requires as well
     of a Project that states a power rating; ``local_requires``: what a Project evaluation runs with it and does not let
@@ -994,7 +1011,7 @@ def capability_descriptor(capability_id: str) -> dict[str, Any]:
     if row.id in CAPABILITY_BY_ID and row not in level_capabilities(LOCAL):
         raise KeyError(capability_id)
     doc: dict[str, Any] = {
-        "id": row.id, "level": row.level, "kind": row.kind, "summary": row.summary, "requires": list(row.requires),
+        "id": row.id, "level": row.level, "kind": row.kind, **describe(row.id, row.summary), "requires": list(row.requires),
         **({"traced_requires": list(row.traced_requires)} if row.traced_requires else {}),
         **({"rated_requires": list(row.rated_requires)} if row.rated_requires else {}),
         **({"local_requires": list(row.local_requires)} if row.local_requires else {}),

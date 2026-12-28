@@ -159,6 +159,81 @@ class _Walk:
         self.batches = [(np.array(rows), batch([scene.surfaces[self.met[row]] for row in rows]))
                         for rows, batch in ((kinds["plane"], PlaneBatch), (kinds["sphere"], SphereBatch)) if rows]
         self.alone = [row for row, i in enumerate(self.met) if scene.surfaces[i].geometry not in kinds]
+        self.forward = self._forward_train()
+
+    def _forward_train(self) -> dict[int, tuple[float, np.ndarray]]:
+        """Entry cosine and faces ahead for singlets where a last transmitted leg cannot turn back or reach TIR.
+
+        Only coaxial, separated biconvex singlets of one index pair. Between bodies the transverse
+        displacement is at most two clear radii. Hence every incoming ray from another body lies in
+        a cone of sine a. Every normal lies within sine b of its signed axis. For index ratio r < 1,
+        Snell gives the inward direction r*d + (cos_t - r*cos_i)*normal. The transverse part has
+        norm at most v = r*a + (1 - r*cos_i)*b. At an exit its sine of incidence is at most v+b.
+        Require that to be subcritical with enough room that even the refracted ray points forward.
+        Then the same argument applies at every later body. A missed face can only stop the walk
+        (including a medium mismatch) or leave a larger gap.
+        """
+        if len(self.bodies) < 2 or len(self.faces) != len(self.met) or any(len(pair) != 2 for pair in self.bodies.values()):
+            return {}
+        first = self.met[0]
+        outer, glass = self.index[first]
+        if outer is None or glass is None or outer <= 0.0 or glass - outer <= INDEX_TOL:
+            return {}
+        axis = self.surfaces[first].cap_axis
+        # Leave room for roundoff at the angular and axial comparisons. Extreme scales use the full walk.
+        guard = 1e-6
+        advance = self.cfg.ray_min_advance_mm
+        spans = []
+        width = b = scale = 0.0
+        smallest = math.inf
+        for i in self.met:
+            face = self.surfaces[i]
+            if (face.geometry != "sphere" or face.profile_edge is not None or face.walls
+                    or self.index[i] != (outer, glass)):
+                return {}
+            sign = float(_dot(face.cap_axis, axis))
+            axial = float(_dot(face.center, axis))
+            if abs(sign) != 1.0 or not np.array_equal(face.cap_axis, sign * axis) or not np.array_equal(face.center, axial * axis):
+                return {}
+            radius = face.radius
+            clear = face.aperture_radius + self.cfg.aperture_edge_tol_mm
+            if not 0.0 < clear < radius:
+                return {}
+            scale = max(scale, abs(axial) + radius)
+            smallest = min(smallest, radius)
+            width = max(width, clear)
+            b = max(b, clear / radius)
+            vertex = axial + sign * radius
+            rim = axial + sign * math.sqrt((radius - clear) * (radius + clear))
+            spans.append((min(vertex, rim), max(vertex, rim), sign, face.owner_id, i))
+        spans.sort()
+        gap = math.inf
+        for k, (lo, _, sign, owner, _) in enumerate(spans):
+            if sign != (-1 if k % 2 == 0 else 1) or (k and lo <= spans[k - 1][1] + advance):
+                return {}
+            if k % 2 and owner != spans[k - 1][3]:
+                return {}
+            if k and k % 2 == 0:
+                gap = min(gap, lo - spans[k - 1][1])
+        # Large coordinates relative to the sphere radii magnify the roundoff of the
+        # quadratic (squared distances divided by a radius). Fall back if that scale
+        # competes with the minimum advance or the gap and normal angle margins.
+        error = 4096.0 * np.finfo(float).eps * scale * (scale / smallest)
+        if not error < min(advance, guard * gap, guard * smallest):
+            return {}
+        r = outer / glass
+        slope = 2.0 * width / gap
+        c = 1.0 / math.sqrt(1.0 + slope * slope)
+        if not b + guard < c:
+            return {}
+        a = c * slope
+        cos_b = math.sqrt((1.0 - b) * (1.0 + b))
+        cos_i = c * cos_b - a * b
+        v = r * a + (1.0 - r * cos_i) * b
+        if not v + b + guard < r * cos_b:
+            return {}
+        return {i: (c, np.array([s[4] for s in (spans[:k + 1] if k % 2 else spans[k:])]))
+                for k, (_, _, _, _, i) in enumerate(spans)}
 
     def total(self, i: int, sine: np.ndarray, n1: float, n2: float) -> np.ndarray:
         """Which rays meeting surface ``i`` from index ``n1`` are totally reflected there (noted at a lens body's face)."""
@@ -347,6 +422,17 @@ class _Walk:
                 here = np.flatnonzero(nearest == row)
                 if not len(here):
                     continue
+                if i in self.forward:
+                    # After the final reflection, discard an outside ray entering the
+                    # forward cone only if none of the faces ahead was passed already.
+                    cosine, ahead = self.forward[i]
+                    entering = (rays.left[here] == 0) & (rays.n[here] == self.index[i][0])
+                    entering &= dot(rays.d[here], self.surfaces[i].cap_axis) <= -cosine
+                    if bool(entering.any()):
+                        entering[entering] = ~rays.passed[np.ix_(here[entering], ahead)].any(axis=1)
+                        here = here[~entering]
+                        if not len(here):
+                            continue
                 h = intersect(self.surfaces[i], rays.o[here], rays.d[here], self.cfg)
                 on = np.isfinite(h.t) & h.inside
                 here = here[on]

@@ -444,3 +444,54 @@ def test_cli_project_update_of_a_non_object_library_entry_exits_65(tmp_path, cap
     ops = _write(tmp_path / "ops.json", [{"op": "remove_optical_model", "model_id": "M"}])
     assert main(["project", "update", bad, "--ops", ops]) == 65
     assert _printed(capsys)["error"]["code"] == "PROJECT_REJECTED"
+
+
+def test_checked_edit_and_run_share_one_lowering_and_report_changes():
+    from os_optics.local import EvaluationSession
+    from local_helpers import catalog_document
+
+    doc = project()
+    ops = [{"op": "set_component_pose", "instance_id": lens_id(doc), "position_mm": [1, 0, 0]}]
+    for change in (None, "PROJECT_CHANGED", "CATALOG_CHANGED"):
+        catalog = catalog_document()
+        session = EvaluationSession(catalog=catalog)
+        edited = json_api.update_project(doc, ops, session=session)
+        assert edited["check"]["ok"] and session.statistics()["prepared"] == 1
+        if change == "CATALOG_CHANGED":
+            other = catalog  # Mutating the same object must not bypass catalog re-resolution.
+            product = next(p for p in other["products"] if p["optical_sku"] == "OS-OPT-TEST-LENS-PCX-F100")
+            product["simulation_models"][0]["surfaces"][0]["radius_mm"] = "77.25"
+            session.catalog = other
+        run = json_api.run_project(doc if change == "PROJECT_CHANGED" else edited["project"], session=session)
+        assert run["ok"], run.get("error")
+        used = run["summary"]["engine_input_hash"]
+        assert run["lowering"] == {"reused": change is None, "reason": change, "engine_input_hash": used}
+        assert (used == edited["engine_input_hash"]) is (change is None)
+        assert session.statistics()["prepared"] == (1 if change is None else 2)
+
+
+def test_json_edit_handoff_replays_success_and_refusal_once():
+    doc = project()
+    ops = [{"op": "set_source_model", "instance_id": source_id(doc), "changes": {"waist_radius_mm": 0.9}}]
+    for edit in (ops, _without_source(doc)):
+        edited = json_api.update_project(doc, edit)
+        run = json_api.run_project(edited["project"])
+        assert run["lowering"]["reused"] and run["ok"] == edited["check"]["ok"]
+        if run["ok"]:
+            assert run["lowering"]["engine_input_hash"] == edited["engine_input_hash"]
+        else:
+            assert run["error"]["problems"] == edited["check"]["problems"]
+        assert "lowering" not in json_api.run_project(edited["project"])
+
+
+def test_one_check_serves_a_configured_run():
+    from os_optics.local import EvaluationSession
+
+    path = Path(__file__).parent / "fixtures/configurations/zoom_35_70_105.json"
+    session = EvaluationSession()
+    checked = json_api.check_project(path, session=session)
+    assert checked["ok"]
+    run = json_api.run_project(checked["project"], session=session)
+    assert run["ok"] and run["lowering"]["reused"]
+    assert run["engine_input_hash"] == checked["engine_input_hash"]
+    assert session.statistics()["prepared"] == len(checked["configurations"])

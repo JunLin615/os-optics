@@ -30,7 +30,7 @@ assembly plan; preview manifest 3.1, detail 3.2): the binding names the local pl
 the commercial resolution and the Customer Purchase BOM, the parts legend is the plan's design BOM (source
 ``DESIGN_BOM``, every row stating who supplies the part: ``OPENSCI``, ``CUSTOMER_OWNED`` or ``UNRESOLVED``), item balloons
 carry design BOM lines, and the description is ``LOCAL_DRAWING_DESCRIPTION`` ("Assembly drawing of your design ...").
-A drawing states 4.1 exactly for the commercial binding and 4.2 exactly for the local one.
+Local drawings use 4.3 to include plan findings. The reader also verifies local 4.2 and commercial 4.1.
 
 Schema 4.1: the status ``DIAGNOSTIC_VALIDATION_INCOMPLETE``; the drawing status is exactly the one its validation
 status selects.
@@ -66,13 +66,14 @@ from ..assembly_preview.scene import (
     LineRef,
     OpenSciSku,
     PartRef,
+    PartSku,
 )
 from ..assembly_preview.validation import AssemblyValidationStatusV1
 from ..base import StrictContractModel
 from ..common.hashes import HashRef, Sha256Digest, osc1_digest
 from ..common.identifiers import BuildVersion, InstanceKey, OpenSciId
 from ..optical_design.local_validation import ENGINE_PACKAGE_NAME, EnginePackageName, LocalRuntimeKindV1, ValidatedProjectRefV1
-from .detail import CustomerFacingName, DetailReleaseRefV1, DimensionBasisV1, DimensionKindV1, DimensionRef, MeasureAxisV1
+from .detail import CustomerFacingName, DetailReleaseRefV1, DimensionBasisV1, DimensionKindV1, DimensionRef, DrawingPlanFindingV1, MeasureAxisV1
 
 
 ASSEMBLY_DRAWING_RESULT_SCHEMA_ID: Literal["opensci.assembly_drawing.result"] = "opensci.assembly_drawing.result"
@@ -81,7 +82,9 @@ ASSEMBLY_DRAWING_SCHEMA_VERSION: Literal["4.1"] = "4.1"
 #: 4.2: the drawing of a LOCAL_PLAN preview package (``DrawingBindingV1.local_plan``, legend source ``DESIGN_BOM`` with a
 #: ``supply`` on every row, ``LOCAL_DRAWING_DESCRIPTION``).
 ASSEMBLY_DRAWING_SCHEMA_VERSION_4_2: Literal["4.2"] = "4.2"
-ASSEMBLY_DRAWING_SCHEMA_VERSIONS: tuple[str, ...] = (ASSEMBLY_DRAWING_SCHEMA_VERSION, ASSEMBLY_DRAWING_SCHEMA_VERSION_4_2)
+ASSEMBLY_DRAWING_SCHEMA_VERSION_4_3: Literal["4.3"] = "4.3"
+ASSEMBLY_DRAWING_SCHEMA_VERSIONS = (ASSEMBLY_DRAWING_SCHEMA_VERSION, ASSEMBLY_DRAWING_SCHEMA_VERSION_4_2,
+                                    ASSEMBLY_DRAWING_SCHEMA_VERSION_4_3)
 ASSEMBLY_DRAWING_GENERATOR_ID: Literal["opensci.engine.assembly_drawing"] = "opensci.engine.assembly_drawing"
 
 DRAWING_SVG_PATH = "assembly_drawing.svg"
@@ -147,28 +150,42 @@ DRAWING_STATUS_FOR_VALIDATION: dict[AssemblyValidationStatusV1, DrawingStatusV1]
 }
 
 
-def _status_problem(validation: AssemblyValidationStatusV1, status: DrawingStatusV1, delivery_ready: bool) -> str | None:
+def drawing_status_for(validation: AssemblyValidationStatusV1,
+                       findings: tuple[DrawingPlanFindingV1, ...]) -> DrawingStatusV1:
+    """Keep the independent layout status intact. A known error outranks an incomplete check."""
+
+    status = DRAWING_STATUS_FOR_VALIDATION[validation]
+    if any(f.severity == "ERROR" for f in findings):
+        return DrawingStatusV1.DIAGNOSTIC_VALIDATION_FAILED
+    if status == DrawingStatusV1.DETAILED_ASSEMBLY_DRAWING and any(f.severity == "UNKNOWN" for f in findings):
+        return DrawingStatusV1.DIAGNOSTIC_VALIDATION_INCOMPLETE
+    return status
+
+
+def _status_problem(validation: DrawingValidationRefV1, status: DrawingStatusV1, delivery_ready: bool) -> str | None:
     """Why a (validation status, drawing status, delivery_ready) triple is not one of the allowed ones, or ``None``."""
 
     if delivery_ready != (status is DrawingStatusV1.DETAILED_ASSEMBLY_DRAWING):
         return "delivery_ready is true exactly for a DETAILED_ASSEMBLY_DRAWING"
-    expected = DRAWING_STATUS_FOR_VALIDATION.get(validation)
-    if expected is None:
-        return f"no drawing is generated for a local assembly validation of status {validation.value}"
+    if validation.status not in DRAWING_STATUS_FOR_VALIDATION:
+        return f"no drawing is generated for a local assembly validation of status {validation.status.value}"
+    expected = drawing_status_for(validation.status, validation.plan_findings or ())
     if status is not expected:
-        return f"a drawing whose local assembly validation is {validation.value} is {expected.value}"
+        return f"the layout status {validation.status.value} and plan findings require {expected.value}"
     return None
 
 
-def drawing_schema_version_for(binding: DrawingBindingV1) -> Literal["4.1", "4.2"]:
-    """The drawing version a writer states for ``binding``: 4.2 for a LOCAL_PLAN package's drawing, else 4.1."""
+def drawing_schema_version_for(binding: DrawingBindingV1) -> Literal["4.1", "4.2", "4.3"]:
+    """The drawing version a writer states for ``binding``: 4.3 for a LOCAL_PLAN package's drawing, else 4.1."""
 
-    return ASSEMBLY_DRAWING_SCHEMA_VERSION_4_2 if binding.local else ASSEMBLY_DRAWING_SCHEMA_VERSION
+    return ASSEMBLY_DRAWING_SCHEMA_VERSION_4_3 if binding.local else ASSEMBLY_DRAWING_SCHEMA_VERSION
 
 
-def _version_problem(version: str, binding: DrawingBindingV1) -> str | None:
-    if version != drawing_schema_version_for(binding):
-        return "a drawing states 4.1 exactly for a commercial package and 4.2 exactly for a LOCAL_PLAN package"
+def _version_problem(version: str, binding: DrawingBindingV1, validation: DrawingValidationRefV1) -> str | None:
+    if binding.local != (version in ("4.2", "4.3")):
+        return "only drawing 4.2 and 4.3 use a LOCAL_PLAN binding"
+    if (version == "4.3") != (validation.plan_findings is not None):
+        return "only drawing 4.3 states plan_findings"
     return None
 
 
@@ -274,6 +291,7 @@ class DrawingValidationRefV1(StrictContractModel):
     ``checks_passed`` of its ``checks_evaluated`` checks have the status PASS (the one check count the sheet prints)."""
 
     status: AssemblyValidationStatusV1
+    plan_findings: tuple[DrawingPlanFindingV1, ...] | None = None
     result_hash: Sha256Digest
     checker_version: BuildVersion
     runtime_kind: LocalRuntimeKindV1
@@ -315,11 +333,11 @@ class DrawingBalloonV1(StrictContractModel):
 
 
 class PartsLegendRowV1(StrictContractModel):
-    """One part of the sheet with its BOM line. ``supply`` (4.2 only, required there): who supplies the part."""
+    """One part of the sheet with its BOM line. ``supply`` (4.2 and 4.3, required there): who supplies the part."""
 
     commercial_line_ref: LineRef
     part_ref: PartRef
-    opensci_sku: OpenSciSku
+    opensci_sku: PartSku
     display_name: DisplayText
     supply: LegendSupplyV1 | None = None
 
@@ -395,8 +413,8 @@ class OpticalSpacingRowV1(StrictContractModel):
 
 class AssemblyDrawingResultV1(StrictContractModel):
     schema_id: Literal["opensci.assembly_drawing.result"] = Field(ASSEMBLY_DRAWING_RESULT_SCHEMA_ID, alias="schema")
-    schema_version: Literal["4.1", "4.2"] = Field(
-        ASSEMBLY_DRAWING_SCHEMA_VERSION, description="4.1: a commercial package's drawing; 4.2: a LOCAL_PLAN package's.")
+    schema_version: Literal["4.1", "4.2", "4.3"] = Field(
+        ASSEMBLY_DRAWING_SCHEMA_VERSION, description="4.1: a commercial package's drawing; 4.2 and 4.3: a LOCAL_PLAN package's.")
     generator: DrawingGeneratorRefV1
     binding: DrawingBindingV1
     validation: DrawingValidationRefV1
@@ -424,14 +442,17 @@ class AssemblyDrawingResultV1(StrictContractModel):
 
     @model_validator(mode="after")
     def _check(self) -> AssemblyDrawingResultV1:
-        if problem := _status_problem(self.validation.status, self.drawing_status, self.delivery_ready):
+        if problem := _status_problem(self.validation, self.drawing_status, self.delivery_ready):
             raise ValueError(problem)
-        if problem := _version_problem(self.schema_version, self.binding):
+        if problem := _version_problem(self.schema_version, self.binding, self.validation):
             raise ValueError(problem)
         local = self.binding.local
         if self.description != (LOCAL_DRAWING_DESCRIPTION if local else DRAWING_DESCRIPTION):
             raise ValueError("the description is LOCAL_DRAWING_DESCRIPTION exactly for the drawing of a LOCAL_PLAN package")
         legend = self.parts_legend
+        for row in legend.rows:
+            if row.opensci_sku.startswith("USER-MECH-") and (self.schema_version != "4.3" or row.supply != "CUSTOMER_OWNED"):
+                raise ValueError("a USER-MECH part is CUSTOMER_OWNED in a local drawing 4.3")
         if local:
             if legend.source != "DESIGN_BOM" or legend.design_bom != self.binding.local_plan.design_bom:  # type: ignore[union-attr]
                 raise ValueError("the parts legend must reference the bound local plan's design BOM")
@@ -480,7 +501,7 @@ class AssemblyDrawingManifestV1(StrictContractModel):
     """The local output record of one drawing generation: what was generated, from exactly what, by which build."""
 
     schema_id: Literal["opensci.assembly_drawing.manifest"] = Field(ASSEMBLY_DRAWING_MANIFEST_SCHEMA_ID, alias="schema")
-    schema_version: Literal["4.1", "4.2"] = ASSEMBLY_DRAWING_SCHEMA_VERSION
+    schema_version: Literal["4.1", "4.2", "4.3"] = ASSEMBLY_DRAWING_SCHEMA_VERSION
     generator: DrawingGeneratorRefV1
     binding: DrawingBindingV1
     validation: DrawingValidationRefV1
@@ -495,9 +516,9 @@ class AssemblyDrawingManifestV1(StrictContractModel):
     def _check(self) -> AssemblyDrawingManifestV1:
         if [f.path for f in self.files] != sorted(_FILE_SPEC):
             raise ValueError(f"files must be exactly {sorted(_FILE_SPEC)} in that order")
-        if problem := _status_problem(self.validation.status, self.drawing_status, self.delivery_ready):
+        if problem := _status_problem(self.validation, self.drawing_status, self.delivery_ready):
             raise ValueError(problem)
-        if problem := _version_problem(self.schema_version, self.binding):
+        if problem := _version_problem(self.schema_version, self.binding, self.validation):
             raise ValueError(problem)
         if self.manifest_content_hash != osc1_digest(self.hashed_payload()):
             raise ValueError("manifest_content_hash does not match the manifest")

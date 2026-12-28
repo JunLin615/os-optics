@@ -82,6 +82,8 @@ class RunMonitor(Protocol):
 _MONITOR: ContextVar[RunMonitor | None] = ContextVar("os_optics_run_monitor", default=None)
 #: The observer of the run in progress (``observed``): set by ``os_optics.monitor_providers`` alone, which guards it.
 _OBSERVER: ContextVar[Any] = ContextVar("os_optics_run_observer", default=None)
+# Resolve the optional checkpoint callback once, outside the trace loop.
+_OBSERVER_STEP: ContextVar[Any] = ContextVar("os_optics_run_observer_step", default=None)
 
 
 def active_monitor() -> RunMonitor | None:
@@ -94,11 +96,13 @@ def observed(observer: Any) -> Iterator[Any]:
     """Tell ``observer`` (a guarded monitor that never raises: ``os_optics.monitor_providers``) what the monitor of the
     enclosed code is told -- its phases, checkpoints, end of trace and run-file bytes -- without letting it decide
     anything (``None``: no observer)."""
+    step_token = _OBSERVER_STEP.set(getattr(observer, "step", None))
     token = _OBSERVER.set(observer)
     try:
         yield observer
     finally:
         _OBSERVER.reset(token)
+        _OBSERVER_STEP.reset(step_token)
 
 
 #: The run directories (resolved) whose commit completed within the current attempt (``begin_attempt``), each with what
@@ -168,9 +172,9 @@ def checkpoint(count: int = 1) -> None:
     monitor = _MONITOR.get()
     if monitor is not None:
         monitor.step(count)
-    observer = _OBSERVER.get()
-    if observer is not None:
-        observer.step(count)
+    step = _OBSERVER_STEP.get()
+    if step is not None:
+        step(count)
 
 
 def traced(paths: int, steps: int) -> None:

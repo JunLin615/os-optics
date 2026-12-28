@@ -1,4 +1,4 @@
-"""Plan revision -> assembly drawing of your design (drawing schema 4.2), generated and kept on this device.
+"""Plan revision -> assembly drawing of your design (drawing schema 4.3), generated and kept on this device.
 
 ``plan_drawing(revision, out_dir, context=...)``: project the revision into its LOCAL_PLAN preview package
 (``projection``), issue its detail package (``detail``, detail 3.2), run the local layout check on the package and draw
@@ -8,8 +8,7 @@ with who supplies each part. Nothing is uploaded.
 Refusals, in this order:
 
 * ``PLAN_HAS_FINDINGS`` -- the plan has ERROR or UNKNOWN findings outside the layout check (``check`` other than
-  LAYOUT_VALIDATION; the drawing's validation block cannot state them, so no sheet is drawn, in either mode);
-* the plan holds your own hardware (``PLAN_USER_HARDWARE_NOT_PROJECTABLE``, from the projection);
+  LAYOUT_VALIDATION) and the caller did not request a diagnostic sheet;
 * the package is not this revision's, or a setting basis disagrees (``PLAN_DIR_INCONSISTENT``, from the detail);
 * the drawing has nothing to dimension (``DRAWING_NOTHING_TO_DIMENSION``, from the detail). The scene holds only
   the board or lacks a feature the drawing rules dimension. ``details`` lists the anchor items, the optics a re-derive
@@ -80,7 +79,7 @@ class DrawingOutcome:
 
 
 def blocking_findings(findings: Iterable[FindingV1]) -> list[FindingV1]:
-    """The ERROR / UNKNOWN findings a drawing cannot state (every check but the layout check's own)."""
+    """The ERROR / UNKNOWN findings that require a diagnostic sheet (every check but the layout check's own)."""
 
     return [f for f in findings if f.severity in BLOCKING_SEVERITIES and f.check is not FindingCheckV1.LAYOUT_VALIDATION]
 
@@ -91,15 +90,21 @@ def drawability(revision: AssemblyPlanRevisionV1, context: ProjectionContext, pr
 
     # An unavailable projection contributes an UNKNOWN plan finding. As in plan_drawing, those findings take
     # precedence over a missing dimension, which in turn takes precedence over a failed layout.
-    if blocking_findings(revision.findings) or projection is None or validation is None:
-        return {"drawable": False, "drawing_refusal": AssemblyPlanErrorCode.PLAN_HAS_FINDINGS.value}
+    blocked = bool(blocking_findings(revision.findings))
+    refused = {"drawable": False, "drawing_refusal": AssemblyPlanErrorCode.PLAN_HAS_FINDINGS.value}
+    if projection is None or validation is None:
+        return refused
     try:
         detail = project_plan_detail(projection.package, revision, context)
         verified = load_assembly_detail_package(detail_file_bytes(detail), projection.package)
         supply = legend_supply_of(projection.package, context.design_bom)
     except AssemblyDrawingError as exc:
+        if blocked:
+            return refused
         return {"drawable": False, "drawing_refusal": exc.code.value}
     except AssemblyPlanError as exc:
+        if blocked:
+            return refused
         if exc.code is not AssemblyPlanErrorCode.DRAWING_NOTHING_TO_DIMENSION:
             return {"drawable": False, "drawing_refusal": exc.code.value}
         return {"drawable": False, "drawing_refusal": exc.code.value,
@@ -110,7 +115,11 @@ def drawability(revision: AssemblyPlanRevisionV1, context: ProjectionContext, pr
     try:
         layout_sheet(verified, validation, supply)
     except AssemblyDrawingError as exc:
+        if blocked:
+            return refused
         return {"drawable": False, "drawing_refusal": (refusal or exc.code).value}
+    if blocked:
+        return {**refused, "diagnostic_available": True}
     if refusal is not None:
         return {"drawable": False, "drawing_refusal": refusal.value, "diagnostic_available": True}
     return {"drawable": True}
@@ -123,15 +132,16 @@ def plan_drawing(revision: AssemblyPlanRevisionV1, out_dir: str | Path | None = 
     recorded ones); ``validation``: a layout check of the same package the caller already ran; ``out_dir``: write the
     files there (None: keep them in memory)."""
 
-    blocking = blocking_findings(revision.findings if findings is None else findings)
-    if blocking:
+    current = revision.findings if findings is None else tuple(findings)
+    blocking = blocking_findings(current)
+    if blocking and not diagnostic:
         raise AssemblyPlanError(
             AssemblyPlanErrorCode.PLAN_HAS_FINDINGS,
-            "the plan has ERROR or UNKNOWN findings a drawing cannot show: resolve them (assembly plan check) first",
+            "the plan has ERROR or UNKNOWN findings. Resolve them or request a diagnostic sheet",
             {"findings": [{"finding_id": f.finding_id, "code": f.code.value, "item_ids": list(f.item_ids)} for f in blocking]})
     projection = project_plan(revision, context)
     package = projection.package
-    detail = project_plan_detail(package, revision, context)
+    detail = project_plan_detail(package, revision.model_copy(update={"findings": current}), context)
     if validation is None or validation.package.package_content_hash != package.content_hash:
         validation = validate_assembly_layout(package)
     drawing = generate_assembly_drawing(package, detail_file_bytes(detail), locale=locale, validation=validation,
