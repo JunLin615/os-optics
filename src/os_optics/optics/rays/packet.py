@@ -248,7 +248,7 @@ class _Packet:
     edge_cells: NDArray[np.bool_] | None = None
     # The bounded openings its chief ray passed, the most recent last (``OPENINGS_KEPT``; ``_Passed``): the light beyond
     # their edges left the beam there, so a later edge that holds an opening's image cuts nothing (``pupil_cells.edge_held``).
-    # Inherited by a fork; not by an untraced branch (light beside an element did not pass its opening).
+    # A branch beside an element starts before its opening is recorded, inheriting only the earlier openings.
     openings: tuple[_Passed, ...] = ()
     # The pupil samples this step retired because another planar patch of the facet surface the chief ray meets lies first
     # on their way (``clipping.facet_edge``: their light falls beyond the patch's edge); this step only, never forked.
