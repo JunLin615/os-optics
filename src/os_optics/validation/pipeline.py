@@ -416,14 +416,28 @@ def _beam_trace_node(ev: _Evaluation) -> _Traced:
     watch = rated_surfaces(ev.project) if ev.physics.rated_surfaces else frozenset()
     # (a ray-path recorder keeps the record of the trace that starts here, and of no earlier one)
     started = getattr(ev.recorder, "beam_trace_started", None)
-    if started is not None:
-        started()
+    omitted: dict[tuple[str, int], str] = {}
     with phase("trace", unit="beam paths"):
-        # (with ratings the trace also keeps the branches it leaves out as negligible: a deeper probe pass may follow them;
-        # the tracer builds the aperture rule, whose checkpoints are the trace's work)
-        tracer = Tracer(lowered.scene, lowered.library, ev.cfg, include_pupil=ev.physics.pupil_rays, recorder=ev.recorder,
-                        watch=watch, quad_rule=ev.quad_rule, keep_faint=bool(watch), hold_coating_data=True)
-        trace = tracer.run()
+        while True:
+            if started is not None:
+                started()
+            tracer = Tracer(lowered.scene, lowered.library, ev.cfg, include_pupil=ev.physics.pupil_rays, recorder=ev.recorder,
+                            watch=watch, quad_rule=ev.quad_rule, keep_faint=bool(watch), hold_coating_data=True)
+            tracer.omitted_lines = omitted
+            try:
+                trace = tracer.run()
+                break
+            except ArithmeticError as exc:
+                # The schedule interleaves lines and branches. Restart with a clean ledger, recorder and solver
+                # statistics rather than keeping partial arrivals or power from any branch of the failed line.
+                line = tracer.failed_line
+                if line is None or line in omitted or (ev.recorder is not None and started is None):
+                    raise
+                omitted[line] = type(exc).__name__
+                if len(omitted) >= sum(len(src.spectrum) for src in lowered.scene.sources):
+                    raise
+                _take_solver_stats(lowered.freeform)
+                checkpoint()
     # (the recorder's record is whole: a monitor that stopped the trace above leaves it open)
     finished = getattr(ev.recorder, "beam_trace_finished", None)
     if finished is not None:

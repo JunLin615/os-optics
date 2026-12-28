@@ -172,6 +172,10 @@ command line you cannot change.
 | `aggregate` | `PASS`, `WARNING` or `NOT_APPLICABLE` | `FAIL` | `UNKNOWN` | `OUT_OF_MODEL_SCOPE` |
 | `execution` | Calculation completed | Partial or failed | | |
 
+If arithmetic fails on one beam line, the Engine can keep the remaining lines and report
+`PARTIAL` with `NUMERICAL_FAILURE`. The discarded line’s entire power is `SOURCE_NOT_TRACED`
+and may still reach a detector.
+
 A run whose return-light analysis reaches `max_return_analysis_work` in the Project's
 `compute_budget` reports `RETURN_ANALYSIS_BUDGET`: the bounds that depend on that analysis
 stay `UNKNOWN` and the run is `PARTIAL`, so it exits 3 under `requirements` and 2 under

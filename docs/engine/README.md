@@ -232,7 +232,7 @@ render_snapshots(run.artifacts.directory, "shots")           # iso / top / front
 ### Read the result
 
 A run answers four questions in four places. **Did the calculation complete?** `outcome.execution` (`COMPLETED`, or
-`PARTIAL` when a budget stopped the beam trace, `FAILED`, `CANCELLED`). **Are the targets met?** Each target's
+`PARTIAL` when arithmetic prevented tracing a line or a budget stopped the beam trace, `FAILED`, `CANCELLED`). **Are the targets met?** Each target's
 `assessment` (`MET`, `UNMET`, `INDETERMINATE`, `NOT_APPLICABLE`) and `outcome.requirements`, which lists them; the exit
 code reads these two. **Is a number usable?** The quantity's state and its `value_basis`. **How severe are the findings
 together?** The diagnostic summary `status`, which sorts and flags and decides nothing.
@@ -2633,6 +2633,11 @@ order = client.create_order(quote["resolution_id"])["order"]
 client.report_bank_transfer(order["order_id"])
 drawing = ap.plan_drawing("plan", "drawing")           # the drawing stays on this computer
 ```
+
+The client automatically retries connection failures, requests still being processed and temporary resolution
+capacity limits. Unknown service codes and responses with no service code retry on HTTP 502, 503 and 504.
+Known permanent refusals and rate limits suppress automatic retries even at these statuses. For a rate limit
+the caller can wait for the advised time before trying again.
 
 Repeating a call is safe: BOM quotes, Orders and payment reports carry an idempotency key derived from their input, so
 a repeat returns the first result (`replayed: true`). Every failure is an `OpenSciApiError` with `code`, `message`,

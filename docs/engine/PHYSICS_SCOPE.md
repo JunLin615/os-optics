@@ -1853,6 +1853,12 @@ traced: the issue (`OUT_OF_MODEL_SCOPE`, at the source) says why, the source's p
 `UNKNOWN` where its light may arrive (never a known zero), the run completes and every other source, plane and target is evaluated;
 the field analysis of that source is refused with the same code. A screen's rms step is about `√2 σ p / l_c`, so a strong diffuser needs a correlation length of many pitches.
 
+If arithmetic fails when launching or tracing one beam line, validation discards the partial trace, including
+any already detected power and generated light, and restarts with the affected input line omitted. Its entire
+input power remains in `SOURCE_NOT_TRACED` with a `NUMERICAL_FAILURE` issue identifying the source, line and
+exception type. Other lines retain their own results. A failure outside a line, one that leaves no beam line,
+or a recorder that cannot discard partial paths still requires a whole-operation numerical refusal.
+
 **The field itself: `os-optics results field`** (`results/field.py`, `FieldRequestV1`, analysis `FIELD_PROPAGATION`). The source's field is
 built again from the run's request and propagated as a scalar field to an observation plane:
 
