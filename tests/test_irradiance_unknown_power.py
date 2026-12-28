@@ -611,3 +611,15 @@ def test_a_beam_without_a_gaussian_state_is_left_out_with_its_power():
     assert field["map_complete"] is False and field["untraced_power_W"] >= a.beam.power_W
     refused = two.irradiance_map("SCREEN", source_id="A")
     assert refused["status"] == "UNAVAILABLE" and refused["reason"] == "GAUSSIAN_NOT_AVAILABLE"
+
+
+def test_irradiance_per_call_work_limits():
+    from os_optics.results.irradiance import resolving_samples
+
+    results = known_and_unknown()
+    doc = results.irradiance_map("SCREEN", work_limits={"samples": 21})
+    assert len(doc["grid"]["u_mm"]) == len(doc["grid"]["v_mm"]) == 21
+    assert doc["work_limits"]["samples"] == 21
+    assert results.irradiance_map("SCREEN", samples=22, work_limits={"samples": 21})["reason"] == "GRID_INVALID"
+    assert resolving_samples(125, 1) is None
+    assert resolving_samples(125, 1, 1002) == 1002

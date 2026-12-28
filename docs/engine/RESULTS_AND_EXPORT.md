@@ -1381,7 +1381,9 @@ wavefront curvature across the plane, no Gouy phase, no diffraction.
   line has one. A detector reads `pixel_power_W` from such a map; photons and electrons need one wavelength
   (`WAVELENGTH_REQUIRED`).
 * **Grid.** `grid.center_uv_mm`, `grid.half_extent_mm` and `grid.shape` reproduce the grid. A call that states no `samples`
-  takes 101 points per axis, or, where the beams make fringes that count does not resolve and a count up to 1001 does, the
+  takes up to 101 points per axis by default. The ceiling for automatic and explicit grids is
+  `work_limits.samples` (CLI `--max-samples`, default 1001, minimum 2). Each wavelength contributes up to N² values per map.
+  If a larger count within this ceiling resolves the fringes, the automatic grid uses the
   smallest count that gives four points per fringe period (`sampling.samples_basis`: `DEFAULT`, `FRINGE_PERIOD` or `STATED`).
   Where no allowed count resolves the fringes, or the stated one does not, the coherent map is withheld
   (`FRINGES_UNDERSAMPLED`, with the period and the half width that would resolve it). State `samples` to fix the count.

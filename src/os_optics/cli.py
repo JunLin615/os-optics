@@ -122,6 +122,7 @@ from .cli_exit import (
 )
 from .compare import compare_results
 from .contracts.outcome import ResultOutcome
+from .contracts.result_limits import RESULT_LIMIT_SCHEMAS
 from .contracts.request import ValidationRequest
 from .contracts.results import ValidationResult
 from .validation import validate_json
@@ -731,7 +732,7 @@ def _design_schema(which: str) -> dict:
     from .contracts.thermal import ThermalSweepRequestV1
     from .contracts.through_focus import ThroughFocusImagingRequestV1
 
-    model = {"project": ProjectDocumentV2, "local-validation": LocalValidationRecordV1, "catalog": PublicOpticalCatalogV2,
+    model = {**RESULT_LIMIT_SCHEMAS, "project": ProjectDocumentV2, "local-validation": LocalValidationRecordV1, "catalog": PublicOpticalCatalogV2,
              "optical-scene": OpticalSimulationSceneV1, "assembly-validation": AssemblyLocalValidationV1,
              "linear-optical-network": LinearOpticalNetworkV1, "pupil-field-request": PupilFieldRequestV1, "detector-model": DetectorModelV1,
              "focal-field-request": FocalFieldRequestV1, "imaging-request": ImagingRequestV1, "through-focus-imaging-request": ThroughFocusImagingRequestV1,
@@ -866,7 +867,7 @@ def _main(argv: list[str] | None, prog: str, started: dict | None = None) -> int
                                             "linear-optical-network", "pupil-field-request", "detector-model", "focal-field-request",
                                             "imaging-request", "through-focus-imaging-request", "sensor-imaging-request", "cold-stop-request", "ghost-request", "field-request", "modulator-field-request", "thermal-sweep-request", "analysis-result", "assembly-plan",
                                             "assembly-plan-ops", "design-bom", "purchase-bom", "bom-review", "public-mechanical-catalog",
-                                            "request", "result"])
+                                            *RESULT_LIMIT_SCHEMAS, "request", "result"])
     p_cmp = sub.add_parser("compare", help="compare two Engine result JSON files within the cross-runtime tolerances")
     p_cmp.add_argument("left")
     p_cmp.add_argument("right")

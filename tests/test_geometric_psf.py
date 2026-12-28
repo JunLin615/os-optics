@@ -118,3 +118,11 @@ def test_cli_exports_raw_and_raster_float64_with_a_closed_weight_ledger(tmp_path
         assert budget["inside_weight"] + budget["outside_weight"] + budget["lost_weight"] == pytest.approx(budget["launched_weight"])
     assert metadata["run"]["input_hash"] == load_run(run_dir).identity()["input_hash"]
     assert before == {path.name: path.read_bytes() for path in run_dir.iterdir() if path.is_file()}
+
+
+def test_geometric_psf_per_call_work_limits():
+    results = load_run(run(_defocused_project()))
+    with pytest.raises(GeometricPSFError):
+        _grid(results, launch_grid=513)
+    (cell,) = _grid(results, launch_grid=513, work_limits={"launch_grid": 513}).cells
+    assert cell.arrived_weight == pytest.approx(1)

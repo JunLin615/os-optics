@@ -450,6 +450,13 @@ JSON API 的 `capabilities()["analysis_work_limits"]` 按请求列出这些信�
   成像分析的点扩散函数加密到 `work_limits.psf_samples` 为止，该上限须为偶数。
 - 提高 `work_limits.max_bounce_order` 后可请求更多次反射。分支数可能随反射阶数呈指数增长。路径和步数预算及物理适用性检查仍生效。
 
+对 `results irradiance`，用 `--max-samples` 设置每轴点数上限（默认 1001），适用于指定网格和自动网格。
+导出辐照度、用探测器读取运行结果时也可使用该选项。例如，`--samples 257 --max-samples 300` 选取 257 × 257 网格。
+在 Python 和 JSON 查询中用 `"work_limits":{"samples":300}` 设置上限。
+对 `results geometric-psf`，使用 `--max-launch-grid`（默认 512），在 Python 中可传入 `work_limits={"launch_grid": 600}`。
+辐射度分析请求使用 `work_limits` 对象，各积分方法可用的字段分别见
+`os-optics schema reverse-radiometry-work-limits` 和 `os-optics schema forward-radiometry-work-limits`。
+
 ## 单位与约定
 
 API 使用毫米表示长度、纳米表示真空波长、角度制表示角度、瓦特表示功率。高斯光束尺寸 `w` 表示**光强降至 1/e² 处的半径**。坐标系为右手系，透射元件的局部 `+z` 为光轴，反射元件的局部 `+z` 为镀膜表面向外的法线。导出列名和指标说明会标明相应单位。
