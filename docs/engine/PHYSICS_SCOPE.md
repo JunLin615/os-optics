@@ -3048,9 +3048,13 @@ resonance (`local/cavity_build_up.py`):
   clear although it cuts the unscreened beam. Where the trace without the screens does not deliver the light, the bound is the
   source's power. Where the trace reaches `M1` but does not compute the power there (the pupil rays behind a screen do not follow the
   beam's diffraction within reach of `M1`'s clear aperture, `GAUSSIAN_SEVERE_TRUNCATION`: the path's `final_power_W` is null), the
-  light still arrives with a power not known: at most the bound the trace states (`power_upper_bound_W`, the power behind the screen, the
-  one raised where the path's power stops being computed, not one a modulator raises under the same `path_id` for a beam it branches
-  off; every element after it is passive), and `sj` is the share the trace computes at the screen (one less the power leaving it over the
+  arriving power is unknown. [Cavity injection](../../src/os_optics/local/cavity.py) uses the continuing beam's
+  `power_upper_bound_W` at the surface where the trace stops computing its power. On a repeat visit or without a unique
+  bound there, it uses the incoming `power_end_W` of the last computed segment. Passivity limits what can arrive to that
+  power. The [modulator trace](../../src/os_optics/optics/rays/interactions/modulator.py) reports each beam's bound
+  separately under the incident `path_id`. It marks branches with `branched: true` so their bounds are excluded even
+  when [two paths share a modulator](../../tests/test_modulator_trace.py).
+  Here `sj` is the share the trace computes at the screen (one less the power leaving it over the
   power arriving at it, of at most `P0`), or not known where it does not compute that either (the least is then zero); `arriving_W`
   is `null` and `arriving_at_most_W` that bound. With a Project's `control_spec` the screens are kept in the trace.
   `arrays.injection.traced_arrival.screen` names the screen, its place and its open share;

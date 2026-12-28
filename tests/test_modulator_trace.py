@@ -296,6 +296,30 @@ def _modulated_source_angle(device_angle_deg: float) -> float:
     return 180.0 - device_angle_deg
 
 
+def test_cavity_uses_each_paths_modulated_bound_even_when_the_second_beam_branches():
+    """The first source is entirely modulated. The second sends 3/4 to the ramp and 1/4 to a specular branch."""
+    from os_optics.local.cavity import _own_bound
+
+    surface = face(lcos(fill_factor=LATTICE_FILL, pattern=ModulatorPattern(content="phase_rad", sha256=DIGEST)))
+    device = EngineeringComponentSnapshot(instance_id="SLM", role="other_optical", pose=Pose3D(), surfaces=(surface,))
+    sources = tuple(B.laser(name, wavelength_nm=WAVELENGTH_NM, power_W=1.0, waist_radius_mm=0.5, position=(0.0, 0.0, 30.0),
+                            direction=(0.0, 0.0, -1.0), up=(0.0, 1.0, 0.0), polarization=JonesVector.linear(angle))
+                    for name, angle in (("A", 0.0), ("B", 30.0)))
+    project = ProjectSnapshot(name="two sources", components=(*sources, device), observations=(plane("D", 60.0, absorbing=True),))
+    request = ValidationRequest(project=project, configuration=EngineConfiguration(run_layout=False, run_control=False))
+    result = evaluate(request, patterns={DIGEST: _blaze("x", 1.0)})
+    first, second = [p for p in result.paths if p.parent_path_id is None]
+    maximum = LATTICE_FILL * LCOS_R
+    assert _own_bound(first, result.issues)[1] == pytest.approx(maximum)
+    assert _own_bound(second, tuple(reversed(result.issues)))[1] == pytest.approx(0.75 * maximum)
+    branches = [i for i in result.issues if i.numerical_context.get("branched")]
+    (branch,) = branches
+    assert branch.numerical_context["path_id"] == second.path_id
+    assert branch.numerical_context["power_upper_bound_W"] == pytest.approx(0.25 * maximum)
+    assert _own_bound(second, branches)[1] == pytest.approx(1.0)
+    assert_ledger_closes(result)
+
+
 def test_the_orthogonal_polarization_stays_specular_with_its_power_known():
     """On the same blazed pattern, light polarized across the modulated axis is reflected specularly with fill factor x
     reflectance of its power and no modulated beam; at 45 deg the device splits the light: the orthogonal half specular and
