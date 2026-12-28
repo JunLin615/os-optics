@@ -3969,6 +3969,22 @@ spreads every beam into orders `lambda / pitch` apart: each beam's power is then
   phase, and a ramp that turns the chief ray evanescent has no direction: that beam is not followed
   (`MODULATOR_BEAM_NOT_FOLLOWED`).
 
+**Sampling a phase ramp.** `max_spot_pixels` (default 262144) limits the number of weighted sites
+per spot in the [phase fit](../../src/os_optics/optics/modulator.py). For a clipped spot box of W columns
+and H rows the fit uses the smallest integer stride S with `ceil(W/S) × ceil(H/S) <= max_spot_pixels`.
+It centres this grid in the box and still takes phase steps between adjacent pixels. A float64 grid
+of N sampled sites takes 8N bytes. The fit uses several grids, temporary buffers and neighbouring
+phase reads. A 1024 × 512 box at the default limit used 131072 sites (1 MiB per grid).
+At a limit of 524288 it used all 524288 sites (4 MiB per grid).
+The full pattern, its conversion to phase and the uniformity check are outside this budget.
+
+When S exceeds one, the modulated beam's power notice reports `phase_ramp_stride`, `phase_ramp_samples`,
+`spot_pixels` and `max_spot_pixels`. The direction and RMS test then use sampled pixels. Structure
+between them can be missed, especially with a periodic pattern. Raise the budget to `spot_pixels`
+to fit every pixel centre. This leaves the RMS tolerance and the separate diffraction analysis unchanged.
+See the [device arithmetic](../../tests/test_modulator_device_math.py) and
+[trace tests](../../tests/test_modulator_trace.py).
+
 **Stated reflection matrix.** A `TABLE` response may state the rest of each drive level's reflection matrix
 (`TabulatedPhaseResponseV1` / `ModulatorTableResponse`: `orthogonal_amplitude`, `orthogonal_phase_rad`, `coupling_ab_*`,
 `coupling_ba_*`, one entry per level). Level `g` maps the incident `(E_a, E_b)` to `sqrt(R) M_g (E_a, E_b)` along the

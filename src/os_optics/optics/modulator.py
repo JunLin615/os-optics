@@ -54,6 +54,7 @@ from dataclasses import dataclass, field
 import numpy as np
 from numpy.typing import NDArray
 
+from ..config import DEFAULT_NUMERICAL_CONFIG, NumericalConfig
 from ..math.exact_trig import atan2, cis, cos_sin
 from ..math.exact_trig import exp as exact_exp
 from ..math.vectors import correctly_rounded_sum, cross, dot, normalize
@@ -72,8 +73,6 @@ RESPONSE_WAVELENGTH_REL_TOL = 1e-12
 SPOT_EXTENT_RADII = 4.0
 #: Cells per beam radius, along each device axis, of the grid on which a spot's power is shared among pixel states.
 CELLS_PER_RADIUS = 16
-#: The most pixels of a spot the phase ramp reads (``phase_ramp``); a larger spot is read on every s-th row and column.
-MAX_SPOT_PIXELS = 1 << 18
 #: 2 pi (the nearest double).
 TWO_PI = 6.283185307179586
 #: The optional per-level fields of a table response that state the rest of its reflection matrix.
@@ -536,10 +535,13 @@ def box_spot(u: Array, v: Array) -> Spot:
     return Spot(0.5 * (u_low + u_high), 0.5 * (v_low + v_high), 0.0, 0.0, 0.0, half_u, half_v, half_u / cells, half_v / cells)
 
 
-def spot_irradiance(spot: Spot, du: Array, dv: Array) -> Array:
+def spot_irradiance(spot: Spot, du: Array, dv: Array, *, normalize_samples: bool = False) -> Array:
     """The spot's relative irradiance at the offsets ``(du, dv)`` (mm) from its centre."""
 
     q = spot.a * (du * du) + 2.0 * spot.b * (du * dv) + spot.c * (dv * dv)
+    if normalize_samples:
+        # A sparse grid on a rotated spot can miss the bright axis entirely. A common factor cancels in the weighted means.
+        q -= np.min(q)
     return exact_exp(-2.0 * q)
 
 
@@ -668,15 +670,34 @@ class PhaseRamp:
     g_v: float
     phase0: float
     residual: float
+    spot_pixels: int
+    samples: int
+    stride: int
 
     def at(self, u: Array, v: Array) -> Array:
         """The ramp's phase at the plane points ``(u, v)``."""
         return self.phase0 + self.g_u * np.asarray(u, dtype=np.float64) + self.g_v * np.asarray(v, dtype=np.float64)
 
 
-def phase_ramp(spot: Spot, phase: Array, pixel_count: tuple[int, int], pitch_mm: tuple[float, float]) -> PhaseRamp | None:
+def _spot_stride(width: int, height: int, limit: int) -> int:
+    """Smallest common stride with at most ``limit`` sites, including partial rows and columns."""
+
+    if width * height <= limit:
+        return 1
+    low, high = 2, max(width, height)
+    while low < high:
+        stride = (low + high) // 2
+        if (1 + (width - 1) // stride) * (1 + (height - 1) // stride) <= limit:
+            high = stride
+        else:
+            low = stride + 1
+    return low
+
+
+def phase_ramp(spot: Spot, phase: Array, pixel_count: tuple[int, int], pitch_mm: tuple[float, float], *,
+               cfg: NumericalConfig = DEFAULT_NUMERICAL_CONFIG) -> PhaseRamp | None:
     """The ramp a phase pattern (``[row][column]``, rad, over the whole array) shows across the spot (``None``: the spot lies
-    off the array). Each pixel of the spot's box (every s-th row and column beyond ``MAX_SPOT_PIXELS``) is weighted by the
+    off the array). Each pixel of the spot's box (every s-th row and column beyond ``cfg.max_spot_pixels``) is weighted by the
     irradiance at its centre. Its steps to the next pixel along +u (column + 1) and along +v (row - 1; the edge pixels: the
     step from the previous one), wrapped into ``[-pi, pi]``, average to the ramp's ``(g_u, g_v)``; the pattern less the ramp,
     wrapped about its weighted mean (taken about the pixel nearest the spot's centre, so it wraps once), gives ``phase0`` and
@@ -687,11 +708,14 @@ def phase_ramp(spot: Spot, phase: Array, pixel_count: tuple[int, int], pitch_mm:
         return None
     nx, ny = pixel_count
     c0, c1, r0, r1 = box
-    stride = max(1, math.ceil(math.sqrt((c1 - c0 + 1) * (r1 - r0 + 1) / MAX_SPOT_PIXELS)))
-    columns, rows = np.arange(c0, c1 + 1, stride), np.arange(r0, r1 + 1, stride)
+    width, height = c1 - c0 + 1, r1 - r0 + 1
+    stride = _spot_stride(width, height, cfg.max_spot_pixels)
+    # Centre the sampled grid in the box. A single sample should not be taken at the far corner of a Gaussian.
+    columns = np.arange(c0 + (width - 1) % stride // 2, c1 + 1, stride)
+    rows = np.arange(r0 + (height - 1) % stride // 2, r1 + 1, stride)
     u, v = pixel_centers(columns[None, :], rows[:, None], pixel_count, pitch_mm)
     u, v = np.broadcast_to(u, (rows.size, columns.size)), np.broadcast_to(v, (rows.size, columns.size))
-    weight = spot_irradiance(spot, u - spot.u0, v - spot.v0)
+    weight = spot_irradiance(spot, u - spot.u0, v - spot.v0, normalize_samples=stride > 1)
     total = _weighted_total(weight)
     phi = phase[np.ix_(rows, columns)]
     if nx > 1:
@@ -712,7 +736,7 @@ def phase_ramp(spot: Spot, phase: Array, pixel_count: tuple[int, int], pitch_mm:
     phase0 = reference + _weighted_total(weight * wrap_phase(rest - reference)) / total
     deviation = wrap_phase(rest - phase0)
     residual = math.sqrt(max(_weighted_total(weight * (deviation * deviation)) / total, 0.0))
-    return PhaseRamp(g_u, g_v, float(wrap_phase(np.array(phase0))), residual)
+    return PhaseRamp(g_u, g_v, float(wrap_phase(np.array(phase0))), residual, width * height, weight.size, stride)
 
 
 def modulated_basis(d: Array, axis: Array, zero_tol: float) -> tuple[Array, Array, NDArray[np.bool_]]:
@@ -727,7 +751,7 @@ def modulated_basis(d: Array, axis: Array, zero_tol: float) -> tuple[Array, Arra
     return a_t, cross(d, a_t), ok
 
 
-__all__ = ["CELLS_PER_RADIUS", "DEG_TO_RAD", "JONES_FIELDS", "JonesLevels", "MAX_SPOT_PIXELS", "ModulatorResponseG", "PhaseRamp", "PixelRoi", "RESPONSE_WAVELENGTH_REL_TOL",
+__all__ = ["CELLS_PER_RADIUS", "DEG_TO_RAD", "JONES_FIELDS", "JonesLevels", "ModulatorResponseG", "PhaseRamp", "PixelRoi", "RESPONSE_WAVELENGTH_REL_TOL",
            "SPOT_EXTENT_RADII", "Spot", "SubpixelFieldG", "SubpixelTrace", "beam_spot", "binary_shares", "box_spot", "crop", "dmd_normals", "field_gains", "footprint_pixels", "illuminated_roi",
            "in_plane_axis", "level_jones", "level_phases", "levels_problem", "modulated_basis", "pattern_jones", "pattern_phases", "phase_ramp", "pixel_centers",
            "pixel_values", "response_at", "spot_irradiance", "spot_value", "state_shares", "subpixel_at", "subpixel_jones", "subpixel_offsets", "subpixel_problem",

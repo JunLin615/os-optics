@@ -9,11 +9,14 @@ import math
 import numpy as np
 import pytest
 
+from os_optics.config import NumericalConfig
 from os_optics.optics.modulator import (
     DEG_TO_RAD,
     ModulatorResponseG,
     PixelRoi,
+    Spot,
     binary_shares,
+    box_spot,
     crop,
     dmd_normals,
     footprint_pixels,
@@ -22,6 +25,7 @@ from os_optics.optics.modulator import (
     level_phases,
     levels_problem,
     pattern_phases,
+    phase_ramp,
     pixel_centers,
     pixel_values,
     response_at,
@@ -148,3 +152,25 @@ def test_the_illuminated_region_keeps_the_original_pixel_indices():
     # (a reach past the array edge is clipped to it; a point far off the array lights nothing)
     assert illuminated_roi(np.array([0.0]), np.array([0.0]), np.array([100.0]), count, pitch) == PixelRoi(0, 0, 6, 5)
     assert illuminated_roi(np.array([50.0]), np.array([0.0]), np.array([1.0]), count, pitch) is None
+
+
+@pytest.mark.parametrize(("width", "height", "limit"), [(513, 1, 16), (3, 17, 8), (5, 5, 7), (8, 4, 32), (31, 32, 1)])
+def test_phase_ramp_caps_the_actual_grid_and_still_reads_adjacent_phase_steps(width, height, limit):
+    rows, columns = np.indices((height, width))
+    phase = np.mod(0.7 * columns - 0.6 * rows, 2 * math.pi)
+    spot = box_spot(np.array([-width, width]), np.array([-height, height]))
+    ramp = phase_ramp(spot, phase, (width, height), (1.0, 1.0), cfg=NumericalConfig(max_spot_pixels=limit))
+    stride = next(s for s in range(1, max(width, height) + 1) if math.ceil(width / s) * math.ceil(height / s) <= limit)
+    assert ramp.spot_pixels == width * height
+    assert ramp.stride == stride
+    assert ramp.samples == math.ceil(width / stride) * math.ceil(height / stride) <= limit
+    assert (ramp.g_u, ramp.g_v, ramp.residual) == pytest.approx((0.7, 0.6 if height > 1 else 0, 0), abs=1e-12)
+
+
+def test_sparse_fit_normalizes_a_slender_spot_before_weights_underflow():
+    # u - v = 0 is the bright diagonal. The grid at stride 3 misses it by at least one pixel.
+    spot = Spot(0, 0, 1001, -1000, 1001, 4, 4, 0.001, 0.001)
+    rows, columns = np.indices((8, 8))
+    ramp = phase_ramp(spot, 0.1 * columns - 0.2 * rows, (8, 8), (1.0, 1.0), cfg=NumericalConfig(max_spot_pixels=9))
+    assert ramp.stride == 3
+    assert (ramp.g_u, ramp.g_v, ramp.residual) == pytest.approx((0.1, 0.2, 0), abs=1e-12)
