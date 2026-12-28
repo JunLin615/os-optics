@@ -68,6 +68,27 @@ def test_divergence_states_the_far_field_half_angle_and_active_limit(waist_mm, c
     assert issue.numerical_context[setting] == getattr(CFG, setting)
 
 
+def test_request_and_scene_fact_keys():
+    # The scenes in test_control, test_aperture_shapes and test_robustness check the field values.
+    assert issue_fact_keys(ErrorCode.ZERO_LENGTH_VECTOR) == ("vector_name",)
+    assert issue_fact_keys(ErrorCode.DEGENERATE_SURFACE) == ("reason",)
+    assert issue_fact_keys(ErrorCode.DUPLICATE_ID) == ("duplicate_ids",)
+    assert issue_fact_keys(ErrorCode.UNKNOWN_REFERENCE) == ("reference_kind", "reference")
+    for code in (ErrorCode.NON_UNIT_VECTOR, ErrorCode.NON_UNIT_QUATERNION):
+        assert ISSUE_FACTS[code] == ()  # normalized on input, no finding
+
+
+def test_contract_errors_expose_the_number_and_kind_of_input_failures():
+    from os_optics.validation.pipeline import validate_json
+
+    (issue,) = json.loads(validate_json('{"project": {"extra_a": 1, "extra_b": 2}}'))["issues"]
+    assert issue["code"] == ErrorCode.INVALID_INPUT
+    assert issue_fact_keys(ErrorCode.INVALID_INPUT) == ("reason",)
+    ctx = issue["numerical_context"]
+    assert ctx["reason"] == "REQUEST_CONTRACT"
+    assert ctx["error_count"] == len(ctx["errors"]) == 2
+
+
 def test_strong_surface_states_the_radii_and_ratio_at_the_mirror():
     mirror = B.spherical_mirror("M", position=(50, 0, 20), normal=(-1, 0, 0), radius_of_curvature_mm=4, clear_radius_mm=3)
     code = ErrorCode.GAUSSIAN_SURFACE_TOO_STRONG

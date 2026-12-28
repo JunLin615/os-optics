@@ -502,15 +502,15 @@ def test_a_source_behind_the_first_mirror_feeds_the_cavity_with_its_power_and_li
     # a source that does not feed the cavity through its first mirror: the cavity's own quantities stand, the injection's say why
     plain = cavity_analysis(_fed(), {"components": ["M1", "M2"], "wavelength_nm": LAMBDA_NM})
     beside = _analyse(_fed((-80.0, 1.0, 0.0)), {"source_id": "S", "beam": "SOURCE"})  # (1 mm off the axis, behind the mirror)
-    assert "1 mm off the cavity's axis" in beside.arrays["injection"]["source_problem"]["message"]
+    assert beside.arrays["injection"]["source_problem"]["lateral_offset_mm"] == pytest.approx(1.0)
     assert _value(beside, "injected_power_W") == POWER  # (its light still arrives at the mirror: the trace carries its power)
     slab = {"model_id": "slab", "model": sequence([surface(1, "0", clear="10"), surface(2, "10", clear="10")], ["N-BK7"], edge="12")}
     inside = {**source("S", (-80.0, 0.0, 0.0), wavelength_nm=LAMBDA_NM, waist_mm=0.3, power_w=POWER), "medium": "N-BK7"}
     immersed = cavity("500", "500", 300.0, extra=(inside, declared_component("G", "window", "slab", (-85.0, 0.0, 0.0), ALONG_X)), models=(slab,),
                       materials=[nbk7()])
-    assert "starts inside an element" in _analyse(immersed, {"source_id": "S", "beam": "SOURCE"}).arrays["injection"]["source_problem"]["message"]
+    assert _analyse(immersed, {"source_id": "S", "beam": "SOURCE"}).arrays["injection"]["source_problem"]["medium"] == "N-BK7"
     within = _analyse(_fed((80.0, 0.0, 0.0)), {"source_id": "S", "beam": "SOURCE"})  # (between the mirrors)
-    assert within.quantity("injected_power_W").state.value == "OUT_OF_MODEL_SCOPE" and "inside the cavity" in within.quantity("injected_power_W").message
+    assert within.quantity("injected_power_W").state.value == "OUT_OF_MODEL_SCOPE" and within.arrays["injection"]["source_problem"]["axial_offset_mm"] > 0
     assert within.arrays["injection"]["traced_arrival"]["not_arriving"] and within.arrays["injection"]["traced_arrival"]["arriving_W"] == 0.0
     for document, state in ((beside, "BOUNDED"), (within, "OUT_OF_MODEL_SCOPE")):
         assert document.arrays["injection"]["source_problem"]["code"] == "CAVITY_SOURCE_UNSUPPORTED"
@@ -818,7 +818,8 @@ def test_the_probe_cavity_s_modes_and_resonances_equal_the_confocal_closed_forms
     # its source is inside the cavity: it does not feed it through a mirror. The injection quantities say so; the cavity's stand.
     fed = cavity_analysis(_probe(), {"components": ["M1", "M2"], "wavelength_nm": PROBE_NM, "injection": {"source_id": "SRC", "beam": "SOURCE"}})
     injected = fed.quantity("injected_power_W")
-    assert injected.state.value == "OUT_OF_MODEL_SCOPE" and injected.reason == "CAVITY_SOURCE_UNSUPPORTED" and "inside the cavity" in injected.message
+    assert injected.state.value == "OUT_OF_MODEL_SCOPE" and injected.reason == "CAVITY_SOURCE_UNSUPPORTED"
+    assert fed.arrays["injection"]["source_problem"]["axial_offset_mm"] > 0
     assert fed.quantity("circulating_power_W").state.value == "OUT_OF_MODEL_SCOPE" and fed.quantity("circulating_power_W").value is None
     for quantity_id in ("gap_1.waist_radius_mm", "free_spectral_range_Hz", "transverse_mode_spacing_Hz", "finesse"):
         assert fed.quantity(quantity_id) == analysis.quantity(quantity_id)

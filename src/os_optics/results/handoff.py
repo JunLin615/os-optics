@@ -191,12 +191,6 @@ def edge_ripple(power_fraction: float) -> float:
     return 2.0 * math.sqrt(power_fraction) + power_fraction
 
 
-#: Why ``phase_rad`` / ``optical_path_length_mm`` are null behind an ideal or tabulated thin lens, a Faraday rotator or a grating.
-PHASE_UNDEFINED_STATEMENT = ("This beam passed an ideal or tabulated thin lens, a Faraday rotator or a diffraction grating, whose model states no optical "
-                             "path: its chief-ray phase and optical path length are not defined (null). q, power and Jones vector "
-                             "stay valid; a field built from them has an undetermined constant phase.")
-
-
 #: The numbers of a handoff beam a model-scope finding qualifies, each with the kinds of quantity it is read as.
 _BEAM_KINDS = {"power_W": ("POWER",), "chief_ray.uv_mm": ("GEOMETRY",), "chief_ray.point_uvn_mm": ("GEOMETRY",),
                "chief_ray.direction_uvn": ("GEOMETRY",), "chief_ray.aoi_deg": ("GEOMETRY",), "polarization.jones": ("POLARIZATION",),
@@ -334,46 +328,35 @@ def _validity(arrival: ArrivalResult, truncations: list[dict[str, Any]], issues:
     ripple = None if cut is None else math.fsum(edge_ripple(f) for f in fractions)  # type: ignore[arg-type]
     if arrival.power_out_of_scope_at:
         state = "POWER_OUT_OF_MODEL_SCOPE"
-        statement = (f"The power of this beam is out of model scope behind {', '.join(arrival.power_out_of_scope_at)}: it is its chief ray's "
-                     "power, not the light's, so power_W is withheld (null) and no field is constructed from it.")
+        statement = "The chief ray cannot establish the beam's power behind the listed surfaces"
     elif arrival.power_taken_before_at:
         state = "POWER_TAKEN_BEFORE_PLANE"
-        statement = (f"{', '.join(arrival.power_taken_before_at)} take part of this beam before the plane: its power lies only between "
-                     "the beam's less power_taken_before_upper_W and the beam's, and where the light was taken is not known, so "
-                     "power_W is withheld (null) and no field is constructed from it.")
+        statement = "Upstream surfaces remove an unknown part of the beam, leaving only bounds on its power"
     elif not valid:
         state = "UNAVAILABLE"
-        statement = (f"No Gaussian state here ({g.reason if g is not None else 'none'}): the beam parameters are withheld; the power and "
-                     "the chief ray are the Engine's values.")
+        statement = "The Gaussian state is unavailable at this plane"
     elif truncated:
         state = "TRUNCATED_GAUSSIAN"
-        statement = ("An aperture upstream removed part of this beam: power_W is exact (the Gaussian power the aperture passes), while q, "
-                     "beam radius and irradiance are those of the untruncated Gaussian, not of the diffracted field. For a "
-                     "diffraction-accurate field, start the external propagation at a plane before that aperture.")
+        statement = "The power counts the aperture cut, but the Gaussian parameters omit diffraction from the cut"
     elif not m2_one:
         state = "EMBEDDED_GAUSSIAN"
-        statement = ("M^2 > 1: q describes the beam's embedded Gaussian (second-moment widths). M^2 alone does not determine the modal "
-                     "content or the coherence of the beam, so no field is constructed from it.")
+        statement = "The embedded Gaussian describes second moments without determining modal content or coherence"
     elif truncations:
         state = "TEM00"
-        statement = ("TEM00 Gaussian: q, power and Jones vector define the paraxial field under the stated convention. No aperture "
-                     "upstream cut more than the run's gaussian_clip_warn_fraction of it; what they cut is in truncated_upstream, "
-                     "truncated_power_fraction and field_intensity_ripple. Downstream hard apertures diffract it; the Engine's "
-                     "Gaussian numbers there do not contain that diffraction.")
+        statement = "Upstream cuts stay within the Gaussian warning threshold and the field omits their diffraction"
     else:
         state = "TEM00"
-        statement = ("Unclipped TEM00 Gaussian: q, power and Jones vector define the paraxial field under the stated convention. "
-                     "Downstream hard apertures diffract it; the Engine's Gaussian numbers there do not contain that diffraction.")
+        statement = "The unclipped Gaussian parameters, power and Jones vector describe the paraxial field"
     phase_defined = arrival.ray_opl_defined
     if not phase_defined:
-        statement = f"{statement} {PHASE_UNDEFINED_STATEMENT}"
+        statement += " and the chief ray has no defined optical path or phase"
     scope = {"power_out_of_scope_at": list(arrival.power_out_of_scope_at)} if arrival.power_out_of_scope_at else {}
     if arrival.power_taken_before_at:
         scope["power_taken_before_at"] = list(arrival.power_taken_before_at)
     return {"beam_parameters": state, "tem00_field_applicable": state == "TEM00", "phase_defined": phase_defined, **scope,
             "gaussian_status": None if g is None else g.status.value, "gaussian_reason": None if g is None else g.reason,
             "truncated_upstream": truncations, "truncated_power_fraction": cut, "field_intensity_ripple": ripple,
-            "issues": issues, "statement": statement}
+            "issues": issues, "statement": statement + "."}
 
 
 def _beam(arrival: ArrivalResult, frame: _Frame, result: ValidationResult, issues_by_surface: dict[str, list[dict[str, Any]]],
@@ -411,9 +394,8 @@ def _beam(arrival: ArrivalResult, frame: _Frame, result: ValidationResult, issue
     if scope:
         # (a model-scope finding reaches this beam: its numbers stay, each of a kind the finding touches marked)
         doc["validity"]["model_scope"] = scope
-        codes = ", ".join(sorted({f"{f['code']} at {f['instance_id']}" for f in scope}))
-        doc["validity"]["statement"] += (f" A published model used outside its validity reaches this beam ({codes}): each number "
-                                         "of a kind that finding touches is that model's number, an ESTIMATE in value_basis.")
+        doc["validity"]["statement"] = (doc["validity"]["statement"].removesuffix(".")
+                                        + ", with affected quantities outside model validity.")
         bases = {}
         for key, kinds in _BEAM_KINDS.items():
             head, _dot, tail = key.partition(".")
@@ -533,7 +515,7 @@ def handoff(result: ValidationResult, request: dict[str, Any] | None, monitor: s
     for issue in result.issues:
         if issue.location and issue.location.startswith(prefix) and issue.status is not Status.PASS:
             issues_by_surface.setdefault(issue.location[len(prefix):], []).append(
-                {"code": issue.code.value, "status": issue.status.value, "location": issue.location})
+                issue.model_dump(mode="json"))
     arrivals = [a for a in observation.arrivals if path in (None, a.beam.path_id) and crossing_index in (None, a.crossing_index)]
     cfg = cfg or NumericalConfig()
     from .basis import _finding_row

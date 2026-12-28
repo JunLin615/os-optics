@@ -282,7 +282,7 @@ def test_two_edges_the_pupil_samples_do_not_reach_are_not_taken_for_an_uncut_bea
     share = _behind(_analyse(_fed(extra=(_stop(12.4),), models=(STOP,)), ON_RESONANCE)) / POWER
     assert 1.0 - share == pytest.approx(0.5 * math.erfc(math.sqrt(2.0) * 0.4 / _width(Q_SOURCE)), rel=0.02)  # (the rim is nearly straight)
     assert injected.state.value == "BOUNDED" and injected.interval.lower == 0.0 and injected.interval.upper == pytest.approx(POWER * share, rel=1e-12)
-    assert "A/stop, B/stop" in injected.message
+    assert analysis.arrays["injection"]["traced_arrival"]["cutting_surfaces"] == ["A/stop", "B/stop"]
     assert analysis.quantity("mode_matching_efficiency").state.value == "OUT_OF_MODEL_SCOPE"
 
 
@@ -427,7 +427,9 @@ def test_a_second_stop_after_one_that_cuts_the_beam_lowers_the_least_that_arrive
     assert injected.state.value == "BOUNDED" and injected.interval.kind.value == "PROVEN"
     assert injected.interval.upper == one.interval.upper
     assert injected.interval.lower == pytest.approx(least, rel=1e-9) and 0.0 < injected.interval.lower < 0.1 * one.interval.lower
-    assert "P/" in injected.message and "P0/" in injected.message
+    cuts = both.arrays["injection"]["traced_arrival"]["screen_cuts"]
+    assert {cut["surface_id"].split("/")[0] for cut in cuts} == {"P", "P0"}
+    assert sorted(cut["removed_fraction"] for cut in cuts) == pytest.approx(sorted([s1, s2]))
 
 
 def test_a_stop_whose_traced_power_is_not_computed_at_the_mirror_still_bounds_the_injected_power():
@@ -444,7 +446,7 @@ def test_a_stop_whose_traced_power_is_not_computed_at_the_mirror_still_bounds_th
         injected = run.quantity("injected_power_W")
         arrival = run.arrays["injection"]["traced_arrival"]
         assert injected.state.value == "BOUNDED" and injected.reason == "CAVITY_SOURCE_UNSUPPORTED", opening
-        assert injected.interval.kind.value == "PROVEN" and "does not reach" not in injected.message
+        assert injected.interval.kind.value == "PROVEN" and arrival["arriving_at_least_W"] == injected.interval.lower
         lower, upper = injected.interval.lower, injected.interval.upper
         assert 0.0 < lower < upper < full and lower == pytest.approx(_diffracted_least(full, upper), rel=1e-9), opening
         assert lower > previous[0] and upper > previous[1], opening
@@ -453,7 +455,7 @@ def test_a_stop_whose_traced_power_is_not_computed_at_the_mirror_still_bounds_th
             assert arrival["arriving_W"] == upper
         else:  # (the power at the mirror is not computed: not known, at most what passes the stop)
             assert arrival["arriving_W"] is None and arrival["arriving_at_most_W"] == upper and arrival["path_ids"] == ["S#0"]
-            assert "the trace does not compute the power" in injected.message and "M1/S1" in injected.message
+            assert "M1/S1" in arrival["power_unknown_at"]
         assert run.quantity("circulating_power_W").state.value == "BOUNDED"
 
 
@@ -667,4 +669,5 @@ def test_screen_node_budget_is_distinct_from_the_thin_screen_validity_limit():
     analysis = _analyse(doc, ON_RESONANCE, work_limits={"screen_nodes": 1})
     injected = analysis.quantity("injected_power_W")
     assert injected.state.value == "BOUNDED" and injected.interval.upper == POWER
-    assert "work_limits.screen_nodes" in injected.message
+    arrival = analysis.arrays["injection"]["traced_arrival"]
+    assert arrival["screen_nodes"] == 1 and arrival["screen_nodes_exceeded"] == ["A/stop"]

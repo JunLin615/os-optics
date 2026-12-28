@@ -428,7 +428,7 @@ def test_a_target_on_the_chief_ray_behind_a_promoted_reference_is_not_decided_on
     for metric in chief:
         behind, before = by_id[f"out-{metric}"], by_id[f"front-{metric}"]
         assert behind.status.value == "OUT_OF_MODEL_SCOPE" and behind.assessment.value == "INDETERMINATE", metric
-        assert "CLIPPED" in behind.issue_codes and "S1/stop" in behind.message
+        assert "CLIPPED" in behind.issue_codes
         assert behind.value == sample[metric], metric
         entry = behind.value_basis["value"]
         assert entry.kind.value == "ESTIMATE", metric
@@ -453,4 +453,4 @@ def test_a_clipped_reference_whose_power_behind_is_not_computed_states_the_bound
     (not_computed,) = [i for i in result.issues if i.location == "surface:S2/stop" and "power_upper_bound_W" in i.numerical_context
                        and i.code.value != "CLIPPED"]
     assert context["power_upper_bound_W"] == not_computed.numerical_context["power_upper_bound_W"] > 0.0
-    assert "power not computed, at most" in clip.message
+    assert context["reference_promoted"] is True

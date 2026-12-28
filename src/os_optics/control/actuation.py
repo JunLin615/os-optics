@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+from collections import Counter
 from dataclasses import dataclass
 
 import numpy as np
@@ -36,10 +37,13 @@ def resolve_dofs(project: ProjectSnapshot, refs: tuple[str, ...]) -> list[Dof]:
     out = []
     for ref in refs:
         if ref not in table:
-            raise EngineInputError(ErrorCode.UNKNOWN_REFERENCE, f"unknown actuator {ref!r}", location=f"control:{ref}", known=sorted(table))
+            raise EngineInputError(ErrorCode.UNKNOWN_REFERENCE, f"unknown actuator {ref!r}", location=f"control:{ref}",
+                                   reference_kind="ACTUATOR", reference=ref, known=sorted(table))
         out.append(table[ref])
-    if len({d.ref for d in out}) != len(out):
-        raise EngineInputError(ErrorCode.DUPLICATE_ID, "duplicate actuator reference in control spec")
+    counts = Counter(d.ref for d in out)
+    if len(counts) != len(out):
+        raise EngineInputError(ErrorCode.DUPLICATE_ID, "duplicate actuator reference in control spec",
+                               duplicate_ids=sorted(ref for ref, count in counts.items() if count > 1))
     return out
 
 

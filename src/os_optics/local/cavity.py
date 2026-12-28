@@ -1136,9 +1136,7 @@ def cavity_analysis(project: Any, request: Any, *, catalog: Any = None, run_resu
             order //= 2
             screened = _screen_content(source, modes, order, wavelength_mm, more.work_limits)
         if screened is None:
-            unsupported = (CAVITY_SOURCE_UNSUPPORTED, f"{source['screen'].surface_id} cuts the beam of source {source['source_id']!r}, and its content in the "
-                           "cavity's modes behind it is not formed (a beam and a mode of very different size or curvature there, or a "
-                           "further edge the modes reach)")
+            unsupported = (CAVITY_SOURCE_UNSUPPORTED, "The analysis cannot resolve the beam's mode content behind the screen")
             source = {**source, "problem": unsupported}
     divergence = max((wavelength_mm / (math.pi * w["radius"]) for w in waists), default=None)
     checks.append(_condition("far_field_half_angle_rad", divergence, maximum=cfg.gaussian_scope_divergence_rad,
@@ -1667,7 +1665,8 @@ class _Screen:
     along_mm: float  # its plane, from the reference plane along the light (negative: before it)
     shapes: tuple[tuple[float, Shape], ...]
     share: float  # of the undisturbed beam's power in its open part (1.0 where that is not computed: the most it can be)
-    uncomputed: str | None  # physical scope or quadrature budget
+    computed: bool
+    over_budget: bool
     clear: bool  # of the undisturbed beam: it changes nothing (``cavity_screen.CLEAR_RADII``)
 
 
@@ -1747,9 +1746,8 @@ def _screens(layout: Any, first: _Placed, origin: Sequence[float], direction: Se
         at_plane = tuple(_radius(complex(along - waist_mm, math.pi * w * w / wavelength_mm), wavelength_mm) for w in radii)
         too_small = smallest < SCREEN_MIN_WAVELENGTHS * wavelength_mm
         share = None if too_small else open_share(shapes, at_plane, limits)
-        uncomputed = None if share is not None else (f"an opening or plate below {SCREEN_MIN_WAVELENGTHS:g} wavelengths" if too_small else
-                                                      f"a screen needing more than {limits.screen_nodes} nodes per axis (work_limits.screen_nodes)")
-        screens.append(_Screen(surface_id, along, tuple(shapes), 1.0 if share is None else share, uncomputed, is_clear(shapes, at_plane)))
+        screens.append(_Screen(surface_id, along, tuple(shapes), 1.0 if share is None else share, share is not None,
+                               not too_small and share is None, is_clear(shapes, at_plane)))
     return tuple(sorted(screens, key=lambda screen: (screen.along_mm, screen.surface_id)))
 
 
@@ -1963,7 +1961,7 @@ def _traced_arrival(layout: Any, source_id: str, first: _Placed, emitted: float,
               "lineage": list(reached[0].lineage) if reached else [], "met": list(met)}
     if ends:
         record["not_arriving"] = ends
-    found: list[str] = []
+    found: list[dict[str, Any]] = []
     if arrives:
         # the elements' model conditions on the source's own paths (its pupil rays: part of the beam meeting an element beside the
         # chief ray, light leaving an element through its edge, ...): the chief ray's power and beam stand for the beam only then
@@ -1982,37 +1980,29 @@ def _traced_arrival(layout: Any, source_id: str, first: _Placed, emitted: float,
                             and not ray.next_surface_id.startswith(OBSERVATION_PREFIX):
                         met_by[ray.next_surface_id] = met_by.get(ray.next_surface_id, 0) + 1
             for issue in issues:
-                text = f"{issue.code} at {issue.instance_id}" + (f" ({issue.surface_id})" if issue.surface_id else "")
+                condition = {"code": str(issue.code), "instance_id": issue.instance_id, "surface_id": issue.surface_id}
                 if issue.code == BEAM_PARTIALLY_INTERCEPTED and samples:
                     count = sum(n for surface, n in met_by.items() if surface.startswith(f"{issue.instance_id}/"))
                     if count:
-                        text += (f": {count} of its {samples} equal-power pupil samples meet it while the chief ray does not, about "
-                                 f"{count / samples:.3g} of the power" + (f" ({arriving * count / samples:.6g} W)" if arriving is not None else ""))
-                found.append(text)
-            record["model_conditions"] = [{"code": str(issue.code), "instance_id": issue.instance_id, "surface_id": issue.surface_id} for issue in issues]
-    parts = []
-    named = ", ".join(event.replace(":", " (") + ")" for event in met)
-    delivered = (f"{arriving:.6g} W" if arriving is not None else "a power it does not compute" if at_most is None
-                 else f"at most {at_most:.6g} W")
-    if met and arrives:
-        parts.append(f"the light of source {source_id!r} meets {named} before the input mirror {first.instance_id!r} (the trace delivers "
-                     f"{delivered} of its {emitted:.6g} W to {first.instance_id!r}): the beam arriving there is no longer the source's")
+                        condition.update(intercepted_samples=count, pupil_samples=samples, sampled_power_fraction=count / samples)
+                        if arriving is not None:
+                            condition["sampled_power_W"] = arriving * count / samples
+                found.append(condition)
+            record["model_conditions"] = found
     if uncomputed and arrives:
-        behind = sorted({surface for _path, where, _bound in uncomputed for surface in where if surface is not None})
-        parts.append(f"the trace does not compute the power of the light of source {source_id!r} that reaches the back of {first.instance_id!r}"
-                     + (f" from {', '.join(behind)} on" if behind else "") + f" ({delivered} of its {emitted:.6g} W arrive)")
+        record["power_unknown_at"] = sorted({s for _path, where, _bound in uncomputed for s in where if s is not None})
     if not roots:
-        parts.append(f"the light of source {source_id!r} was not traced to the back of {first.instance_id!r} ({'; '.join(ends)})")
+        problem = "The source light was not traced to the input mirror"
     elif not arrives:
-        parts.append(f"the traced light of source {source_id!r} does not reach the back of {first.instance_id!r} ({'; '.join(ends)}"
-                     + (f"; it meets {named}" if met else "") + ")")
-    if found:
-        parts.append(f"the beam of source {source_id!r} on its way to the input mirror {first.instance_id!r} is outside the elements' model: "
-                     f"{'; '.join(found)}. The trace's chief ray delivers {delivered} of its {emitted:.6g} W, which counts the whole "
-                     "beam; the beam that arrives is not the source's Gaussian beam, so neither its power nor its mode matching is known")
-    if not parts:
+        problem = "The trace does not deliver every source path to the back of the input mirror"
+    elif found:
+        problem = "An upstream model limit prevents the chief ray from establishing the arriving beam power or mode matching"
+    elif uncomputed:
+        problem = "The trace cannot determine the power reaching the input mirror"
+    elif met:
+        problem = "Upstream elements change the beam before it reaches the input mirror"
+    else:
         return arriving, record, None, True, None
-    problem = "; ".join(parts) + ". State the power and the beam that arrive (injection power_w with beam INPUT_BEAM and input_beam)"
     partly = arrives or bool(roots) and all(path in reached or path.termination_surface_id in screens for path in roots)
     return (arriving if arrives and not found else None), record, problem, partly, \
         ((at_most, taken) if arrives and not found and at_most is not None else None)
@@ -2043,11 +2033,11 @@ def _injected_source(project: Any, source_id: str, layout: Any, wavelength_nm: f
              "power_most_w": None, "power_least_w": None, "power_upper_w": None, "screen": None, "pulsed": False, "m2": 1.0, "q": None, "field": None, "degree_of_polarization": 1.0,
              "arrival": {"emitted_W": None if model.power_w is None else float(model.power_w), "arriving_W": None, "path_ids": [], "lineage": [], "met": []}}
     if not in_air(component.medium):
-        return {**blank, "problem": (CAVITY_SOURCE_UNSUPPORTED, f"source {source_id!r} starts inside an element, in {component.medium!r}: the injection "
-                                     "takes a beam that arrives through air; state power_w and input_beam instead")}
+        return {**blank, "details": {"medium": component.medium},
+                "problem": (CAVITY_SOURCE_UNSUPPORTED, "The source starts inside an element and the injection model requires air")}
     if model.model_kind != "GAUSSIAN_BEAM" or model.wavelength_nm is None or model.power_w is None:
-        return {**blank, "problem": (CAVITY_SOURCE_UNSUPPORTED, f"source {source_id!r} is not a single-line Gaussian beam (wavelength_nm and power_w): "
-                                     "the injection takes one line; state power_w instead for one line of it")}
+        return {**blank, "details": {"model_kind": model.model_kind, "wavelength_nm": getattr(model, "wavelength_nm", None)},
+                "problem": (CAVITY_SOURCE_UNSUPPORTED, "The source does not supply a single Gaussian line with stated power")}
     if abs(float(model.wavelength_nm) - wavelength_nm) > WAVELENGTH_MATCH_REL * wavelength_nm:
         raise _cavity_refuse(REQUEST_INVALID, f"wavelength_nm {wavelength_nm:g} differs from the line of source {source_id!r} "
                              f"({float(model.wavelength_nm):g} nm)", "wavelength_nm")
@@ -2057,12 +2047,12 @@ def _injected_source(project: Any, source_id: str, layout: Any, wavelength_nm: f
     into = first.direction_out
     along, lateral = _lateral(origin, first.exit_point, into)
     problems: list[str] = []
+    details: dict[str, Any] = {}
     if layout.tolerance.differ(direction, into) or layout.tolerance.off(lateral) or along >= 0.0:
-        where = f"{-along:.6g} mm behind the mirror" if along < 0.0 else f"{along:.6g} mm in front of its reflecting side, inside the cavity"
-        problems.append(f"source {source_id!r} does not feed the cavity through {first.instance_id!r}: it lies "
-                        f"{lateral:.6g} mm off the cavity's axis, {where}, emitting at a cosine {_dot(direction, into):.12g} to the light "
-                        f"entering the cavity (it must lie on the axis behind the first listed mirror and emit along it; "
-                        f"{layout.tolerance.lateral_text()}, {layout.tolerance.tilt_text()})")
+        details.update(axial_offset_mm=along, lateral_offset_mm=lateral, direction_cosine=_dot(direction, into),
+                       coaxial_tolerance=layout.tolerance.as_dict())
+        problems.append("The source is on or beyond the input mirror" if along >= 0.0 else
+                        "The source position or direction misses the cavity's injection axis")
     width_hz = None
     if model.linewidth_nm is not None:
         width_hz = C_MM_PER_S * float(model.linewidth_nm) / (wavelength_nm * wavelength_nm * NM_TO_MM)
@@ -2081,8 +2071,8 @@ def _injected_source(project: Any, source_id: str, layout: Any, wavelength_nm: f
         if abs(along_x) <= CRYSTAL_AXIS_TOLERANCE:
             radii = (radii[1], radii[0])
         elif 1.0 - abs(along_x) > CRYSTAL_AXIS_TOLERANCE:
-            problems.append(f"source {source_id!r} is an astigmatic beam whose axes lie at an angle to the cavity's section axes: its beam "
-                            "in the cavity's Hermite-Gauss basis is not formed; turn the source or state power_w with input_beam")
+            details["beam_axis_cosine"] = along_x
+            problems.append("The astigmatic beam axes differ from the cavity section axes")
     emitted = float(model.power_w)
     cfg = layout.lowered.request.configuration.numerical
     screens = _screens(layout, first, origin, direction, waist_z, radii, wavelength_mm, limits) if m2 <= 1.0 and not problems else ()
@@ -2103,7 +2093,7 @@ def _injected_source(project: Any, source_id: str, layout: Any, wavelength_nm: f
     if screens:
         arriving, arrival, on_the_way, partly, bounded = _traced_arrival(layout, source_id, first, emitted, names, without=True)
         bare = on_the_way is None
-        if bare and len(cutting) == 1 and not reaches_edge and cutting[0].uncomputed is None and cutting[0].share > cfg.negligible_power_fraction:
+        if bare and len(cutting) == 1 and not reaches_edge and cutting[0].computed and cutting[0].share > cfg.negligible_power_fraction:
             screen = cutting[0]
             assert arriving is not None
             arriving = arriving * screen.share
@@ -2114,12 +2104,16 @@ def _injected_source(project: Any, source_id: str, layout: Any, wavelength_nm: f
         if bare and cutting:
             # (the trace gives each chief ray's power behind the screens, not what the light their edges diffract brings to the mirror)
             arriving, partly = None, True
+            arrival["cutting_surfaces"] = [s.surface_id for s in cutting]
             if on_the_way is None:
-                on_the_way = (f"the beam of source {source_id!r} is cut on its way to the input mirror {first.instance_id!r} by "
-                              f"{', '.join(screen.surface_id for screen in cutting)}, and its content behind "
-                              + ("more than one screen" if len(cutting) > 1 else cutting[0].uncomputed if cutting[0].uncomputed else "a screen that takes nearly all of it" if not reaches_edge
-                                 else "a screen in a beam that reaches the mirror's edge")
-                              + " is not computed. State the power and the beam that arrive (injection power_w with beam INPUT_BEAM and input_beam)")
+                over_budget = [s.surface_id for s in cutting if s.over_budget]
+                if over_budget:
+                    on_the_way = "The input screen quadrature exceeds the node budget"
+                    arrival.update(screen_nodes=limits.screen_nodes, screen_nodes_exceeded=over_budget)
+                else:
+                    on_the_way = "The input screens cut the beam outside the range of the diffraction model"
+                arrival.update(screen_min_wavelengths=SCREEN_MIN_WAVELENGTHS, reaches_mirror_edge=reaches_edge,
+                               openings_resolved=all(s.computed for s in cutting))
         elif (arriving is not None or bounded is not None) and (obstacles := _opaque_on_the_way(layout, first, origin)):
             # (a screen behind a lens or a window, a tilted one, one of another shape: the trace takes its share of the beam it carries,
             # not the light its edge diffracts past the mirror; where it does not compute the power behind it, its share is not known)
@@ -2130,14 +2124,11 @@ def _injected_source(project: Any, source_id: str, layout: Any, wavelength_nm: f
                 cut_least = 0.0 if upper is None else least
                 if spread or arriving is None:
                     arriving, partly = None, True
-                what = (f"with the screens on the way ({', '.join(obstacles)}) taken out, the trace does not deliver the light of source "
-                        f"{source_id!r} to {first.instance_id!r}: what they take of it is not known" if upper is None else
-                        f"{', '.join(f'{cutter} takes ' + ('a share the trace does not compute' if share is None else f'{share:.6g}') for cutter, share in cuts)} "
-                        f"of the traced beam of source {source_id!r} "
-                        f"(each alone), and the light {'its edge diffracts' if len(cuts) == 1 else 'their edges diffract'} may pass beside the "
-                        f"input mirror {first.instance_id!r}: at least {cut_least:.9g} W and at most {cut_most:.9g} W arrive" if cuts else
-                        f"at least {cut_least:.9g} W and at most {cut_most:.9g} W of the light of source {source_id!r} arrive at {first.instance_id!r}")
-                on_the_way = what if on_the_way is None else f"{what}; {on_the_way}"
+                arrival["obstacles"] = list(obstacles)
+                arrival["screen_cuts"] = [{"surface_id": cutter, "removed_fraction": share} for cutter, share in cuts]
+                arrival["arriving_at_least_W"] = cut_least
+                on_the_way = ("The trace cannot establish the light entering the screens" if upper is None else
+                              "Diffraction at the screens can direct light past the input mirror")
     most = None
     if arriving is None and partly:
         # (every element on the way is passive: no more arrives than the first screen lets through)
@@ -2164,7 +2155,8 @@ def _injected_source(project: Any, source_id: str, layout: Any, wavelength_nm: f
             "substrate": matrix, "back_mm": back_z,
             "q_before": before,
             "pulsed": model.pulse is not None, "m2": m2, "q": q, "field": field, "degree_of_polarization": 1.0 if dop is None else dop,
-            "arrival": arrival, "problem": (CAVITY_SOURCE_UNSUPPORTED, "; ".join(problems)) if problems else None}
+            "arrival": arrival, "details": details, "problem": (CAVITY_SOURCE_UNSUPPORTED, problems[0]) if problems else None,
+            "other_findings": problems[1:]}
 
 
 def _power(z: complex) -> float:
@@ -2376,7 +2368,6 @@ def _inject(ctx: _Context, out: _Quantities) -> tuple[dict[str, Any], tuple[Vali
                 source=f"source {source['source_id']}")
     elif source is not None and source["screen"] is not None:
         # Behind the screen: ``power``. The edge may diffract some of it past the mirror or onto a further screen.
-        screen = source["screen"]
         least = _arriving_least(ctx, power)
         behind: dict[str, Any] = {}
         if least < power:
@@ -2391,11 +2382,8 @@ def _inject(ctx: _Context, out: _Quantities) -> tuple[dict[str, Any], tuple[Vali
                     Omitted(part=OmittedPart.UNRESOLVED_MODES, upper=power - least),)))
         out.add("injected_power_W", "power injected into the cavity through its first mirror (arriving at it from outside)", "W", power,
                 basis=MODEL_INJECTION, source=f"source {source['source_id']}",
-                message=f"{screen.surface_id} takes {1.0 - screen.share:.6g} of the beam of source {source['source_id']}: {power:.9g} W are behind it, "
-                        f"the most that arrives at {first.instance_id}; at least {least:.9g} W of them arrive (its edge may diffract the rest beside the "
-                        "mirror)", **behind)
+                message="Diffraction at the screen can direct some transmitted power past the input mirror.", **behind)
     elif source is not None:
-        arrival = source["arrival"]
         # (a screen the trace takes a share of the beam at, whose diffracted light may miss the mirror: a negligible share apart; the
         # most that arrives is the trace with the first screen that cuts the beam alone in place, the value the trace with all of them)
         least = source["power_least_w"]
@@ -2408,7 +2396,7 @@ def _inject(ctx: _Context, out: _Quantities) -> tuple[dict[str, Any], tuple[Vali
                     Omitted(part=OmittedPart.BELOW_NEGLIGIBLE_LEVEL, upper=most - least, setting="negligible_power_fraction"),))
         out.add("injected_power_W", "power injected into the cavity through its first mirror (arriving at it from outside)", "W", power,
                 basis=MODEL_INJECTION, source=f"source {source['source_id']}",
-                message=f"traced from source {source['source_id']} to {first.instance_id}: {arrival['arriving_W']:.9g} W of its {arrival['emitted_W']:.9g} W arrive",
+                message="The trace gives the power arriving at the input mirror.",
                 **within)
     else:
         out.add("injected_power_W", "power injected into the cavity through its first mirror (arriving at it from outside)", "W", power,
@@ -2418,7 +2406,9 @@ def _inject(ctx: _Context, out: _Quantities) -> tuple[dict[str, Any], tuple[Vali
     if source is not None:
         record["traced_arrival"] = source["arrival"]
         if unsupported is not None:
-            record["source_problem"] = {"code": unsupported[0], "message": unsupported[1]}
+            record["source_problem"] = {"code": unsupported[0], "message": unsupported[1], **source.get("details", {})}
+            if source.get("other_findings"):
+                record["source_problem"]["other_findings"] = source["other_findings"]
         if source["q"] is not None:
             beam = {}
             for s, axis_name in (("X", "x"), ("Y", "y")):
@@ -2605,10 +2595,8 @@ def _inject(ctx: _Context, out: _Quantities) -> tuple[dict[str, Any], tuple[Vali
     else:
         record["detuning_from"] = "NOT_STATED"
         detuning_reason = DETUNING_NOT_STATED
-        detuning_message = (f"the detuning is not stated, and a Project's positions do not fix it: the round-trip phase turns by 2 pi per "
-                            f"{ctx.wavelength_nm / (2.0 * ctx.phase_index):g} nm of cavity length in the surrounding medium; state "
-                            "injection.detuning_Hz or injection.length_offset_nm. The powers "
-                            "are bounded over every detuning")
+        record["length_period_nm"] = ctx.wavelength_nm / (2.0 * ctx.phase_index)
+        detuning_message = "The layout leaves detuning unspecified, so the bounds cover every detuning."
     stated = inj["detuning_Hz"] is not None
     out.add(*_DETUNING, detuning, basis=MODEL_INJECTION, origin=QuantityOrigin.EXTERNALLY_CHARACTERIZED if stated else QuantityOrigin.MODELED,
             state=None if detuning_entry is None or detuning is None else QuantityState.UNKNOWN, value_basis=detuning_entry,
@@ -2643,9 +2631,7 @@ def _inject(ctx: _Context, out: _Quantities) -> tuple[dict[str, Any], tuple[Vali
         whole.append((ctx.reason, ctx.why))  # (the eigenmode fails a validity condition: no mode of it is resolved)
     if source is not None and source["m2"] > 1.0:
         checks.append(_condition("source_m2", source["m2"], maximum=1.0, within=False, code=SOURCE_NOT_FUNDAMENTAL_MODE))
-        whole.append((SOURCE_NOT_FUNDAMENTAL_MODE,
-                      f"the source's M^2 is {source['m2']:g}: a higher-order or multimode transverse beam, whose content in the cavity's "
-                      "Hermite-Gauss modes this model does not decompose (it takes a TEM00 Gaussian beam, M^2 = 1)"))
+        whole.append((SOURCE_NOT_FUNDAMENTAL_MODE, "The model does not decompose this higher-order or multimode beam"))
     if ctx.q_input is not None and inj["beam"] != "EIGENMODE":
         widest = max(_radius(ctx.q_input[s], ctx.wavelength_mm) for s in SECTIONS)
         clear = ctx.clear.get(first.instance_id)
@@ -2955,18 +2941,21 @@ def _targets(project: Any, stated: Sequence[Mapping[str, Any]], ids: Sequence[st
         if target.unit is not None and target.unit != unit:
             rows.append({"target_id": target.target_id, "quantity_id": quantity_id, "metric": target.metric, "origin": "PROJECT", "metric_unit": unit,
                          "assessment": RequirementAssessment.INDETERMINATE.value, "reason": TARGET_UNIT_MISMATCH,
-                         "message": f"the target declares unit {target.unit!r}; metric {target.metric} is in {unit!r}, so the cavity analysis gives "
-                                    f"it no value. Set unit to {unit!r} and give its bounds in {unit}."})
+                         "unit": target.unit, "message": "The target and metric use different units, so the cavity analysis leaves the target indeterminate."})
             continue
+        details: dict[str, Any] = {}
         if target.configuration_ids:
-            why = "the target names configurations; the cavity analysis reads the Project's nominal layout"
+            why = "The target names configurations while the cavity analysis reads the nominal layout."
+            details = {"configuration_ids": list(target.configuration_ids)}
         elif target.device_instance_id is not None and target.device_instance_id not in ids:
-            why = f"the target's component {target.device_instance_id!r} is not part of this cavity"
+            why = "The target names a component outside this cavity."
+            details = {"device_instance_id": target.device_instance_id}
         elif target.wavelength_nm is not None and abs(target.wavelength_nm - wavelength_nm) > WAVELENGTH_MATCH_REL * wavelength_nm:
-            why = f"the target is for {target.wavelength_nm:g} nm, the analysis for {wavelength_nm:g} nm"
+            why = "The target and cavity analysis use different wavelengths."
+            details = {"target_wavelength_nm": target.wavelength_nm, "analysis_wavelength_nm": wavelength_nm}
         if why is not None:
             rows.append({"target_id": target.target_id, "quantity_id": quantity_id, "metric": target.metric, "origin": "PROJECT",
-                         "assessment": RequirementAssessment.NOT_APPLICABLE.value, "message": why})
+                         "assessment": RequirementAssessment.NOT_APPLICABLE.value, "message": why, **details})
             continue
         rows.append({**judge(entry, by_id.get(quantity_id)), "metric": target.metric, "metric_unit": unit, "origin": "PROJECT"})
     return rows

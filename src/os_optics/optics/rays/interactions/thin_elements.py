@@ -56,7 +56,7 @@ def axis_components(cfg: NumericalConfig, accounting: TraceAccounting, pk: _Pack
     a1, a2, ok = project_axis(inter.axis, pk.d, pk.e1, pk.e2, cfg.zero_vector_tol)
     if not bool(ok[0]):
         accounting.issue(make_issue(ErrorCode.DEGENERATE_SURFACE, Status.FAIL, "element axis is parallel to the ray direction",
-                               location=f"surface:{surf.surface_id}"))
+                               location=f"surface:{surf.surface_id}", reason="ELEMENT_AXIS_PARALLEL"))
         return None
     pk.alive = pk.alive & ok
     return a1, a2

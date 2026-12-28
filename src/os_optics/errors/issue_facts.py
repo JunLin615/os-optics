@@ -153,6 +153,48 @@ ISSUE_FACTS: Mapping[ErrorCode, tuple[IssueFact, ...]] = {
         _INSTANCE, IssueFact("member_id", None, "member of the compound unit"), _WORLD_POINT, _ZONE,
         IssueFact("value_mm", "mm", "distance outside the unit envelope"),
     ),
+    ErrorCode.CLIPPED: (
+        IssueFact("path_id", None, "beam path at the contact"),
+        IssueFact("position_mm", "mm", "world coordinates of the chief ray at contact"),
+        IssueFact("surface_uv_mm", "mm", "chief ray coordinates in the surface frame"),
+        IssueFact("aoi_deg", "deg", "angle of incidence at contact"),
+        IssueFact("aperture_shape", None, "shape of the clear aperture"),
+        IssueFact("contact", None, "side_wall or aperture_rim"),
+        IssueFact("reference_promoted", None, "whether a passing pupil ray continues as the reference"),
+    ),
+    # Reserved code without an issue producer. A blocked chief ray is reported as CLIPPED.
+    ErrorCode.BEAM_CENTER_OUTSIDE_APERTURE: (),
+    ErrorCode.INCOMPLETE_ENVELOPE: (
+        IssueFact("path_id", None, "beam path crossing the observation plane"),
+        IssueFact("capture_margin_mm", "mm", "active area clearance of the beam edge, null for an annulus bound"),
+        IssueFact("active_area_power_fraction", None, "power share on the active area, null where only a bound is known"),
+        IssueFact("chief_ray_inside", None, "whether the chief ray lies on the active area"),
+    ),
+    ErrorCode.MONITOR_MISSED: (
+        IssueFact("path_id", None, "beam path outside the acceptance cone"),
+        IssueFact("aoi_deg", "deg", "angle of incidence on the detector"),
+        IssueFact("acceptance_half_angle_deg", "deg", "detector acceptance half angle"),
+        IssueFact("detected_power_W", "W", "power detected from this arrival after angular rejection"),
+    ),
+    ErrorCode.MATERIAL_OUT_OF_RANGE: (
+        IssueFact("material", None, "material name without its namespace"),
+        IssueFact("wavelength_nm", "nm", "requested vacuum wavelength"),
+        IssueFact("valid_min_nm", "nm", "shortest wavelength of the index law"),
+        IssueFact("valid_max_nm", "nm", "longest wavelength of the index law"),
+    ),
+    ErrorCode.MATERIAL_INVALID: (
+        IssueFact("material_id", None, "identifier of the material whose index could not be evaluated"),
+        IssueFact("wavelength_nm", "nm", "requested vacuum wavelength"),
+        IssueFact("index_failure", None, "failed index check, such as SELLMEIER_POLE or NONPOSITIVE_INDEX_SQUARED"),
+    ),
+    ErrorCode.COATING_OUT_OF_RANGE: (
+        IssueFact("wavelength_nm", "nm", "requested vacuum wavelength"),
+        IssueFact("valid_wavelength_nm", "nm", "wavelength endpoints of the coefficient or phase data"),
+    ),
+    ErrorCode.UNKNOWN_MATERIAL: (
+        IssueFact("material_id", None, "requested material identifier"),
+        IssueFact("known", None, "available material identifiers in sorted order"),
+    ),
     ErrorCode.GAUSSIAN_HIGH_NA: (
         IssueFact("far_field_half_angle_rad", "rad", "larger far-field half angle of the two beam axes"),
         IssueFact("gaussian_scope_divergence_rad", "rad", "paraxial divergence limit in force"),
@@ -217,6 +259,18 @@ ISSUE_FACTS: Mapping[ErrorCode, tuple[IssueFact, ...]] = {
         IssueFact("round_trip_path_mm", "mm", "optical path difference between successive passages of the layer"),
         IssueFact("power_factor_min", None, "least multiple of the stated power the passed beam may have, over every phase of the layer"),
         IssueFact("power_factor_max", None, "largest multiple of the stated power the passed beam may have, over every phase of the layer"),
+    ),
+    # Request and scene validation. More specific values (e.g. an aperture reach) depend on the reason.
+    ErrorCode.INVALID_INPUT: (IssueFact("reason", None, "input check that failed, such as REQUEST_CONTRACT or SOURCE_BUDGET"),),
+    ErrorCode.ZERO_LENGTH_VECTOR: (IssueFact("vector_name", None, "the direction or quaternion that cannot be normalized"),),
+    # Retained code names. Scene lowering normalizes nonzero directions and quaternions, so neither emits a finding.
+    ErrorCode.NON_UNIT_VECTOR: (),
+    ErrorCode.NON_UNIT_QUATERNION: (),
+    ErrorCode.DEGENERATE_SURFACE: (IssueFact("reason", None, "failed surface geometry or axis check"),),
+    ErrorCode.DUPLICATE_ID: (IssueFact("duplicate_ids", None, "sorted distinct surface IDs or actuator references used more than once"),),
+    ErrorCode.UNKNOWN_REFERENCE: (
+        IssueFact("reference_kind", None, "kind of unresolved reference (ACTUATOR, COMPONENT or WALL_ENDPOINT)"),
+        IssueFact("reference", None, "the identifier supplied by the caller"),
     ),
     ErrorCode.ND_DENSITY_VARIES_ACROSS_BEAM: (
         IssueFact("footprint_basis", None, "GAUSSIAN for a 1/e² footprint or PUPIL_RAYS for the live pupil samples"),

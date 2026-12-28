@@ -396,7 +396,8 @@ def _focal_field(args: argparse.Namespace) -> int:
             results = _load(args.run_dir, args.verify)
             doc = results.focal_field(args.monitor, request)
     except FocalFieldError as exc:
-        _json_out({"status": "ERROR", "error": {"code": exc.code, "message": exc.message}})
+        _json_out({"status": "ERROR", "error": {"code": exc.code, "message": exc.message,
+                                                **({"context": exc.context} if exc.context else {})}})
         return ANALYSIS_REFUSED
     except ResultsError as exc:
         return _error(exc.code, exc.message)

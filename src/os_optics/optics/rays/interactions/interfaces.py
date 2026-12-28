@@ -299,7 +299,8 @@ class Interfaces:
             f"{int(outside.sum())} pupil rays meet {surf.surface_id} outside the coating's angles {lo:g}-{hi:g} deg; they go on "
             "with the coefficient at the nearest stated angle", location=location, path_id=pk.path_id, wavelength_nm=pk.wavelength_nm,
             pupil_rays_held=int(outside.sum()), aoi_max_deg=float(np.max(aoi[outside])), aoi_min_deg=float(np.min(aoi[outside])),
-            valid_aoi_deg=[lo, hi], suggested_action="state the coating's data over the angles the beam meets it at"))
+            valid_aoi_deg=[lo, hi], valid_wavelength_nm=list(coating.wavelength_range()),
+            suggested_action="Supply coating data covering the angles of incidence."))
         return coating.coefficients_held(pk.wavelength_nm, aoi, location=location)
 
     def pass_not_computed(self, pk: _Packet, surf: SurfaceG, event: str, aoi_deg: float, detail: str) -> None:

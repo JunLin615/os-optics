@@ -198,8 +198,9 @@ def _report(key: str, scope: QuantityScope, groups: list[Samples], req: GhostReq
                                        name=f"Sampled ghost {metric.removesuffix('_ppm')} over {mode} incident power",
                                        unit="ppm", value=fine.get(metric), basis=_MODEL.model_id, convergence=convergence,
                                        value_basis=_ESTIMATE if metric in fine else None,
-                                       message="Finite sample only. A peak can move or be missed between samples." if metric in fine
-                                       else ", ".join(failures) or "No direct launch sample resolved this normalization."))
+                                       message="Finite sampling can miss or displace a peak between samples." if metric in fine
+                                       else "The trace did not establish this quantity." if failures
+                                       else "No direct launch sample resolved this normalization."))
 
 
 def _component(group: Samples, spec: GhostRadiometryV1, share: float, radius_mm: float) -> dict[str, Any]:

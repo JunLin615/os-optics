@@ -73,6 +73,10 @@ os-optics results targets run
 os-optics results freshness run --project project.json
 ```
 
+对于 Project 警告，可从 `details` 读取输入值和模型限制。`results targets` 按来源、代码和位置归并超出模型范围的问题。
+运行 `os-optics results describe run` 可逐条查看引擎问题的 `numerical_context` 和 `affected_targets`。
+焦场分析被拒绝时，`error.context` 可列出受影响的光束路径和可用的替代叠加方式。
+
 分别读取以下信息：
 
 | 维度 | 查看内容 | 含义 |

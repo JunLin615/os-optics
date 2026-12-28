@@ -237,4 +237,4 @@ def test_the_run_path_states_the_moments_check_and_takes_the_values_out_of_scope
         else:
             assert found[key].state.value == "OUT_OF_MODEL_SCOPE" and found[key].reason == "MODULATOR_APERTURE_MOMENTS_UNRESOLVED", key
             assert found[key].value_basis.kind.value == "ESTIMATE" and found[key].value_basis.validity[0] == check
-            assert "aperture moments" in found[key].message
+            assert len(found[key].message) <= 220 and found[key].message.count(".") == 1

@@ -152,10 +152,14 @@ def test_the_dmd_mirror_normals_follow_the_tilt_sign_convention_through_the_pose
 
 
 def test_a_modulator_plane_states_its_u_axis_and_its_pixel_array_as_clear_aperture():
-    with pytest.raises(EngineInputError, match="aperture_u_axis"):
+    with pytest.raises(EngineInputError) as missing:
         lowered(face(lcos(), u_axis=None))
-    with pytest.raises(EngineInputError, match="pixel array"):
+    assert missing.value.context["reason"] == "MODULATOR_AXIS_MISSING"
+    with pytest.raises(EngineInputError) as mismatch:
         lowered(face(lcos(), half=(4.5, 2.0)))
+    ctx = mismatch.value.context
+    assert ctx["reason"] == "MODULATOR_APERTURE"
+    assert (ctx["half_width_mm"], ctx["half_height_mm"]) == (16 * 0.5 / 2, 8 * 0.5 / 2)
 
 
 # ------------------------------------------------------------------------------------------------ trace

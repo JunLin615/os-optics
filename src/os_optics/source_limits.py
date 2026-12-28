@@ -49,10 +49,18 @@ def _counts(source: SourceModelV1 | SourceSpec | ExtendedEmitter) -> Iterator[tu
         yield "max_source_grid_samples", longest
 
 
-def source_budget_problem(source: SourceModelV1 | SourceSpec | ExtendedEmitter, cfg: NumericalConfig) -> str | None:
-    """The work limit an input exceeds. Never silently resample or truncate a source."""
+def source_budget_excess(source: SourceModelV1 | SourceSpec | ExtendedEmitter, cfg: NumericalConfig) -> tuple[str, int, int] | None:
+    """First violated setting, requested work and limit, before resampling or truncation."""
     for name, count in _counts(source):
         limit = getattr(cfg, name)
         if count > limit:
-            return f"source requires {count}, above compute_budget.{name} = {limit}. Reduce the count or raise {name} to at least {count}."
+            return name, count, limit
     return None
+
+
+def source_budget_problem(source: SourceModelV1 | SourceSpec | ExtendedEmitter, cfg: NumericalConfig) -> str | None:
+    excess = source_budget_excess(source, cfg)
+    if excess is None:
+        return None
+    name, count, limit = excess
+    return f"source requires {count}, above compute_budget.{name} = {limit}"
