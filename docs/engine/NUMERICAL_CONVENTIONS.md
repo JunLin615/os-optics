@@ -215,6 +215,21 @@ Current runs use a native CPython process, including runs submitted through the 
 | `max_region_boxes` | `600000` | Boxes examined in a sag surface region before using a coarser bound. |
 | `max_path_boxes` | `96000000` | Boxes examined over all surface crossing bounds on one beam path. |
 | `max_deeper_passes` | `4` | Extra probe passes to decide a power rating limited by faint light. |
+| `max_scatter_samples` | `65536` | Sampled rays per surface scatter event. |
+| `max_lens_live_rays` | `262144` | Live rays after one step of a lens return batch. |
+| `max_fold_cones` | `192` | Direction cones per plane-faced solid. |
+| `max_fold_widenings` | `1024` | Cone widenings per plane-faced solid. |
+| `max_fold_levels` | `6` | Refinement levels per fold aperture pair. |
+| `max_fold_child_pairs` | `300000` | Child cell pairs per refinement of a fold step. |
+| `max_fold_rounds` | `2048` | Rounds per cone closure or closed-walk iteration. |
+| `max_shg_panels_1d` | `8192` | Panels per one-dimensional second-harmonic overlap integral. |
+| `max_shg_panels_2d` | `256` | Panels per axis of a second-harmonic overlap integral with walk-off. |
+| `max_spot_pixels` | `262144` | Pixel sampling target for fitting a modulator phase ramp. |
+| `max_coherence_intervals` | `2097152` | Simpson intervals for spectral coherence of a beam pair. |
+| `max_gradient_points` | `8192` | Samples along a gradient-index ray for crossing checks. |
+| `max_axial_panels` | `256` | Panels in an axial gradient-index path integral. |
+| `max_combined_panels` | `4096` | Panels in a combined radial and axial gradient-index path integral. |
+| `max_gradient_segments` | `256` | Line segments representing one gradient-index chief-ray leg. |
 | `max_emitter_samples` | `65536` | Sampled rays per emitter spectral line. |
 | `max_density_lines` | `256` | Quadrature lines per continuous spectrum. |
 | `max_density_rows` | `4096` | Input rows per tabulated spectral density. |

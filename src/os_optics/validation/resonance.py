@@ -147,6 +147,7 @@ from dataclasses import dataclass, field, replace
 
 import numpy as np
 
+from ..config import DEFAULT_NUMERICAL_CONFIG, NumericalConfig
 from ..errors import EngineInputError
 from ..math.exact_trig import atan2, cos_sin
 from ..optics import apertures
@@ -1351,7 +1352,9 @@ class _Scene:
     each of its planes (``momenta``), and the analysis' work budget (``work``, ``validation/return_work.py``)."""
 
     def __init__(self, scene: Scene, library: MaterialLibrary, wavelength_nm: float, faces: list[_Face],
-                 uses: dict | None = None, refusing: bool = False, work: WorkCounter | None = None) -> None:
+                 uses: dict | None = None, refusing: bool = False, work: WorkCounter | None = None,
+                 cfg: NumericalConfig = DEFAULT_NUMERICAL_CONFIG) -> None:
+        self.cfg = cfg
         self.scene, self.library, self.wavelength_nm, self.faces = scene, library, wavelength_nm, faces
         self.uses, self.refusing, self.work = uses, refusing, work
         #: The stage the work now spent belongs to (``closed_returns`` sets its own).
@@ -2195,7 +2198,9 @@ class ReturnAnalysis(Mapping[float, ReturnGains]):
     ``ReturnGains`` is the same whenever it is analysed: reading it on demand changes no number."""
 
     def __init__(self, scene: Scene, library: MaterialLibrary, wavelengths: Iterable[float],
-                 uses: dict[float, dict] | Callable[[], dict[float, dict]] | None = None, work_limit: int | None = None) -> None:
+                 uses: dict[float, dict] | Callable[[], dict[float, dict]] | None = None, work_limit: int | None = None,
+                 *, cfg: NumericalConfig = DEFAULT_NUMERICAL_CONFIG) -> None:
+        self._cfg = cfg
         self._scene, self._library, self._work_limit = scene, library, work_limit
         self._wavelengths = tuple(sorted(set(wavelengths)))
         self._uses = uses
@@ -2228,7 +2233,7 @@ class ReturnAnalysis(Mapping[float, ReturnGains]):
             left = None if self._work_limit is None else self._work_limit - self._spent
             with phase("return_analysis", total=left, unit="work units"):
                 found = _gains_at(self._scene, self._library, wavelength, (self._uses or {}).get(wavelength), faces, ids, per_line,
-                                  left, self._spent)
+                                  left, self._spent, cfg=self._cfg)
             self._spent += found.work.steps
             self._done[wavelength] = found
         return found
@@ -2240,11 +2245,12 @@ class ReturnAnalysis(Mapping[float, ReturnGains]):
 
 
 def _gains_at(scene: Scene, library: MaterialLibrary, wavelength: float, here: dict | None, faces: list[_Face],
-              ids: list[str], per_line: list[int], work_limit: int | None = None, before: int = 0) -> ReturnGains:
+              ids: list[str], per_line: list[int], work_limit: int | None = None, before: int = 0,
+              *, cfg: NumericalConfig = DEFAULT_NUMERICAL_CONFIG) -> ReturnGains:
     """The ``ReturnGains`` of one vacuum wavelength (``return_gains``), within ``work_limit`` units (what the run's limit
     left after ``before`` units of its earlier wavelengths)."""
     counter = WorkCounter(work_limit, before)
-    sc = _Scene(scene, library, wavelength, faces, here, work=counter)
+    sc = _Scene(scene, library, wavelength, faces, here, work=counter, cfg=cfg)
     try:
         excess, pairs = _pairs(sc)
     except OutOfReturnWork:

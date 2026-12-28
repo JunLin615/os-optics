@@ -112,7 +112,12 @@ def test_readme_python_block_runs(index, monkeypatch, capsys, tmp_path):
             "max_lower_boxes": NumericalConfig().max_lower_boxes, "max_region_boxes": NumericalConfig().max_region_boxes,
             "max_path_boxes": NumericalConfig().max_path_boxes, "max_deeper_passes": NumericalConfig().max_deeper_passes,
             "max_emitter_samples": 65_536, "max_density_lines": 256, "max_density_rows": 4096, "max_source_grid_samples": 256,
-            "max_speckle_grid_samples": 1024, "max_speckle_realizations": 256}
+            "max_speckle_grid_samples": 1024, "max_speckle_realizations": 256,
+            "max_scatter_samples": 65_536, "max_lens_live_rays": 262_144, "max_fold_cones": 192, "max_fold_widenings": 1_024,
+            "max_fold_levels": 6, "max_fold_child_pairs": 300_000, "max_fold_rounds": 2_048,
+            "max_shg_panels_1d": 8_192, "max_shg_panels_2d": 256, "max_spot_pixels": 262_144,
+            "max_coherence_intervals": 2_097_152, "max_gradient_points": 8_192, "max_axial_panels": 256,
+            "max_combined_panels": 4_096, "max_gradient_segments": 256}
         assert namespace["project"]["compute_budget"] == expected
     elif "set_numerical_settings" in BLOCKS[index]:
         assert namespace["edited"]["numerical_settings"]["power_epsilon_W"] == 1e-20

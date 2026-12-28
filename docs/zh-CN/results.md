@@ -185,6 +185,9 @@ Project 的 `compute_budget` 还控制光源采样。超出采样限额的输入
 使用 `os-optics capabilities` 可查看每个设置的含义和预估计算开销。可调高 `max_lower_boxes`、
 `max_region_boxes` 或 `max_path_boxes`，以收紧光束到达观测面前被截获的功率界限。
 若微弱光导致功率额定值无法判定，可调高 `max_deeper_passes` 以允许更多轮探测追迹。
+每次散射事件的采样光线数上限为 `max_scatter_samples`。若回返光筛查无法给出上界，可查看工作量记录、
+单个实体的 `max_fold_*` 设置或 `max_lens_live_rays`。调高限额允许进行更多计算，仍可能无法得到有限上界。
+相位斜坡、光谱相干性、二次谐波和梯度折射率光路也有各自的采样或积分预算。
 
 有效请求若声明了追迹模型之外的内容，会以状态 `OUT_OF_MODEL_SCOPE` 被拒绝：在 `requirements` 和
 `aggregate` 下退出码为 3，在 `execution` 下为 1。对于不是有效请求的输入，`validate` 在任何规则下都以 1 退出。

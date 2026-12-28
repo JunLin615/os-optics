@@ -589,7 +589,7 @@ def _return_gains(ev: _Evaluation, readers: str) -> ReturnAnalysis | None:
     if found is None:
         found = untraced.gains[readers] = ReturnAnalysis(scene, library, {i.wavelength_nm for i in trace.inputs},
                                                          lambda: _uses(trace, scene, library, cfg, probes),
-                                                         cfg.max_return_analysis_work)
+                                                         cfg.max_return_analysis_work, cfg=cfg)
     if readers == SOLO and ev.project.observations and _rated(ev):
         # (``plane_reach`` reads, for its first plane, every line with left-out light in the order of the inputs; repeated
         # on every read, since a monitor may have stopped the reads of an earlier evaluation over the same state part way:

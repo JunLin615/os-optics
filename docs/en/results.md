@@ -218,6 +218,10 @@ The Project's `compute_budget` also controls source sampling. An input that exce
 Use `os-optics capabilities` to see the meaning and preflight cost of each setting. Increase `max_lower_boxes`,
 `max_region_boxes` or `max_path_boxes` for tighter bounds on light intercepted before a plane. Increase
 `max_deeper_passes` to allow more probe traces when faint light leaves a power rating undecided.
+Use `max_scatter_samples` for the rays from each scatter event. If a return screen leaves a bound open,
+inspect the work record and the per-solid `max_fold_*` settings or `max_lens_live_rays`. Raising a limit
+allows more work without guaranteeing a finite bound. The settings also include sample and integration
+budgets for phase ramps, spectral coherence, second harmonics and gradient-index paths.
 
 A valid request that states something outside the traced model is refused with status
 `OUT_OF_MODEL_SCOPE`: exit 3 under `requirements` and `aggregate`, 1 under `execution`.

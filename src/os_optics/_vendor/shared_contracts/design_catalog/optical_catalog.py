@@ -1810,8 +1810,7 @@ class SurfaceHoleV1(StrictContractModel):
         return tuple((cx + sx * reach_x, cy + sy * reach_y) for sx in (-_ONE, _ONE) for sy in (-_ONE, _ONE))
 
 
-#: The most rays a scattering surface sends out per beam that meets it, and the largest exponent of a COSINE_POWER lobe.
-MAX_SCATTER_SAMPLE_COUNT = 65536
+#: The largest exponent of a COSINE_POWER lobe.
 MAX_SCATTER_EXPONENT = Decimal(1000)
 
 
@@ -1831,7 +1830,7 @@ class SurfaceScatterV1(StrictContractModel):
     fraction: OpticalDecimal
     side: Literal["REFLECT", "TRANSMIT"]
     exponent: OpticalDecimal | None = None
-    sample_count: int | None = Field(None, ge=2, le=MAX_SCATTER_SAMPLE_COUNT)
+    sample_count: int | None = Field(None, ge=2, le=2**32)
     seed: int | None = Field(None, ge=0)
 
     @model_validator(mode="after")
