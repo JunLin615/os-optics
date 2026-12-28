@@ -524,7 +524,7 @@ def test_a_handoff_of_a_beam_a_finding_reaches_carries_its_check_into_every_fiel
         validity = beam["validity"]
         assert (validity["beam_parameters"], validity["tem00_field_applicable"]) == ("TEM00", True), surface
         assert [(f["code"], f["instance_id"]) for f in validity["model_scope"]] == [(OUTSIDE, "LENS")], surface
-        assert OUTSIDE in validity["statement"] and beam["power_W"] is not None, surface
+        assert len(validity["statement"]) <= 220 and beam["power_W"] is not None, surface
         for key in ("power_W", "chief_ray.uv_mm", "chief_ray.direction_uvn", "polarization.jones"):
             assert beam["value_basis"][key]["kind"] == "ESTIMATE" and _checks(beam["value_basis"][key]) == want, (surface, key)
         assert _checks(beam["gaussian"]["value_basis"]["*"]) == want, surface

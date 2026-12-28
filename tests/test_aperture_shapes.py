@@ -215,13 +215,17 @@ def test_a_hole_must_lie_inside_the_clear_aperture_and_apart():
         laser = B.laser("SRC", wavelength_nm=633.0, power_W=1e-3, waist_radius_mm=0.5, position=(0.0, 0.0, 0.0), direction=X)
         return ProjectSnapshot(components=(laser, EngineeringComponentSnapshot(instance_id="P", role="aperture", pose=B._pose((10.0, 0.0, 0.0), X),
                                                                                surfaces=(surface,))))
-    def refusal(holes) -> str:
+    def refusal(holes) -> dict:
         result = run(plate(holes))
         (issue,) = [i for i in result.issues if i.code.value == "DEGENERATE_SURFACE"]
-        return issue.message
+        return issue.numerical_context
 
-    assert "does not lie inside" in refusal((CircularAperture(radius_mm=1.0, center_offset_mm=(4.5, 0.0)),))
-    assert "not apart" in refusal((CircularAperture(radius_mm=1.0, center_offset_mm=(1.0, 0.0)), CircularAperture(radius_mm=1.0, center_offset_mm=(-0.5, 0.0))))
+    outside = refusal((CircularAperture(radius_mm=1.0, center_offset_mm=(4.5, 0.0)),))
+    assert (outside["reason"], outside["hole_index"]) == ("HOLE_OUTSIDE", 0)
+    assert (outside["hole_reach_mm"], outside["room_mm"]) == (1.0, 5.0 - 4.5)
+    overlap = refusal((CircularAperture(radius_mm=1.0, center_offset_mm=(1.0, 0.0)),
+                       CircularAperture(radius_mm=1.0, center_offset_mm=(-0.5, 0.0))))
+    assert (overlap["reason"], overlap["hole_indices"]) == ("HOLES_OVERLAP", [0, 1])
     run(plate((CircularAperture(radius_mm=1.0, center_offset_mm=(1.5, 0.0)), CircularAperture(radius_mm=1.0, center_offset_mm=(-1.5, 0.0)))))
     with pytest.raises(ValidationError, match="obstruction"):
         PlaneSurface(surface_id="m", origin_mm=(0.0, 0.0, 0.0), normal=(0.0, 0.0, 1.0), aperture=CircularAperture(radius_mm=5.0),

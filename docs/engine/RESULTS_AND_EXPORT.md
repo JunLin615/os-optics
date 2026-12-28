@@ -11,6 +11,10 @@ ghost and field analyses trace the run's own request again with their own sampli
 | `ray_data.json` | `opensci.ray_data` 2.1: per beam path, the chief ray and every pupil ray at each step of the trace (source or branch point, every surface reached): point, direction, optical path length, surface id; ring layout, launch offsets, equal power weight, how each ray ended. Bound to the result by `input_hash` / `trace_hash` |
 | `manifest.json` | schema 1.3: status, optional `inputs_not_simulated`, identities (`engine_run.engine_package`: the distribution that produced the run, `os-optics`), every file with its SHA-256, the ray data's trace hash; a 1.1 manifest (os-optics 0.10.0 / 0.11.0, without `engine_package`) still verifies |
 
+The JSON schema summarizes the model for each record. For the return screen's stop conditions and work counters,
+see `help(os_optics.contracts.outcome.ReturnAnalysisRecord)`. For the derivation and validity of a conversion,
+see `help(os_optics.contracts.results.NonlinearConversionResult)`. These docstrings ship with the Engine.
+
 The [run summary](../../src/os_optics/local/run.py) and [manifest](../../src/os_optics/local/artifacts.py) share a
 top-level `status_note`. It explains why a passing target can appear beside a more severe run status. The summary's
 `engine_status` matches `status.simulation_status` in the manifest. The summary's `status` matches
@@ -38,7 +42,8 @@ results = load_run("run")            # a run directory, its {file name: bytes}, 
 
 | Call | Answer |
 |---|---|
-| `describe()` | run identity (Engine version / build, input / result / trace hashes, Project hash, catalog release; `engine_input_hash` repeats `input_hash` under the name the network export and `check_project` use), status, integrity, the result types present, conventions, files |
+| `describe()` | run identity (Engine version / build, input / result / trace hashes, Project hash, catalog release; `engine_input_hash` repeats `input_hash` under the name the network export and `check_project` use), status, integrity, the result types present, conventions, files and every Engine issue with its full `numerical_context`, `affected_targets` and `suggested_action` |
+| `targets()` | target assessments and model validity, including the first Engine finding per code and location in `out_of_model_issues`. Use `describe()["issues"]` for all occurrences |
 | `monitors()` / `monitor(id)` | observation planes: resolved frame, active area, absorbing extent, arrivals; in full: every `ArrivalResult`, crossings outside the active area, power by wavelength, coherent superpositions, two-beam interference, the stated detector's reading (`detection`), targets |
 | `paths()` / `segments(path)` | the beam-path tree (parent, children, branch surface / kind, depth, termination, power at start / end, OPL, planes crossed) and every chief-ray segment |
 | `power_budget()` | `PowerBudget` plus flat rows: per source line the input, every sink, the power observed at each monitor and the residual |
@@ -613,16 +618,23 @@ No exported value is NaN or infinite: a quantity the model does not define is em
   quantities behind it is `OUT_OF_MODEL_SCOPE` (`COATING_OUT_OF_RANGE`, `MATERIAL_OUT_OF_RANGE`, `GRAZING_INCIDENCE` at its
   limit, `PARALLEL_RAY`, a pair's `MEDIUM_MISMATCH` or a beam parallel to its plane); only a scene that contradicts itself
   is `FAIL` (the trace's `MEDIUM_MISMATCH`, `DEGENERATE_SURFACE`, `MATERIAL_INVALID`, `NUMERICAL_FAILURE`). The issue that says a power target's limit lies inside a lit plane's interval (`INCOMPLETE_TRACE`) sits at the target: `location` `target:<id>`, the plane in `numerical_context.observation_id`. A plane's own issues and the compact record's per-plane `issue_codes` do not depend on targets; only `affected_targets` names targets on a plane's issue.
+* **Structured trace findings.** [ISSUE_FACTS](../../src/os_optics/errors/issue_facts.py) lists shared context keys.
+  For `CLIPPED`, `contact` identifies the wall or rim. `reference_promoted` says whether a passing pupil ray became
+  the new reference.
+  For `MATERIAL_INVALID`, read `material_id`, `wavelength_nm` and `index_failure`. The evaluated law may use a
+  separate `law_wavelength_nm` when the source data refer to air wavelengths. For `UNKNOWN_MATERIAL`, `known` lists the
+  available identifiers. Coefficient and phase limits share `valid_wavelength_nm` in `COATING_OUT_OF_RANGE`.
 * **Capture and acceptance are measurements.** A beam that overfills an active area is `INCOMPLETE_ENVELOPE`
   (a notice, `NOT_APPLICABLE`, with `active_area_power_fraction` and `capture_margin_mm`); a beam outside the acceptance
-  cone is `MONITOR_MISSED` (a notice; it is not detected). Neither raises the plane's or the run's status. A requirement is a target: `active_area_power_fraction` or
+  cone is `MONITOR_MISSED` (a notice with `detected_power_W` zero). Neither raises the plane's or the run's status. A requirement is a target: `active_area_power_fraction` or
   `capture_margin_mm` minimum, `acceptance_margin_deg` minimum.
 * **Central obstruction.** A beam whose chief ray falls on a central obstruction is the annulus around it
   (`chief_ray_obstructed`): `power_W` is the annulus's exact power, the pupil rays are its geometric rays, the chief ray is
   a reference axis (`phase_rad` is null) and the Gaussian state is out of model scope (`GAUSSIAN_CENTRAL_OBSTRUCTION`).
   It arrives only where it provably passes every aperture on the way whole (the envelope of the unobstructed beam, or the
   image of the opening that cut it) and (with an active area) falls on the area whole or but for less than
-  `capture_min_power_fraction` of it (then with an `INCOMPLETE_ENVELOPE` WARNING stating the bound, the arrival's
+  `capture_min_power_fraction` of it (then with an `INCOMPLETE_ENVELOPE` WARNING stating
+  `annulus_power_beside_upper_W`, null capture fraction and margin, the arrival's
   `detected_power_min_W` as the lower end, and a power target on it judged on that interval: `INCOMPLETE_ENVELOPE` in its
   codes, `UNKNOWN` when its limit lies inside the interval); an aperture or area
   that takes part of it leaves the annulus's power not computed from there on (issue `ANNULAR_BEAM_NOT_FOLLOWED`): the
@@ -639,9 +651,8 @@ No exported value is NaN or infinite: a quantity the model does not define is em
   where the geometry does with `final_power_W` null (PHYSICS_SCOPE). Behind an edge where the rays do not follow the
   diffraction, the arrivals' `pupil_rms_radius_mm` is the rays' and carries `value_basis.pupil_rms_radius_mm`: kind
   `ESTIMATE`, the check `diffraction_spread_mm` (the spread beyond the rays, the most they follow there, the surface).
-  The same holds behind a coating met outside its data by the chief ray (`COATING_OUT_OF_RANGE`), and behind a retarder,
-  Faraday rotator or attenuator whose response at the line is not stated (`MODEL_WAVELENGTH_OUTSIDE_BAND`,
-  `ND_UNCOATED_REGION`): each issue carries `power_upper_bound_W`, and a splitter's two branches both go on. On an absorbing
+  Unavailable attenuator data (`ND_UNCOATED_REGION`) leave an upper bound `power_upper_bound_W`.
+  Held optical data instead qualify downstream estimates as described below. On an absorbing
   plane's active area such a beam's `detected_power_W` is the share of its samples on the area, within
   `power_sampling_resolution_W` (the resolution of the received power). The plane states the sum of its arrivals'
   resolutions as `power_sampling_resolution_W`: its `total_power_W` is a `KNOWN` sampled value, and `power_upper_bound_W`
@@ -815,6 +826,15 @@ not cover goes on with the coating's values at the nearest stated point. Its pow
 `ESTIMATE`: `assumed` holds `HELD_AT_NEAREST_STATED_POINT` at the surface with the wavelength or angle the data was read
 at, `validity` the data's range, the value asked for and `within` false, both with `code` `COATING_OUT_OF_RANGE`; the
 surface is also in `power_out_of_scope_at`. Positions, directions and beam sizes there are the model's values.
+
+**Material and polarization data.** A held index (`MATERIAL_OUT_OF_RANGE`) applies from the source or interface
+where the trace read it. The arrival's `value_basis` qualifies position, direction, path lengths, polarization and
+powers. The Gaussian state's `*` entry covers all its values. A held tabulated retardance or Faraday response
+(`MODEL_WAVELENGTH_OUTSIDE_BAND`) qualifies the polarization and powers. Affected targets report estimates and
+remain indeterminate. Other paths and upstream crossings keep their own values. A sampled line records holds
+from its contributing rays. A probe that encountered held data keeps its entire branch power as a bound.
+See [the per-arrival basis](../../src/os_optics/validation/held.py) and
+[the out-of-range tests](../../tests/test_out_of_range_data.py).
 
 **A coating met beyond its single design point.** A coating published for one design angle (a metallic, dielectric
 high-reflector, anti-reflection or beamsplitter coating) or for single design wavelengths, met beyond the tolerance in force,
@@ -1524,7 +1544,9 @@ wavefront curvature across the plane, no Gouy phase, no diffraction.
   line has one. A detector reads `pixel_power_W` from such a map; photons and electrons need one wavelength
   (`WAVELENGTH_REQUIRED`).
 * **Grid.** `grid.center_uv_mm`, `grid.half_extent_mm` and `grid.shape` reproduce the grid. A call that states no `samples`
-  takes 101 points per axis, or, where the beams make fringes that count does not resolve and a count up to 1001 does, the
+  takes up to 101 points per axis by default. The ceiling for automatic and explicit grids is
+  `work_limits.samples` (CLI `--max-samples`, default 1001, minimum 2). Each wavelength contributes up to N² values per map.
+  If a larger count within this ceiling resolves the fringes, the automatic grid uses the
   smallest count that gives four points per fringe period (`sampling.samples_basis`: `DEFAULT`, `FRINGE_PERIOD` or `STATED`).
   Where no allowed count resolves the fringes, or the stated one does not, the coherent map is withheld
   (`FRINGES_UNDERSAMPLED`, with the period and the half width that would resolve it). State `samples` to fix the count.
@@ -2015,6 +2037,15 @@ unlisted-power bound does not apply to these sampled paths.
 detector (`os-optics schema detector-model`). Every parameter is optional; what is not stated leaves the quantities that need it `UNAVAILABLE`, naming them in `missing`, and the others unchanged (`PHYSICS_SCOPE.md`, P10e, has the table).
 State `0` for a dark current or a read noise you take as negligible.
 
+The optional detector `work_limits` object sets `pixel_count` per axis and `qe_rows` for the
+quantum efficiency table, both defaulting to 4096. This applies to detector models inside other
+requests too. A stated count above its limit fails validation. When counts are fitted to the map
+and exceed the limit, pixel quantities stay unavailable and the message names the override.
+An OK response includes the chosen limits when supplied. Each float64 pixel map takes
+8 × U × V bytes, plus separate integration weights and other buffers. In the
+[4098 × 1 detector example](../../tests/test_detector_response.py), one map took 32,784 bytes.
+The wavelength and efficiency arrays for 4097 rows took 65,552 bytes combined.
+
 The reply holds `status`, `inputs` (each parameter as stated, with its source, or `UNAVAILABLE`), `pixels` (the array: `u_mm`, `v_mm`, `shape`, rows are v, `active_width_mm`, `integration`), `quantities` (each with `status`, `unit`, `basis`, and `value` or `values` per pixel),
 `unavailable_quantities` and `totals`. An irradiance document with two different maps needs `composition` (`COHERENT` or `INCOHERENT`). A document without a map gives `status` `UNAVAILABLE`, `IRRADIANCE_UNAVAILABLE` with the `upstream_reason`. A document of status `OK` that lacks a member the response reads (`grid` with `u_mm` and `v_mm`, a map of `len(v_mm)` rows of `len(u_mm)` values) or holds one of the wrong form is refused with `IRRADIANCE_INVALID`, the member named (the command exits 64).
 
@@ -2241,6 +2272,22 @@ execution `CANCELLED` (termination `CANCELLED`), `stop` (`cause` `CALLER` / `MEM
 `phases`, `completed_phases`, `done` / `total` / `unit`, the limit and the measured or estimated bytes), every observation
 and target in `affected_observation_ids` / `affected_target_ids`, and the monitor's `progress` (seconds per phase, peak
 memory read, run-file bytes written). Its record is written into the run directory it was given (`run_stopped.json`).
+
+**Reading findings.** Engine issues in the transverse handoff also retain the full issue fields. A Project check
+uses `warnings[].details` for the affected source lines, model band and origin. Tabulated models include `rows_nm`,
+the interpolation rules and `point_tolerance_rel`. A malformed target's details give its metric and the original
+diagnostic in `problem`, plus the parameter and supplied value for a parameter warning.
+
+In a cavity analysis, `arrays.injection.traced_arrival` records surfaces met, `power_unknown_at`, screen cuts
+and sample counts where available. Each `screen_cuts` fraction describes that screen alone. The quantity interval
+gives the resulting bounds. `source_problem` carries axial and lateral offsets in mm, the direction cosine and
+coaxial tolerance for an alignment failure. A positive axial offset points from the input mirror into the cavity.
+
+Pupil-field grid refusals include the affected spot and window (`spot_uv_mm`, `window_half_width_mm`) or the
+transform size and applicable limit. A missing relative phase identifies the affected beams in `path_ids`.
+When an incoherent calculation is available, `alternative_composition` gives that option and
+`excluded_path_ids` names beams it would omit. The focal-field analysis exposes these facts in
+`FocalFieldError.context`, the CLI's `error.context` and the JSON API's `error.problems[0].context`.
 
 **Monitor providers.** A package installed beside the Engine can watch the evaluations nobody monitors -- a script's
 `EvaluationSession` loop, `os-optics project run` in a terminal -- through the entry-point group

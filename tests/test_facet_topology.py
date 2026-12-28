@@ -109,7 +109,8 @@ def test_a_surface_that_does_not_bound_one_consistent_solid_is_refused_with_its_
     result = _through(mesh, start=(0.3, 0.2, -40.0))
     assert result.status.value == "OUT_OF_MODEL_SCOPE" and result.outcome.execution.termination == "OUT_OF_MODEL_SCOPE"
     (issue,) = [i for i in result.issues if i.code.value == "FACET_SURFACE_NOT_TRACED"]
-    assert "do not bound one solid" in issue.message and reason in issue.message
+    assert issue.numerical_context["refusal"] == "TOPOLOGY"
+    assert issue.numerical_context["problem"] == problem
     assert issue.location == "component:P/surface:body"
 
 

@@ -23,6 +23,7 @@ from ...gaussian import apply_grating
 from ...materials.library import MaterialLibrary
 from ...surfaces import Hits
 from ...surfaces.grating import AOI_MATCH_DEG, GratingG, GratingReading, diffracted, propagating_orders
+from ..held import index_point
 from ..operations import PacketOperations, TraceAccounting
 from ..packet import _Packet
 from ..records import (
@@ -237,7 +238,8 @@ def exit_index(library: MaterialLibrary, pk: _Packet, surf: SurfaceG, g: Grating
     if g.reflection:
         return pk.n
     from_pos = float(dot(pk.d[0], surf.normal)) < 0.0
-    found, _issue = library.evaluator(surf.medium_neg if from_pos else surf.medium_pos).index(pk.wavelength_nm, location=f"surface:{surf.surface_id}")
+    evaluator = library.evaluator(surf.medium_neg if from_pos else surf.medium_pos)
+    found, _issue = evaluator.index(evaluator.trace_wavelength(pk.wavelength_nm), location=f"surface:{surf.surface_id}")
     return float(found)  # type: ignore[arg-type]
 
 
@@ -284,7 +286,9 @@ class GratingInteractions:
             return MEDIUM_MISMATCH
         n1, n2, exit_medium = pk.n, pk.n, pk.medium
         if not g.reflection:
-            found, issue = self.library.evaluator(med_to).index(pk.wavelength_nm, location=f"surface:{surf.surface_id}")
+            evaluator = self.library.evaluator(med_to)
+            wave = index_point(pk, evaluator, surf.surface_id, self.accounting.issue)
+            found, issue = evaluator.index(wave, location=f"surface:{surf.surface_id}")
             if issue is not None or found is None:
                 if issue is not None:
                     self.accounting.issue(issue)

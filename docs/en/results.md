@@ -81,6 +81,11 @@ os-optics results targets run
 os-optics results freshness run --project project.json
 ```
 
+For a Project warning, read `details` for the input values and model limits. For a run, `results targets` groups
+out-of-model findings by source, code and location. Use `os-optics results describe run` to read every Engine
+issue with its `numerical_context` and `affected_targets`. A focal-field refusal can also give `error.context`
+with affected beam paths and the alternative composition when available.
+
 Read these dimensions separately:
 
 | Dimension | What to inspect | Meaning |
@@ -532,6 +537,17 @@ They exclude other buffers, repeated passes and interpreter overhead. Check memo
   and refinement may use more sites. Imaging PSF refinement stops at `work_limits.psf_samples`, which must be even.
 - Raising `work_limits.max_bounce_order` permits a larger ghost order. Branch counts can grow exponentially with order.
   The path and step budgets still apply, as do all physical validity checks.
+
+For `results irradiance` use `--max-samples` to set the per-axis ceiling for stated and automatic grids (default 1001).
+The same option applies to irradiance exports and detector reads of a run. For example, `--samples 257 --max-samples 300`
+selects a 257 × 257 grid. In Python and JSON queries use `"work_limits":{"samples":300}`.
+For `results geometric-psf` use `--max-launch-grid` (default 512), or supply `work_limits={"launch_grid": 600}`
+in Python. Radiometry requests accept a `work_limits` object whose keys depend on the integration method.
+See `os-optics schema reverse-radiometry-work-limits` or `os-optics schema forward-radiometry-work-limits`.
+
+[Cold-stop analysis](cold-stop.md) also supports request limits. Inside a detector model, including a nested one,
+`"work_limits": {"pixel_count": 8192}` permits up to 8192 pixels per axis for explicit or fitted arrays.
+Set `qe_rows` in the same object for a longer quantum efficiency table. Both default to 4096.
 
 ## Units and conventions
 

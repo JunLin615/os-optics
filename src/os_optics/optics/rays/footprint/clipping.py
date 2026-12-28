@@ -125,7 +125,7 @@ def facet_edge(cfg: NumericalConfig, accounting: TraceAccounting, pk: _Packet, s
         pk.gstate = pk.gstate.invalidated(
             ErrorCode.FACET_EDGE_DIVIDES_BEAM,
             f"the edge of the facet patch {surf.surface_id} divides the beam ({share:.3g} of its power falls beyond the edge): the "
-            "part on the patch is not a Gaussian beam")
+            "part on the patch is not a Gaussian beam", loss_fraction=share, facet_surface=surf.facet.mesh_id)
     if accounting.negligible(pk, lost):
         return
     accounting.issue(make_issue(
@@ -280,7 +280,7 @@ def report_clip(accounting: TraceAccounting, pk: _Packet, surf: SurfaceG, h: Hit
     u0, v0 = float(h.u[0]), float(h.v[0])
     ctx: dict[str, Any] = {
         "position_mm": [float(x) for x in h.point[0]], "aoi_deg": aoi, "aperture_shape": ap.shape,
-        "surface_uv_mm": [u0, v0], "path_id": pk.path_id,
+        "surface_uv_mm": [u0, v0], "path_id": pk.path_id, "reference_promoted": promoted is not None,
     }
     stated, required = apertures.clip_context(ap, u0, v0, chief_cos)
     # A side-wall AOI cannot be used to foreshorten the end aperture.
@@ -292,22 +292,20 @@ def report_clip(accounting: TraceAccounting, pk: _Packet, surf: SurfaceG, h: Hit
         live = pk.alive & pk.pupil_mask()
         ctx.update(contact="side_wall", pupil_rays_live=int(live.sum()), pupil_rays_on_wall=int((live & h.wall).sum()))
         reason = "chief ray meets the opaque side wall"
-        action = "check the glass outline and beam position"
+        action = "Inspect the wall contact in the ray data."
     else:
+        ctx["contact"] = "aperture_rim"
         ctx["suggested_min_aperture_radius_mm"] = required + (max(pk.gstate.radius("x"), pk.gstate.radius("y")) if pk.gstate.valid else 0.0)
         reason = "chief ray falls outside the clear aperture"
         action = "Inspect the blocked path in the ray data."
     message = f"{reason}: beam blocked"
     if promoted is not None:
         ctx.update(promoted)
-        message = (f"{reason}: {promoted['pupil_rays_passing']} of its "
-                   f"{promoted['pupil_rays_live']} pupil rays pass ("
-                   + (f"{promoted['transmitted_power_W']:.4g} W" if "transmitted_power_W" in promoted
-                      else f"power not computed, at most {promoted['power_upper_bound_W']:.4g} W")
-                   + "); the beam goes on as "
-                   "them, the one nearest their centroid its reference ray from here (the position, direction, angles of "
-                   "incidence and optical path reported behind this surface are that ray's), its Gaussian beam metrics not "
-                   "available")
+        power = (f"{promoted['transmitted_power_W']:.4g} W" if "transmitted_power_W" in promoted
+                 else f"at most {promoted['power_upper_bound_W']:.4g} W")
+        message = (f"{reason} and {promoted['pupil_rays_passing']} of {promoted['pupil_rays_live']} pupil rays pass "
+                   f"({power}), with the ray nearest their centroid as the new reference and no Gaussian metrics.")
+        action = "Inspect the passing pupil rays in the ray data."
     accounting.issue(make_issue(
         # (a physical outcome the calculation completes: the beam is stopped there, a target on what it reaches decides)
         ErrorCode.CLIPPED, Status.WARNING, message,
