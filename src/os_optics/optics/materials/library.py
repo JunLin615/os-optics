@@ -224,7 +224,7 @@ class MaterialLibrary:
         except KeyError:
             raise EngineInputError(
                 ErrorCode.UNKNOWN_MATERIAL, f"unknown material {material_id!r}", location=location,
-                known=sorted(self._evaluators),
+                material_id=material_id, known=sorted(self._evaluators),
             ) from None
 
     def ids(self) -> list[str]:

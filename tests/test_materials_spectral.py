@@ -40,7 +40,7 @@ def test_material_out_of_range_is_out_of_model_scope_not_extrapolation():
     assert n is None and issue.code.value == "MATERIAL_OUT_OF_RANGE" and issue.status.value == "OUT_OF_MODEL_SCOPE"
     assert issue.numerical_context["valid_min_nm"] == 300.0 and issue.numerical_context["valid_max_nm"] == 2500.0
     # the material's name is a fact of the issue (the Designer words it in Chinese from numerical_context, not the sentence)
-    assert issue.numerical_context["material"] == "N-BK7" and issue.message.endswith("of material N-BK7")
+    assert issue.numerical_context["material"] == "N-BK7"
     n_edge, issue_edge = lib.evaluator("N-BK7").index(300.0)  # inclusive band
     assert issue_edge is None and n_edge > 1.5
 
@@ -49,7 +49,7 @@ def test_sellmeier_pole_and_negative_n_squared_are_structured_errors():
     pole = SellmeierMaterial(material_id="pole", valid_wavelength_nm=(400.0, 900.0), b=(1.0, 0.0, 0.0), c_um2=(0.5**2, 1.0, 2.0))
     ev = MaterialLibrary((pole,), CFG).evaluator("pole")
     n, issue = ev.index(500.0)  # lambda^2 == C1 exactly
-    assert n is None and issue.code.value == "MATERIAL_INVALID" and "pole" in issue.message
+    assert n is None and issue.code.value == "MATERIAL_INVALID" and issue.numerical_context["index_failure"] == "SELLMEIER_POLE"
     neg = SellmeierMaterial(material_id="neg", valid_wavelength_nm=(400.0, 900.0), b=(-5.0, 0.0, 0.0), c_um2=(0.01, 1.0, 2.0))
     n, issue = MaterialLibrary((neg,), CFG).evaluator("neg").index(600.0)
     assert n is None and issue.code.value == "MATERIAL_INVALID"
