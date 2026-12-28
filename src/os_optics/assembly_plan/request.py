@@ -37,6 +37,7 @@ from .kernel import (AssemblyResolutionRequestV2, ChainPins, DofRequest, Externa
                      PortRequest, ReservedEnvelope)
 from .kernel.beam import PORTS_CATEGORY
 from .kernel.lens_seat import lens_profile_of
+from .kernel.models import BeamStop
 from .optics import MissingMechanics, mechanics_of, mounted_by_opensci, orderable
 
 #: The envelope basis of a catalog product's reserved space.
@@ -83,6 +84,7 @@ class ClassifiedComponent:
     optical_model_id: str | None = None
     #: a declared model that does not say where the beam leaves it (``declared.FRAME_REQUIRED`` / ``PORTS_REQUIRED``)
     beam_path_undefined: str | None = None
+    beam_stop: BeamStop | None = None
     #: the reason a CHAIN optic became an anchor during the derivation (``UNSUPPORTED_OPTIC_ORIENTATION``,
     #: ``MOUNT_NOT_FOUND``), with its details
     demoted: str | None = None
@@ -176,7 +178,7 @@ def classify(project: Any, catalog: Any, customer_owned: frozenset[str] | set[st
                 base = replace(base, beam_category=declared.beam_category, size_mm=declared.size_mm, envelope=declared.envelope,
                                envelope_basis=PROJECT_DECLARED_GEOMETRY if declared.envelope is not None else None,
                                ports=declared.ports, optical_model_id=declared.optical_model_id,
-                               beam_path_undefined=declared.beam_path_undefined)
+                               beam_path_undefined=declared.beam_path_undefined, beam_stop=declared.beam_stop)
             out.append(base)
             continue
         sku = component.product.optical_sku
@@ -251,7 +253,7 @@ def external_request(component: Any, classified: ClassifiedComponent) -> Externa
     role = "source" if classified.supply_reason is SupplyReasonV1.CUSTOMER_LIGHT_SOURCE else classified.optical_role
     return ExternalRequest(component.instance_id, role, tuple(pose.position_mm), tuple(pose.quaternion_wxyz), _dofs(component),  # type: ignore[arg-type]
                            beam_category=classified.beam_category, size_mm=classified.size_mm, envelope=classified.envelope,
-                           ports=classified.ports)
+                           ports=classified.ports, beam_stop=classified.beam_stop)
 
 
 def observations(project: Any) -> tuple[ObservationRequest, ...]:
