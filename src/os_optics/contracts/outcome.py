@@ -17,7 +17,7 @@ from typing import Any, ClassVar, Literal
 from pydantic import Field, model_validator
 
 from ..errors.status import BUDGET_NAMES, ExecutionOutcome, TerminationReason
-from .base import OmitAbsentFields, StrictModel
+from .base import OmitAbsentFields, StrictModel, schema_description
 
 
 class ReturnAnalysisRecord(StrictModel):
@@ -45,18 +45,25 @@ class ReturnAnalysisRecord(StrictModel):
     has no result, and so no record.
     """
 
+    model_config = schema_description(
+        "Return-light screen for one wavelength. INCOMPLETE leaves returns unresolved. POTENTIAL_RETURN names "
+        "the surfaces and any certified series bound. A path entry identifies the first return found. Work "
+        "counts are deterministic and share the run's budget across wavelengths. See "
+        "help(os_optics.contracts.outcome.ReturnAnalysisRecord)."
+    )
+
     wavelength_nm: float = Field(gt=0)
     closed_return_screen: Literal["COMPLETED_NO_RETURN", "POTENTIAL_RETURN", "INCOMPLETE"]
     ended_in: Literal["pairs", "solid_folds", "closed_returns"]
     termination: Literal["COMPLETED", "RETURN_FOUND", "BUDGET_EXHAUSTED", "NOT_STARTED", "PARALLEL_STACK"]
-    work_done: int = Field(ge=0)
-    work_limit: int | None = Field(None, ge=0)
-    search_depth: int = Field(0, ge=0)
-    frames_peak: int = Field(0, ge=0)
+    work_done: int = Field(ge=0, description="Units spent on this wavelength, including solid_fold_work.")
+    work_limit: int | None = Field(None, ge=0, description="Work left for this wavelength after work_before.")
+    search_depth: int = Field(0, ge=0, description="Longest trail in surfaces, including the return to the first.")
+    frames_peak: int = Field(0, ge=0, description="Maximum trail steps held simultaneously.")
     frames_limit: int = Field(0, ge=0)
     closed_return_surfaces: tuple[tuple[str, ...], ...] = ()
-    closed_series_bound: float | None = Field(None, ge=1)
-    work_before: int = Field(0, ge=0)
+    closed_series_bound: float | None = Field(None, ge=1, description="All-orders multiplier for bounded returns.")
+    work_before: int = Field(0, ge=0, description="Units spent on earlier wavelengths.")
     solid_fold_work: int = Field(0, ge=0)
     closed_return_kinds: tuple[Literal["path", "parallel_stack", "solid_folds"], ...] = ()
 

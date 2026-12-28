@@ -23,6 +23,7 @@ from ...gaussian import apply_grating
 from ...materials.library import MaterialLibrary
 from ...surfaces import Hits
 from ...surfaces.grating import AOI_MATCH_DEG, GratingG, GratingReading, diffracted, propagating_orders
+from ..held import index_point
 from ..operations import PacketOperations, TraceAccounting
 from ..packet import _Packet
 from ..records import (
@@ -153,19 +154,19 @@ def response_shares(g: GratingG, wavelength_nm: float, *, from_pos: bool, incide
     if not g.reflection and from_pos:
         if known_power:
             report_unavailable("OTHER_SIDE", "its response holds for light travelling along its local +Z, and this light travels "
-                               "against it", "turn the grating, or state the response of this side in another model")
+                               "against it", "state the measured response for this side")
         return GratingShares()
     if not conical <= r.max_conical_angle_deg + AOI_MATCH_DEG:
         if known_power:
             report_unavailable("CONICAL", f"the chief ray arrives {conical:.6g} deg from the plane perpendicular to the grooves, and "
                                f"its response holds up to {r.max_conical_angle_deg:g} deg",
-                               "state the conical angle the response holds for (max_conical_angle_deg), or align the grooves")
+                               "state the conical angle the response holds for (max_conical_angle_deg)")
         return GratingShares()
     reading = r.at(wavelength_nm, incidence)
     if reading is None:
         if known_power:
             report_unavailable("OUT_OF_DOMAIN", f"at {incidence:.6g} deg it lies outside the response, stated for {r.domain_text()}",
-                               "state the response at this wavelength and angle, or use a source and pose inside its domain")
+                               "state the response at this wavelength and angle")
         return GratingShares()
     if r.normalization == "relative":
         if known_power:
@@ -239,7 +240,8 @@ def exit_index(library: MaterialLibrary, pk: _Packet, surf: SurfaceG, g: Grating
     if g.reflection:
         return pk.n
     from_pos = float(dot(pk.d[0], surf.normal)) < 0.0
-    found, _issue = library.evaluator(surf.medium_neg if from_pos else surf.medium_pos).index(pk.wavelength_nm, location=f"surface:{surf.surface_id}")
+    evaluator = library.evaluator(surf.medium_neg if from_pos else surf.medium_pos)
+    found, _issue = evaluator.index(evaluator.trace_wavelength(pk.wavelength_nm), location=f"surface:{surf.surface_id}")
     return float(found)  # type: ignore[arg-type]
 
 
@@ -270,7 +272,7 @@ class GratingInteractions:
         from_pos, same_side = interfaces.side(pk, surf, h)
         if g.reflection and not from_pos:
             self.accounting.issue(make_issue(ErrorCode.BLOCKED_BY_BACK_SIDE, Status.WARNING, "the beam hits the back of a reflection grating and is blocked",
-                                   location=f"surface:{surf.surface_id}", suggested_action="turn the grating's ruled face (local +Z) toward the beam"))
+                                   location=f"surface:{surf.surface_id}"))
             self.paths.end_event(pk, "blocked_back_side")
             pk.alive[:] = False
             return BLOCKED_BACK
@@ -286,7 +288,9 @@ class GratingInteractions:
             return MEDIUM_MISMATCH
         n1, n2, exit_medium = pk.n, pk.n, pk.medium
         if not g.reflection:
-            found, issue = self.library.evaluator(med_to).index(pk.wavelength_nm, location=f"surface:{surf.surface_id}")
+            evaluator = self.library.evaluator(med_to)
+            wave = index_point(pk, evaluator, surf.surface_id, self.accounting.issue)
+            found, issue = evaluator.index(wave, location=f"surface:{surf.surface_id}")
             if issue is not None or found is None:
                 if issue is not None:
                     self.accounting.issue(issue)

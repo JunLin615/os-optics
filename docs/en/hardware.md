@@ -57,6 +57,8 @@ os-optics order quote bom.json
 
 By default, the command writes `bom.review.json` beside `bom.json`. Before sending the request, it checks that the location is writable even when the quote will be `ORDERABLE` and no review file will be needed. If the folder is read-only, use `--review-out FILE` to choose a writable location in an existing folder. A missing folder or an unwritable file stops the command before it sends anything (`REVIEW_OUT_UNWRITABLE`, exit 64). The review file cannot overwrite the BOM or the file you confirm (`REVIEW_OUT_COLLISION`, exit 64).
 
+For details see [review output checks](../engine/RESULTS_AND_EXPORT.md#review-output-checks).
+
 OpenSci reviews each line and returns one of three results.
 
 - **Every line can be supplied** (`ORDERABLE`, exit 0). The output prints the prices and the next command, `os-optics order create RESOLUTION_ID`. When you quoted with `--api-url`, the next command repeats it, so the order goes to the same service.

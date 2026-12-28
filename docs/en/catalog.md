@@ -194,3 +194,10 @@ The component pose places the local coordinate origin. To keep an offset first v
 plane, omit the optional frame or set `frame.origin` to `MODEL_ORIGIN` where a frame is accepted. For example,
 `plane_z_mm: 2` places a thin lens 2 mm along local +Z. The project check reports `DESIGN_GEOMETRY_EXTENDED`
 when it enlarges the declared body to contain the optic. Compare `details.stated` with `details.used`.
+
+## Copy joined prisms
+
+For a catalog prism with joined bodies, `os-optics project model-from-catalog SKU` returns
+`optical_models`. Insert the entire list, the returned materials and any coatings into your
+Project. Place its first model on the component. The remaining models describe the individual
+bodies with their optic axes. The Python equivalent is `os_optics.local.declared_models`.

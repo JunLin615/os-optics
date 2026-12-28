@@ -264,3 +264,26 @@ def test_the_lowered_request_carries_each_body_crystal_cut_and_the_cement() -> N
     request = lower_project(doc, catalog=document()).request
     ids = {m.material_id for m in request.project.materials}
     assert {"catalog:TEST-CALCITE@X-A", "catalog:TEST-CALCITE@X-B", "catalog:TEST-CEMENT"} <= ids
+
+
+@pytest.mark.parametrize("form", ["WOLLASTON_PRISM", "ROCHON_PRISM", "GLAN_THOMPSON_PRISM", "GLAN_TAYLOR_PRISM"])
+def test_joined_catalog_copy_traces_without_its_catalog(monkeypatch, form):
+    from os_optics.local import json_api
+
+    catalog = PublicOpticalCatalogV2.model_validate(document())
+    monkeypatch.setattr(json_api, "load_public_catalog", lambda: catalog)
+    copy = json_api.catalog_model(sku(form))
+    assert copy["ok"], copy
+    assert copy["optical_models"][0] == copy["optical_model"]
+    part = element("X", "polarizer" if form.startswith("GLAN") else "splitter", sku(form))
+    del part["product"]
+    part.update(custom_part={"custom_part_key": "COPY", "description": "Joined prism"},
+                optical_model_id=copy["optical_model"]["model_id"])
+    doc = project([source(position=(-100., 0., 0.), wavelength_nm=WAVELENGTH, waist_mm=0.3, polarization_deg=45.), part],
+                  [plane("OUT", (60., 0., 0.), radius_mm=40.)])
+    doc.update({k: copy[k] for k in ("optical_models", "model_materials", "model_coatings") if copy[k]})
+    actual = outputs(run_optical_project(doc, catalog=None).result)
+    expected = outputs(run(form).result)
+    for a, b in zip(actual, expected, strict=True):
+        np.testing.assert_allclose(a.beam.direction, b.beam.direction, atol=1e-12, rtol=0)
+        assert bounded_power(a) == pytest.approx(bounded_power(b), rel=1e-12)

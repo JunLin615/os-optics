@@ -8,6 +8,11 @@ For source-qualified infrared throughput scenarios, see [infrared material budge
 
 ## Read the run directory
 
+A completed `project run --out-dir RUN` replaces the previous run at that location. Choose a new directory
+to keep both. After an interruption, use `project verify RUN` to check the saved files and
+`results freshness RUN --project P` to compare them with the Project. See the
+[run directory reference](../engine/RESULTS_AND_EXPORT.md#run-directory-replacement-and-recovery).
+
 | File | Contents |
 | --- | --- |
 | `manifest.json` | Overall status, target outcomes, identities, and file hashes |
@@ -168,6 +173,14 @@ in `turned_light`, with the surfaces that turn it (`turned_at`) and the most irr
 bound is wide, so the rating can stay undecided even where little light arrives. Move the element in
 `turned_at` clear of the beam to remove it.
 
+A surface's rating comparison reports each available exposure bound divided by the stated rating as
+`utilization_lower_bound` or `utilization_upper_bound`. Check the comparison's status before treating the
+ratio as a verdict. If the rating explicitly covers every beam diameter and polarization, record
+`"unrestricted_conditions": ["beam_diameter", "polarization"]` with that evidence in `basis`.
+Then a surface reached only by light left out of the trace can still be within the rating when the other
+conditions apply and its upper exposure bound stays at or below the threshold. Leave unknown conditions
+unspecified. Behind a tabulated lens, `unvalidated_surfaces` identifies any missing exposure validation.
+
 ## Exit codes
 
 `project run`, `workspace run` and `validate` choose their exit code with
@@ -250,6 +263,12 @@ os-optics view run
 os-optics view run --write-html view.html
 os-optics view run --snapshot shots
 ```
+
+Use `os-optics project evaluate --describe` to compare output costs, or
+`os-optics project evaluate --describe untraced_light` for one descriptor.
+`description` contains English and Simplified Chinese text. `cost` gives a measured time class,
+reference milliseconds, monitored phases and a benchmark command. The reference selection includes
+its prerequisites. Your design and machine may take a different amount of time.
 
 To draw the beam trace and its footprints without tracing extended emitters or scattered light, run
 `os-optics project evaluate project.json --outputs primary_view --scene-out preview.json`.
@@ -494,6 +513,29 @@ print(results.describe())
 print(results.power_budget())
 Path("arrivals.csv").write_bytes(results.export("arrivals", "csv"))
 ```
+
+## Analysis work limits
+
+Imaging, through-focus imaging, sensor imaging, ghost paths, pupil field, focal field and sampled source field accept an optional
+`work_limits` object. Supply positive integers to change individual limits for that request. For example, to trace one 300-wide launch
+grid in an imaging request, use `{"launch_grid":300,"convergence":false,"work_limits":{"launch_grid":300}}`. A higher limit alone
+does not request more rays. Each disc has 90,000 candidate sites, plus 360,000 on a doubled grid if convergence is enabled.
+Through-focus requests put these options inside `imaging` and set `work_limits.focus_offsets_mm` at the top level for the number of positions.
+
+Use `os-optics schema imaging-request` or the corresponding request schema to see the default counts and `preflight_cost`.
+The JSON API lists these by request in `capabilities()["analysis_work_limits"]`. Costs describe individual operations.
+They exclude other buffers, repeated passes and interpreter overhead. Check memory and sampling before increasing limits.
+
+- Pupil field checks `fft_size` per axis including automatic padding. A 4098 × 16 complex128 plane alone takes 1,049,088 bytes.
+  `output_points` bounds the returned rectangle. Source field has separate `padding`, `map_points` and `field_points` limits.
+- Focal field checks the requested map width (`samples`) and input sampling (`grid_cells`, `quadrature_nodes`). Automatic increases
+  and refinement may use more sites. Imaging PSF refinement stops at `work_limits.psf_samples`, which must be even.
+- Raising `work_limits.max_bounce_order` permits a larger ghost order. Branch counts can grow exponentially with order.
+  The path and step budgets still apply, as do all physical validity checks.
+
+[Cold-stop analysis](cold-stop.md) also supports request limits. Inside a detector model, including a nested one,
+`"work_limits": {"pixel_count": 8192}` permits up to 8192 pixels per axis for explicit or fitted arrays.
+Set `qe_rows` in the same object for a longer quantum efficiency table. Both default to 4096.
 
 ## Units and conventions
 

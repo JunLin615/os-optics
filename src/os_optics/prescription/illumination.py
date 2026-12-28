@@ -138,7 +138,10 @@ def _indices(imported: PrescriptionImport, stop_index: int, primary: float) -> l
         raise refuse(E.MATERIAL_OUTSIDE_BAND, str(exc), rx.wavelength_location or SourceLocation(section="wavelengths")) from None
     indices = []
     cache = {"VACUUM": 1.0}
-    for ref in (rx.object_medium, *(s.material for s in rx.surfaces[:stop_index])):
+    media = [rx.object_medium]
+    for surface in rx.surfaces[:stop_index]:
+        media.append(media[-1] if surface.is_mirror else surface.material)
+    for ref in media:
         if ref is None:
             indices.append(n_air)
             continue
@@ -205,6 +208,8 @@ def _native_stop(imported: PrescriptionImport, stop: IrSurface) -> tuple[str | N
         return None, float(stop.clear_semi_diameter_mm)
     # On a return leg the member's labels and faces are both in physical +Z order.
     for member, declared in zip(imported.report["members"], imported.optical_models[1:], strict=True):
+        if stop.label == member.get("return_surface"):
+            return f"{member['member_id']}/S1", float(stop.clear_semi_diameter_mm)
         if stop.label not in member["surfaces"]:
             continue
         if member["model_kind"] == "APERTURE_STOP":
@@ -320,6 +325,10 @@ def illumination(imported: PrescriptionImport) -> tuple[list[dict], dict | None]
         if finite:
             raise refuse(E.UNSUPPORTED_FEATURE, "the reflected image observation lies on the incident path from the finite object. "
                          "A two-sided observation would also record incident light", rx.image)
+        if rx.surfaces[-1].is_mirror and rx.image_medium is not None:
+            if rx.object_medium is None:
+                raise refuse(E.UNSUPPORTED_FEATURE, "the absorbing image would intercept light before the mirror", rx.image)
+            front = 0.0  # the synthetic object-space closure is behind the probe
         z = (plane + front) / 2
         if not plane < z < front:
             raise refuse(E.UNSUPPORTED_FEATURE, "the reflected image observation leaves no free launch plane between the image "
