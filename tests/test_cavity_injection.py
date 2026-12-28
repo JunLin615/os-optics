@@ -27,7 +27,6 @@ from local_helpers import AGAINST_X, ALONG_X, plane, project, source
 from os_optics.cli import main as cli_main
 from os_optics.local import json_api
 from os_optics.local.cavity import CavityError, cavity_analysis
-from os_optics.local.errors import LocalRunError
 from os_optics.local.cavity_build_up import lg_fractions, one_section_fractions
 from os_optics.local.lowering import lower_project
 from os_optics.local.run import run_optical_project
@@ -783,7 +782,7 @@ def test_capabilities_and_metric_routes_name_the_cavity_targets():
     assert "TARGET_INVALID" in {p.code.value for p in unknown.target_problems}
 
 
-# ------------------------------------------------------------------------------------------------ the two-mirror probe geometry 
+# ------------------------------------------------------------------------------------------------ the two-mirror probe geometry
 
 PROBE = Path(__file__).parent / "fixtures" / "cavity" / "two_mirror_cavity_probe.json"
 PROBE_NM = 632.8
@@ -885,3 +884,34 @@ def test_a_target_inside_the_bound_of_the_light_left_out_is_not_decided_by_the_t
     assert rows["inside"]["value_basis"]["omitted"][0]["part"] == "BELOW_NEGLIGIBLE_LEVEL"
     assert "negligible_power_fraction" in rows["inside"]["message"]
     assert rows["above"]["assessment"] == "MET" and rows["below"]["assessment"] == "UNMET"
+
+
+def test_cavity_work_limits_raise_the_requested_order_and_scan_size_independently():
+    doc = cavity("500", "500", 300.0)
+    injection = {"beam": "EIGENMODE", "power_w": POWER, "detuning_Hz": 0.0,
+                 "scan": {"from_Hz": -2e8, "to_Hz": 2e8, "points": 4003}}
+    with pytest.raises(CavityError) as caught:
+        _analyse(doc, injection)
+    assert "work_limits.scan_points" in caught.value.problems[0]["message"]
+    scan = _analyse(doc, injection, work_limits={"scan_points": 4003})
+    tx = scan.arrays["injection"]["scan"]["transmitted_W"]
+    assert len(tx) == 4003 and tx[2001] == pytest.approx(_value(scan, "transmitted_power_W"))
+    assert scan.settings["work_limits"]["scan_points"] == 4003
+
+    mode = _g_mode(500.0, 500.0, 300.0)
+    order = _analyse(doc, {"power_w": POWER, "beam": "INPUT_BEAM", "detuning_Hz": 0.0, "mode_order_max": 62},
+                     input_beam={"waist_radius_mm": mode["w0"] * 2, "waist_after_reference_mm": mode["z1"]},
+                     work_limits={"mode_order_max": 62})
+    rows = order.arrays["injection"]["modes"]
+    assert len(rows) == 528 and max(row["order"] for row in rows) == 62
+    assert math.fsum(row["power_fraction"] for row in rows) + _value(order, "unresolved_mode_power_fraction") == pytest.approx(1.0, abs=1e-14)
+    assert order.settings["work_limits"]["scan_points"] == 4001
+
+
+def test_cavity_work_limits_have_costs_and_reject_invalid_counts():
+    limits = json_api.capabilities()["cavity_analysis"]["work_limits"]
+    assert all(row["default"] > 0 and row["meaning"] and row["preflight_cost"] for row in limits.values())
+    for bad in ({"tail_terms": False}, {"sweep_intervals": -1}, {"screen_nodes": 0}, {"unknown": 1}):
+        with pytest.raises(CavityError) as caught:
+            _analyse(cavity("500", "500", 300.0), {"beam": "EIGENMODE", "power_w": POWER}, work_limits=bad)
+        assert caught.value.problems[0]["location"] == "work_limits." + next(iter(bad))

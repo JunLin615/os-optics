@@ -408,7 +408,7 @@ from ..evaluation.plan import (
 )
 from ..validation.ray_paths import RAY_DATA_LEVELS
 from ..validation.scope import CAVITY_METRIC_UNITS, CAVITY_METRICS
-from .cavity_build_up import MAX_MODE_ORDER, MAX_SCAN_POINTS
+from .cavity_build_up import CavityWorkLimits
 from .artifacts import (
     MANIFEST_FILE,
     RUN_FILES,
@@ -746,7 +746,10 @@ def capabilities() -> dict[str, Any]:
         "cavity_analysis": {"call": API_METHODS["cavity_analysis"].signature(), "analysis": "CAVITY", "result_schema_kind": "analysis-result",
                             "cavities": ["LINEAR"], "transverse_modes": ["TEM00", "HG_EVEN_ORDERS_OF_A_COAXIAL_BEAM"],
                             "run_query": "run_results(files, {'kind': 'cavity', 'request'})",
-                            "injection": {"beams": ["EIGENMODE", "INPUT_BEAM", "SOURCE"], "max_mode_order": MAX_MODE_ORDER, "max_scan_points": MAX_SCAN_POINTS,
+                            "work_limits": {name: {"default": field.default, "meaning": field.description, **field.json_schema_extra}
+                                            for name, field in CavityWorkLimits.model_fields.items()},
+                            "injection": {"beams": ["EIGENMODE", "INPUT_BEAM", "SOURCE"], "max_mode_order": CavityWorkLimits().mode_order_max,
+                                          "max_scan_points": CavityWorkLimits().scan_points,
                                           "quantities": ["injected_power_W", "circulating_power_W", "transmitted_power_W", "reflected_power_W",
                                                          "lost_power_W", "power_build_up", "transmission", "reflection", "resonant_power_build_up",
                                                          "resonant_transmission", "resonant_reflection", "impedance_matching_reflectance",

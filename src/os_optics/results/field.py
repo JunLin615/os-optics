@@ -1430,7 +1430,7 @@ def field(results: Any, monitor: str, request: Any = None, *, catalog: Any = Non
         crop = plane.field[rows_v[0]:rows_v[-1] + 1, cols_u[0]:cols_u[-1] + 1]
         if max(crop.shape) > parsed.limits.field_points:
             raise FieldError(FIELD_TOO_LARGE, f"the field over the region is {crop.shape[1]} x {crop.shape[0]} points; include_field returns at "
-                                              f"most {parsed.limits.field_points} per axis: state a smaller region")
+                                              f"most {parsed.limits.field_points} per axis: state a smaller region or raise work_limits.field_points")
         arrays["field_u_mm"] = [float(x) for x in plane.u[cols_u[0]:cols_u[-1] + 1]]
         arrays["field_v_mm"] = [float(x) for x in plane.v[rows_v[0]:rows_v[-1] + 1]]
         arrays["field_re"] = crop.real.tolist()

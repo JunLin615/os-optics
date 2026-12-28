@@ -31,7 +31,7 @@ interval of ``delta`` each mode's ``sin^2`` of half its phase ranges from 0 (if 
 ends' values) to 1 (if its anti-resonance does, else the larger), and by the monotonicity its channel lies between its values
 there; the sum of those per-mode extremes bounds the sum over the interval. Intervals are halved, those whose bound cannot
 beat the best value found at an interval's midpoint are dropped, until the bound is within ``SWEEP_REL_TOL`` of that value or
-``SWEEP_LEVELS`` halvings (or ``SWEEP_INTERVALS`` intervals at once) are reached; what remains is a proven bound, never looser than
+``limits.sweep_levels`` halvings (or ``limits.sweep_intervals`` intervals at once) are reached; what remains is a proven bound, never looser than
 the sum of each mode's own extremes (the whole range as one interval).
 
 Mode content. A Gaussian beam coaxial with the eigenmode, of complex beam parameter ``q_a`` against the mode's ``q_b`` in one
@@ -61,6 +61,7 @@ from typing import Any
 
 import numpy as np
 
+from .._vendor.shared_contracts.common.work_limits import WorkLimits, limit
 from ..contracts.basis import Requirement, grade_point
 from ..errors.status import QuantityState, RequirementAssessment, assessment_of
 from ..math.exact_trig import cis, cos_sin
@@ -68,10 +69,21 @@ from ..math.vectors import correctly_rounded_sum
 
 #: The channels of one mode's steady state (W), in the order the power budget lists them.
 CHANNELS = ("circulating_W", "at_output_mirror_W", "transmitted_W", "reflected_W", "input_mirror_loss_W", "output_mirror_loss_W", "inside_loss_W")
-#: The largest transverse order ``m + n`` a request may resolve.
-MAX_MODE_ORDER = 60
-#: The most points of a detuning scan.
-MAX_SCAN_POINTS = 4001
+
+
+class CavityWorkLimits(WorkLimits):
+    mode_order_max: int = limit(60, "Largest transverse order m + n requested for injection.",
+                                "Order N has at most (N + 1)(N + 2)/2 modes including lower orders. Coaxial unclipped beams use only even indices.")
+    scan_points: int = limit(4001, "Requested frequency samples in a detuning scan.",
+                             "P points and M modes take P × M channel evaluations and P reported values per channel.")
+    sweep_levels: int = limit(48, "Detuning interval halvings per bound.",
+                              "At most levels + 1 passes per bound, each testing both endpoints and the midpoint.")
+    sweep_intervals: int = limit(256, "Concurrent intervals per detuning bound.",
+                                 "I intervals and M modes take 8IM bytes per float64 matrix.")
+    tail_terms: int = limit(1_000_000, "Direct terms per unresolved mode tail before bounding the rest geometrically.",
+                            "At most floor(N/2) + 2 tails at order N. Each term takes one scalar recurrence.")
+    screen_nodes: int = limit(4096, "Quadrature nodes along one axis per screen integral.",
+                              "Up to N² sites per integration panel region, reusing section factors across modes.")
 
 
 @dataclass(frozen=True)
@@ -136,8 +148,6 @@ def steady_state(c: Coupler, power: float, delta: float) -> dict[str, float]:
 #: The branch and bound over the detuning (module docstring): its relative gap, its halvings, the intervals followed at once,
 #: and the intervals it starts from.
 SWEEP_REL_TOL = 1e-9
-SWEEP_LEVELS = 48
-SWEEP_INTERVALS = 256
 SWEEP_START = 64
 _TWO_PI = 2.0 * math.pi
 #: ``sin^2(pi / 2)`` as ``steady_state`` forms it (half-way between resonances).
@@ -164,7 +174,8 @@ def channel_values(c: Coupler, powers: Any, sine2: Any) -> dict[str, Any]:
     return {"circulating_W": circulating, "transmitted_W": c.t2 * at_output, "reflected_W": reflected, "lost_W": lost}
 
 
-def swept_extremes(c: Coupler, powers: Sequence[float], shifts: Sequence[float], key: str) -> tuple[float, float]:
+def swept_extremes(c: Coupler, powers: Sequence[float], shifts: Sequence[float], key: str,
+                   limits: CavityWorkLimits = CavityWorkLimits()) -> tuple[float, float]:
     """Proven ``(lower, upper)`` of the sum over modes (power ``powers``, Gouy shift ``shifts`` rad: a mode resonates where the
     TEM00 round-trip phase is its shift) of the channel ``key`` (``channel_values``) over every detuning (module docstring)."""
 
@@ -180,11 +191,12 @@ def swept_extremes(c: Coupler, powers: Sequence[float], shifts: Sequence[float],
         return ((lo[:, None] <= at[None, :]) & (at[None, :] <= hi[:, None])) | (hi[:, None] >= at[None, :] + _TWO_PI)
 
     def search(sign: float) -> float:
-        lo = np.arange(SWEEP_START, dtype=np.float64) * (_TWO_PI / SWEEP_START)
+        start = min(SWEEP_START, limits.sweep_intervals)
+        lo = np.arange(start, dtype=np.float64) * (_TWO_PI / start)
         hi = np.append(lo[1:], _TWO_PI)
         best = -math.inf
         bound = math.inf
-        for level in range(SWEEP_LEVELS + 1):
+        for level in range(limits.sweep_levels + 1):
             s_lo, s_hi = sine2_at(lo), sine2_at(hi)
             least = np.where(holds(lo, hi, resonance), 0.0, np.minimum(s_lo, s_hi))
             most = np.where(holds(lo, hi, anti), _SINE2_ANTI, np.maximum(s_lo, s_hi))
@@ -197,10 +209,10 @@ def swept_extremes(c: Coupler, powers: Sequence[float], shifts: Sequence[float],
             best = max(best, max(sign * correctly_rounded_sum(row) for row in values.tolist()))
             keep = bounds > best
             bound = max(best, float(np.max(bounds)))
-            if not bool(keep.any()) or bound - best <= SWEEP_REL_TOL * abs(bound) or level == SWEEP_LEVELS:
+            if not bool(keep.any()) or bound - best <= SWEEP_REL_TOL * abs(bound) or level == limits.sweep_levels:
                 break
             lo, hi, mid = lo[keep], hi[keep], mid[keep]
-            if 2 * lo.size > SWEEP_INTERVALS:
+            if 2 * lo.size > limits.sweep_intervals:
                 break
             lo, hi = np.concatenate((lo, mid)), np.concatenate((mid, hi))
         return sign * bound
@@ -240,18 +252,17 @@ def one_section_fractions(eta: float, order_max: int) -> list[float]:
 
 
 #: The tail of a section's series is summed term by term until a term falls below this fraction of the tail so far (the rest, bounded
-#: by a geometric series, is added as its bound) or ``TAIL_TERMS`` terms.
+#: by a geometric series, is added as its bound) or ``limits.tail_terms`` terms.
 TAIL_REL = 1e-17
-TAIL_TERMS = 1_000_000
 #: The unresolved fraction is summed term by term only below this; above it the complement of the listed fractions (summed exactly)
 #: is accurate to about 1e-10 of it, and the series of a beam far from the eigenmode converges too slowly to sum.
 DIRECT_TAIL_BELOW = 1e-6
 #: Below ``DIRECT_TAIL_BELOW`` the direct sum is kept unless it exceeds the complement by more than this, the rounding of the listed
-#: fractions' sum (at most ``MAX_MODE_ORDER + 3`` roundings of 2^-53 each, about 7e-15).
+#: fractions' sum (at the default order limit, 63 roundings of 2^-53 each, about 7e-15).
 COMPLEMENT_SLACK = 1e-13
 
 
-def one_section_tail(eta: float, order: int) -> float:
+def one_section_tail(eta: float, order: int, limits: CavityWorkLimits = CavityWorkLimits()) -> float:
     """The power fraction of a coaxial Gaussian beam (``HG_0`` fraction ``eta``) in the orders above ``order`` of one section, summed
     directly (no ``1 - sum``): the terms ``p_2k`` from the first even order above ``order``, then the geometric bound of the rest (each
     term is at most ``1 - eta^2`` times the one before), so the value is an upper bound within rounding."""
@@ -266,7 +277,7 @@ def one_section_tail(eta: float, order: int) -> float:
         n += 2
         term = term * (n - 1) / n * rest
     total = 0.0
-    for _ in range(TAIL_TERMS):
+    for _ in range(limits.tail_terms):
         n += 2
         term = term * (n - 1) / n * rest
         total += term
@@ -275,7 +286,7 @@ def one_section_tail(eta: float, order: int) -> float:
     return total + term * rest / (1.0 - rest)
 
 
-def unresolved_fraction(eta_x: float, eta_y: float, order_max: int) -> float:
+def unresolved_fraction(eta_x: float, eta_y: float, order_max: int, limits: CavityWorkLimits = CavityWorkLimits()) -> float:
     """The power fraction in ``HG_mn`` with ``m + n > order_max`` (``mode_fractions`` lists the others): ``sum_m p_x(m) tail_y(order_max - m)``
     over the listed ``m``, plus ``tail_x(order_max)``, summed directly where it is below ``DIRECT_TAIL_BELOW``; above that, and wherever
     the direct sum exceeds it beyond rounding, the complement ``1 - sum(listed)`` (the listed fractions summed exactly, ``math.fsum``):
@@ -287,8 +298,8 @@ def unresolved_fraction(eta_x: float, eta_y: float, order_max: int) -> float:
     if complement >= DIRECT_TAIL_BELOW:
         return complement
     fx = one_section_fractions(eta_x, order_max)
-    parts = [fx[m] * one_section_tail(eta_y, order_max - m) for m in range(0, order_max + 1, 2)]
-    parts.append(one_section_tail(eta_x, order_max))
+    parts = [fx[m] * one_section_tail(eta_y, order_max - m, limits) for m in range(0, order_max + 1, 2)]
+    parts.append(one_section_tail(eta_x, order_max, limits))
     tail = sum_left(parts)
     return tail if tail <= complement + COMPLEMENT_SLACK else complement
 
@@ -391,5 +402,5 @@ def sum_left(values: Sequence[float]) -> float:
     return total
 
 
-__all__ = ["CHANNELS", "Coupler", "MAX_MODE_ORDER", "judge", "lg_fractions", "mode_fractions", "one_section_fractions", "one_section_tail",
+__all__ = ["CHANNELS", "Coupler", "CavityWorkLimits", "judge", "lg_fractions", "mode_fractions", "one_section_fractions", "one_section_tail",
            "steady_state", "unresolved_bounds", "unresolved_fraction"]
