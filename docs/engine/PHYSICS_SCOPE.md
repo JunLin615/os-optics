@@ -1426,8 +1426,10 @@ in the element frame, each with the optic axis of its crystal (`optic_axes`), jo
 (its extraordinary index law; `dispersion` is the ordinary index). The local runtime compiles the model as a `COMPOUND` unit of
 its bodies at the identity pose: surfaces `<body>-<surface_id>` (`A-S1`), each body's crystal the `UniaxialMaterial`
 `catalog:<MATERIAL_ID>@<instance>-<body>`, the joints applied as above; the 3D view draws the product as an `OPTICAL_UNIT` of its
-bodies (basis `PUBLIC_CATALOG_DESIGN_GEOMETRY`). A joined product is not copied into a Project as one declared model
-(`catalog_model` refuses it; a Project declares the same prism as a `COMPOUND` unit). References
+bodies (basis `PUBLIC_CATALOG_DESIGN_GEOMETRY`). [declared_models](../../src/os_optics/local/declared.py) and `catalog_model`
+copy the prism as a `COMPOUND` unit with one `SURFACE_SET` per body. The members keep the cuts,
+the unit's wavelength band and their contacts or cement layers. Copy all of `optical_models`
+into the Project and place the first model. References
 (`tests/test_catalog_polarizing_prisms.py`, on a synthetic test catalog): a Glan-Thompson's transmitted power against the exact
 s-Fresnel product of its four faces (rel 1e-9); a Glan-Taylor's (optic axes in the plane of incidence at its air gap) against
 the exact transverse-magnetic transmittance of a uniaxial / isotropic face from the boundary conditions, times its coating's

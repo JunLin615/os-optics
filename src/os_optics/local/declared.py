@@ -14,10 +14,12 @@ from __future__ import annotations
 
 from typing import Any
 
+from pydantic import TypeAdapter
+
 from .._vendor.shared_contracts.design_catalog import JoinedBodiesModelV1, PublicCoatingV1, PublicOpticalCatalogV2, PublicOpticalProductV2
 from .._vendor.shared_contracts.common.geometry import PoseV1
 from .._vendor.shared_contracts.optical_design.optical_model import (
-    CompoundMemberV1, CompoundModelV1, ProjectModelMaterialV1, ProjectOpticalModelV1,
+    CompoundMemberV1, CompoundModelV1, ModelId, ProjectModelMaterialV1, ProjectOpticalModelV1,
 )
 from ..catalog_copy import copy_catalog_material
 from .compile import CompiledElement, select_model
@@ -50,7 +52,7 @@ def declared_models(product: PublicOpticalProductV2, catalog: PublicOpticalCatal
                     model_id: str | None = None):
     """All declarations for one product. The first model is the root placed by the component."""
     model = select_model(product, model_kind)
-    key = model_id or default_model_id(product.optical_sku)
+    key = TypeAdapter(ModelId).validate_python(model_id if model_id is not None else default_model_id(product.optical_sku))
     materials = []
     for material_id in model.material_ids() if hasattr(model, "material_ids") else ():
         material = catalog.material(material_id)

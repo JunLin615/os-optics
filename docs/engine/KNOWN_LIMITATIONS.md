@@ -295,7 +295,7 @@ behind it. Section letters are kept so that references to them stay valid.
   across the plane of incidence) puts the beam's Gaussian state out of model scope; the powers and directions at bare faces are exact. Behind a joint the local runtime's edge check
   reads the light as inside the next prism's crystal or the cement layer, bounded by that body's faces (light leaving such a body through its side is
   `RAY_LEFT_ELEMENT_THROUGH_EDGE`). A catalog polarizing prism (catalog schema 3.5, `JOINED_BODIES`) is traced the same way; `catalog_model`
-  does not copy it into a Project as one declared model. The linear optical network export and the assembly routing do not follow light through crystals.
+  copies it into a Project as a compound unit and its members. The linear optical network export and the assembly routing do not follow light through crystals.
   The paraxial analysis refuses an element holding a crystal; the cavity analysis analyses one eigen-polarization (`polarization`) where every
   crystal's optic axis lies in its faces, its extraordinary eigenmode where the axis lies along a section axis and the crystal's element has no
   power. The return-light bounds read a crystal face over the crystal's two indices and widen the directions of light refracted there.
