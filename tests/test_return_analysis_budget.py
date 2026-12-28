@@ -87,7 +87,7 @@ def test_an_exhausted_analysis_bounds_nothing_and_never_falls_back_to_the_open_p
     assert closed.withheld_by_work == {"B/face"}
     # stopped in the pair screen: nothing is known
     cut = resonance.ReturnAnalysis(scene, library, [LAM], work_limit=1)[LAM]
-    assert cut.work == ReturnWork(0, 1, True, "pairs") and not cut.pairs
+    assert cut.work == ReturnWork(0, 1, True, "pairs", skipped_pair_work_min=3 * PAIR_SCREEN_WORK) and not cut.pairs
     assert cut.factor("B/face") == cut.power_factor("B/face") == cut.exposure_factor("B/face") == math.inf
     assert cut.crossing_field("P") == cut.crossings(None) == math.inf
     assert cut.withheld_by_work == {"B/face", "P", ""}

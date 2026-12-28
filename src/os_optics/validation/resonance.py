@@ -2088,6 +2088,10 @@ def _pairs(sc: _Scene) -> tuple[float, list[ReturnPair]]:
     reflecting = [i for i, kind in enumerate(sc.kinds) if kind in REFLECTING]
     # (a surface that reflects nothing at any angle on either side pairs with nothing)
     reflects = {i for i in reflecting if sc.coefficients(i, EITHER, 0.0, _HALF_PI)[0] > 0.0}
+    # No partial screen can supply a factor. Every pair below needs at least its base charge,
+    # even when geometry rules it out immediately. Avoid building quadratic cone tables in vain.
+    if counter is not None:
+        counter.require_pairs(len(reflects))
     excess = 0.0
     found: list[ReturnPair] = []
 
