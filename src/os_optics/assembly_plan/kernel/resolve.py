@@ -679,7 +679,8 @@ def rank_mounts(optic: _Optic, catalog: KernelCatalog,
     requested = [(d.axis, d.control) for d in optic.request.retained_dofs]
     ranked: list[tuple[tuple, KMount, list[str]]] = []
     rejected: list[dict[str, Any]] = []
-    clearance_rank: dict[str, int] = {}
+    fallback: set[str] = set()
+    unverified: set[str] = set()
     tol = catalog.policy.parallel_tolerance
     rotation = _mount_rotation(optic.axis_lab)
     pinned = optic.request.pins.mount if optic.request.pins is not None else None
@@ -718,13 +719,16 @@ def rank_mounts(optic: _Optic, catalog: KernelCatalog,
         key = (-len(delivered), _surplus(mount, optic.request), _evidence_rank(mount), mount.identity)
         if (incidence is not None and optic.request.mechanics.shape is not OpticShapeV1.CUBE
                 and oblique_status(optic.request, mount, incidence, catalog.policy, lens_flipped=lens_flipped) == "UNVERIFIED"):
-            # Prefer a full footprint passing on the estimated aperture over a centre-line-only fallback.
-            clearance_rank[mount.identity] = 1 if oblique_clearance(
-                optic.request, mount, incidence, catalog.policy, flipped=lens_flipped) >= 0 else 2
+            unverified.add(mount.identity)
+            if (mount.mount_kind is MountKindV1.ROTATION or oblique_clearance(
+                    optic.request, mount, incidence, catalog.policy, flipped=lens_flipped) < 0):
+                fallback.add(mount.identity)
             rejected.append({"mount": mount.identity, "reason": OBLIQUE_CLEARANCE_UNVERIFIED})
         ranked.append((key, mount, delivered))
-    # a mount whose clearance at the incidence rests on an assumption comes after every clear one delivering as much
-    ranked.sort(key=lambda item: (item[0][0], clearance_rank.get(item[1].identity, 0), *item[0][1:-1], _bulk(item[1]), item[0][-1]))
+    # Keep centre-line-only and unverified rotation mounts last for equal delivery. Among full
+    # footprint candidates prefer fewer surplus adjusters, then a verified opening.
+    ranked.sort(key=lambda item: (item[0][0], item[1].identity in fallback, item[0][1],
+                                  item[1].identity in unverified, item[0][2], _bulk(item[1]), item[0][-1]))
     return ranked, rejected
 
 
