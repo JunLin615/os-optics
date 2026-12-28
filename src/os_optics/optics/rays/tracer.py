@@ -631,7 +631,8 @@ class Tracer:
             m2x=src.m2x, m2y=src.m2y, bx=src.e1, by=src.e2, cfg=cfg,
         ).located(src.source_id)
         if src.point_pupil_sine is not None and gstate.valid:
-            gstate = gstate.invalidated(ErrorCode.GAUSSIAN_POINT_PUPIL, "a point pupil has no paraxial Gaussian envelope")
+            gstate = gstate.invalidated(ErrorCode.GAUSSIAN_POINT_PUPIL, "a point pupil has no paraxial Gaussian envelope",
+                                       point_pupil_sine=src.point_pupil_sine)
         if gstate.reason is not None and gstate.status is not Status.PASS:
             self._issue(make_issue(gstate.reason, gstate.status, gstate.reason_text, location=f"source:{src.source_id}",
                                    wavelength_nm=wavelength_nm, **gstate.issue_facts(src.source_id)))
