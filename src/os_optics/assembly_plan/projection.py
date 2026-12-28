@@ -398,6 +398,8 @@ class _Projection:
             raise _fail(AssemblyPlanErrorCode.PROJECT_REJECTED, "the Project is not the one the plan revision binds",
                         expected=revision.bindings.project.project_hash.digest, found=project.content_hash())
         self.project = project
+        record = getattr(context, "local_validation", None)
+        self.bound_record = record if record is not None and not check_local_validation_binding(record, project) else None
         self.components = {c.instance_id: c for c in project.components}
         self.frame = design_frame_pose(revision)
         self.line_of, self.supply_of, self.bom_digest = design_bom_lines(context.design_bom)
@@ -478,9 +480,9 @@ class _Projection:
     # ---------------------------------------------------------------------------------- binding
 
     def _binding(self) -> PackageBindingV1:
-        record = getattr(self.c, "local_validation", None)
+        record = self.bound_record
         lv = None
-        if record is not None and not check_local_validation_binding(record, self.project):
+        if record is not None:
             lv = HashRef(profile=HashProfile.OSC1, digest=record.record_hash(), subject=LOCAL_VALIDATION_HASH_SUBJECT)
         plan = LocalPlanRefV1(
             plan_id=self.r.plan_id, revision=self.r.revision,
@@ -489,10 +491,6 @@ class _Projection:
                                                        subject=DESIGN_BOM_HASH_SUBJECT)))
         return PackageBindingV1(project=validated_project_ref(self.project), local_validation_hash=lv,
                                 basis=LOCAL_PLAN_BASIS, local_plan=plan)
-
-    def _bound_record(self) -> LocalValidationRecordV1 | None:
-        record = getattr(self.c, "local_validation", None)
-        return record if record is not None and not check_local_validation_binding(record, self.project) else None
 
     # ---------------------------------------------------------------------------------- parts
 
@@ -846,7 +844,7 @@ class _Projection:
             anchors.append(DesignAnchorV1(instance_id=observation.observation_id, anchor_kind=DesignAnchorKindV1.OBSERVATION,
                                           position_mm=_vec(_apply(self.frame, tuple(pose.position_mm)))))  # type: ignore[arg-type]
         heights = {_clean(a.position_mm[2] - board.top_z_mm, POSITION_DECIMALS) for a in anchors if a.realized_by_part_ref}
-        record = self._bound_record()
+        record = self.bound_record
         axes = tuple(sorted((BeamAxisV1(path_key=a.path_key, basis="DESIGN_NOMINAL_AXIS", wavelength_nm=a.wavelength_nm,
                                         through=a.through, segment_roles=a.segment_roles, notes=a.notes,
                                         points_mm=tuple(_vec(_apply(self.frame, tuple(p))) for p in a.points_design_mm))

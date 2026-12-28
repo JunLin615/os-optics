@@ -194,6 +194,12 @@ os-optics view run --snapshot shots                          # or PNG views + sc
 os-optics project verify run                                 # re-check the run directory's hashes and bindings
 ```
 
+[`json_api.run_project`](../../src/os_optics/local/json_api.py) writes the serialized files once.
+Its `verify` field is an empty list after a successful write and null without an output directory.
+Check stored bytes separately with `project verify` or `verify_run_artifacts`. The scene and record share
+the evaluation result and compiled elements. A plan projection checks the supplied record once for both
+the beam reference and the package binding. See the [boundary tests](../../tests/test_plan_run_axes.py).
+
 Reference designs (`project example --kind ...`): `focus` (a single lens), `folded` (a fold mirror and a lens),
 `beam_expander` (two-lens telescope), `relay_4f`, `folded_expander`, `dichroic_routing` (two wavelengths split by a
 dichroic mirror), `polarization` (waveplate + polarizer), `two_beam_interference` (one laser split into two arms

@@ -190,3 +190,41 @@ def test_multi_surface_visit_cannot_hide_a_bend_or_stitch_separate_arms():
     assert len(checks) == 4 and all(r["risk"] == "BEAM_OPENING_MARGIN_EXHAUSTED" for r in checks.values())
     beams[2] = ("other", *beams[2][1:])
     assert not opening_checks(beams, "lens", part, placement, Pose((0, 0, 0)), traced=True)
+
+
+def test_one_binding_per_projection_and_no_writer_readback(tmp_path, monkeypatch):
+    from os_optics.assembly_plan import projection
+    from os_optics.local import json_api, verify_run_artifacts
+    from os_optics.optical_view import builder
+
+    calls = []
+    for module, name in ((builder, "_bind"), (builder, "_check_trace"), (projection, "check_local_validation_binding")):
+        def counted(*args, original=getattr(module, name), label=name, **kwargs):
+            calls.append(label)
+            return original(*args, **kwargs)
+
+        monkeypatch.setattr(module, name, counted)
+
+    directory = tmp_path / "run"
+    opened = []
+    original_open = type(directory).open
+
+    def track_open(path, mode="r", *args, **kwargs):
+        if path.parent == directory and "r" in mode:
+            opened.append(path.name)
+        return original_open(path, mode, *args, **kwargs)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(type(directory), "open", track_open)
+        reply = json_api.run_project(_project(), output_dir=str(directory))
+    assert reply["ok"], reply.get("error")
+    assert "ray_data.json" not in opened
+    assert calls == ["_check_trace"]
+    plan = _plan(tmp_path, directory)
+    calls.clear()
+    package = projection.project_plan_package(plan.head, plan.context())
+    assert calls == ["check_local_validation_binding"]
+    assert package.manifest.binding.local_validation_hash is not None
+    assert package.scene.beam_reference.engine_result_hash == plan.context().local_validation.result_hash
+    (directory / "ray_data.json").write_bytes(b"{}")
+    assert any("ray_data.json" in problem for problem in verify_run_artifacts(directory))
