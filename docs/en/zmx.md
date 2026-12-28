@@ -142,6 +142,17 @@ To edit merit weights, set the nonnegative, unitless `DECIMAL` parameter `field_
 `selected_parameters`. This affects `FWGN` or `WTF` in the exported file. It leaves probe power unchanged.
 Older Projects without explicit weights can still export with a warning in ordinary mode.
 
+For a zoom, use `os-optics project export-prescription zoom.json --all-configurations --out zoom.zmx`.
+One state must use the nominal optics. The engine writes the spacings, field coordinates and aperture for
+every state, then reopens the combined file. A failed match in any state withholds the file. Check
+`read_back.configurations` for the correspondence and `read_back.active_configuration` for the nominal state.
+
+For a centred train of single-face conic mirrors in air, use
+`os-optics project export-prescription mirrors.json --require-optical-match --out mirrors.zmx`.
+This supports the Keck example's central hole and return leg. Give the recipient the report as well.
+`source_losses` lists known changes during import, including discarded comments, omitted dummy surfaces,
+fixed solves and substituted glasses. The match starts from the edited Project. Older Projects may have no import history.
+
 ## Export a placed table or glass catalogue
 
 Use `os-optics project export-prescription design.json --format surface-table-json --out table.json`

@@ -1135,7 +1135,7 @@ def extract_surface_table(project: Any, *, configuration_id: str | None = None, 
     elif document.configurations:
         known = ", ".join(c.configuration_id for c in document.configurations)
         entries.append(ExportEntry(C.CONFIGURATION_REQUIRED, REFUSED, f"the Project declares configurations ({known}); select the one "
-                                   "to export (a multi-configuration file is not written in this version)", "configurations",
+                                   "to export or request all_configurations for ZMX", "configurations",
                                    "configuration_id"))
         return None, entries
     table = _Extraction(document, configuration_id, entries, placed).run()

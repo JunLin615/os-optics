@@ -88,13 +88,24 @@ class MaterialBudgetSelectionV1(StrictContractModel):
         return self
 
 
+class PrescriptionImportLossV1(StrictContractModel):
+    """A limitation of the source-to-Project conversion, located in the original input."""
+
+    code: str = Field(min_length=1)
+    where: str = Field(min_length=1)
+    field: str = Field(min_length=1)
+    detail: str = Field(min_length=1)
+
+
 class ProjectDocumentV2(OmitAbsentFields, StrictContractModel):
     """One immutable pure-optical Project revision: optical components with nominal poses and retained DOF intent,
     observation planes and targets."""
 
     # Omit unstated fields even in dumps without exclude_none to preserve existing documents.
-    _omit_when_none: ClassVar[tuple[str, ...]] = ("environment", "numerical_settings", "system_aperture", "material_budget_selections")
+    _omit_when_none: ClassVar[tuple[str, ...]] = ("environment", "numerical_settings", "system_aperture",
+                                                 "material_budget_selections", "prescription_import_losses")
 
+    prescription_import_losses: tuple[PrescriptionImportLossV1, ...] | None = Field(None, min_length=1)
     material_budget_selections: tuple[MaterialBudgetSelectionV1, ...] | None = Field(
         None, min_length=1, description="Independent per-component throughput scenarios compared with the traced design.")
     system_aperture: SystemApertureV1 | None = None

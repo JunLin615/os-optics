@@ -217,6 +217,9 @@ def _blocks(text: str, warnings: list[ImportWarning], problems: ProblemList) -> 
                 active = record.integer(1) if len(record.args) > 1 else 1
                 if count != 1 or active != 1:
                     raise record.unsupported("has multiple configurations. Open the file with read_prescription_project to select all states")
+            elif record.args and ((key == "NOTE" and not surfaces) or (key == "COMM" and surfaces)):
+                warnings.append(ImportWarning("COMMENT_LOST", f"{key} text is not retained as an editable comment.",
+                                              record.where))
             elif key in _HEADER_METADATA and not surfaces or key in _SURFACE_METADATA and surfaces:
                 continue
             else:

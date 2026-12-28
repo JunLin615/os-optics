@@ -160,8 +160,10 @@ def _catalog_identity(catalog: _Catalog, project) -> Any:
 
 
 class _ReadBack:
-    def __init__(self, project, table: SurfaceTable, catalog: _Catalog, configuration_id: str | None, writer: "Writer | None" = None) -> None:
+    def __init__(self, project, table: SurfaceTable, catalog: _Catalog, configuration_id: str | None,
+                 writer: "Writer | None" = None, *, strict: bool = False) -> None:
         self.project = project if configuration_id is None else project.configured(configuration_id)
+        self.strict = strict
         self.table = table
         self.catalog = catalog
         self.writer = writer or WRITERS[ZEMAX_ZMX]
@@ -187,6 +189,9 @@ class _ReadBack:
                                             f"written text: {reason}"))
             self.summary["opened"] = False
             return
+        self.compare(reopened)
+
+    def compare(self, reopened) -> None:
         self.summary["opened"] = True
         table, entries = extract_surface_table(reopened)
         if table is None:
@@ -254,7 +259,8 @@ class _ReadBack:
         for a_id, b_id in zip(self.table.field_sources, table.field_sources):
             a, b = ours[a_id].nominal_pose, theirs[b_id].nominal_pose
             # (a reopened Project's origin is the file's first surface: compare in that frame)
-            values_a = [a.position_mm[0], a.position_mm[1], float(a.position_mm[2]) - float(self.table.origin_z_mm), *a.quaternion_wxyz]
+            origin = 0 if self.table.source_poses else float(self.table.origin_z_mm)
+            values_a = [a.position_mm[0], a.position_mm[1], float(a.position_mm[2]) - origin, *a.quaternion_wxyz]
             values_b = [*b.position_mm, *b.quaternion_wxyz]
             delta = max(abs(float(x) - float(y)) for x, y in zip(values_a, values_b))
             worst_delta = max(worst_delta, delta)
@@ -278,10 +284,16 @@ class _ReadBack:
             da.pop("stop_surface_id", None)
             db.pop("stop_surface_id", None)  # (component ids are renamed; the stop's place is in the surface table)
             listed += _differences(da, db, "system_aperture")
-            if za is not None:
+            if za is not None and not self.table.source_poses:
                 za -= float(self.table.origin_z_mm)
-            if (za is None) != (zb is None) or za is not None and not math.isclose(za, zb, rel_tol=PUPIL_TOLERANCE, abs_tol=PUPIL_TOLERANCE):
+            relative, absolute = (1e-10, 0.0) if self.strict else (PUPIL_TOLERANCE, PUPIL_TOLERANCE)
+            if (za is None) != (zb is None) or za is not None and not math.isclose(za, zb, rel_tol=relative, abs_tol=absolute):
                 listed.append(f"system_aperture.entrance_pupil_z_mm: {za} -> {zb}")
+        if self.table.source_poses:
+            for original, target in zip(self.project.observations, reopened.observations):
+                for field in ("absorbing", "medium", "acceptance_half_angle_deg", "detection"):
+                    if getattr(original, field) != getattr(target, field):
+                        listed.append(f"{original.observation_id}.{field} changes on read-back")
         ea, eb = self.project.effective_environment, reopened.effective_environment
         if (Decimal(ea.temperature_c), Decimal(ea.pressure_pa), ea.air_model) != (Decimal(eb.temperature_c), Decimal(eb.pressure_pa), eb.air_model):
             listed.append(f"environment: {ea.model_dump(mode='json')} -> {eb.model_dump(mode='json')}")
@@ -300,9 +312,11 @@ def _merged(entries: list[ExportEntry]) -> list[ExportEntry]:
 
 
 def _report(format_id: str, configuration_id: str | None, entries: list[ExportEntry], table: SurfaceTable | None, written: bool,
-            read_back: dict[str, Any] | None) -> dict[str, Any]:
+            read_back: dict[str, Any] | None, document=None) -> dict[str, Any]:
     entries = _merged(entries)
+    losses = getattr(document, "prescription_import_losses", None)
     return {
+        **({"source_losses": [dict(loss.model_dump(), status=DEGRADED) for loss in losses]} if losses else {}),
         "format": format_id,
         "status": worst(entries),
         "written": written,
@@ -341,12 +355,27 @@ def _check_agf_export(table: SurfaceTable, catalog: AgfCatalog) -> list[ExportEn
     return entries
 
 
+def _strict(entries, summary, configuration_id):
+    # Even in its own reader, a glass can have the same indices at the sampled wavelengths
+    # and a different dispersion law elsewhere. Also compare the entire prescription identity.
+    if summary.get("prescription_hash_equal") is False:
+        entries.append(ExportEntry(C.READBACK_DIFFERS, REFUSED,
+                                   "the reopened prescription differs in its optical data, material or coating definitions",
+                                   configuration_id or "prescription", "prescription_hash"))
+    # Rim semantics can differ in other programs. The engine reconstructs its native rim
+    # from the same clear and mechanical radii, verified in the read-back above.
+    allowed = {C.DESCRIPTION_CHANGED, C.EDGE_AS_OPAQUE_RIM, C.TARGETS_NOT_EXPORTED, C.COMPONENT_NOT_OPTICAL}
+    entries = [replace(e, status=REFUSED) if e.status == DEGRADED and e.code not in allowed else e for e in entries]
+    return entries
+
+
 def export_prescription(project: Any, *, format: str = ZEMAX_ZMX, configuration_id: str | None = None, glass: str = "name",
                         catalog: Catalog | CatalogSource | None = None, read_back: bool = True,
-                        require_optical_match: bool = False) -> PrescriptionExport:
+                        require_optical_match: bool = False, all_configurations: bool = False) -> PrescriptionExport:
     """Export ``project`` (a ``ProjectDocumentV2`` or its document) in ``format`` (module docstring).
 
-    ``configuration_id``: the configuration to export (required when the Project declares configurations).
+    ``configuration_id``: the configuration to export. Alternatively ``all_configurations=True`` writes one
+    multi-configuration ZMX with mandatory optical read-back of every state.
     ``glass``: ``name`` (a public catalog copy is written as its catalogue name) or ``model`` (every material in the format's
     own glass form: a .zmx model glass, a .seq private index table, a CSV ``[materials]`` law).
     ``catalog``: a public optical catalog, pinned local AGF selection or function returning one. The active public catalog
@@ -368,10 +397,20 @@ def export_prescription(project: Any, *, format: str = ZEMAX_ZMX, configuration_
         entries.append(ExportEntry(C.OPTIONS_INVALID, REFUSED, f"glass must be one of {', '.join(GLASS_MODES)}, got {glass!r}", None, "glass"))
     if configuration_id is not None and not isinstance(configuration_id, str):
         entries.append(ExportEntry(C.OPTIONS_INVALID, REFUSED, "configuration_id must be a string", None, "configuration_id"))
+    if not isinstance(all_configurations, bool) or (
+        all_configurations and (format_id != ZEMAX_ZMX or configuration_id is not None or read_back is not True)
+    ):
+        entries.append(ExportEntry(C.OPTIONS_INVALID, REFUSED, "all_configurations must be boolean and requires ZMX "
+                                   "with read-back and no single configuration selected", field="all_configurations"))
     if entries:
         return PrescriptionExport(str(format_id), None, _report(str(format_id), None, entries, None, False, None))
     assert writer is not None
-    table, extracted = extract_surface_table(project, configuration_id=configuration_id, placed=format_id in (SURFACE_TABLE_JSON, AGF))
+    if all_configurations:
+        from .zmx_states import export_states
+
+        return export_states(project, glass, catalog)
+    placed = format_id in (SURFACE_TABLE_JSON, AGF) or (format_id == ZEMAX_ZMX and require_optical_match)
+    table, extracted = extract_surface_table(project, configuration_id=configuration_id, placed=placed)
     entries += [e for e in extracted if e.code not in writer.replaces]
     if table is None:
         return PrescriptionExport(format_id, None, _report(format_id, configuration_id, entries, None, False, None))
@@ -383,11 +422,11 @@ def export_prescription(project: Any, *, format: str = ZEMAX_ZMX, configuration_
         summary = check_agf(text, table, original, entries) if text is not None and read_back else None
         if any(e.status == REFUSED for e in entries):
             text = None
-        report = _report(format_id, configuration_id, entries, table, text is not None, summary)
+        report = _report(format_id, configuration_id, entries, table, text is not None, summary, original)
         return PrescriptionExport(format_id, text, {**report, "identity": identity}, table)
     if writer.read is None:  # the surface table itself: no catalog, no reader
         text, written = writer.write(table, glass, None, None)
-        report = _report(format_id, configuration_id, entries + written, table, True, None)
+        report = _report(format_id, configuration_id, entries + written, table, True, None, original)
         return PrescriptionExport(format_id, text, {**report, "identity": identity}, table)
     pinned = glass == "name" and any((m.source_edition or "").startswith(AGF_EDITION_PREFIX) for m in table.materials)
     if catalog is None and not pinned:
@@ -409,35 +448,26 @@ def export_prescription(project: Any, *, format: str = ZEMAX_ZMX, configuration_
     entries += written
     summary = None
     if text is not None and read_back:
-        check = _ReadBack(original, table, materials, configuration_id, writer)
+        check = _ReadBack(original, table, materials, configuration_id, writer, strict=require_optical_match)
         check.run(text)
         entries += check.entries
         summary = check.summary
         if "prescription_hash" in summary:
             summary["prescription_hash_equal"] = summary["prescription_hash"] == identity["prescription_hash"]
         if require_optical_match:
-            # Even in its own reader, a glass can have the same indices at the sampled wavelengths
-            # and a different dispersion law elsewhere. Also compare the entire prescription identity.
-            if summary.get("prescription_hash_equal") is False:
-                entries.append(ExportEntry(C.READBACK_DIFFERS, REFUSED,
-                                           "the reopened prescription differs in its optical data, material or coating definitions",
-                                           configuration_id or "prescription", "prescription_hash"))
-            # Rim semantics can differ in other programs. The engine reconstructs its native rim
-            # from the same clear and mechanical radii, verified in the read-back above.
-            allowed = {C.DESCRIPTION_CHANGED, C.EDGE_AS_OPAQUE_RIM, C.TARGETS_NOT_EXPORTED, C.COMPONENT_NOT_OPTICAL}
-            entries = [replace(e, status=REFUSED) if e.status == DEGRADED and e.code not in allowed else e for e in entries]
+            entries = _strict(entries, summary, configuration_id)
     elif text is not None:
         summary = {"reader": None, "independent": False, "opened": None,
                    "note": "read-back not run (read_back=False): the file is not checked against the reader"}
     if any(e.status == REFUSED for e in entries):
         text = None
-    report = _report(format_id, configuration_id, entries, table, text is not None, summary)
+    report = _report(format_id, configuration_id, entries, table, text is not None, summary, original)
     return PrescriptionExport(format_id, text, {**report, "identity": identity}, table)
 
 
 
 
-EXPORT_OPTION_KEYS = ("format", "configuration_id", "glass", "read_back", "require_optical_match")
+EXPORT_OPTION_KEYS = ("format", "configuration_id", "glass", "read_back", "require_optical_match", "all_configurations")
 
 
 def export_prescription_json(document: Any, options: Any = None, catalog: Catalog | CatalogSource | None = None) -> dict[str, Any]:
@@ -446,7 +476,7 @@ def export_prescription_json(document: Any, options: Any = None, catalog: Catalo
     {"code": "PRESCRIPTION_EXPORT_INVALID", "problems": [{"code", "message"}]}}`` for options that are not an object or
     name an unknown key. Options: ``format`` (one of ``WRITE_FORMATS``, ``zemax-zmx/1`` default, or a short name of
     ``FORMAT_ALIASES``), ``configuration_id``, ``glass`` (``name`` default, or ``model``), ``read_back`` (default true),
-    ``require_optical_match`` (default false)."""
+    ``require_optical_match`` and ``all_configurations`` (default false)."""
 
     from .export_report import PRESCRIPTION_EXPORT_INVALID
 
@@ -459,14 +489,15 @@ def export_prescription_json(document: Any, options: Any = None, catalog: Catalo
         if unknown:
             problems.append({"code": C.OPTIONS_INVALID.value, "message": f"unknown option(s) {', '.join(map(repr, unknown))}; "
                              f"options: {', '.join(EXPORT_OPTION_KEYS)}"})
-        for key in ("read_back", "require_optical_match"):
+        for key in ("read_back", "require_optical_match", "all_configurations"):
             if key in options and not isinstance(options[key], bool):
                 problems.append({"code": C.OPTIONS_INVALID.value, "message": f"{key} must be true or false"})
     if problems:
         return {"ok": False, "error": {"code": PRESCRIPTION_EXPORT_INVALID, "problems": problems}}
     result = export_prescription(document, format=options.get("format", ZEMAX_ZMX), configuration_id=options.get("configuration_id"),
                                  glass=options.get("glass", "name"), catalog=catalog, read_back=options.get("read_back", True),
-                                 require_optical_match=options.get("require_optical_match", False))
+                                 require_optical_match=options.get("require_optical_match", False),
+                                 all_configurations=options.get("all_configurations", False))
     return result.as_dict()
 
 

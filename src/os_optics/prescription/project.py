@@ -137,6 +137,35 @@ def _from_origin(a, b) -> float:
     return norm(tuple(p + nearest * w for p, w in zip(a, way)))
 
 
+def _source_losses(imported: PrescriptionImport) -> list[dict]:
+    """Keep import-time losses separate from the later export of an edited Project."""
+    losses = []
+    for surface in imported.prescription.surfaces:
+        if surface.comment:
+            losses.append({"code": "COMMENT_LOST", "where": surface.location.describe() or surface.label,
+                           "field": "comment", "detail": "The source surface comment is not editable in the Project."})
+    models = {m.model_id: m.model for m in imported.optical_models}
+    for member in imported.report["members"]:
+        if member["model_kind"] != "SURFACE_SEQUENCE":
+            continue
+        model = models[member["model_id"]]
+        for label, face in zip(member["surfaces"], model.surfaces):
+            if label not in SPACE_ENDS and label != face.surface_id:
+                losses.append({"code": "LABEL_RENUMBERED", "where": f"surface {label}", "field": "surface_id",
+                               "detail": f"The imported surface is {member['member_id']}/{face.surface_id}."})
+    for warning in imported.report["warnings"]:
+        code = warning["code"]
+        if not (code.endswith("_NOT_MODELLED") or code in {
+            "COMMENT_LOST", "DUMMY_SURFACE", "FROZEN_SURFACE_SOLVE", "GLASS_SUBSTITUTED", "GLASS_OUTSIDE_CATALOGUES",
+            "CONFIG_CELL_NOT_APPLIED", "PROFILE_EXTENT_AMBIGUOUS", "IMAGE_NOT_RECORDED", "FIELD_NOT_AIMED",
+        }):
+            continue
+        location = SourceLocation(**warning.get("location", {}))
+        losses.append({"code": code, "where": location.describe() or imported.prescription.source_format,
+                       "field": location.column or location.section or "prescription", "detail": warning["message"]})
+    return losses
+
+
 def _standalone(imported: PrescriptionImport) -> ProjectDocumentV2:
     rx = imported.prescription
     for glass in imported.report["glasses"]:
@@ -278,6 +307,8 @@ def _standalone(imported: PrescriptionImport) -> ProjectDocumentV2:
         "model_coatings": imported.model_coatings or None, "environment": imported.environment, "observations": observations,
         "system_aperture": aperture,
     }
+    if losses := _source_losses(imported):
+        payload["prescription_import_losses"] = losses
     project = ProjectDocumentV2.model_validate(payload)
     if rx.leaves_axis:
         follow_sequence(project, imported)
@@ -401,8 +432,8 @@ def read_prescription_project(path: str | Path, *, catalog: Catalog | CatalogSou
     closest glass of another maker stand in, reported as a cross-maker substitution.
 
     ``report``: a dict the reader fills with the import report of the active state -- every warning it raised (with its
-    source location), how each glass resolved, and the members. The Project keeps the ones that speak about the
-    elements; the rest, such as the read-out dispensations, are only here.
+    source location), how each glass resolved, and the members. The Project keeps located conversion losses in
+    ``prescription_import_losses``. Keep this report for other warnings and the complete material resolution.
 
     ``require_full_rims=True`` refuses a mechanical outline the native surface sequence cannot preserve and
     ambiguous ZMX profile extents. Otherwise the report locates each affected surface with
@@ -425,7 +456,12 @@ def read_prescription_project(path: str | Path, *, catalog: Catalog | CatalogSou
         catalog = load_public_catalog
     # All configurations of this file resolve against the same lazily loaded release and name index.
     materials = _Catalog(catalog, "catalog")
-    text = _text(path)
+    return _read_project_text(_text(path), extension, materials, unknown_glass, require_full_rims, report)
+
+
+def _read_project_text(text, extension, materials, unknown_glass, require_full_rims=False, report=None):
+    """Same configuration expansion, lowering and validation for a file and for export read-back."""
+    reader = _READERS[extension]
     aperture_locations: dict[int, SourceLocation] = {}
     notes: list[tuple[str, str, SourceLocation]] = []
     active, texts = (configuration_states(text, aperture_locations=aperture_locations, notes=notes)
@@ -454,4 +490,18 @@ def read_prescription_project(path: str | Path, *, catalog: Catalog | CatalogSou
     if len(states) == 1:
         return base
     configurations = [_configuration(base, state, imported, n) for n, (state, imported) in enumerate(states, 1)]
-    return ProjectDocumentV2.model_validate({**base.payload(), "configurations": configurations})
+    payload = {**base.payload(), "configurations": configurations}
+    # Keep warnings unique to non-active configurations, too. Shared file records need only one entry.
+    by_loss = {}
+    for n, (state, _) in enumerate(states, 1):
+        for loss in state.prescription_import_losses or ():
+            by_loss.setdefault(loss, set()).add(n)
+    losses = []
+    for loss, numbers in by_loss.items():
+        item = loss.model_dump()
+        if len(numbers) != len(states):
+            item["where"] = f"configurations {', '.join(map(str, sorted(numbers)))}, {loss.where}"
+        losses.append(item)
+    if losses:
+        payload["prescription_import_losses"] = losses
+    return ProjectDocumentV2.model_validate(payload)
