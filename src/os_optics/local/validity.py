@@ -127,8 +127,8 @@ beam along its chief ray: one power, one Gaussian beam, the surfaces the chief r
   ``LOSSLESS_COATING`` model completes with 1 minus the specified value), the reflectance from behind is 1 minus that
   transmittance, i.e. the published reflectance (Stokes relations), so the reflected branch uses it too. A coating
   that absorbs does not determine its reflectance from behind: only that reflected branch is outside the evidence, and
-  the issue names it. A beam combiner meets its element from both sides, so the remedy never asks to turn an element
-  a chief ray also meets on its coated face. A reflector's back is not a transmitting face: the Engine blocks it
+  the issue names it and records whether a chief ray also meets its coated face from the front.
+  A reflector's back is not a transmitting face: the Engine blocks it
   (below).
 
 Issues are aggregated per element, surface and code, listing the offending values. A beam whose chief ray misses an
@@ -161,8 +161,8 @@ the metrics it was validated for) travels with its Engine interaction (``Tabulat
 checks it itself and reports every use outside it as an ``OUT_OF_MODEL_SCOPE`` issue of the run
 (``MODEL_WAVELENGTH_OUTSIDE_BAND``, ``MODEL_FIELD_ANGLE_EXCEEDED``, ``MODEL_BEAM_SIZE_EXCEEDED``,
 ``MODEL_POLARIZATION_NOT_VALIDATED``: one per path, surface and code, naming the path in its ``path_id``) or target
-(``METRIC_NOT_VALIDATED_FOR_ELEMENT``). Each such run issue is also listed here (``TABULATED_DOMAIN_CODES``, in the
-Engine's words) with what it affects: from the path's first crossing of the lens surface (for the field angle, the first
+(``METRIC_NOT_VALIDATED_FOR_ELEMENT``). Each such run issue is also listed here (``TABULATED_DOMAIN_CODES``, with the
+Engine's facts per path) with what it affects: from the path's first crossing of the lens surface (for the field angle, the first
 crossing beyond the validated angle), the observations, targets and elements that light and the beams branched from it
 behind that point reach, as for the issues above. The run does not record a beam's size or polarization per crossing, so
 for ``MODEL_BEAM_SIZE_EXCEEDED`` and ``MODEL_POLARIZATION_NOT_VALIDATED`` on a path that crosses the lens more than once
@@ -182,7 +182,7 @@ from __future__ import annotations
 
 import math
 from collections.abc import Callable, Iterable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from decimal import Decimal
 
 import numpy as np
@@ -386,11 +386,16 @@ class ModelScopeIssue:
     #: finding when it selects one of them.
     affected_element_beams: tuple[tuple[str, str | None, float | None], ...] = ()
 
+    #: Aggregated per code in the run listing (see errors.issue_facts.MODEL_SCOPE_FACTS).
+    numerical_context: dict = field(default_factory=dict)
+
     def as_dict(self) -> dict:
         data = {"instance_id": self.instance_id, "code": self.code, "message": self.message,
                 "affected_observation_ids": list(self.affected_observation_ids),
                 "affected_target_ids": list(self.affected_target_ids),
                 "affected_element_ids": list(self.affected_element_ids)}
+        if self.numerical_context:
+            data["numerical_context"] = self.numerical_context
         if self.surface_id is not None:
             data["surface_id"] = self.surface_id
         if self.member_id is not None:
@@ -584,26 +589,12 @@ def angle_tolerance_deg(element: CompiledElement, envelope: SurfaceEnvelope) -> 
     return coating_angle_tolerance_deg(envelope.coating, envelope.valid_aoi_deg, element.design_point)
 
 
-def _nm(values) -> str:
-    return ", ".join(f"{v!r} nm" for v in sorted(values))
-
-
-def _deg(values) -> str:
-    return ", ".join(f"{v:.6g} deg" for v in sorted(values))
-
-
 def _band_text(low: str, high: str, tolerance: Decimal) -> str:
     """A published band in words; a single wavelength matched within a tolerance says so."""
 
     if Decimal(low) != Decimal(high) or tolerance == 0:
         return f"{low}-{high} nm"
     return f"{low} nm (a single design wavelength, matched within +-{float(tolerance * PERCENT):g} %)"
-
-
-def _beams(values) -> str:
-    """Offending beams ``(path_id, wavelength_nm, ...)``, one per path, in path order."""
-
-    return ", ".join(f"{path_id} ({wavelength!r} nm)" for path_id, wavelength, *_ in sorted(values))
 
 
 class _Collector:
@@ -816,77 +807,81 @@ def _incident_medium(envelope: SurfaceEnvelope | None) -> bool:
     return coating is not None and coating.aoi_reference is CoatingAoiReference.INCIDENT_MEDIUM
 
 
-def _message(element: CompiledElement, envelope: SurfaceEnvelope | None, code: str, values: set) -> str:
-    """The issue in words: the element by its instance id and product name (its SKU is in the run's simulated_parts), a
-    declared model by its name (a compound unit's member by its member id too)."""
+_MESSAGES = {
+    MODEL_WAVELENGTH_OUTSIDE_BAND: "The light falls outside the model's validated wavelengths.",
+    COATING_WAVELENGTH_OUTSIDE_BANDS: "The coating has no stated response at the incident wavelength.",
+    COATING_AOI_OUTSIDE_RANGE: "The angle of incidence is outside the coating's stated range.",
+    ELEMENT_AOI_OUTSIDE_RANGE: "The angle of incidence is outside the element's stated range.",
+    MATERIAL_DATA_OUTSIDE_RANGE: "The wavelength is outside the material's stated dispersion data.",
+    COATING_DATA_OUTSIDE_RANGE: "The wavelength is outside the coating data, so downstream powers and phases are estimates.",
+    BEAM_PARTIALLY_INTERCEPTED: "Some pupil rays meet the element while the chief ray misses it, so the chief ray alone cannot determine transmission.",
+    RAY_LEFT_ELEMENT_THROUGH_EDGE: "Light leaves the element through an edge or an untraced face.",
+    RAY_CROSSES_ELEMENT_BODY: "The trace treats light crossing the element through untraced faces as travelling in air.",
+    ELEMENT_MET_FROM_BEHIND: "The absorbing coating's reflectance is unknown for light incident from behind.",
+    MODEL_FIELD_ANGLE_EXCEEDED: "The field angle exceeds the model's validated limit.",
+    MODEL_BEAM_SIZE_EXCEEDED: "The arriving beam has no verified size within the model's validated range.",
+    MODEL_POLARIZATION_NOT_VALIDATED: "The model has no validation for the incident polarization.",
+    SAMPLE_OUTSIDE_THIN_LIMIT: "The sample exceeds the thin-sample limit for its emission process.",
+}
 
+
+def _ray_facts(origin: str | tuple, wavelength_nm: float) -> dict:
+    """Either a traced path or an aggregate of sampled rays from the same line and scattering surface."""
+
+    if isinstance(origin, str):
+        return {"path_id": origin, "wavelength_nm": wavelength_nm}
+    source, index, count, scatter = origin
+    return {"source_id": source, "spectral_index": index, "ray_count": count, "scatter_surface_id": scatter, "wavelength_nm": wavelength_nm}
+
+
+def _numerical_context(element: CompiledElement, envelope: SurfaceEnvelope | None, code: str, values: set, result: ValidationResult) -> dict:
+    """Preserve every offending value, including multiple violations at one surface and on one path."""
+
+    facts: dict = {"model_label": element.label}
     if code in TABULATED_DOMAIN_CODES and envelope is not None and envelope.traced in ENGINE_CHECKED_DOMAINS:
-        # the Engine's own words, one sentence per distinct finding, in path order (values: (path_id, wavelength_nm, message))
-        sentences = dict.fromkeys(message if message.endswith(".") else f"{message}." for *_, message in sorted(values))
-        return " ".join(sentences)
-    member = f" member {element.member_id}" if element.member_id is not None else ""
-    sku = f"{element.instance_id}{member} ({element.label})"
-    catalog = element.identity.is_catalog
-    published = "published model" if catalog else "model"
-    band = element.valid_band_nm
-    band_text = f"{band.min_nm}-{band.max_nm} nm" if band is not None else "every wavelength"
-    surface = f"surface {envelope.surface_id}" if envelope is not None else "the element"
-    if code == MODEL_WAVELENGTH_OUTSIDE_BAND:
-        remedy = "or a product whose band covers it." if catalog else "or a model whose band covers it."
-        return (f"{_nm(values)} light interacts with {sku}, whose {published} is characterized for "
-                f"{_band_text(band.min_nm, band.max_nm, wavelength_tolerance(element))} only. Use a source wavelength inside that band, "  # type: ignore[union-attr]
-                f"{remedy}")
-    if code == COATING_WAVELENGTH_OUTSIDE_BANDS:
-        coating = envelope.coating  # type: ignore[union-attr]
-        table = coating.spectrum or coating.angular_spectrum  # type: ignore[union-attr]
+        facts["paths"] = [{"path_id": path, "wavelength_nm": wavelength, "numerical_context": result.issues[index].numerical_context}
+                          for path, wavelength, index in sorted(values)]
+        if code != MODEL_WAVELENGTH_OUTSIDE_BAND:
+            return facts
+        values = {wavelength for _, wavelength, _ in values}
+    if code in (MODEL_WAVELENGTH_OUTSIDE_BAND, MATERIAL_DATA_OUTSIDE_RANGE, COATING_DATA_OUTSIDE_RANGE):
+        band = element.valid_band_nm
+        facts.update(wavelengths_nm=sorted(values), model_band_nm=[float(band.min_nm), float(band.max_nm)] if band else None)
+        if code == MODEL_WAVELENGTH_OUTSIDE_BAND:
+            facts.setdefault("paths", [])
+            single = band and Decimal(band.min_nm) == Decimal(band.max_nm)
+            facts["tolerance_rel"] = float(wavelength_tolerance(element)) if single and not facts["paths"] else None
+    elif code == COATING_WAVELENGTH_OUTSIDE_BANDS:
+        assert envelope is not None and envelope.coating is not None
+        coating = envelope.coating
+        table = coating.spectrum or coating.angular_spectrum
         if table is not None:
-            low, high = table.wavelength_nm[0], table.wavelength_nm[-1]
-            kind = "spectrum" if coating.spectrum is not None else "angle-resolved table"  # type: ignore[union-attr]
-            return (f"{_nm(values)} light meets the coating of {sku} {surface}, whose {kind} is {'published' if catalog else 'stated'} for "
-                    f"{low}-{high} nm only; beyond it its reflectance / transmittance are not known. Use a wavelength inside that range, "
-                    f"or {'a product whose coating covers it' if catalog else 'a coating that covers it'}.")
-        tolerance = wavelength_tolerance(element, coating)  # type: ignore[arg-type]
-        bands = ", ".join(_band_text(b.min_nm, b.max_nm, tolerance) for b in coating.bands or ())  # type: ignore[union-attr]
-        return (f"{_nm(values)} light meets the coating of {sku} {surface}, which is {'published' if catalog else 'stated'} for {bands} only; between or "
-                f"beyond these bands (e.g. a filter's transition edge) its reflectance / transmittance are not known. Use a wavelength inside a "
-                f"band, or {'a product whose coating covers it' if catalog else 'a coating that covers it'}.")
-    if code in (COATING_AOI_OUTSIDE_RANGE, ELEMENT_AOI_OUTSIDE_RANGE):
-        angles = envelope.valid_aoi_deg  # type: ignore[union-attr]
-        what = f"the coating of {sku} {surface}" if envelope.coating is not None else sku  # type: ignore[union-attr]
-        reading = "angle of incidence in the medium the light arrives from" if _incident_medium(envelope) else "equivalent angle of incidence in air"
-        tolerance = angle_tolerance_deg(element, envelope)  # type: ignore[arg-type]
-        accepted = f" (a single design angle, matched within +-{tolerance:g} deg)" if tolerance else ""
-        return (f"the chief ray meets {what} at {_deg(values)} ({reading}); the {published} is characterized "
-                f"for {angles.min_deg}-{angles.max_deg} deg{accepted}. Turn the element so the chief ray's angle of incidence is within "  # type: ignore[union-attr]
-                f"that range.")
-    if code == MATERIAL_DATA_OUTSIDE_RANGE:
-        return (f"{_nm(values)} light at {sku} {surface} is outside the {'published ' if catalog else ''}dispersion data of the "
-                f"element's material (model band {band_text}). Use a wavelength inside the model's band.")
-    if code == COATING_DATA_OUTSIDE_RANGE:
-        return (f"{_nm(values)} light meets {sku} {surface} outside the Engine's coating range (model band {band_text}): the coating's "
-                f"reflectance, transmittance and phases are not stated there, so powers and phases behind this surface are estimates. "
-                f"Use a wavelength inside the model's band.")
-    if code == BEAM_PARTIALLY_INTERCEPTED:
-        rays = ", ".join(f"{count} of {total} pupil rays of beam {path_id} ({wavelength!r} nm)" for path_id, wavelength, count, total in sorted(values))
-        return (f"{rays} meet {sku} {surface} while the beam's chief ray does not: part of the beam falls on this element, but the Engine "
-                f"follows each beam along its chief ray only, so the power and Gaussian beam downstream are those of an unobstructed beam. "
-                f"Move the element or the beam so the beam passes the element completely or clears it.")
-    if code == RAY_LEFT_ELEMENT_THROUGH_EDGE:
-        ends = ", ".join(f"beam {path_id} ({wavelength!r} nm) {end}" for path_id, wavelength, end in sorted(values))
-        return (f"light that entered {sku} through {surface} leaves it through its edge or a face that is not a traced surface, which the "
-                f"{published} does not describe: {ends} while still inside the element's medium. Tilt or move the element so the beam "
-                f"leaves through its surfaces.")
-    if code == ELEMENT_MET_FROM_BEHIND:
-        wavelengths = _nm({wavelength for _, wavelength, _ in values})
-        lossless = "a product whose coating" if catalog else "a coating that"
-        remedy = (f"Use {lossless} is lossless at this wavelength." if any(met_from_front for *_, met_from_front in values) else
-                  f"Turn the element so this beam meets the coated face first, or use {lossless} is lossless at this wavelength.")
-        return (f"{_beams(values)} is reflected by {sku} at {surface} from behind its coated face: the {'published ' if catalog else ''}coating is not lossless at "
-                f"{wavelengths} (reflectance + transmittance < 1), so its reflectance for light from behind is not determined (its transmittance "
-                f"is the same from both sides). {remedy}")
-    return (f"{_beams(values)} crosses the body of {sku} through its edge or a face that is not a traced surface, without meeting one "
-            f"of its surfaces; the Engine traces it in air. Move the element or the beam so the beam passes through the element's surfaces "
-            f"or clears it.")
+            bands = [[float(table.wavelength_nm[0]), float(table.wavelength_nm[-1])]]
+            kind = "SPECTRUM" if coating.spectrum is not None else "ANGULAR_SPECTRUM"
+        else:
+            bands = [[float(b.min_nm), float(b.max_nm)] for b in coating.bands or ()]
+            kind = "BANDS"
+        facts.update(wavelengths_nm=sorted(values), bands_nm=bands, data_kind=kind,
+                     tolerance_rel=float(wavelength_tolerance(element, coating)) if table is None and any(a == b for a, b in bands) else None)
+    elif code in (COATING_AOI_OUTSIDE_RANGE, ELEMENT_AOI_OUTSIDE_RANGE):
+        assert envelope is not None and envelope.valid_aoi_deg is not None
+        angles = envelope.valid_aoi_deg
+        angular_table = envelope.coating.angular_spectrum if envelope.coating else None
+        reference = CoatingAoiReference.INCIDENT_MEDIUM if _incident_medium(envelope) else CoatingAoiReference.AIR_EQUIVALENT
+        facts.update(angles_deg=sorted(values), valid_aoi_deg=[float(angles.min_deg), float(angles.max_deg)], aoi_reference=reference.value,
+                     tolerance_deg=angle_tolerance_deg(element, envelope),
+                     table_aoi_deg=list(map(float, angular_table.aoi_span_deg)) if angular_table else None)
+    elif code == BEAM_PARTIALLY_INTERCEPTED:
+        facts["paths"] = [dict(_ray_facts(path, wave), intercepted_pupil_rays=count, pupil_ray_count=total)
+                          for path, wave, count, total in sorted(values)]
+    elif code == ELEMENT_MET_FROM_BEHIND:
+        facts["paths"] = [dict(_ray_facts(path, wave), also_met_from_front=front) for path, wave, front in sorted(values)]
+    elif code == RAY_LEFT_ELEMENT_THROUGH_EDGE:
+        facts["paths"] = [dict(_ray_facts(origin, wave), end_surface_id=end, crossed_observation_surfaces=list(crossed) if crossed is not None else None)
+                          for origin, wave, end, crossed in sorted(values, key=repr)]
+    elif code == RAY_CROSSES_ELEMENT_BODY:
+        facts["paths"] = [_ray_facts(origin, wave) for origin, wave in sorted(values, key=repr)]
+    return facts
 
 
 #: ``details.design_point.quantity`` of a finding at a single design point.
@@ -1065,7 +1060,7 @@ def _observed(code: str, value: object) -> float | None:
     if code == BEAM_PARTIALLY_INTERCEPTED:
         return float(value[2])  # type: ignore[index]
     if VALIDITY_PARAMETERS.get(code) == WAVELENGTH_NM and isinstance(value, tuple) and isinstance(value[1], (int, float)):
-        return float(value[1])  # (a tabulated lens's or Faraday rotator's issue: (path, wavelength, message))
+        return float(value[1])  # (a tabulated lens's or Faraday rotator's issue: (path, wavelength, issue index))
     return None
 
 
@@ -1421,7 +1416,7 @@ def _check_edges(found: _Collector, paths, owners: dict[str, tuple[CompiledEleme
         entered = path.branch_surface_id
         distance = found.start_length(path)
         entered_distance = distance
-        sampled: list[str] = []  # observation planes the run through the medium crossed so far (named in the message)
+        sampled: list[str] = []  # observation planes the run through the medium crossed so far
         segments = path.segments
         for k, segment in enumerate(segments):
             distance += segment.length_mm or 0.0
@@ -1441,11 +1436,9 @@ def _check_edges(found: _Collector, paths, owners: dict[str, tuple[CompiledEleme
             element, envelope, ends = owner
             if segment.end_surface_id is not None and segment.end_surface_id in ends:
                 continue
-            end = "leaves the scene" if segment.end_surface_id is None else f"reaches {segment.end_surface_id}"
-            if crossed:
-                end = f"reaches {', '.join(crossed)}, then {end}"
             found.after(path.path_id, medium_start_distance)
-            found.add(element, envelope.surface_id, RAY_LEFT_ELEMENT_THROUGH_EDGE, (path.path_id, path.wavelength_nm, end))
+            found.add(element, envelope.surface_id, RAY_LEFT_ELEMENT_THROUGH_EDGE,
+                      (path.path_id, path.wavelength_nm, segment.end_surface_id, tuple(crossed)))
 
 
 def body_pose(element: CompiledElement, poses: dict[str, Pose]) -> Pose | None:
@@ -1579,16 +1572,15 @@ def _check_runs(found: _Collector, scope: SampledScope, key: tuple[str, int], wa
     """The edge and body checks of the rays of one sampled line (those scattered at the surface ``scattered_at``), but for the element
     ``left_out``."""
 
-    def rays(number: int) -> str:
-        return f"{number} rays of {key[0]}#{key[1]}" + (f" scattered at {scattered_at}" if scattered_at is not None else "")
+    def rays(number: int) -> tuple:
+        return (*key, number, scattered_at)
 
     for (entered, ended, source_id, j, medium), count in scope.exits.items():
         owner = _medium_owner(owners, joined, entered, medium) if (source_id, j) == key else None
         if owner is None or owner[0].instance_id == left_out or (ended is not None and ended in owner[2]):
             continue
-        end = "leave the scene" if ended is None else f"reach {ended}"
         _reach_of_rays(found, scope, key, wavelength_nm, scope.exit_behind.get((entered, ended, source_id, j, medium), 0), owners)
-        found.add(owner[0], owner[1].surface_id, RAY_LEFT_ELEMENT_THROUGH_EDGE, (rays(count), wavelength_nm, end))
+        found.add(owner[0], owner[1].surface_id, RAY_LEFT_ELEMENT_THROUGH_EDGE, (rays(count), wavelength_nm, ended, None))
     media = sorted(ENGINE_SURROUNDINGS)
     flat = [end for medium in media for end in scope.segments.get((*key, medium), ())]
     behind = [reached for medium in media for reached in scope.segment_behind.get((*key, medium), ())]  # (none for an analysis's own rays)
@@ -1733,7 +1725,7 @@ def _check_tabulated_domains(found: _Collector, result: ValidationResult, owners
     crossing it judged."""
 
     paths = {p.path_id: p for p in result.paths}
-    for issue in result.issues:
+    for index, issue in enumerate(result.issues):
         location = issue.location or ""
         if issue.code.value not in TABULATED_DOMAIN_CODES or issue.status.value != "OUT_OF_MODEL_SCOPE" or not location.startswith("surface:"):
             continue
@@ -1747,7 +1739,7 @@ def _check_tabulated_domains(found: _Collector, result: ValidationResult, owners
             s.end_surface_id == surface_id and s.end_event in ENGINE_CHECKED_EVENTS for s in p.segments)]
         for p in crossing:
             found.after(p.path_id, _tabulated_crossing(found, p, surface_id, issue))
-            found.add(owner[0], owner[1].surface_id, issue.code.value, (p.path_id, p.wavelength_nm, issue.message))
+            found.add(owner[0], owner[1].surface_id, issue.code.value, (p.path_id, p.wavelength_nm, index))
 
 
 def _check_held_data(found: _Collector, result: ValidationResult, owners) -> None:
@@ -1941,8 +1933,9 @@ def element_scope_issues(result: ValidationResult, elements: tuple[CompiledEleme
                                     if finding_applies(code, t.metric)
                                     and reads.reads(t, found.arrivals.get(key, set()), found.lines.get(key, set()),
                                                     found.device_beams.get(key, set()))))
-            issues.append(ModelScopeIssue(element.instance_id, code, _message(element, envelope, code, found.values[key]), surface_id,
+            issues.append(ModelScopeIssue(element.instance_id, code, _MESSAGES[code], surface_id,
                                           element.member_id, observations, affected, tuple(sorted(found.devices.get(key, ()))),
+                                          numerical_context=_numerical_context(element, envelope, code, found.values[key], result),
                                           details=design_point_facts(element, envelope, code, found.values[key]),
                                           affected_arrivals=tuple(sorted(found.arrivals.get(key, ()))),
                                           affected_sampled_lines=tuple(sorted(found.lines.get(key, ()))),
@@ -2010,7 +2003,9 @@ def model_scope_issues(lowered: LoweredProject, result: ValidationResult, ray_pa
         targets = tuple(sorted(t.target_id for t in project.targets if finding_applies(SAMPLE_OUTSIDE_THIN_LIMIT, t.metric)
                                and reads.reads(t, set(), lines, set())))
         issues += (ModelScopeIssue(component.instance_id, SAMPLE_OUTSIDE_THIN_LIMIT,
-                                   f"Sample {component.instance_id} exceeds its {emission.process} thin-sample limit.",
+                                   _MESSAGES[SAMPLE_OUTSIDE_THIN_LIMIT],
+                                   numerical_context={"process": emission.process,
+                                                      "checks": [check.model_dump(mode="json") for check in emission.validity]},
                                    affected_observation_ids=tuple(sorted({line[0] for line in lines})),
                                    affected_target_ids=targets, affected_sampled_lines=tuple(sorted(lines)),
                                    validity=emission.validity),)

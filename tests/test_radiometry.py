@@ -472,3 +472,18 @@ def test_curved_entrance_uses_incident_projected_area(geometry):
                          samples_per_stratum=32768, seed=24)
     expected = quad(lambda r: 2 * r * _disk(2, r, 7/3), 0, 1)[0]
     assert _value(doc["axis_acceptance"]) == pytest.approx(expected, rel=0.025)
+
+
+def test_radiometry_per_call_work_limits():
+    request = _request()
+    with pytest.raises(RadiometryError):
+        _point(request, quadrature_order=65)
+    measured = _point(request, quadrature_order=65, work_limits={"quadrature_order": 65})
+    assert measured["sampling"]["quadrature_order"] == measured["sampling"]["work_limits"]["quadrature_order"] == 65
+    forward = dict(annuli_mm=[(0, 1)], spectrum=[(550, 1)], samples_per_stratum=64, pilot_samples_per_stratum=8192)
+    with pytest.raises(RadiometryError):
+        forward_annuli(request, "image", **forward)
+    doc = forward_annuli(request, "image", **forward, work_limits={"pilot_samples_per_stratum": 8192})
+    assert doc["sampling"]["pilot_samples_per_stratum"] == 8192
+    with pytest.raises(RadiometryError):
+        forward_annuli(request, "image", **{**forward, "samples_per_stratum": 2**31}, work_limits={"samples_per_stratum": 2**31})

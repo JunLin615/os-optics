@@ -154,7 +154,7 @@ simulated again):
   codes, the run's outcome, the counts per status and per assessment, the model-scope issues and the run identity), ``monitors``, ``monitor`` (``monitor``), ``paths`` (``path``), ``power_budget``, ``rays`` (``monitor``,
   ``path``, ``crossing_index``, ``offset``, ``limit``: a page of the rows, ``total`` counts them all), ``wavefront``
   (``monitor``, ``path``, ``crossing_index``, ``reference``, ``center``, ``min_rays``), ``irradiance`` (``monitor``,
-  ``wavelength_nm``, ``half_extent_mm``, ``samples``, ``source_id``, ``center_uv_mm``, ``roi``), ``sampled_light`` (``monitor``),
+  ``wavelength_nm``, ``half_extent_mm``, ``samples``, ``work_limits``, ``source_id``, ``center_uv_mm``, ``roi``), ``sampled_light`` (``monitor``),
   ``superpositions`` (``monitor``), ``handoff`` (``monitor``, ``path``,
   ``crossing_index``, ``element``: the beams at the plane in its (u, v, n) frame with the TEM00 field-construction convention
   and an element's clear apertures there), ``exposures`` (``element``: the per-surface beam exposure and power-rating
@@ -382,6 +382,7 @@ from ..results.detector import detector_response as _detector_response
 from ..results.basis import dump_with_bases, row_bases, scoped_observation
 from ..results.model import RunProjectRefused, sampled_summary
 from ..contracts.focal_field import FocalFieldRequestV1
+from ..contracts.result_limits import RESULT_LIMIT_SCHEMAS, CavityWorkLimits
 from ..contracts.modulator_field import ModulatorFieldRequestV1
 from ..contracts.imaging import ImagingRequestV1
 from ..contracts.cold_stop import ColdStopRequestV1
@@ -408,7 +409,6 @@ from ..evaluation.plan import (
 )
 from ..validation.ray_paths import RAY_DATA_LEVELS
 from ..validation.scope import CAVITY_METRIC_UNITS, CAVITY_METRICS
-from .cavity_build_up import MAX_MODE_ORDER, MAX_SCAN_POINTS
 from .artifacts import (
     MANIFEST_FILE,
     RUN_FILES,
@@ -489,6 +489,7 @@ PROJECT_FEATURES = ("design_intent", "material_budget_selections", "compute_budg
 #: The ``json_schema`` kind of the linear optical network export.
 NETWORK_SCHEMA_KIND = "linear-optical-network"
 SCHEMA_MODELS = {
+    **RESULT_LIMIT_SCHEMAS,
     "project": ProjectDocumentV2,
     "local-validation": LocalValidationRecordV1,
     "catalog": PublicOpticalCatalogV2,
@@ -597,7 +598,6 @@ def catalog_status() -> dict[str, Any]:
     return {"ok": True, **catalog_resolution_status()}
 
 
-@api_method("runtime")
 def _analysis_work_limits() -> dict[str, Any]:
     """Request count defaults and their scaling, from the same models as the JSON schemas."""
     from .._vendor.shared_contracts.common.work_limits import WorkLimits
@@ -605,15 +605,14 @@ def _analysis_work_limits() -> dict[str, Any]:
     limits = {}
     for kind, model in SCHEMA_MODELS.items():
         option = model.model_fields.get("work_limits")
-        if option is None:
-            continue
-        for cls in get_args(option.annotation):
+        for cls in get_args(option.annotation) if option else (model,):
             if isinstance(cls, type) and issubclass(cls, WorkLimits):
                 limits[kind] = {name: {"default": field.default, "meaning": field.description, **field.json_schema_extra}
                                 for name, field in cls.model_fields.items()}
     return limits
 
 
+@api_method("runtime")
 def capabilities() -> dict[str, Any]:
     """What this runtime is and what it can do: identities, its methods (``json_api_methods``: per method its category,
     parameters, required parameters, the parameter taking a ``{file name: bytes}`` map (``file_map``) or raw bytes
@@ -746,7 +745,9 @@ def capabilities() -> dict[str, Any]:
         "cavity_analysis": {"call": API_METHODS["cavity_analysis"].signature(), "analysis": "CAVITY", "result_schema_kind": "analysis-result",
                             "cavities": ["LINEAR"], "transverse_modes": ["TEM00", "HG_EVEN_ORDERS_OF_A_COAXIAL_BEAM"],
                             "run_query": "run_results(files, {'kind': 'cavity', 'request'})",
-                            "injection": {"beams": ["EIGENMODE", "INPUT_BEAM", "SOURCE"], "max_mode_order": MAX_MODE_ORDER, "max_scan_points": MAX_SCAN_POINTS,
+                            "work_limits_schema_kind": "cavity-work-limits",
+                            "injection": {"beams": ["EIGENMODE", "INPUT_BEAM", "SOURCE"], "max_mode_order": CavityWorkLimits().mode_order_max,
+                                          "max_scan_points": CavityWorkLimits().scan_points,
                                           "quantities": ["injected_power_W", "circulating_power_W", "transmitted_power_W", "reflected_power_W",
                                                          "lost_power_W", "power_build_up", "transmission", "reflection", "resonant_power_build_up",
                                                          "resonant_transmission", "resonant_reflection", "impedance_matching_reflectance",
@@ -2638,13 +2639,13 @@ RESULT_QUERIES = ("describe", "targets", "monitors", "monitor", "paths", "power_
                   "superpositions", "handoff", "exposures", "grating_orders", "nonlinear", "imaging", "through_focus_imaging", "radiometry", "sensor_imaging", "ghosts", "field", "cavity", "columns", "export",
                   "detection", "sample_emission", "readings", "modulator")
 # Query fields each result query accepts (besides "kind" and "verify").
-EXPORT_FILTERS = ("monitor", "path", "crossing_index", "reference", "center", "min_rays", "wavelength_nm", "half_extent_mm", "samples",
+EXPORT_FILTERS = ("monitor", "path", "crossing_index", "reference", "center", "min_rays", "wavelength_nm", "half_extent_mm", "samples", "work_limits",
                   "element", "source_id", "center_uv_mm", "roi", "max_untraced_fraction")
 RESULT_QUERY_FIELDS = {
     "describe": (), "targets": (), "monitors": (), "monitor": ("monitor",), "paths": ("path",), "power_budget": (),
     "rays": ("monitor", "path", "crossing_index", "offset", "limit"),
     "wavefront": ("monitor", "path", "crossing_index", "reference", "center", "min_rays"),
-    "irradiance": ("monitor", "wavelength_nm", "half_extent_mm", "samples", "source_id", "center_uv_mm", "roi", "max_untraced_fraction"),
+    "irradiance": ("monitor", "wavelength_nm", "half_extent_mm", "samples", "work_limits", "source_id", "center_uv_mm", "roi", "max_untraced_fraction"),
     "sampled_light": ("monitor",), "superpositions": ("monitor",),
     "handoff": ("monitor", "path", "crossing_index", "element"), "exposures": ("element",), "grating_orders": ("element",),
     "nonlinear": ("element",), "imaging": ("monitor", "request"), "through_focus_imaging": ("monitor", "request"), "radiometry": ("monitor", "request"),
@@ -2678,7 +2679,7 @@ def _query_value_problem(query: dict[str, Any]) -> str | None:
             return f"{name} is a string, got {value!r}"
         if name in _NUMBER_FIELDS and not _is_number(value):
             return f"{name} is a number, got {value!r}"
-        if name in ("roi", "request") and not isinstance(value, dict):
+        if name in ("roi", "request", "work_limits") and not isinstance(value, dict):
             return f"{name} is a JSON object, got {value!r}"
         if name == "center_uv_mm" and not (isinstance(value, (list, tuple)) and len(value) == 2 and all(map(_is_number, value))):
             return f"center_uv_mm is [u, v] in mm, got {value!r}"
@@ -2730,7 +2731,7 @@ def _run_query(results: Any, kind: str, query: dict[str, Any]) -> Any:
         options = {k: get(k) for k in ("crossing_index", "reference", "center", "min_rays") if get(k) is not None}
         return results.wavefront(get("monitor"), get("path"), **options)
     if kind == "irradiance":
-        options = {k: get(k) for k in ("wavelength_nm", "half_extent_mm", "samples", "source_id", "center_uv_mm", "roi") if get(k) is not None}
+        options = {k: get(k) for k in ("wavelength_nm", "half_extent_mm", "samples", "work_limits", "source_id", "center_uv_mm", "roi") if get(k) is not None}
         if "max_untraced_fraction" in query:  # (stated null: no limit; not stated: the default)
             options["max_untraced_fraction"] = query["max_untraced_fraction"]
         return results.irradiance_map(get("monitor"), **options)
@@ -3227,7 +3228,10 @@ def focal_field(request: Any, handoff: Any = None) -> dict[str, Any]:
     try:
         doc = _focal_field(request, handoff)
     except FocalFieldError as exc:
-        return _drawing_error(exc.code, exc.message)
+        reply = _drawing_error(exc.code, exc.message)
+        if exc.context:
+            reply["error"]["problems"][0]["context"] = exc.context
+        return reply
     return {"ok": True, **doc.model_dump(mode="json", by_alias=True)}
 
 

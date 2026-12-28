@@ -396,7 +396,7 @@ def ghosts(results: Any, monitor: str, request: Any, *, catalog: Any = None) -> 
     beam_sources = _beam_sources(results)
     wanted = list(parsed.fields) if parsed.fields is not None else sorted(beam_sources)
     if not wanted:
-        raise GhostError(GHOSTS_INVALID, "default ghost fields require a beam source in the run. Extended emitters have no beam paths.")
+        raise GhostError(GHOSTS_INVALID, "Default ghost fields require a beam source because extended emitters have no beam paths.")
     refused = [source for source in wanted if source not in beam_sources]
     traced = {source for source in wanted if source in beam_sources}
     settings = {"request": settings_request(parsed, SELECTION_DEFAULTS), "monitor": monitor, "random_seed": None,

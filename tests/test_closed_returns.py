@@ -61,6 +61,7 @@ def test_faint_ring_withholds_unsupported_bound_and_names_its_cause(corners):
     assert context["closed_return_gain"] == pytest.approx(math.sqrt((1 - 1e-12) * (1 - 1e-6) ** (corners - 1)), rel=1e-12)
     # No step inside the tool obtains the bound.
     assert "run again" not in cause.message
+    assert len(cause.message) <= 220
     assert cause.suggested_action is None
     # An unavailable exposure bound does not turn a completed execution into a failure.
     assert result.outcome.execution.outcome.value == "COMPLETED"

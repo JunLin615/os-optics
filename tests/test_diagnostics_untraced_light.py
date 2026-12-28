@@ -493,7 +493,7 @@ def test_a_crossing_index_the_selected_source_never_makes_is_an_empty_selection(
                               _t("b1", "MON", source_id="B", minimum=0.0, parameters={"crossing_index": 1}, **extra)))
     t = {x.target_id: x for x in result.targets}
     assert (t["a1"].status, t["a1"].value, t["a1"].issue_codes) == (Status.UNKNOWN, None, ("TARGET_SELECTION_EMPTY",))
-    assert "crossing indices 0" in t["a1"].message
+    assert t["a1"].numerical_context == {"selector": "crossing_index", "requested": 1, "available": [0]}
     assert t["b1"].status is Status.PASS and t["b1"].value > 0.0
 
 

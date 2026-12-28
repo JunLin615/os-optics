@@ -100,6 +100,18 @@ A pilot with no hits leaves a uniform proposal. Pilot rays do not enter the flux
 sample count. A pilot hit outside the coating domain still flags an unknown response in its bin.
 The run's sampling settings record the pilot size separately.
 
+## Sampling limits
+
+Pass `work_limits` with one or more integer ceilings on the corresponding inputs. With `radii_mm`, defaults
+are 4096 rows, 2048 chord segments, order 64 and 48 bisections. Each off-axis scan starts with
+`rows × (chord_segments + 1)` tests. Each detected edge adds one test per bisection. Each open interval
+adds `quadrature_order` rays before rescans. The on-axis scan needs only one row.
+
+With `annuli_mm`, defaults are 2²⁴ samples per stratum and 4096 pilot samples. A 30-bit Sobol sequence
+represents up to 2³⁰ points. Each stratum and line uses N + N/2 main proposals and two pilots of P points each.
+An 8192-point pilot array alone occupies 196608 bytes as three float64 coordinates per proposal.
+A higher ceiling leaves the requested count unchanged. See `sampling.work_limits` when supplied.
+
 ## Reading the quantities
 
 For unit source radiance the direct acceptance has unit sr. `geometric_acceptance` includes aperture and

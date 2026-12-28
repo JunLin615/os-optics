@@ -36,6 +36,11 @@ os-optics project cold-stop project.json --request request.json > report.json
 
 退出码 0 表示所有数值均已给出。退出码 2 仍输出报告，并标明未知或未达到收敛容差的数值。退出码 65 表示请求被拒绝，64 表示文件或用法错误。
 
+如需扩大分析规模，请在请求中设置 `work_limits`。例如，设置
+`"work_limits": {"detector_points": 400}` 后即可使用 `"point_grid": [20, 20]`。
+其他上限包括 `direction_samples`、`refinements`、`layers` 和 `faces_per_layer`。
+每次加密都会使网格面积增至四倍。详见[采样开销](../engine/COLD_STOP.md#sampling-cost)。
+
 ## 查看匹配结果
 
 | 量 | 含义 |
