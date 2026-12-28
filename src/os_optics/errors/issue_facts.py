@@ -30,6 +30,46 @@ class IssueFact:
     meaning: str
 
 
+# The local listing aggregates many engine issues or traced interactions per (element, surface, code).
+# Its keys therefore differ from ISSUE_FACTS even when the same code occurs in both places.
+_MODEL = IssueFact("model_label", None, "Catalog product or declared model name.")
+_WAVES = IssueFact("wavelengths_nm", "nm", "Distinct offending wavelengths, ascending.")
+_BAND = IssueFact("model_band_nm", "nm", "Element model band endpoints, or null if unrestricted.")
+_TOL = IssueFact("tolerance_rel", None, "Fractional tolerance for a single-wavelength band, or null when inapplicable.")
+_ANGLES = (
+    _MODEL,
+    IssueFact("angles_deg", "deg", "Distinct offending angles of incidence, ascending."),
+    IssueFact("valid_aoi_deg", "deg", "Stated angle range endpoints."),
+    IssueFact("table_aoi_deg", "deg", "Angular spectrum endpoints, or null without an angular spectrum."),
+    IssueFact("aoi_reference", None, "Incident medium or air equivalent."),
+    IssueFact("tolerance_deg", "deg", "Absolute tolerance applied to a single design angle, otherwise zero."),
+)
+_DOMAIN = IssueFact("paths", None, "Path ID, wavelength and engine numerical_context per domain violation, empty for a model band.")
+MODEL_SCOPE_FACTS: Mapping[str, tuple[IssueFact, ...]] = {
+    "MODEL_WAVELENGTH_OUTSIDE_BAND": (_MODEL, _WAVES, _BAND, _TOL, _DOMAIN),
+    "COATING_WAVELENGTH_OUTSIDE_BANDS": (
+        _MODEL, _WAVES, _TOL,
+        IssueFact("bands_nm", "nm", "Coating wavelength intervals or spectrum endpoints."),
+        IssueFact("data_kind", None, "BANDS, SPECTRUM or ANGULAR_SPECTRUM."),
+    ),
+    "COATING_AOI_OUTSIDE_RANGE": _ANGLES,
+    "ELEMENT_AOI_OUTSIDE_RANGE": _ANGLES,
+    "MATERIAL_DATA_OUTSIDE_RANGE": (_MODEL, _WAVES, _BAND),
+    "COATING_DATA_OUTSIDE_RANGE": (_MODEL, _WAVES, _BAND),
+    "BEAM_PARTIALLY_INTERCEPTED": (_MODEL, IssueFact("paths", None, "Path ID, wavelength, intercepted and total pupil ray counts.")),
+    "RAY_LEFT_ELEMENT_THROUGH_EDGE": (_MODEL, IssueFact("paths", None, "Path or sampled rays, wavelength, end surface and crossed observations.")),
+    "RAY_CROSSES_ELEMENT_BODY": (_MODEL, IssueFact("paths", None, "Path or sampled rays and wavelength.")),
+    "ELEMENT_MET_FROM_BEHIND": (_MODEL, IssueFact("paths", None, "Path ID, wavelength and whether the front was also illuminated.")),
+    "MODEL_FIELD_ANGLE_EXCEEDED": (_MODEL, _DOMAIN),
+    "MODEL_BEAM_SIZE_EXCEEDED": (_MODEL, _DOMAIN),
+    "MODEL_POLARIZATION_NOT_VALIDATED": (_MODEL, _DOMAIN),
+    "SAMPLE_OUTSIDE_THIN_LIMIT": (
+        IssueFact("process", None, "Sample emission process."),
+        IssueFact("checks", None, "Validity checks including parameter, limit and observed value."),
+    ),
+}
+
+
 class GaussianAlignment(StrEnum):
     """The axes that could not be separated at the first loss of the Gaussian state."""
 
