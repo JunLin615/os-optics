@@ -38,6 +38,8 @@ for lens in lenses[:5]:
 
 Releases are stored in `~/.opensci/catalog/`. Set `OPENSCI_CATALOG_DIR` to select a different location. The first design command downloads the catalog if needed; later commands reuse local data and periodically check for updates. Stored releases remain usable offline.
 
+When the store is read-only, lookups use stored releases and skip automatic updates. `catalog check` still asks the service and reports the result in memory. Its `notes` explain why the check was not saved. A write such as `catalog sync` returns `CATALOG_STORE_READ_ONLY`. Use the program that owns the store to update it.
+
 ## Open a prescription with a local AGF file
 
 Pass the original bytes and a SHA-256 digest from your approved release record. Replace `LAB-A` with the
