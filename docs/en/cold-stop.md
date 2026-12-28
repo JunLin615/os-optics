@@ -43,6 +43,11 @@ os-optics project cold-stop project.json --request request.json > report.json
 Exit 0 means every value is given. Exit 2 keeps the report and marks values that are unknown or not resolved to your
 tolerance. Exit 65 is a refused request and exit 64 a file or usage error.
 
+To allow a larger study, set `work_limits` on the request. For example,
+`"work_limits": {"detector_points": 400}` permits a `"point_grid": [20, 20]`.
+The other limits are `direction_samples`, `refinements`, `layers` and `faces_per_layer`.
+Each refinement quadruples the grid area. See [sampling cost](../engine/COLD_STOP.md#sampling-cost).
+
 ## Read the match
 
 | Quantity | What it tells you |

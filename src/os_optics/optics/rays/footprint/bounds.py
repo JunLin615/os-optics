@@ -873,8 +873,7 @@ class FootprintBounds:
             surface_id = self.scene.surfaces[si].surface_id
             if surface_id in pk.power_scope:
                 continue
-            action = ("move the element or the beam so the beam clears it by more of its radius, or read the power at a plane "
-                      "before that surface")
+            action = "Read the incident power at a monitor before the surface."
             if share is None or not straight.stops_light(self.scene, surface_id):
                 pk.power_scope = (*pk.power_scope, surface_id)
                 why = "is not bounded" if share is None else "is turned by it and may reach a plane behind"

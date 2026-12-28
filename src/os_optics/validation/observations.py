@@ -25,7 +25,7 @@ import numpy as np
 from numpy.typing import NDArray
 
 from ..config import NumericalConfig
-from ..contracts.basis import Assumed, Omitted, ValidityCheck, ValueBasis
+from ..contracts.basis import Omitted, ValidityCheck, ValueBasis, merge_bases
 from ..contracts.optics import BeamState
 from ..contracts.polarization import JonesVector, PolarizationBasis
 from ..contracts.project import Observation
@@ -43,7 +43,7 @@ from ..contracts.results import (
     SurfaceCoincidence,
 )
 from ..errors import ErrorCode, Status, ValidationIssue, make_issue, notice, worst
-from ..errors.status import AssumedInput, OmittedPart, ValueKind
+from ..errors.status import OmittedPart, ValueKind
 from ..math.exact_linalg import cmul, det2
 from ..math.exact_trig import atan2, atan2_deg, cis
 from ..math.phase import reported_phase
@@ -58,6 +58,7 @@ from ..optics.surfaces.geometry import aperture_miss_distance
 from ..scene.model import ApertureG, Scene, SurfaceG
 from ..units import NM_TO_MM
 from ..run_control import checkpoint
+from .held import held_basis, qualify_arrival
 from .power import DIFFRACTED_BEAM_ACTION, PARTIAL_CROSSING_ACTION, PAST_ACTIVE_AREA_ACTION, TURNED_LIGHT_ACTION, LineFate, left_out_parts, line_fate
 from .sampled_light import sampled_at_plane
 from .scattered_light import scattered_at_plane
@@ -469,6 +470,8 @@ def build_observation_results(
                     reference_ray_promoted_at=rec.reference_promoted,
                 )
             )
+            if rec.held:
+                arr_results[-1] = qualify_arrival(arr_results[-1], rec.held)
             if rec.gstate.status is not Status.PASS:
                 statuses.append(rec.gstate.status)
         issues.extend(_coincidence_issues(oid, recs))
@@ -480,13 +483,12 @@ def build_observation_results(
             ctx: dict = {}
             if missed and ap is not None:
                 ctx = {"beams_crossing_outside_active_area": len(missed), "nearest_miss_mm": min(_miss_distance(r, ap) for r in missed)}
+            if surf.owner_id != "observation":
+                ctx.update(attached_to=surf.owner_id, pose_frame="COMPONENT_LOCAL")
             issues.append(make_issue(ErrorCode.OBSERVATION_NOT_REACHED, Status.NOT_APPLICABLE,
                                      "no beam reaches this observation plane's active area" if missed else "no beam reaches this observation plane",
                                      location=f"observation:{oid}",
-                                     suggested_action="check the beam path, apertures and element orientations upstream, or recentre the detector"
-                                     + ("" if surf.owner_id == "observation" else
-                                        f"; this plane is attached to {surf.owner_id!r}, so its pose is in that component's "
-                                        "local frame (the identity pose puts it at the component's position), not in the design frame"),
+                                     suggested_action="Inspect the paths and crossings with os-optics results rays RUN.",
                                      **ctx))
         spectral: dict[float, float] = {}
         # (a wavelength some of whose light's power is out of model scope: the surfaces, ArrivalResult.power_out_of_scope_at)
@@ -505,7 +507,10 @@ def build_observation_results(
                 at, shares = spectral_taken.setdefault(rec.wavelength_nm, (set(), []))
                 at.update(rec.taken_at)
                 shares.append(min(rec.taken_upper_W, received_power_W(rec)))
+        sampled_bases = {}
         for line in sampled_lines:
+            if line.value_basis:
+                sampled_bases.setdefault(line.wavelength_nm, []).append(line.value_basis["power_W"])
             if line.counted_crossing_count:
                 spectral[line.wavelength_nm] = spectral.get(line.wavelength_nm, 0.0) + line.power_W
             if line.power_out_of_scope_at:
@@ -542,7 +547,7 @@ def build_observation_results(
             # before the plane: that entry)
             power_by_wavelength=tuple(SpectralPower(
                 wavelength_nm=w, power_W=p, power_out_of_scope_at=tuple(sorted(spectral_scope.get(w, ()))),
-                value_basis=(_line_basis(sorted(spectral_scope[w]), spectral_held.get(w, ())) if w in spectral_scope
+                value_basis=(_line_basis(sorted(spectral_scope[w]), spectral_held.get(w, ()), sampled_bases.get(w, ())) if w in spectral_scope
                              else _taken_basis(spectral_taken.get(w))))
                 for w, p in sorted(spectral.items())),
             outside_active_area=tuple(outside),
@@ -550,31 +555,9 @@ def build_observation_results(
     return results, issues
 
 
-def held_basis(scope: tuple[str, ...] | list[str], held) -> ValueBasis | None:
-    """The entry of a power behind the surfaces ``scope`` (``power_out_of_scope_at``) some of which are there because the
-    beam met their coating outside its data and went on with the data's values at the nearest stated point (``held``:
-    ``ArrivalRecord.held``). An ``ESTIMATE``: per held surface and parameter one ``HELD_AT_NEAREST_STATED_POINT`` assumption
-    with the value the data was read at and one failed validity check with the stated range and the value asked for;
-    ``BEAM_PART_ELSEWHERE`` for the other surfaces of ``scope``. ``None`` when no surface is held (the flat field says it)."""
-    assumed: list[Assumed] = []
-    validity: list[ValidityCheck] = []
-    for item in held:
-        at = (item.surface_id,)
-        for parameter, unit, asked, read_at, minimum, maximum in item.parameters:
-            assumed.append(Assumed(input=AssumedInput.HELD_AT_NEAREST_STATED_POINT, at=at, value=read_at, unit=unit, code=item.code))
-            validity.append(ValidityCheck(parameter=parameter, unit=unit, minimum=minimum, maximum=maximum, observed=asked,
-                                          within=False, at=at, code=item.code))
-    if not assumed:
-        return None
-    held_at = {item.surface_id for item in held}
-    rest = tuple(surface for surface in scope if surface not in held_at)
-    return ValueBasis(kind=ValueKind.ESTIMATE, assumed=tuple(assumed), validity=tuple(validity),
-                      omitted=(Omitted(part=OmittedPart.BEAM_PART_ELSEWHERE, at=rest),) if rest else ())
-
-
-def _line_basis(scope: list[str], held: list) -> dict[str, ValueBasis] | None:
+def _line_basis(scope: list[str], held: list, sampled=()) -> dict[str, ValueBasis] | None:
     """The stored entry of a wavelength's power some of whose beams met a coating outside its data (``held_basis``)."""
-    entry = held_basis(scope, held)
+    entry = merge_bases(held_basis(scope, held), *sampled)
     return None if entry is None else {"power_W": entry}
 
 
@@ -1005,9 +988,8 @@ def grade_unlit_planes(observations: list[ObservationResult], issues: list[Valid
         capped = probe_capped and PROBE_BUDGET in fate.unknown_W
         larger = ("a larger max_paths or max_interactions_per_path" if not capped or SINK_PATH_LIMIT in fate.unknown_W else
                   "a larger max_interactions_per_path")
-        follow = (f"let the trace follow that light ({larger}, the issue that ended a "
-                  "path out of model scope, or a traced reflection / a beam that passes the aperture whole), then read "
-                  "this plane again" + (f"; if light should reach it: {issue.suggested_action}" if issue.suggested_action else ""))
+        follow = (f"For a trace limit, rerun with {larger}. "
+                  "Inspect untraced_causes for the other paths.")
         own = [action for kind, action in ((DIFFRACTED_BEAM, DIFFRACTED_BEAM_ACTION), (TURNED_LIGHT, TURNED_LIGHT_ACTION),
                                            (PAST_ACTIVE_AREA, PAST_ACTIVE_AREA_ACTION),
                                            (TURNED_LIGHT_RETURNING, TURNED_LIGHT_ACTION), (PROBE_BUDGET, probe_budget_capped_action()))

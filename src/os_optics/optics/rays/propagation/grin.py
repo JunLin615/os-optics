@@ -69,9 +69,10 @@ def gradient_rays(scene: Scene, library: MaterialLibrary, medium: str, pk: _Pack
         return n
     laws = library.gradient(medium)
     assert laws is not None
-    n0, _issue = laws.base_index.index(pk.wavelength_nm)
-    n = n if n0 is None else n0  # (outside its band: the caller has already stopped on the medium's evaluator)
-    g, _dg = laws.gradient(pk.wavelength_nm)
+    wave = laws.base_index.trace_wavelength(pk.wavelength_nm)
+    n0, _issue = laws.base_index.index(wave)
+    n = n if n0 is None else n0
+    g, _dg = laws.gradient(wave)
     rel = np.where(np.isfinite(points), points, 0.0) - grin.origin
     if laws.axial is not None and g == 0.0:  # (an axial medium: its index at each point's position along the axis)
         return gradient.AxialProfile(n, laws.axial).index_z(dot(rel, grin.axis))
@@ -219,8 +220,7 @@ def gradient_side(bounding: bool, accounting: TraceAccounting, pk: _Packet, reti
                 location=f"material:{pk.medium}", path_id=pk.path_id, material=pk.medium, surface_ids=[face.surface_id],
                 next_surface_id=face.surface_id, pupil_rays_left=0, pupil_rays_at_side=0, pupil_rays_live=n_live,
                 envelope_sigmas=envelope, radius_mm=radius_mm,
-                suggested_action="aim the beam closer to the rod's axis, narrow it, or use a rod of larger radius so the beam "
-                                 "stays inside the rod; or read the power at a plane before the rod"))
+                suggested_action="Read the incident power at a monitor before the rod."))
         return
     n_side = int((gone & side).sum())
     p_in = pk.chief_power()
@@ -252,8 +252,7 @@ def gradient_side(bounding: bool, accounting: TraceAccounting, pk: _Packet, reti
         location=f"material:{pk.medium}", path_id=pk.path_id, material=pk.medium, surface_ids=[face.surface_id],
         next_surface_id=face.surface_id, pupil_rays_left=n_gone, pupil_rays_at_side=n_side, pupil_rays_live=n_live,
         left_fraction=n_gone / n_live, radius_mm=radius_mm, **moved,
-        suggested_action="aim the beam closer to the rod's axis, narrow it, or use a rod of larger radius so the beam "
-                         "stays inside the rod; or read the power at a plane before the rod"))
+        suggested_action="Read the incident power at a monitor before the rod."))
 
 
 def gradient_segments(pk: _Packet, leg: gradient.Legs | gradient.AxialLegs | gradient.CombinedLegs, profile: RodProfile,
@@ -428,7 +427,8 @@ class GradientPropagation:
         first-order transfer about the chief ray (``gradient_gaussian``). Returns whether the path ended."""
         cfg, scene = self.cfg, self.scene
         grin = self.scene.gradients[pk.medium]
-        profile, issue = gradient_profile(self.library, pk.medium, pk.wavelength_nm)
+        wave = self.library.evaluator(pk.medium).trace_wavelength(pk.wavelength_nm)
+        profile, issue = gradient_profile(self.library, pk.medium, wave)
         if profile is None:
             if issue is not None:
                 self.accounting.issue(issue)
@@ -490,8 +490,7 @@ class GradientPropagation:
         if 0 in met:
             return gradient_refusal(self.paths, self.accounting,
                 pk, f"light travelling in the gradient-index medium {pk.medium} meets {met[0]} inside it: only the rod's end faces "
-                "are traced in a gradient-index medium, so the light stops there", f"surface:{met[0]}", surface_id=met[0],
-                suggested_action="place elements and observation planes outside the rod's volume")
+                "are traced in a gradient-index medium, so the light stops there", f"surface:{met[0]}", surface_id=met[0])
         for ray in met:
             retired[ray] = True
         if self.paths.recorder is not None and bool(retired.any()):

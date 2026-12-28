@@ -147,6 +147,12 @@ os-optics results freshness run --project project.json
 包括使其转向的表面（`turned_at`）以及它在该处可能产生的最大辐照度。这个上界较宽，因此即使到达的光很少，
 额定值也可能无法判定。将 `turned_at` 中的元件移出光束即可消除这部分光。
 
+表面额定值比较中的 `utilization_lower_bound` 和 `utilization_upper_bound` 分别为曝光量下界和上界除以标称额定值。
+请结合比较状态判断是否符合额定值。只有额定值明确覆盖所有光束直径和偏振态时，才能填写
+`"unrestricted_conditions": ["beam_diameter", "polarization"]`，并在 `basis` 中说明依据。
+此时，若仅有追迹中忽略的微弱光可能到达表面，且其他条件适用、曝光量上界不超过阈值，仍可判定符合额定值。
+未知条件请留空。若查表透镜后的曝光量缺少验证，`unvalidated_surfaces` 会列出相应表面。
+
 ## 退出码
 
 `project run`、`workspace run` 和 `validate` 通过 `--status-contract` 选择退出码规则；运行的
@@ -457,6 +463,17 @@ JSON API 的 `capabilities()["analysis_work_limits"]` 按请求列出这些信�
 - 谐振腔请求可在顶层用 `work_limits` 限制模式阶数、失谐扫描和加密计算。例如，将 `work_limits.scan_points`
   与 `injection.scan.points` 均设为 4003。默认值及开销见 `capabilities()["cavity_analysis"]["work_limits"]`。降低加密预算可能使区间变宽。
 - 提高 `work_limits.max_bounce_order` 后可请求更多次反射。分支数可能随反射阶数呈指数增长。路径和步数预算及物理适用性检查仍生效。
+
+对 `results irradiance`，用 `--max-samples` 设置每轴点数上限（默认 1001），适用于指定网格和自动网格。
+导出辐照度、用探测器读取运行结果时也可使用该选项。例如，`--samples 257 --max-samples 300` 选取 257 × 257 网格。
+在 Python 和 JSON 查询中用 `"work_limits":{"samples":300}` 设置上限。
+对 `results geometric-psf`，使用 `--max-launch-grid`（默认 512），在 Python 中可传入 `work_limits={"launch_grid": 600}`。
+辐射度分析请求使用 `work_limits` 对象，各积分方法可用的字段分别见
+`os-optics schema reverse-radiometry-work-limits` 和 `os-optics schema forward-radiometry-work-limits`。
+
+[冷光阑分析](cold-stop.md)也支持请求级上限。在探测器模型中（包括嵌套模型），
+`"work_limits": {"pixel_count": 8192}` 允许显式指定或按图幅计算的像素数每轴最多为 8192。
+如需更长的量子效率表，请在同一对象中设置 `qe_rows`。两项上限默认为 4096。
 
 ## 单位与约定
 

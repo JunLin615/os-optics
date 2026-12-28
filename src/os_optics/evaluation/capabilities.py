@@ -332,7 +332,7 @@ ANALYSES: tuple[Capability, ...] = (
                "the coherent one is not computed. max_untraced_fraction is the share of the map's light that may be missing "
                "from it above which the coherent map and a uniformity are withheld (None: no limit).",
                requires=(PLANE_READINGS,), entry_point="os_optics.results.RunResults.irradiance_map(monitor, wavelength_nm=None, "
-               "half_extent_mm=None, samples=None, source_id=None, center_uv_mm=None, roi=None, max_untraced_fraction=0.1)",
+               "half_extent_mm=None, samples=None, source_id=None, center_uv_mm=None, roi=None, max_untraced_fraction=0.1, work_limits=None)",
                command="os-optics results irradiance RUN --monitor ID", controls=("interference_wavelength_tol_nm",),
                method="The arriving beams' Gaussian envelopes and the sampled rays' crossings binned on the plane."),
     Capability("detector_response", LOCAL, ANALYSIS, "Detector counts from an irradiance map: a plane's (it reads the plane "

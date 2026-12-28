@@ -11,7 +11,7 @@ Sampling: the grid is centred on the mean of the beams' chief-ray hit points (``
 beams crossing at an angle make fringes of in-plane period ``2 pi / |kappa_a - kappa_b|`` (``kappa = k0 n (d.u, d.v)``); the
 coherent map is returned only when the grid step resolves the shortest such period with at least
 ``FRINGE_SAMPLES_PER_PERIOD`` samples. A call that states no ``samples`` takes ``DEFAULT_SAMPLES`` points per axis, or, where
-the beams make fringes that count does not resolve and a count up to ``MAX_SAMPLES`` does, the smallest count that resolves
+the beams make fringes that count does not resolve and a count up to ``work_limits.samples`` does, the smallest count that resolves
 them (``sampling.samples_basis``: ``DEFAULT``, ``FRINGE_PERIOD`` or ``STATED``; state ``samples`` to fix the count). Where no
 allowed count resolves the period, or the stated one does not, the coherent map is withheld (``coherent_reason``
 ``FRINGES_UNDERSAMPLED``, with the period, the largest usable step and the half width that would resolve it at this sample
@@ -90,6 +90,7 @@ from typing import Any
 import numpy as np
 
 from ..config import NumericalConfig
+from ..contracts.result_limits import IrradianceLimits
 from ..units import NM_TO_MM
 from ..contracts.results import ArrivalResult, ObservationPlaneFrame, ValidationResult
 from ..errors import Status
@@ -107,7 +108,6 @@ from .quantity import (BEAM_POWER_UNKNOWN, MAX_UNTRACED_FRACTION, NOT_COMPUTED, 
 EXTENT_BEAM_RADII = 2.5
 DEFAULT_SAMPLES = 101
 MIN_SAMPLES = 2
-MAX_SAMPLES = 1001
 # How the grid's point count was chosen (``sampling.samples_basis``): the default count, the count that resolves the beams'
 # fringes, or the caller's.
 SAMPLES_DEFAULT = "DEFAULT"
@@ -455,16 +455,16 @@ def _stated_center(center_uv_mm: Any) -> tuple[float, float] | None:
 
 def _sampled_map(observation: Any, lines: list[Any], members: list[ArrivalResult], cfg: NumericalConfig, half_extent_mm: float | None,
                  samples: int | None, center_uv_mm: Any, roi: dict[str, Any] | None, context: dict[str, Any], omitted: dict[str, Any],
-                 wavelength_nm: float) -> dict[str, Any]:
+                 wavelength_nm: float, max_samples: int) -> dict[str, Any]:
     """The histogram map of sampled rays, with the beams of ``members`` at the bin centres (module docstring)."""
     context = {**context, "model": SAMPLED_IRRADIANCE_MODEL}
     u, v, power, first = _sampled_rows(lines)
     samples_basis = SAMPLES_STATED
     if samples is None:
-        samples = min(max(MIN_SAMPLES, int(math.isqrt(u.size // DEFAULT_SAMPLES_PER_BIN))), DEFAULT_SAMPLES)
+        samples = min(max(MIN_SAMPLES, int(math.isqrt(u.size // DEFAULT_SAMPLES_PER_BIN))), DEFAULT_SAMPLES, max_samples)
         samples_basis = SAMPLES_DEFAULT
-    if isinstance(samples, bool) or not isinstance(samples, int) or not MIN_SAMPLES <= samples <= MAX_SAMPLES:
-        return _refusal(GRID_INVALID, f"samples must be an integer in [{MIN_SAMPLES}, {MAX_SAMPLES}]", **context)
+    if isinstance(samples, bool) or not isinstance(samples, int) or not MIN_SAMPLES <= samples <= max_samples:
+        return _refusal(GRID_INVALID, f"samples must be an integer in [{MIN_SAMPLES}, {max_samples}]", **context)
     center = None
     if center_uv_mm is not None:
         center = _stated_center(center_uv_mm)
@@ -537,15 +537,15 @@ def _beam_reach(members: list[ArrivalResult], plane: ObservationPlaneFrame, midd
     return max(reach)
 
 
-def resolving_samples(half_extent_mm: float, period_mm: float | None) -> int | None:
+def resolving_samples(half_extent_mm: float, period_mm: float | None, max_samples: int = IrradianceLimits().samples) -> int | None:
     """The points per axis that resolve fringes of ``period_mm`` on a grid of this half width with ``FRINGE_SAMPLES_PER_PERIOD``
-    points per period, when that is more than ``DEFAULT_SAMPLES`` and at most ``MAX_SAMPLES``; ``None`` otherwise (no fringes,
+    points per period, when that is more than ``DEFAULT_SAMPLES`` and at most ``work_limits.samples``; ``None`` otherwise (no fringes,
     the default resolves them, or no allowed count does)."""
     if period_mm is None:
         return None
     # (one step more than the quotient where it is a whole number, so rounding never leaves the step above the limit)
     needed = int(math.floor(2.0 * half_extent_mm / (period_mm / FRINGE_SAMPLES_PER_PERIOD))) + 2
-    return needed if DEFAULT_SAMPLES < needed <= MAX_SAMPLES else None
+    return needed if DEFAULT_SAMPLES < needed <= max_samples else None
 
 
 class _Selection:
@@ -602,7 +602,8 @@ def _valid_limit(limit: Any) -> bool:
 def irradiance_map(result: ValidationResult, observation_id: str, *, cfg: NumericalConfig | None = None, wavelength_nm: float | None = None,
                    half_extent_mm: float | None = None, samples: int | None = None,
                    sources: SourceCoherence | None = None, source_id: str | None = None, center_uv_mm: Any = None,
-                   roi: dict[str, Any] | None = None, max_untraced_fraction: float | None = MAX_UNTRACED_FRACTION) -> dict[str, Any]:
+                   roi: dict[str, Any] | None = None, max_untraced_fraction: float | None = MAX_UNTRACED_FRACTION,
+                   work_limits: dict[str, int] | None = None) -> dict[str, Any]:
     """The irradiance map of one observation plane (module docstring): at ``wavelength_nm``, or, without it, of the plane's only
     wavelength or the sum over all of them. ``source_id``: of that source's light alone. ``samples``: grid points per axis of a
     beam map (when not given: ``DEFAULT_SAMPLES``, or the count that resolves the beams' fringes), bins per axis of a sampled
@@ -621,6 +622,14 @@ def irradiance_map(result: ValidationResult, observation_id: str, *, cfg: Numeri
         return _refusal(NO_ARRIVALS, f"no observation plane {observation_id!r} in this run", **context)
     if not _valid_limit(max_untraced_fraction):
         return _refusal(LIMIT_INVALID, "max_untraced_fraction must be a number of at least 0, or null for no limit", **context)
+    try:
+        limits = IrradianceLimits.model_validate({} if work_limits is None else work_limits)
+    except ValueError as exc:
+        return _refusal(GRID_INVALID, str(exc), **context)
+    if limits.samples < MIN_SAMPLES:
+        return _refusal(GRID_INVALID, f"work_limits.samples must be at least {MIN_SAMPLES}", **context)
+    if work_limits is not None:
+        context["work_limits"] = limits.model_dump()
     reaching = tuple(a for a in observation.arrivals if source_id is None or a.beam.source_id == source_id)
     sampled = [line for line in observation.sampled_light if line.crossing_count and (source_id is None or line.source_id == source_id)]
     tol = cfg.interference_wavelength_tol_nm
@@ -628,7 +637,7 @@ def irradiance_map(result: ValidationResult, observation_id: str, *, cfg: Numeri
     wavelengths = sorted({g[0].beam.wavelength_nm for g in groups} | {line.wavelength_nm for line in sampled})
     if not wavelengths:
         return _refusal(NO_ARRIVALS, "no beam counts as arriving at this plane", **context)
-    lines_of = _Lines(result, observation, groups, sampled, cfg, tol, source_id, sources, max_untraced_fraction, context)
+    lines_of = _Lines(result, observation, groups, sampled, cfg, tol, source_id, sources, max_untraced_fraction, context, limits.samples)
     if wavelength_nm is None and wavelengths[-1] - wavelengths[0] > tol:
         return lines_of.total(_merged(wavelengths, tol), half_extent_mm, samples, center_uv_mm, roi)
     chosen = wavelengths[0] if wavelength_nm is None else wavelength_nm
@@ -650,7 +659,8 @@ class _Lines:
     """The maps of a plane's wavelengths: one wavelength's (``one``), and their sum on one grid (``total``)."""
 
     def __init__(self, result: ValidationResult, observation: Any, groups: list[list[ArrivalResult]], sampled: list[Any], cfg: NumericalConfig,
-                 tol: float, source_id: str | None, sources: SourceCoherence | None, limit: float | None, context: dict[str, Any]) -> None:
+                 tol: float, source_id: str | None, sources: SourceCoherence | None, limit: float | None, context: dict[str, Any], max_samples: int) -> None:
+        self.max_samples = max_samples
         self.result, self.observation, self.groups, self.sampled, self.cfg, self.tol = result, observation, groups, sampled, cfg, tol
         self.source_id, self.sources, self.limit, self.context = source_id, sources, limit, context
 
@@ -675,7 +685,7 @@ class _Lines:
             unfollowed = _unmodelled_W(self.result, lines)
             omitted.update(map_complete=omitted["map_complete"] and unfollowed <= 0.0, omitted_sampled_power_W=unfollowed)
             return _sampled_map(observation, lines, members, cfg, half_extent_mm, samples, center_uv_mm, roi, context, omitted,
-                                lines[0].wavelength_nm if lines else members[0].beam.wavelength_nm)
+                                lines[0].wavelength_nm if lines else members[0].beam.wavelength_nm, self.max_samples)
         centers = np.array([m.uv_mm for m in members])
         middle = centers.mean(axis=0)
         if center_uv_mm is not None:
@@ -692,10 +702,10 @@ class _Lines:
         if samples is None:
             # (the count that resolves the beams' fringes, where one of the allowed counts does and the coherent map is not
             # withheld for the light the map leaves out; else the default)
-            resolving = None if omitted["interference_open"] and _too_large(omitted) else resolving_samples(half_extent_mm, period)
-            samples, samples_basis = (DEFAULT_SAMPLES, SAMPLES_DEFAULT) if resolving is None else (resolving, SAMPLES_FRINGE_PERIOD)
-        if isinstance(samples, bool) or not isinstance(samples, int) or not MIN_SAMPLES <= samples <= MAX_SAMPLES:
-            return _refusal(GRID_INVALID, f"samples must be an integer in [{MIN_SAMPLES}, {MAX_SAMPLES}]", **context)
+            resolving = None if omitted["interference_open"] and _too_large(omitted) else resolving_samples(half_extent_mm, period, self.max_samples)
+            samples, samples_basis = (min(DEFAULT_SAMPLES, self.max_samples), SAMPLES_DEFAULT) if resolving is None else (resolving, SAMPLES_FRINGE_PERIOD)
+        if isinstance(samples, bool) or not isinstance(samples, int) or not MIN_SAMPLES <= samples <= self.max_samples:
+            return _refusal(GRID_INVALID, f"samples must be an integer in [{MIN_SAMPLES}, {self.max_samples}]", **context)
         u_axis = np.linspace(middle[0] - half_extent_mm, middle[0] + half_extent_mm, samples)
         v_axis = np.linspace(middle[1] - half_extent_mm, middle[1] + half_extent_mm, samples)
         uu, vv = np.meshgrid(u_axis, v_axis)
@@ -769,7 +779,7 @@ class _Lines:
             u, v, power, _first = _sampled_rows(lines)
             center, default_half = _default_grid(u, v, power, observation.plane.aperture, members, None if center_uv_mm is None else _stated_center(center_uv_mm))
             if samples is None:
-                samples, samples_basis = min(max(MIN_SAMPLES, int(math.isqrt(u.size // DEFAULT_SAMPLES_PER_BIN))), DEFAULT_SAMPLES), SAMPLES_DEFAULT
+                samples, samples_basis = min(max(MIN_SAMPLES, int(math.isqrt(u.size // DEFAULT_SAMPLES_PER_BIN))), DEFAULT_SAMPLES, self.max_samples), SAMPLES_DEFAULT
             half = default_half if half_extent_mm is None else half_extent_mm
         else:
             middle = np.array([m.uv_mm for m in members]).mean(axis=0) if center_uv_mm is None else np.array(_stated_center(center_uv_mm))
@@ -777,9 +787,9 @@ class _Lines:
             half = _beam_reach(members, observation.plane, middle) if half_extent_mm is None else half_extent_mm
             if samples is None and isinstance(half, (int, float)) and math.isfinite(half) and half > 0.0:
                 # (the count that resolves every line's fringes, where one of the allowed counts does; else the default)
-                counts = [resolving_samples(half, shortest_fringe_period_mm(s.members, observation.plane)) for _w, s in usable]
+                counts = [resolving_samples(half, shortest_fringe_period_mm(s.members, observation.plane), self.max_samples) for _w, s in usable]
                 found = [c for c in counts if c is not None]
-                samples, samples_basis = (max(found), SAMPLES_FRINGE_PERIOD) if found else (DEFAULT_SAMPLES, SAMPLES_DEFAULT)
+                samples, samples_basis = (max(found), SAMPLES_FRINGE_PERIOD) if found else (min(DEFAULT_SAMPLES, self.max_samples), SAMPLES_DEFAULT)
         docs = []
         for w, s in usable:
             doc = self.one(w, half, samples, list(center), None, binned=binned, selection=s)

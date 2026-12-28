@@ -121,35 +121,23 @@ class ProjectDocumentV2(OmitAbsentFields, StrictContractModel):
     )
     compute_budget: ComputeBudgetV1 | None = Field(
         None,
-        description="The local computation budgets this Project runs with (max_interactions_per_path, max_paths, "
-        "max_trace_steps, max_interference_pairs, max_return_analysis_work) and its pupil sampling (pupil_ring_count, "
-        "pupil_points_per_ring). These are resource controls, not physical limits: the budgets decide how "
-        "much of the light the trace may follow, the pupil sampling how finely the rays resolve a beam, never what the "
-        "model is. Absent: the Engine's defaults. The budget "
-        "is part of the Engine input, so a run made with one setting is not current for a Project that states "
-        "another.",
+        description="Local work limits and sampling counts. Omitted settings use Engine defaults. Changing a budget affects "
+        "run freshness.",
     )
     environment: PropagationEnvironmentV1 | None = Field(
         None,
-        description="Air at a stated temperature and pressure, with zero pressure representing vacuum. The default is air "
-        "at 20 C and 101325 Pa, the glass catalogues' reference air. Wavelengths are vacuum wavelengths in every "
-        "environment. A gap in a declared model may specify VACUUM.",
+        description="Air temperature and pressure default to 20 C and 101325 Pa. Zero pressure or a VACUUM gap selects "
+        "vacuum. All wavelengths are vacuum wavelengths.",
     )
     numerical_settings: NumericalSettingsV1 | None = Field(
         None,
-        description="The validity limits, levels and match windows this Project's results are computed under: the power "
-        "floor and the share of a line's power below which light is left out, the validity limits of the Gaussian and "
-        "second-harmonic models, the tolerances of published design points, the match windows of power ratings. Each "
-        "stated field replaces the Engine's default; a number computed under a setting other than the default names it in "
-        "its value basis, and the run records every value in force. Absent: the Engine's defaults. The settings are part of "
-        "the Engine input, so a run made with one setting is not current for a Project that states another.",
+        description="Overrides for model validity, power thresholds and matching tolerances. The run records effective "
+        "settings. Changing a setting affects run freshness.",
     )
     configurations: tuple[ProjectConfigurationV1, ...] | None = Field(
         None, min_length=1,
-        description="Named states of the design (zoom positions, switched states) with component poses, observation plane poses, "
-        "source models, budgets and numerical settings that differ from the Project as written. Each configuration "
-        "is evaluated as its own run; a target applies to the configurations it names (configuration_ids), else to "
-        "every one. Order is the author's.",
+        description="Ordered design states evaluated separately. Each can override component or plane poses, source models, "
+        "budgets and numerical settings. Targets apply to all states unless configuration_ids selects a subset.",
     )
 
     @field_validator("targets", mode="before")

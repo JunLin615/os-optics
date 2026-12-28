@@ -19,6 +19,7 @@ from typing import Any
 
 from ..contracts.request import ValidationRequest
 from ..manifest import hash_exact
+from ..optics.rays.hits import HeldData
 from ..optics.rays.sampled import SampledLine, SampledScope
 from .model import RUN_INPUT_MISMATCH, RUN_NOT_READABLE, ResultsError
 
@@ -26,6 +27,22 @@ from .model import RUN_INPUT_MISMATCH, RUN_NOT_READABLE, ResultsError
 NOT_CHECKED_KEY = "own_ray_scope"
 #: Two observed values (an angle, a wavelength) are the same fact within this relative difference.
 SAME_VALUE_REL = 1e-9
+
+
+def held_marks(held: Iterable[HeldData]) -> list[tuple[str, frozenset[Any], tuple]]:
+    """The estimates an analysis trace made on the way to a crossing, even for a bare Engine request."""
+    from ..errors import ErrorCode
+    from ..local.validity import ScopeChecks
+    from ..validation.held import held_basis
+    from ..validation.quantity_kinds import ALL_QUANTITY_KINDS, QuantityKind
+
+    marks = []
+    for item in dict.fromkeys(held):
+        basis = held_basis((), (item,))
+        assert basis is not None
+        kinds = ALL_QUANTITY_KINDS if item.code == ErrorCode.MATERIAL_OUT_OF_RANGE else frozenset({QuantityKind.POWER, QuantityKind.POLARIZATION})
+        marks.append((item.code, kinds, ScopeChecks(basis.validity, basis.assumed)))
+    return marks
 
 
 @dataclass(frozen=True)
@@ -153,6 +170,7 @@ def merged(scopes: Iterable[SampledScope | None]) -> SampledScope:
 
     out = SampledScope()
     for scope in {id(s): s for s in scopes if s is not None}.values():
+        out.held.update(scope.held)
         for key, (low, high, count) in scope.meets.items():
             met = out.meets.setdefault(key, [low, high, 0])
             if low is not None:
