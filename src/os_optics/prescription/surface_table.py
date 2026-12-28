@@ -1,4 +1,4 @@
-"""Reverse lowering: a coaxial Project as one ordered sequential surface table (``opensci.surface_table`` version 1).
+"""Reverse lowering: a Project as one ordered sequential surface table (``opensci.surface_table`` version 1).
 
 ``extract_surface_table(project, *, configuration_id=None)`` reads a Project's optics, field sources, system aperture,
 spectrum, image plane and environment back into the format-neutral ``SurfaceTable`` that every prescription writer
@@ -6,7 +6,9 @@ takes. It returns the table (``None`` when a feature cannot be placed in one seq
 (``export_report``): each Project feature the table cannot hold is a ``REFUSED`` entry naming its component, surface or
 field; nothing is skipped silently.
 
-Supported subset (version 1): one configuration (``configuration_id`` selects one of a Project's configurations); every
+The JSON table also supports placed and reflecting surfaces (see placed.py).
+
+Coaxial subset (version 1): one configuration (``configuration_id`` selects one of a Project's configurations); every
 optic a component with a declared ``SURFACE_SEQUENCE`` model (transmitting surfaces, glass or Project air between
 elements) or ``APERTURE_STOP`` model, on the Project's Z axis (position ``x = y = 0``, identity rotation); spherical,
 conic and even aspheric profiles (the ``r^2`` term written as a rotationally symmetric XY polynomial is read back as
@@ -203,7 +205,7 @@ class TableSurface:
 
     element: str
     element_surface: str
-    kind: str  # "REFRACTIVE" | "APERTURE"
+    kind: str  # "REFRACTIVE" | "REFLECTIVE" | "APERTURE"
     z_mm: Decimal
     clear_semi_diameter_mm: Decimal
     mechanical_semi_diameter_mm: Decimal
@@ -220,6 +222,8 @@ class TableSurface:
     #: The glass interval after this surface lacks a blocking side wall.
     open_side_wall: bool = False
     diffractive: TablePhase | None = None
+    pose: dict[str, Any] | None = None
+    holes: tuple[dict[str, Any], ...] = ()
 
     @property
     def profile_radius_mm(self) -> Decimal:
@@ -230,7 +234,8 @@ class TableSurface:
         return f"{self.element}/{self.element_surface}"
 
     def as_dict(self) -> dict[str, Any]:
-        return {"element": self.element, "element_surface": self.element_surface, "kind": self.kind, "z_mm": _s(self.z_mm),
+        return {**({"pose": self.pose} if self.pose else {}), **({"holes": list(self.holes)} if self.holes else {}),
+                "element": self.element, "element_surface": self.element_surface, "kind": self.kind, "z_mm": _s(self.z_mm),
                 "radius_mm": _s(self.radius_mm), "conic": _s(self.conic), "r2_coefficient": _s(self.r2),
                 **({"odd_aspheric_mm": [_s(a) for a in self.odd_aspheric_mm]} if self.odd_aspheric_mm else {}),
                 "aspheric_mm": [_s(a) for a in self.aspheric_mm], "thickness_mm": _s(self.thickness_mm),
@@ -273,6 +278,9 @@ class SurfaceTable:
     configuration_id: str | None = None
     project_hash: str | None = None
     name: str | None = None
+    image_pose: dict[str, Any] | None = None
+    image_aperture: dict[str, Any] | None = None
+    source_poses: tuple[dict[str, Any], ...] = ()
 
     @property
     def stop_index(self) -> int | None:
@@ -306,12 +314,13 @@ class SurfaceTable:
             "wavelengths": {"vacuum_nm": [_s(w) for w in self.wavelengths_vacuum_nm], "weights": [_s(w) for w in self.wavelength_weights],
                             "primary_index": self.primary_wavelength_index},
             "fields": {"type": self.field_type, "points": [[_s(x), _s(y)] for x, y in self.fields], "weights": None,
-                       "sources": list(self.field_sources)},
+                       "sources": list(self.field_sources), **({"poses": list(self.source_poses)} if self.source_poses else {})},
             "aperture": {"kind": self.aperture_kind, "value": _s(self.aperture_value), "stop_surface_index": self.stop_index},
             "object": {"at_infinity": self.object_at_infinity, "distance_mm": _s(self.object_distance_mm)},
             "origin_z_mm": _s(self.origin_z_mm),
             "surfaces": [s.as_dict() for s in self.surfaces],
-            "image": {"observation_id": self.image_observation, "semi_diameter_mm": _s(self.image_semi_diameter_mm),
+            "image": {**({"pose": self.image_pose, "aperture": self.image_aperture} if self.image_pose else {}),
+                      "observation_id": self.image_observation, "semi_diameter_mm": _s(self.image_semi_diameter_mm),
                       "distance_mm": _s(self.surfaces[-1].thickness_mm) if self.image_observation is not None else None},
             "materials": [m.as_dict() for m in self.materials],
             "provenance": {"project_hash": self.project_hash, "configuration_id": self.configuration_id, "name": self.name},
@@ -367,7 +376,9 @@ def _extent(element: "_Element", front: bool) -> Decimal:
 
 
 class _Extraction:
-    def __init__(self, project: ProjectDocumentV2, configuration_id: str | None, entries: list[ExportEntry]) -> None:
+    def __init__(self, project: ProjectDocumentV2, configuration_id: str | None, entries: list[ExportEntry], placed: bool) -> None:
+        self.placed = placed
+        self.spatial = False
         self.project = project
         self.configuration_id = configuration_id
         self.unwritten: set[str] = set()  # components without optics, which the file leaves out
@@ -414,7 +425,9 @@ class _Extraction:
             if model is None:
                 self.refuse(C.PROJECT_INVALID, f"optical model {component.optical_model_id!r} is not declared", cid, "optical_model_id")
                 continue
-            if not _coaxial(component.nominal_pose):
+            if not _coaxial(component.nominal_pose) and self.placed:
+                self.spatial = True
+            elif not _coaxial(component.nominal_pose):
                 self.refuse(C.NON_COAXIAL_POSE, "the component is not on the Project's Z axis with its identity rotation "
                             f"(position {list(component.nominal_pose.position_mm)}, rotation "
                             f"{list(component.nominal_pose.quaternion_wxyz)}); a coaxial sequential file cannot place it", cid,
@@ -446,7 +459,7 @@ class _Extraction:
         opaque = SimulationApproximation.EDGE_AS_OPAQUE_RIM in model.approximations
         for index, surface in enumerate(model.surfaces):
             where = f"{cid}/{surface.surface_id}"
-            for name in _field_names(surface, _SURFACE_FIELDS):
+            for name in _field_names(surface, _SURFACE_FIELDS | ({"holes"} if self.placed else set())):
                 self.refuse(C.SURFACE_TYPE_UNREPRESENTABLE, f"the surface states {name}, which a sequential table of rotationally "
                             "symmetric surfaces does not hold", where, name)
                 refused = True
@@ -457,7 +470,10 @@ class _Extraction:
                     self.refuse(C.SURFACE_TYPE_UNREPRESENTABLE, f"the {getattr(getattr(surface.sag, 'form', surface.sag), 'kind', 'two-variable')} "
                                 "sag is not exported (only an r^2 term written as a rotationally symmetric XY polynomial is)", where, "sag")
                     refused = True
-            if surface.traced != "TRANSMITTED":
+            mirror = surface.traced == "REFLECTED"
+            if self.placed and (mirror or surface.holes):
+                self.spatial = True
+            if surface.traced != "TRANSMITTED" and not (mirror and self.placed and len(model.surfaces) == 1):
                 self.refuse(C.REFLECTION_UNSUPPORTED, f"the surface is traced {surface.traced}: folded and reflecting paths are "
                             "not exported in this version", where, "traced")
                 refused = True
@@ -482,7 +498,8 @@ class _Extraction:
                          "sequential text file adds an opaque wall that can intercept rays inside the glass.",
                          where, "open_side_wall")
             element.surfaces.append(TableSurface(
-                element=cid, element_surface=surface.surface_id, kind="REFRACTIVE",
+                element=cid, element_surface=surface.surface_id, kind="REFLECTIVE" if mirror else "REFRACTIVE",
+                holes=tuple(h.model_dump(mode="json") for h in surface.holes or ()),
                 z_mm=_EXACT.add(z, Decimal(surface.vertex_z_mm)),
                 clear_semi_diameter_mm=Decimal(surface.clear_radius_mm), mechanical_semi_diameter_mm=outline,
                 profile_semi_diameter_mm=edge if edge != outline else None, open_side_wall=open_wall,
@@ -838,6 +855,8 @@ class _Extraction:
         """A probe's direction (finite object) or launch point (object at infinity) is not written: the file's reader aims
         each field's chief ray at the entrance pupil centre. A probe aimed otherwise samples another ray natively."""
 
+        if self.spatial:  # the placed table also carries the probes themselves
+            return
         if all(math.isclose(e, a, rel_tol=AIM_TOLERANCE, abs_tol=AIM_TOLERANCE) for e, a in zip(expected, stated)):
             return
         self.add(C.FIELD_AIM_NOT_EXPORTED, DEGRADED, f"the field source's {what} is ({stated[0]!r}, {stated[1]!r}), while the "
@@ -1002,6 +1021,10 @@ class _Extraction:
         if not any(e.kind == "SEQUENCE" for e in elements):
             self.refuse(C.NO_OPTICS, "the Project has no element with a SURFACE_SEQUENCE model on the axis to export", "components")
             return None
+        if self.placed and (self.spatial or any(not _coaxial(project.observation_design_pose(o)) for o in project.observations or ())):
+            from .placed import placed_table
+
+            return placed_table(self, elements, sources)
         ordered = self.order(elements)
         if ordered is None:
             return None
@@ -1068,8 +1091,8 @@ def load(project: Any) -> ProjectDocumentV2:
     return project if isinstance(project, ProjectDocumentV2) else parse_project_document(project)
 
 
-def extract_surface_table(project: Any, *, configuration_id: str | None = None) -> tuple[SurfaceTable | None, list[ExportEntry]]:
-    """The sequential surface table of a coaxial Project (module docstring) and the report entries. ``project``: a
+def extract_surface_table(project: Any, *, configuration_id: str | None = None, placed: bool = True) -> tuple[SurfaceTable | None, list[ExportEntry]]:
+    """The sequential surface table of a Project (placed=False for coaxial writers) and the report entries. ``project``: a
     ``ProjectDocumentV2`` or its document. ``configuration_id`` selects one of the Project's configurations, which a
     Project that declares any requires (``CONFIGURATION_REQUIRED``)."""
 
@@ -1095,7 +1118,7 @@ def extract_surface_table(project: Any, *, configuration_id: str | None = None) 
                                    "to export (a multi-configuration file is not written in this version)", "configurations",
                                    "configuration_id"))
         return None, entries
-    table = _Extraction(document, configuration_id, entries).run()
+    table = _Extraction(document, configuration_id, entries, placed).run()
     return (None if any(e.status == REFUSED for e in entries) else table), entries
 
 

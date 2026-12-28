@@ -125,3 +125,11 @@ Export with `--format csv` to keep the relief.
 
 Missing active terms, unsupported solves and non-representable orders produce located errors.
 See [reading](../engine/PRESCRIPTION_IMPORT.md#reading-zmx) and [export reports](../engine/PRESCRIPTION_EXPORT.md).
+
+## Export a placed table or glass catalogue
+
+Use `os-optics project export-prescription design.json --format surface-table-json --out table.json`
+to keep the poses of displaced elements and single-face mirrors. Folded systems need field probes
+that traverse all faces in the same order. Use `--format agf --out glasses.agf` for the table's glasses
+in AGF formulas 1 to 3, relative to air at 20 °C and 101325 Pa. See the
+[export limits](../engine/PRESCRIPTION_EXPORT.md#what-is-exported).
