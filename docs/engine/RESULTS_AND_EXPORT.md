@@ -8,7 +8,7 @@ ghost and field analyses trace the run's own request again with their own sampli
 | File | Content |
 |---|---|
 | `simulation_result.json` | the Engine `ValidationResult`: observation planes with their resolved frame and every arrival's beam state, beam paths and segments, two-beam interference, coherent superpositions, power budget, per-surface exposures and power-rating comparisons, targets, issues, manifest; per surface with a two-variable sag shape, its normalization and what the intersection solver did on it (`surface_profiles`) |
-| `ray_data.json` | `opensci.ray_data` 2.0: per beam path, the chief ray and every pupil ray at each step of the trace (source or branch point, every surface reached): point, direction, optical path length, surface id; ring layout, launch offsets, equal power weight, how each ray ended. Bound to the result by `input_hash` / `trace_hash` |
+| `ray_data.json` | `opensci.ray_data` 2.1: per beam path, the chief ray and every pupil ray at each step of the trace (source or branch point, every surface reached): point, direction, optical path length, surface id; ring layout, launch offsets, equal power weight, how each ray ended. Bound to the result by `input_hash` / `trace_hash` |
 | `manifest.json` | schema 1.3: status, optional `inputs_not_simulated`, identities (`engine_run.engine_package`: the distribution that produced the run, `os-optics`), every file with its SHA-256, the ray data's trace hash; a 1.1 manifest (os-optics 0.10.0 / 0.11.0, without `engine_package`) still verifies |
 
 The [run summary](../../src/os_optics/local/run.py) and [manifest](../../src/os_optics/local/artifacts.py) share a
@@ -2037,6 +2037,15 @@ pairs that can interfere -- every same-wavelength pair of one coherence group --
 pair whose beams arrive in media of different index. Only the listed pairs count against `max_interference_pairs`. A plane
 with 625 independent beams lists none of its 195,000 pairs. A pair-metric target that names neither a source nor a path
 selects every pair of its plane, so the run lists them all.
+
+**Ray branches.** The [ray recorder](../../src/os_optics/validation/ray_paths.py) exports `branch_kind`
+and `branch_surface_id` from each optical path in both recording levels. Both are null on root paths.
+For a `BESIDE` child, `parent_path_id` and `pupil.rays[].ray_index` identify a sample that may end as
+`NOT_FOLLOWED` on the parent and continue at step zero on the child. The child starts beside the named
+face. At each `chief.surface_ids[k]`, `chief.physical[k]` (Python `RayPath.physical_chief[k]`) says whether
+the arriving ray is the physical chief. An obstructed axis or promoted pupil sample reads false.
+In particular, the axis drawn through the bypassed lens carries no light. Version 2.0 documents
+remain readable and lack these fields. See the [ray-path tests](../../tests/test_ray_paths.py).
 
 **Ray data recording level.** `ray_data.json` records every chief and pupil ray by default (about 100 kB per beam path with
 the default 96 pupil rays). `run_optical_project(..., ray_data="summary")` or `os-optics project run --ray-data summary`

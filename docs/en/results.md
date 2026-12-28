@@ -134,6 +134,13 @@ Gaussian beam values. Diffraction at the edge of the lens is not modelled. A tar
 a pair of beams reads the light through the lens. To read the light beside it, name its `path_id`
 (`path_id_a` or `path_id_b` for a pair). A `power_W` or `coherent_power_W` target takes both beams.
 
+In `ray_data.json`, find the path with `branch_kind` equal to `BESIDE`. Its `branch_surface_id`
+identifies the face it passed beside. In a full recording, match its `parent_path_id` and each pupil
+sample's `ray_index` to the parent ray marked `NOT_FOLLOWED`. That end applies to the parent path.
+The child continues the sample. The child's `chief.physical` is false at each step because its
+axis is only a reference. Skip these points when counting light incident on a surface.
+Older recordings can lack the branch and physical flags.
+
 The same beam can contribute bounds on several legs of its path. Their sum can exceed
 the launched power even at an absorbing detector. Never add this diagnostic to
 `total_power_W` or treat it as a loss. Check conservation in `results power-budget`.
