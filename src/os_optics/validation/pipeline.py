@@ -74,6 +74,7 @@ from ..math.pose import Pose
 from ..optics.interference import analyse_pair
 from ..optics.materials.library import MaterialLibrary
 from ..optics.gaussian.truncation import QuadratureRuleTooLarge
+from ..optics.rays.gradient import GradientPanelLimit
 from ..optics.rays.tracer import ArrivalRecord, TraceObserver, TraceOutput, Tracer
 from ..run_control import checkpoint, phase, traced
 from ..scene.lower import lower_scene
@@ -404,6 +405,15 @@ def _scene_node(ev: _Evaluation) -> _Lowered:
     return _Lowered(scene, library, tuple(scene.notices), tuple(s for s in scene.surfaces if s.freeform is not None), metric_scope)
 
 
+def _panel_limit_issue(exc: GradientPanelLimit, line: tuple[str, int] | None = None) -> ValidationIssue:
+    return make_issue(ErrorCode.NUMERICAL_FAILURE, Status.FAIL if line is None else Status.UNKNOWN, str(exc),
+                      location=exc.setting if line is None else f"source:{line[0]}",
+                      stage="gradient_integral", error=type(exc).__name__, reason="PANEL_BUDGET_EXHAUSTED",
+                      setting=exc.setting, limit=exc.limit,
+                      suggested_action=f"Raise compute_budget.{exc.setting} to allow more panels.",
+                      **({"discarded_line": True, "spectral_index": line[1]} if line is not None else {}))
+
+
 def _beam_trace_node(ev: _Evaluation) -> _Traced:
     lowered: _Lowered = ev.product(SCENE)
     # with power ratings, the rated surfaces are watched for beams whose chief ray misses them while their footprint reaches
@@ -412,7 +422,7 @@ def _beam_trace_node(ev: _Evaluation) -> _Traced:
     # (a ray-path recorder keeps the record of the trace that starts here, and of no earlier one)
     ev.state.start_recording(ev.recorder)
     started = getattr(ev.recorder, "beam_trace_started", None)
-    omitted: dict[tuple[str, int], str] = {}
+    omitted: dict[tuple[str, int], str | ValidationIssue] = {}
     with phase("trace", unit="beam paths"):
         while True:
             if started is not None:
@@ -429,7 +439,7 @@ def _beam_trace_node(ev: _Evaluation) -> _Traced:
                 line = tracer.failed_line
                 if line is None or line in omitted or (ev.recorder is not None and started is None):
                     raise
-                omitted[line] = type(exc).__name__
+                omitted[line] = _panel_limit_issue(exc, line) if isinstance(exc, GradientPanelLimit) else type(exc).__name__
                 if len(omitted) >= sum(len(src.spectrum) for src in lowered.scene.sources):
                     raise
                 _take_solver_stats(lowered.freeform)
@@ -657,7 +667,7 @@ def _surface_exposures_node(ev: _Evaluation) -> _Exposed:
     gains = _return_gains(ev, readers) if readers != TRACED else None
     untraced = replace(surface_reach(trace, probes, cfg), turned=turned_arrivals(trace, probes, _turned_light(ev), cfg)) if (
         probes is not None and _rated(ev)) else None
-    held = _held(trace, scene, lowered.library, cfg, probes) if untraced is not None and probes is not None else {}
+    held = _held(trace, scene, lowered.library, cfg, probes, untraced) if untraced is not None and probes is not None else {}
     room = surface_room(scene)
     surface_hits = combine_surface_hits(trace.surface_hits, secondary.sampled)
     issues: list[ValidationIssue] = []
@@ -828,6 +838,16 @@ def _exposures(trace, scene, library, cfg, project, watch, surface_hits, power_b
         if not stored and (any(line in found.unfollowed for line in lines) or all(
                 found.left_out_root.get(line, 0.0) >= untraced.left_out_root.get(line, 0.0) for line in lines)):
             break
+        # The new omitted branches can start further along a lens return. Bound their
+        # own launch envelopes and retain the larger count for lines sharing a wavelength.
+        if held:
+            for wavelength, faces in _held(trace, scene, library, cfg, deeper, found).items():
+                kept = held.setdefault(wavelength, {})
+                for sid, count in faces.items():
+                    previous = kept.get(sid)
+                    if previous is None or (previous.field_bound is not None and (
+                            count.field_bound is None or count.field_bound > previous.field_bound)):
+                        kept[sid] = count
         untraced = merge_reach(untraced, found, lines)
         exposure = build_exposure_report(surface_hits, project, cfg, power_budget, untraced, metric_scope, media,
                                          gains, room, converters, held)
@@ -1057,11 +1077,13 @@ def _followed(trace: TraceOutput, cfg: NumericalConfig, probes: Probes):
     return hits, {(i.source_id, i.spectral_index): i.power_W for i in trace.inputs}, open_lines
 
 
-def _held(trace: TraceOutput, scene: Scene, library: MaterialLibrary, cfg: NumericalConfig, probes: Probes) -> LensHolds:
+def _held(trace: TraceOutput, scene: Scene, library: MaterialLibrary, cfg: NumericalConfig, probes: Probes, reach) -> LensHolds:
     """The lens bodies that may hold the left-out light of a probe pass (``validation/lens_bodies.py``)."""
     if not lens_bodies(scene):
         return {}
-    return held_light(scene, library, cfg, *_followed(trace, cfg, probes))
+    faint = {(i.source_id, i.spectral_index): (i.wavelength_nm, reach.levels_W[i.source_id, i.spectral_index])
+             for i in trace.inputs if (i.source_id, i.spectral_index) in reach.left_out_W}
+    return held_light(scene, library, cfg, *_followed(trace, cfg, probes), faint)
 
 
 def diffraction_roots(project: ProjectSnapshot, scene: Scene,
@@ -1309,6 +1331,9 @@ def _evaluate_request(request: ValidationRequest, plan: EvaluationPlan, state: E
                            **{k: v for k, v in exc.context.items() if isinstance(v, (int, float, str, bool, list))})
         return _failure_result(None, cfg, issue, input_hash, declared=bool(project.targets), build_id=build_id,
                                failure=TerminationReason.OUT_OF_MODEL_SCOPE if scope else TerminationReason.INVALID_INPUT)
+    except GradientPanelLimit as exc:
+        return _failure_result(None, cfg, _panel_limit_issue(exc), input_hash, failure=TerminationReason.NUMERICAL_FAILURE,
+                               declared=bool(project.targets), build_id=build_id)
     except QuadratureRuleTooLarge as exc:  # (a node count whose rule the machine cannot hold: the caller's setting, named)
         issue = make_issue(ErrorCode.INVALID_INPUT, Status.FAIL, "the Gauss-Legendre rule exceeds the available memory",
                            location=QUADRATURE_SETTING, reason="QUADRATURE_MEMORY", nodes=exc.nodes,
@@ -1370,7 +1395,7 @@ def _requirements(plan: EvaluationPlan, ev: _Evaluation, observations: list[Obse
     (all of them, when the requirements were not requested), in Project order. Every target that is assessed has a result:
     one whose metric reads a stage the request turns off is assessed on what the run has (it reads as in ``validate``), and
     one no traced beam matches where the plane bounds did not run is undetermined."""
-    project, cfg = ev.project, ev.cfg
+    project = ev.project
     by_id = {t.target_id: t for t in project.targets}
     skipped = tuple(TargetNotEvaluated(target_id=target_id, metric=by_id[target_id].metric, reason=NOT_REQUESTED)
                     for target_id in plan.unselected_targets)

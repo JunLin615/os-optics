@@ -31,7 +31,6 @@ from ..records import MATERIAL_RANGE, SINK_BULK_ABSORPTION, SINK_TERMINATED_OUT_
 from . import straight
 
 GRADIENT_SEGMENTS_PER_PERIOD = 16
-GRADIENT_MAX_SEGMENTS = 256
 GRADIENT_JACOBIAN_STEP = 1e-6
 GRADIENT_SYMPLECTIC_TOL = 1e-6
 
@@ -113,7 +112,7 @@ def gradient_refusal(paths: PacketOperations, accounting: TraceAccounting, pk: _
     return True
 
 
-def gradient_envelope(accounting: TraceAccounting, pk: _Packet, profile: RodProfile, grin: Any,
+def gradient_envelope(cfg: NumericalConfig, accounting: TraceAccounting, pk: _Packet, profile: RodProfile, grin: Any,
                        chief_sign: float) -> float | None:
     """``K`` (``straight.beam_envelope_sigmas``) when the beam's envelope reaches the rod's side on this leg, else ``None``: the rays of
     the beam's family at ``K`` beam radii -- per Gaussian axis, from its waist (``w0``, ``qx`` / ``qy``), the rays at
@@ -158,7 +157,7 @@ def gradient_envelope(accounting: TraceAccounting, pk: _Packet, profile: RodProf
         along_n = dot(d, normal)
         back = dot(pk.o[0] - start, normal) / np.where(np.abs(along_n) > 0.0, along_n, 1.0)
     rel = rel + back[:, None] * d
-    leg, along = gradient.legs(profile, dot(rel, grin.ex), dot(rel, grin.ey), dot(rel, grin.axis), d_local, grin.z_lo, grin.z_hi)
+    leg, along = gradient.legs(profile, dot(rel, grin.ex), dot(rel, grin.ey), dot(rel, grin.axis), d_local, grin.z_lo, grin.z_hi, cfg)
     with np.errstate(invalid="ignore", divide="ignore"):
         odd = leg.turns(profile)
         if grin.faces is not None:
@@ -247,7 +246,7 @@ def gradient_side(bounding: bool, accounting: TraceAccounting, pk: _Packet, reti
         suggested_action="Read the incident power at a monitor before the rod."))
 
 
-def gradient_segments(pk: _Packet, leg: gradient.Legs | gradient.AxialLegs | gradient.CombinedLegs, profile: RodProfile,
+def gradient_segments(cfg: NumericalConfig, pk: _Packet, leg: gradient.Legs | gradient.AxialLegs | gradient.CombinedLegs, profile: RodProfile,
                        grin: Any, start: Array,
                        power_start: float, w_start: float | None, face: SurfaceG) -> None:
     """The chief ray's leg as ``GRADIENT_SEGMENTS_PER_PERIOD`` straight pieces per period (at least one), each from one point
@@ -257,7 +256,7 @@ def gradient_segments(pk: _Packet, leg: gradient.Legs | gradient.AxialLegs | gra
     else:
         periods = float(leg.phase()[0]) / gradient.TWO_PI
         least = GRADIENT_AXIAL_SEGMENTS if isinstance(leg, gradient.CombinedLegs) else 1
-        pieces = max(least, min(GRADIENT_MAX_SEGMENTS, int(math.ceil(periods * GRADIENT_SEGMENTS_PER_PERIOD))))
+        pieces = max(least, min(cfg.max_gradient_segments, int(math.ceil(periods * GRADIENT_SEGMENTS_PER_PERIOD))))
     chief = leg.rows(0)
     axial_positions = np.arange(pieces + 1, dtype=np.float64) / pieces * float(chief.z_len[0])
     x, y, z, _dx, _dy = chief.at(axial_positions)
@@ -297,7 +296,7 @@ def gradient_gaussian(cfg: NumericalConfig, pk: _Packet, profile: RodProfile, gr
         return gradient.transported(path[:, None, :], tangents[:, None, :], v[None, :])[0]
 
     bx_out = carried(g0.bx)
-    transfer = gradient_transfer(profile, grin, p_in, d_in, g0.bx, g0.by, exit_point, exit_d, bx_out)
+    transfer = gradient_transfer(cfg, profile, grin, p_in, d_in, g0.bx, g0.by, exit_point, exit_d, bx_out)
     if transfer is None:
         return g0.invalidated(ErrorCode.GAUSSIAN_LARGE_AOI, "the beam meets a gradient-index rod's end face near grazing", gaussian_check="GRIN_GRAZING")
     jac, bx, by, bx_out = transfer
@@ -317,7 +316,7 @@ def gradient_gaussian(cfg: NumericalConfig, pk: _Packet, profile: RodProfile, gr
         mx = across / norm
         my = np.cross(d_in, mx)
         mx_out = carried(mx)
-        transfer = gradient_transfer(profile, grin, p_in, d_in, mx, my, exit_point, exit_d, mx_out)
+        transfer = gradient_transfer(cfg, profile, grin, p_in, d_in, mx, my, exit_point, exit_d, mx_out)
         if transfer is None:
             return g0.invalidated(ErrorCode.GAUSSIAN_LARGE_AOI, "the beam meets a gradient-index rod's end face near grazing", gaussian_check="GRIN_GRAZING")
         jac, bx, by, bx_out = transfer
@@ -348,7 +347,7 @@ def gradient_gaussian(cfg: NumericalConfig, pk: _Packet, profile: RodProfile, gr
     return check_divergence(state, cfg)
 
 
-def gradient_transfer(profile: RodProfile, grin: Any, p_in: Array, d_in: Array, bx: Array,
+def gradient_transfer(cfg: NumericalConfig, profile: RodProfile, grin: Any, p_in: Array, d_in: Array, bx: Array,
                        by: Array, exit_point: Array, exit_d: Array, bx_out: Array) -> tuple[Array, Array, Array, Array] | None:
     """``J`` (4 x 4) of the leg's map from (position across the chief ray along ``bx``, ``by``; direction tilt toward them) at its
     start to the same at its end (axes ``bx_out``, ``d x bx_out``), by central differences of the closed-form leg; the
@@ -384,7 +383,7 @@ def gradient_transfer(profile: RodProfile, grin: Any, p_in: Array, d_in: Array, 
     d = np.array(dirs)
     rel = o - grin.origin
     d_local = np.stack([dot(d, grin.ex), dot(d, grin.ey), dot(d, grin.axis)], axis=-1)
-    leg, _along = gradient.legs(profile, dot(rel, grin.ex), dot(rel, grin.ey), dot(rel, grin.axis), d_local, grin.z_lo, grin.z_hi)
+    leg, _along = gradient.legs(profile, dot(rel, grin.ex), dot(rel, grin.ey), dot(rel, grin.axis), d_local, grin.z_lo, grin.z_hi, cfg)
     if exit_face is not None:
         with np.errstate(invalid="ignore", divide="ignore"):
             leg, _reached = gradient.to_face(leg, exit_face)
@@ -429,7 +428,7 @@ class GradientPropagation:
             return True
         rel = pk.o - grin.origin
         d_local = np.stack([dot(pk.d, grin.ex), dot(pk.d, grin.ey), dot(pk.d, grin.axis)], axis=-1)
-        leg, along = gradient.legs(profile, dot(rel, grin.ex), dot(rel, grin.ey), dot(rel, grin.axis), d_local, grin.z_lo, grin.z_hi)
+        leg, along = gradient.legs(profile, dot(rel, grin.ex), dot(rel, grin.ey), dot(rel, grin.axis), d_local, grin.z_lo, grin.z_hi, cfg)
         chief_sign = float(leg.sign[0])
         if isinstance(profile, (gradient.AxialProfile, gradient.CombinedProfile)):
             least = axial_least(profile, grin)
@@ -494,7 +493,7 @@ class GradientPropagation:
             rays = np.flatnonzero(retired)
             self.paths.recorder.pupil_rays_diverged(pk, rays, tuple(met.get(int(r)) for r in rays), np.zeros(rays.size, dtype=bool))
         gradient_side(self.bounding, self.accounting, pk, retired, side, grin.radius, scene.surfaces[target],
-                            gradient_envelope(self.accounting, pk, profile, grin, chief_sign), odd)
+                            gradient_envelope(cfg, self.accounting, pk, profile, grin, chief_sign), odd)
         pk.alive = pk.alive & ~retired
         # where every ray leaves the leg
         x, y, z, dx, dy = leg.at(leg.z_len)
@@ -533,7 +532,7 @@ class GradientPropagation:
         else:
             r2_exit = float(leg.r2(leg.z_len[:1])[0])
             pk.n = profile.n0 * math.sqrt(max(0.0, 1.0 - profile.g * profile.g * r2_exit))
-        gradient_segments(pk, leg, profile, grin, start, power_start, w_start, scene.surfaces[target])
+        gradient_segments(cfg, pk, leg, profile, grin, start, power_start, w_start, scene.surfaces[target])
         pk.segment_mm = 0.0
         # the end face: the rays reach it where the leg ends (the face's own intersection, from just short of it)
         face = scene.surfaces[target]
