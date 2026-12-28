@@ -48,7 +48,7 @@ def test_a_target_unit_mismatch_is_announced_and_the_run_reports_the_target_unkn
     assert warning["code"] == "TARGET_UNIT_MISMATCH" and warning["location"] == f"target {target['target_id']}"
     assert warning["details"] == {"target_id": target["target_id"], "metric": target["metric"], "unit": "um", "metric_unit": "mm"}
     outcome = next(t for t in run_optical_project(doc).result.targets if t.target_id == target["target_id"])
-    assert outcome.status.value == "UNKNOWN" and "unit mismatch" in outcome.message
+    assert outcome.status.value == "UNKNOWN" and outcome.unit == "mm"
 
 
 def test_a_source_line_outside_a_band_is_announced_and_reported_in_the_runs_model_scope_issues():
@@ -62,10 +62,9 @@ def test_a_source_line_outside_a_band_is_announced_and_reported_in_the_runs_mode
     source_id = _source(doc)["instance_id"]
     assert warning["details"] == {"instance_id": lens, "member_id": None, "source_ids": [source_id], "wavelengths_nm": [1300.0],
                                   "lines": [{"source_id": source_id, "wavelengths_nm": [1300.0]}],
-                                  "band_nm": {"min_nm": "400", "max_nm": "1100"}, "reported_in": "model_scope_issues"}
-    assert warning["message"].startswith("no source line of the Project (1300 nm) lies inside the 400-1100 nm band of the published model")
-    assert f"every beam that meets {lens} is outside that model" in warning["message"] and "in model_scope_issues" in warning["message"]
-    assert "If that light meets" not in warning["message"]  # the check states what it knows before a trace, nothing conditional
+                                  "band_nm": {"min_nm": "400", "max_nm": "1100"}, "reported_in": "model_scope_issues",
+                                  "model_origin": "published"}
+    assert len(warning["message"]) <= 220 and warning["message"].count(".") == 1
     run = run_optical_project(doc)
     assert any(i.code == "MODEL_WAVELENGTH_OUTSIDE_BAND" and i.instance_id == lens for i in run.model_scope_issues)
     assert run.status.value in ("OUT_OF_MODEL_SCOPE", "FAIL")
@@ -83,7 +82,8 @@ def test_an_element_some_source_line_fits_has_no_warning_and_the_run_reports_the
     assert json_api.check_project(doc)["warnings"] == []
     lens = next(c["instance_id"] for c in doc["components"] if c.get("product"))
     (issue,) = [i for i in run_optical_project(doc).model_scope_issues if i.code == "MODEL_WAVELENGTH_OUTSIDE_BAND"]
-    assert issue.instance_id == lens and "350.0 nm, 1550.0 nm" in issue.message and "633" not in issue.message
+    assert issue.instance_id == lens and issue.numerical_context["wavelengths_nm"] == [350, 1550]
+    assert issue.instance_id == lens and sorted(c.observed for c in issue.validity) == [350.0, 1550.0]
     # no line fits: one warning for the element, naming every line of every source
     model["spectral_lines"] = [{"wavelength_nm": 1550.0, "power_w": 0.001}, {"wavelength_nm": 350.0, "power_w": 0.001}]
     second = copy.deepcopy(_source(doc))
@@ -96,14 +96,14 @@ def test_an_element_some_source_line_fits_has_no_warning_and_the_run_reports_the
     assert warning["details"]["source_ids"] == [first, "SRC_B"] and warning["details"]["wavelengths_nm"] == [350.0, 1310.0, 1550.0]
     assert warning["details"]["lines"] == [{"source_id": first, "wavelengths_nm": [350.0, 1550.0]},
                                            {"source_id": "SRC_B", "wavelengths_nm": [1310.0, 1550.0]}]
-    assert "(350 nm, 1310 nm, 1550 nm)" in warning["message"]
+    assert warning["code"] == "SOURCE_WAVELENGTH_OUTSIDE_COMPONENT_BAND"
 
 
 def test_a_declared_model_is_checked_against_its_own_band():
     doc = declared_project(project(), catalog_document())
     _source(doc)["source_model"]["wavelength_nm"] = 1200.0
     (warning,) = json_api.check_project(doc)["warnings"]
-    assert "declared model" in warning["message"] and warning["details"]["band_nm"] == {"min_nm": "400", "max_nm": "1100"}
+    assert warning["details"]["model_origin"] == "declared" and warning["details"]["band_nm"] == {"min_nm": "400", "max_nm": "1100"}
 
 
 def test_the_workspace_status_check_carries_the_warnings():
@@ -434,8 +434,8 @@ def test_a_tabulated_thin_lens_line_outside_its_rows_is_announced_as_an_engine_i
     assert json_api.check_project(doc)["warnings"] == []  # (500 nm fits the table: the run says which line reaches the lens)
     (warning,) = json_api.check_project(_ttl(((450.0, 0.001),)))["warnings"]
     assert warning["details"]["wavelengths_nm"] == [450.0] and warning["details"]["reported_in"] == "engine_issues"
-    assert warning["message"].endswith("the run reports MODEL_WAVELENGTH_OUTSIDE_BAND as an Engine issue of the run (result.issues, "
-                                       "status OUT_OF_MODEL_SCOPE) and in model_scope_issues.")
+    assert warning["details"]["rows_nm"] == [490.0, 532.0, 580.0]
+    assert warning["details"]["focal_interpolation"] == "linear_in_optical_power"
     run = run_optical_project(doc)
     assert _engine_scope_codes(run) == ["MODEL_WAVELENGTH_OUTSIDE_BAND"]
     # the Engine's issue is also listed with what it affects (the plane behind the lens), like any model-scope issue
@@ -451,7 +451,8 @@ def test_a_points_only_table_is_judged_by_its_rows_as_the_engine_does():
     assert _engine_scope_codes(run) == [] and run.status.value != "OUT_OF_MODEL_SCOPE"
     between = _ttl(((510.0, 0.001),), **points)  # between rows: outside a points-only table
     (warning,) = json_api.check_project(between)["warnings"]
-    assert warning["details"]["wavelengths_nm"] == [510.0] and "its rows only" in warning["message"]
+    assert warning["details"]["wavelengths_nm"] == [510.0] and warning["details"]["focal_interpolation"] == "points_only"
+    assert warning["details"]["point_tolerance_rel"] == 0.005
     assert _engine_scope_codes(run_optical_project(between)) == ["MODEL_WAVELENGTH_OUTSIDE_BAND"]
 
 
@@ -459,7 +460,7 @@ def test_a_unit_mismatch_on_a_target_the_run_cannot_evaluate_promises_no_unknown
     doc = project()
     doc["targets"][0]["unit"] = "um"
     (warning,) = json_api.check_project(doc)["warnings"]
-    assert "its status is UNKNOWN (a target the run cannot evaluate at all keeps that outcome)" in warning["message"]
+    assert warning["message"] == "The target and metric use different units, so the run skips the comparison with the declared bounds."
 
 
 # ------------------------------------------------------------------------------------------------ out of model in one call
@@ -496,10 +497,18 @@ def test_targets_list_an_engine_issue_repeated_at_one_place_once(tmp_path):
     assert _engine_scope_codes(run) == ["MODEL_WAVELENGTH_OUTSIDE_BAND"] * 2
     issue, scope = load_run(tmp_path / "run").targets()["out_of_model_issues"]
     assert (issue["source"], issue["code"], issue["location"]) == ("ENGINE_ISSUE", "MODEL_WAVELENGTH_OUTSIDE_BAND", "surface:ML/lens")
-    assert issue["message"] == run.result.issues[0].message
-    # its model-scope entry is one per element, surface and code too, in the Engine's words for each line
+    assert issue["numerical_context"]["wavelength_nm"] == 440.0
+    described = load_run(tmp_path / "run").describe()
+    rows = [entry for entry in described["issues"] if entry["code"] == "MODEL_WAVELENGTH_OUTSIDE_BAND"]
+    assert [entry["numerical_context"]["wavelength_nm"] for entry in rows] == [440.0, 450.0]
+    assert rows == [i.model_dump(mode="json") for i in run.result.issues if i.code.value == "MODEL_WAVELENGTH_OUTSIDE_BAND"]
+    # The model-scope entry groups the affected lines by element, surface and code.
     assert (scope["source"], scope["code"], scope["surface_id"]) == ("MODEL_SCOPE", "MODEL_WAVELENGTH_OUTSIDE_BAND", "lens")
-    assert scope["message"] == " ".join(i.message for i in run.result.issues if i.code.value == "MODEL_WAVELENGTH_OUTSIDE_BAND")
+    assert sorted(c["observed"] for c in scope["validity"]) == [440.0, 450.0]
+    assert scope["numerical_context"]["wavelengths_nm"] == [440, 450]
+    paths = scope["numerical_context"]["paths"]
+    assert sorted(row["wavelength_nm"] for row in paths) == [440, 450]
+    assert [row["numerical_context"] for row in paths] == [row["numerical_context"] for row in rows]
 
 
 def test_targets_list_model_scope_issues_among_the_out_of_model_issues_and_an_in_model_run_is_in_scope(tmp_path):

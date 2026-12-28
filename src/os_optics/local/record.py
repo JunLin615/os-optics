@@ -57,10 +57,10 @@ def _plain_decimal(value: float) -> str:
 
 
 #: The fields of a model-scope finding that stay with the run's own listing (its summary and manifest): its structured facts
-#: (``details``, ``validity``), the arrivals and sampled lines it reaches (``affected_arrivals``, ``affected_sampled_lines``),
+#: (``details``, ``numerical_context``, ``validity``), the arrivals and sampled lines it reaches (``affected_arrivals``, ``affected_sampled_lines``),
 #: the beams it reaches on elements (``affected_element_beams``) and the light of each check (``validity_reach``).
 LISTING_ONLY_FIELDS = frozenset({"details", "validity", "affected_arrivals", "affected_sampled_lines", "affected_element_beams",
-                                 "validity_reach"})
+                                 "validity_reach", "numerical_context"})
 
 
 def applicability_fields(issue) -> dict:

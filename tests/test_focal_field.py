@@ -282,7 +282,7 @@ def test_an_invalid_request_is_refused(change):
     assert exc.value.code == "FOCAL_FIELD_INVALID"
 
 
-def test_beams_without_a_handoff_or_a_phase_are_refused():
+def test_beams_without_a_handoff_or_a_phase_are_refused(tmp_path, capsys):
     with pytest.raises(FocalFieldError) as exc:
         focal_field({**request(), "illumination": {"kind": "HANDOFF_BEAMS", "composition": "INCOHERENT"}})
     assert exc.value.code == "FOCAL_FIELD_INVALID"  # a handoff illumination takes no stated polarization
@@ -296,7 +296,14 @@ def test_beams_without_a_handoff_or_a_phase_are_refused():
     beams = [{"label": "a", "power_w": 1.0, "radius_mm": [3.0, 3.0], "phase_rad": 0.0}, {"label": "b", "power_w": 1.0, "radius_mm": [3.0, 3.0]}]
     with pytest.raises(FocalFieldError) as exc:
         focal_field(request(illumination={"kind": "BEAMS", "beams": beams, "composition": "COHERENT"}))
-    assert exc.value.code == "PHASE_NOT_DEFINED" and "INCOHERENT" in exc.value.message and "b" in exc.value.message
+    assert exc.value.code == "PHASE_NOT_DEFINED"
+    assert exc.value.context == {"path_ids": ["b"], "alternative_composition": "INCOHERENT"}
+    body = request(illumination={"kind": "BEAMS", "beams": beams, "composition": "COHERENT"})
+    assert json_api.focal_field(body)["error"]["problems"][0]["context"] == exc.value.context
+    path = tmp_path / "beams.json"
+    path.write_text(json.dumps(body), encoding="utf-8")
+    assert cli_main(["results", "focal-field", "--request", str(path)]) == 1
+    assert json.loads(capsys.readouterr().out)["error"]["context"] == exc.value.context
 
 
 def test_one_coherent_beam_without_a_phase_is_the_same_field_with_an_undetermined_constant_phase():
@@ -405,7 +412,9 @@ def test_an_incoherent_focal_field_leaves_out_a_beam_no_field_follows_from_and_n
     assert {q.quantity_id: (q.state, q.value) for q in doc.quantities} == {q.quantity_id: (q.state, q.value) for q in alone.quantities}
     with pytest.raises(FocalFieldError) as exc:
         results.focal_field("PUPIL", {**body, "illumination": {"kind": "HANDOFF_BEAMS", "composition": "COHERENT"}})
-    assert exc.value.code == "BEAM_NOT_TEM00" and "INCOHERENT" in exc.value.message
+    assert exc.value.code == "BEAM_NOT_TEM00"
+    assert exc.value.context["alternative_composition"] == "INCOHERENT"
+    assert exc.value.context["excluded_path_ids"] == [paths["B"]]
 
 
 def test_discovery_and_the_command_line(tmp_path, capsys):

@@ -100,7 +100,8 @@ def test_a_wavelength_outside_the_table_leaves_the_spot_behind_the_lens_undecide
     _assert_undecided(run, "spot", "MODEL_WAVELENGTH_OUTSIDE_BAND")
     (issue,) = run.model_scope_issues
     assert issue.affected_observation_ids == ("P",) and issue.affected_target_ids == ("spot",)
-    assert issue.message.startswith("450.0 nm light meets the tabulated thin lens ML/lens")
+    raw = next(i for i in run.result.issues if i.code.value == issue.code)
+    assert raw.numerical_context["wavelength_nm"] == 450.0 and raw.location == "surface:ML/lens"
     # the run directory, the results reader and the CLI say the same, and the run directory verifies
     assert verify_run_artifacts(tmp_path / "run") == ()
     targets = load_run(tmp_path / "run").targets()
@@ -247,21 +248,21 @@ def test_a_table_given_at_its_rows_in_one_quantity_names_only_that_quantity() ->
 
     mixed = run_optical_project(ttl_project(((510.0, 0.001),), model=_model(transmittance_interpolation="POINTS_ONLY"), targets=[_waist()]))
     (issue,) = [i for i in mixed.result.issues if i.code.value == "MODEL_WAVELENGTH_OUTSIDE_BAND"]
-    assert "the nearest row's transmittance was used." in issue.message and "focal length" not in issue.message
+    assert issue.numerical_context["nearest_row_quantities"] == ["transmittance"]
+    assert issue.numerical_context["points_only"] is True
     _assert_undecided(mixed, "spot", "MODEL_WAVELENGTH_OUTSIDE_BAND")
     below = run_optical_project(ttl_project(((450.0, 0.001),), model=_model(), targets=[_waist()]))
-    assert "the nearest row's focal length and transmittance were used." in below.model_scope_issues[0].message
+    raw = next(i for i in below.result.issues if i.code.value == "MODEL_WAVELENGTH_OUTSIDE_BAND")
+    assert raw.numerical_context["nearest_row_quantities"] == ["focal length", "transmittance"]
 
 
-def test_the_domain_sentences_end_with_the_next_action() -> None:
-    angle = run_optical_project(_tilted_project(8.0)).model_scope_issues[0].message
-    assert angle.endswith("validated up to 2 deg. Keep the field angle within that limit, or use a response model validated for it.")
-    size = run_optical_project(ttl_project(((532.0, 0.001),), model=_model(max_beam_radius_mm="0.3"))).model_scope_issues[0].message
-    assert size.endswith("Use a smaller beam at the lens, or a response model validated for that beam size.")
+def test_domain_notices_state_the_finding_without_design_advice() -> None:
     crossed = laser(((532.0, 0.001),), polarization_deg=90.0)
-    other = run_optical_project(ttl_project(src=crossed, model=_model(validated_polarizations=["LINEAR_X"]))).model_scope_issues[0].message
-    assert other.endswith("the polarization its response was validated for. Use light polarized that way, or a response model "
-                          "validated for the arriving polarization.")
+    for project in (_tilted_project(8.0), ttl_project(((532.0, 0.001),), model=_model(max_beam_radius_mm="0.3")),
+                    ttl_project(src=crossed, model=_model(validated_polarizations=["LINEAR_X"]))):
+        raw = next(i for i in run_optical_project(project).result.issues if i.code.value.startswith("MODEL_"))
+        assert raw.suggested_action is None and len(raw.message) <= 220
+        assert raw.message.endswith(".") and raw.message.count(".") == 1
 
 
 # ------------------------------------------------------------------------------------------------ polarization components

@@ -344,6 +344,18 @@ def test_unknown_actuator_reference_is_a_structured_failure():
     bad = proj.model_copy(update={"control_spec": proj.control_spec.model_copy(update={"actuator_refs": ("M/nonexistent",)})})
     res = run(bad, control=True)
     assert res.status.value == "FAIL" and res.issues[0].code.value == "UNKNOWN_REFERENCE"
+    ctx = res.issues[0].numerical_context
+    assert (ctx["reference_kind"], ctx["reference"]) == ("ACTUATOR", "M/nonexistent")
+    assert ctx["known"] == ["M/pitch", "M/yaw"]
+
+
+def test_duplicate_actuator_references_are_identified_once_in_sorted_order():
+    proj = _mirror_project()
+    refs = ("M/yaw", "M/yaw", "M/pitch", "M/pitch", "M/yaw")
+    bad = proj.model_copy(update={"control_spec": proj.control_spec.model_copy(update={"actuator_refs": refs})})
+    issue = run(bad, control=True).issues[0]
+    assert issue.code.value == "DUPLICATE_ID"
+    assert issue.numerical_context["duplicate_ids"] == ["M/pitch", "M/yaw"]
 
 
 def test_actuator_offsets_move_components_by_the_documented_conventions():

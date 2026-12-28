@@ -104,10 +104,9 @@ MIN_CUBIC_POINTS = 3
 DETECTOR_MODEL = ("Linear detector over one exposure: photons from the irradiance integrated over each pixel's light-sensitive area, "
                   "electrons by the stated quantum efficiency, Poisson shot and dark noise, stated read noise; no pixel crosstalk, "
                   "lag, nonlinearity or ADC quantization noise.")
-NO_FLOOR = "light of unknown power that may interfere reaches this plane: its field may add to the light here or cancel it. State the element's efficiency, or composition INCOHERENT where they add in irradiance"
+NO_FLOOR = "Light of unknown power may interfere with the light on this plane and cancel its field."
 #: Why a value stands on light the plane bounds would state, in an evaluation that did not compute them.
-BOUNDS_NOT_COMPUTED = ("the plane bounds were not computed, so the light the map leaves out is not known: it may add to the light here or "
-                       "cancel it. Evaluate with plane_bounds, or read composition INCOHERENT where the light adds in irradiance")
+BOUNDS_NOT_COMPUTED = "Without plane_bounds the map cannot rule out omitted light that cancels the field on this plane."
 WITHHELD = (BEAM_POWER_UNKNOWN, UNTRACED_POWER_TOO_LARGE, NOT_COMPUTED)
 DETECTOR_INVALID = "DETECTOR_INVALID"
 #: An irradiance document that lacks a member the response reads, or holds one of the wrong form (``_irradiance_problem``).

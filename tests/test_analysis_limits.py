@@ -29,6 +29,8 @@ SENSOR = {"observation_id": "det", "fields": [{"field_id": "F", "angle_deg": 0}]
     ("through-focus-imaging-request", {"focus_offsets_mm": list(range(102))}, "focus_offsets_mm", 102),
     ("ghost-request", {"max_bounce_order": 6}, "max_bounce_order", 6),
     ("field-request", {"padding": 9}, "padding", 9),
+    ("modulator-field-request", {"output": {"kind": "ORDERS", "period_px": [8193, 1], "max_order": 1}}, "period_px", 8193),
+    ("modulator-field-request", {"output": {"kind": "ORDERS", "period_px": [1, 1], "max_order": [65, 0]}}, "max_order", 65),
 ])
 def test_analysis_work_limits_are_local_and_discoverable(kind, request_data, key, n):
     model = json_api.SCHEMA_MODELS[kind]
@@ -53,13 +55,14 @@ def test_an_explicit_large_transform_keeps_parseval_and_respects_the_output_limi
     assert result["power"]["parseval_relative_residual"] < 1e-12
     small = pupil_field({**PUPIL, "work_limits": {"fft_size": 4098, "output_points": 10},
                          "output": {"half_extent_mm": [0.2, 0.2]}})
-    assert small["reason"] == "GRID_INVALID" and "10" in small["message"]
+    assert small["reason"] == "GRID_INVALID" and small["max_output_points"] == 10
 
 
 def test_omitting_limits_preserves_settings_and_the_original_fft_guard():
     basic = {**PUPIL, "sampling": {"pixel_count": [8, 8], "pitch_mm": [0.1, 0.1]}}
     for kind, data in (("detector-model", {}), ("cold-stop-request", COLD_STOP), ("pupil-field-request", basic), ("focal-field-request", FOCAL), ("sensor-imaging-request", {**SENSOR, "pupil_samples": [17]}),
-                       ("through-focus-imaging-request", {"focus_offsets_mm": [0]}), ("imaging-request", {}), ("ghost-request", {}), ("field-request", {})):
+                       ("through-focus-imaging-request", {"focus_offsets_mm": [0]}), ("imaging-request", {}), ("ghost-request", {}), ("field-request", {}),
+                       ("modulator-field-request", {"output": {"kind": "DEVICE_PLANE"}})):
         assert "work_limits" not in json_api.SCHEMA_MODELS[kind].model_validate(data).model_dump_json()
     assert pupil_field({**basic, "work_limits": {"fft_size": 15}})["reason"] == "GRID_INVALID"
 

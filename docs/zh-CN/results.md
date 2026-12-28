@@ -73,6 +73,10 @@ os-optics results targets run
 os-optics results freshness run --project project.json
 ```
 
+对于 Project 警告，可从 `details` 读取输入值和模型限制。`results targets` 按来源、代码和位置归并超出模型范围的问题。
+运行 `os-optics results describe run` 可逐条查看引擎问题的 `numerical_context` 和 `affected_targets`。
+焦场分析被拒绝时，`error.context` 可列出受影响的光束路径和可用的替代叠加方式。
+
 分别读取以下信息：
 
 | 维度 | 查看内容 | 含义 |
@@ -458,6 +462,10 @@ JSON API 的 `capabilities()["analysis_work_limits"]` 按请求列出这些信�
   `output_points` 限制返回矩形的总点数。采样光源场分别用 `padding`、`map_points`、`field_points` 控制各项上限。
 - 焦场检查输出图的边长 `samples` 和请求的采样数 `grid_cells`、`quadrature_nodes`，自动增大采样数和加密可能使用更多点。
   成像分析的点扩散函数加密到 `work_limits.psf_samples` 为止，该上限须为偶数。
+- 调制器场请求可用 `work_limits` 限制输出网格、衍射级次表、归一化和偏振界限的计算量。要生成 2050 × 3 的方向图，
+  将 `output.samples` 设为 `[2050, 3]`，并将 `work_limits.samples` 设为 `2050`。`work_limits.roi_beam_radii` 接受不小于 1.5 的实数。
+- 谐振腔请求可在顶层用 `work_limits` 限制模式阶数、失谐扫描和加密计算。例如，将 `work_limits.scan_points`
+  与 `injection.scan.points` 均设为 4003。默认值及开销见 `capabilities()["analysis_work_limits"]["cavity-work-limits"]`。降低加密预算可能使区间变宽。
 - 提高 `work_limits.max_bounce_order` 后可请求更多次反射。分支数可能随反射阶数呈指数增长。路径和步数预算及物理适用性检查仍生效。
 
 对 `results irradiance`，用 `--max-samples` 设置每轴点数上限（默认 1001），适用于指定网格和自动网格。

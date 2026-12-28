@@ -400,6 +400,14 @@ finite meaningful number it returns a structured `ValidationIssue`
 `FAIL` or `OUT_OF_MODEL_SCOPE` with `value = null`. Result models forbid
 `NaN`/`Inf` (`allow_inf_nan=False`).
 
+For invalid requests and degenerate surfaces, `numerical_context.reason` identifies the failed check.
+Additional keys depend on the check. For instance `SOURCE_BUDGET` gives the `setting`, `required` work and
+`limit`. A hole outside an aperture gives its zero-based `hole_index`, `hole_reach_mm` and available `room_mm`.
+`ZERO_LENGTH_VECTOR` names the unusable direction in `vector_name`. `DUPLICATE_ID` lists distinct repeated
+IDs in sorted order in `duplicate_ids`. For `UNKNOWN_REFERENCE`, `reference_kind` distinguishes an actuator,
+component or wall endpoint and `reference` holds its supplied ID. The [fact registry](../../src/os_optics/errors/issue_facts.py)
+lists the keys guaranteed for each code.
+
 ## 6. Canonical serialization and hashing
 
 * JSON, UTF-8, keys sorted, no whitespace (`separators=(",",":")`).

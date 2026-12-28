@@ -382,7 +382,7 @@ from ..results.detector import detector_response as _detector_response
 from ..results.basis import dump_with_bases, row_bases, scoped_observation
 from ..results.model import RunProjectRefused, sampled_summary
 from ..contracts.focal_field import FocalFieldRequestV1
-from ..contracts.result_limits import RESULT_LIMIT_SCHEMAS
+from ..contracts.result_limits import RESULT_LIMIT_SCHEMAS, CavityWorkLimits
 from ..contracts.modulator_field import ModulatorFieldRequestV1
 from ..contracts.imaging import ImagingRequestV1
 from ..contracts.cold_stop import ColdStopRequestV1
@@ -409,7 +409,6 @@ from ..evaluation.plan import (
 )
 from ..validation.ray_paths import RAY_DATA_LEVELS
 from ..validation.scope import CAVITY_METRIC_UNITS, CAVITY_METRICS
-from .cavity_build_up import MAX_MODE_ORDER, MAX_SCAN_POINTS
 from .artifacts import (
     MANIFEST_FILE,
     RUN_FILES,
@@ -746,7 +745,9 @@ def capabilities() -> dict[str, Any]:
         "cavity_analysis": {"call": API_METHODS["cavity_analysis"].signature(), "analysis": "CAVITY", "result_schema_kind": "analysis-result",
                             "cavities": ["LINEAR"], "transverse_modes": ["TEM00", "HG_EVEN_ORDERS_OF_A_COAXIAL_BEAM"],
                             "run_query": "run_results(files, {'kind': 'cavity', 'request'})",
-                            "injection": {"beams": ["EIGENMODE", "INPUT_BEAM", "SOURCE"], "max_mode_order": MAX_MODE_ORDER, "max_scan_points": MAX_SCAN_POINTS,
+                            "work_limits_schema_kind": "cavity-work-limits",
+                            "injection": {"beams": ["EIGENMODE", "INPUT_BEAM", "SOURCE"], "max_mode_order": CavityWorkLimits().mode_order_max,
+                                          "max_scan_points": CavityWorkLimits().scan_points,
                                           "quantities": ["injected_power_W", "circulating_power_W", "transmitted_power_W", "reflected_power_W",
                                                          "lost_power_W", "power_build_up", "transmission", "reflection", "resonant_power_build_up",
                                                          "resonant_transmission", "resonant_reflection", "impedance_matching_reflectance",
@@ -3227,7 +3228,10 @@ def focal_field(request: Any, handoff: Any = None) -> dict[str, Any]:
     try:
         doc = _focal_field(request, handoff)
     except FocalFieldError as exc:
-        return _drawing_error(exc.code, exc.message)
+        reply = _drawing_error(exc.code, exc.message)
+        if exc.context:
+            reply["error"]["problems"][0]["context"] = exc.context
+        return reply
     return {"ok": True, **doc.model_dump(mode="json", by_alias=True)}
 
 

@@ -160,7 +160,7 @@ def test_an_out_of_scope_model_kind_is_refused_with_the_missing_model_and_the_ro
     assert (problem.code.value, problem.location) == ("SIMULATION_MODEL_UNSUPPORTED", location)
     assert problem.details == {"model_kind": kind, "boundary_item": item, "disposition": boundary["disposition"],
                                "missing_model": boundary["missing_model"], "route": boundary["route"]}
-    assert boundary["missing_model"] in problem.message and boundary["route"] in problem.message
+    assert len(problem.message) <= 220 and problem.message.count(".") == 1
     # the same refusal from check_project (json_api) and from the command line (exit 65, the problems on stdout)
     reply = json_api.check_project(document)
     assert reply["ok"] is False and reply["error"]["problems"][0]["details"]["boundary_item"] == item
