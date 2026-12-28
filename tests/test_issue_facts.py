@@ -1,6 +1,7 @@
-"""Every code listed in ``os_optics.errors.issue_facts.ISSUE_FACTS`` carries its facts as context keys: a scene produces an
-issue of the code and each key equals the value computed here without Engine code. A headless client reads these
-structured keys rather than parsing human-readable sentences."""
+"""Shared fact declarations and checks against independently computed diagnostic values.
+
+The scene-specific checks for other producers live beside their physics and contract tests.
+"""
 
 from __future__ import annotations
 
@@ -38,6 +39,10 @@ def _laser_to_plane(*parts) -> ProjectSnapshot:
         components=(B.laser("L", wavelength_nm=532.0, waist_radius_mm=1.0, position=(0, 0, 20), direction=(1, 0, 0)), *parts),
         observations=(B.observation_plane("d", position=(100, 0, 20), normal=(1, 0, 0), radius_mm=50.0),),
     )
+
+
+def test_every_diagnostic_code_declares_its_shared_facts():
+    assert set(ISSUE_FACTS) == set(ErrorCode)
 
 
 def test_every_listed_key_is_named_with_its_unit():

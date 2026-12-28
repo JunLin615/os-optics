@@ -34,3 +34,17 @@ def test_a_schema_description_does_not_change_the_record():
         name = model.__name__
         config = model.model_config
         assert (config["frozen"], config["extra"], config["allow_inf_nan"]) == (True, "forbid", False), name
+
+
+def _description_words(node) -> int:
+    if isinstance(node, list):
+        return sum(_description_words(item) for item in node)
+    if isinstance(node, dict):
+        return sum(len(value.split()) if key == "description" and isinstance(value, str) else _description_words(value)
+                   for key, value in node.items())
+    return 0
+
+
+def test_generated_result_schema_description_budget():
+    words = _description_words(ValidationResult.model_json_schema())
+    assert 0 < words <= 13_800

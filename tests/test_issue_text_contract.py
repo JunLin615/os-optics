@@ -6,27 +6,29 @@ with their action (withheld bounds: ``test_closed_return_search.py``; a detector
 
 from __future__ import annotations
 
+import re
+
 import pytest
 from fixture_scenes import FIXTURES
 
 from os_optics import validate
-
-
-def _violations(issues) -> list[tuple[str, str | None]]:
-    return [(i.code.value, i.location) for i in issues if i.suggested_action and i.suggested_action in i.message]
+from os_optics.errors.issue_facts import issue_fact_keys
 
 
 @pytest.mark.parametrize("fixture", sorted(FIXTURES))
-def test_no_fixture_issue_repeats_its_action_in_its_message(fixture):
-    result = validate(FIXTURES[fixture]())
-    assert not _violations(result.issues)
+def test_fixture_issues_keep_facts_separate_from_actions(fixture):
+    for issue in validate(FIXTURES[fixture]()).issues:
+        missing = set(issue_fact_keys(issue.code)).difference(issue.numerical_context)
+        assert not missing, (issue.code, issue.location, missing)
+        assert not issue.suggested_action or issue.suggested_action not in issue.message
+        assert 0 < len(issue.message) <= 220, issue
+        assert not re.search(r"[.!?]\s+[A-Z]", issue.message), issue
 
 
 def test_action_literals_across_all_codes_do_not_prescribe_optical_design_changes():
     """Cover producers beyond the fixtures, including conditional actions and module constants."""
     import ast
     from pathlib import Path
-    import re
 
     import os_optics
 

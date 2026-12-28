@@ -1,15 +1,13 @@
 """The facts an issue carries as structured fields, by code.
 
-An issue's ``message`` is the English sentence for a person; a local kit or headless Agent reads the facts of
-an issue from its ``numerical_context``, never from the sentence. ``ISSUE_FACTS`` lists, for each code a client words or
-routes on, the context keys every issue of that code carries: the key, its unit (``None`` for a fraction, a count, a word
-or a flag) and what it holds. A key's name ends with its unit (``_deg``, ``_rad``, ``_mm``, ``_W``, ``_nm``) unless it is
-dimensionless.
+Each ``ErrorCode`` has an entry in ``ISSUE_FACTS``. For a ``ValidationIssue`` it lists the
+keys shared by all producers of that code in ``numerical_context``. A producer can add
+more specific facts. For layout and solid findings these keys are fields of the finding
+itself. An empty tuple means there is no shared payload, including codes used only as
+quantity reasons and reserved codes without an active producer.
 
-The rule: a producer that states a fact in a message also gives it as a context key; a code whose facts a client needs
-is listed here with those keys, in the same change that makes its producers carry them. ``tests/test_issue_facts.py``
-runs a scene for every listed code and compares each key with the value computed independently in the test. A test of an
-issue asserts the code, the location and these keys, not the sentence.
+Each ``IssueFact`` gives a key, its unit and its meaning. ``MODEL_SCOPE_FACTS`` describes
+the separate per-model aggregation of path findings returned in local run listings.
 """
 
 from __future__ import annotations
@@ -647,6 +645,6 @@ ISSUE_FACTS: Mapping[ErrorCode, tuple[IssueFact, ...]] = {
 
 
 def issue_fact_keys(code: ErrorCode) -> tuple[str, ...]:
-    """The context keys every issue of ``code`` carries (empty for a code not listed)."""
+    """The fact keys shared by all producers of ``code``."""
 
     return tuple(fact.key for fact in ISSUE_FACTS.get(code, ()))

@@ -216,6 +216,10 @@ def test_an_lcos_whose_fill_factor_is_below_1_bounds_every_beam_by_the_lattice_d
     assert np.allclose(arrival.beam.direction, law_of_reflection(D_OBLIQUE, Z), atol=1e-15)
     assert arrival.detected_power_W is None and arrival.power_upper_bound_W == pytest.approx(LATTICE_FILL * LCOS_R, rel=1e-9)
     assert diffraction_bounded(uniform)
+    (notice,) = [i for i in uniform.issues if i.numerical_context.get("cause") == MODULATOR_POWER_BOUNDED]
+    assert len(notice.message) <= 220
+    assert notice.numerical_context["power_upper_bound_W"] == pytest.approx(LATTICE_FILL * LCOS_R)
+    assert notice.numerical_context["response_amplitude"] == 1.0
     assert_ledger_closes(uniform)
     whole = run(face(lcos()), D_OBLIQUE)
     assert arrivals(whole)[0].detected_power_W == pytest.approx(LCOS_R, rel=1e-9) and not causes(whole)
@@ -435,7 +439,10 @@ def test_the_run_records_a_sampled_phase_fit_and_keeps_the_residual_threshold():
         result = run(surface, (0.0, 0.0, -1.0), patterns={DIGEST: phase}, cfg=NumericalConfig(max_spot_pixels=1024),
                      polarization=JonesVector.linear(_modulated_source_angle(0.0)))
         (arrival,) = arrivals(result)
-        (facts,) = [i.numerical_context for i in result.issues if i.numerical_context.get("cause") == MODULATOR_POWER_BOUNDED]
+        (notice,) = [i for i in result.issues if i.numerical_context.get("cause") == MODULATOR_POWER_BOUNDED]
+        facts = notice.numerical_context
+        assert len(notice.message) <= 220 and notice.suggested_action
+        assert facts["beam"] == "MODULATED" and facts["reason"] == MODULATOR_DIFFRACTION_IN_ANALYSIS
         assert facts["phase_ramp_samples"] <= facts["max_spot_pixels"] == 1024 < facts["spot_pixels"]
         assert facts["phase_ramp_stride"] > 1
         assert arrival.ray_opl_defined == (not structured)
@@ -443,3 +450,14 @@ def test_the_run_records_a_sampled_phase_fit_and_keeps_the_residual_threshold():
         if not structured:
             assert arrival.beam.direction[0] == pytest.approx(WAVELENGTH_NM * 1e-6 / (8 * LCOS_PITCH), rel=1e-12)
         assert_ledger_closes(result)
+
+
+def test_constant_level_without_a_phase_response_keeps_the_drive_setting_on_the_bound():
+    other = (ModulatorLinearResponse(wavelength_nm=633.0, levels=256, stroke_rad=2.0 * math.pi, data_kind="assumed"),)
+    surface = face(lcos(pattern=ModulatorPattern(content="levels", uniform_value=42.0), responses=other))
+    result = run(surface, D_OBLIQUE)
+    (notice,) = [i for i in result.issues if i.numerical_context.get("cause") == MODULATOR_POWER_BOUNDED]
+    assert len(notice.message) <= 220
+    assert notice.numerical_context["drive_level"] == 42
+    assert notice.numerical_context["wavelength_nm"] == WAVELENGTH_NM
+    assert "response_amplitude" not in notice.numerical_context

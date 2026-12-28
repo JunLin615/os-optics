@@ -118,7 +118,7 @@
    "affected_targets": [],
    "code": "OUT_OF_MODEL_SCOPE",
    "location": "surface:DMD/modulator",
-   "message": "the on beam leaving the modulator DMD/modulator is followed with its power bounded, as it states no mirror reflectance: at most 0.00092 W go on",
+   "message": "The on-state beam carries at most 0.00092 W because mirror reflectance is unspecified.",
    "numerical_context": {
     "beam": "ON",
     "cause": "MODULATOR_POWER_BOUNDED",
@@ -128,7 +128,7 @@
     "wavelength_nm": 532.0
    },
    "status": "OUT_OF_MODEL_SCOPE",
-   "suggested_action": "state the device's reflectance and response, and use the modulator analysis (results modulator) for the light its pixels and pattern diffract"
+   "suggested_action": "Check the device response and reflectance at the source wavelength. Use results modulator to inspect diffraction orders."
   }
  ],
  "layout": null,
@@ -327,7 +327,7 @@
   "prng_id": null,
   "project_hash_identity_masked": "10165415d4d721d2e3a0125fa1475b50bde15cf0282077001d99a3597bf467f4",
   "random_seed": null,
-  "result_hash": "193f087715c407e858d5f0321171558cb9bb489cb921a357c0b8fbbd93184b28",
+  "result_hash": "c5138d86aafceffc13af17441c6c8ac136a296e789bde1a1e9bfab9ef8b242f9",
   "trace_hash": "d7dc0b155fd205ba623428c0d118ff649970cc37f5700a544f16c49b3ddfa306",
   "warnings": []
  },

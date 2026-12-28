@@ -336,15 +336,17 @@ How a finding of a wrong value is resolved, and what a review checks, in the Eng
   energy conservation) within a stated error, and pins its `value_basis` entry: the kind and the facts it lists.
 * **A test of a refusal that stays** states the physical or integrity reason in its docstring and asserts the code, the
   location and the structured context, not the sentence.
-* **Facts are fields, not sentences.** Every fact a client needs from an issue is a `numerical_context` key named with
-  its unit; `os_optics.errors.issue_facts.ISSUE_FACTS` lists, per code, the keys every issue of it carries, and
-  `tests/test_issue_facts.py` compares each with an independently computed value. A code a client words or routes on is
-  listed there in the change that makes its producers carry the keys. A test asserts the code, the location and those
-  keys; it asserts a message only to pin the one sentence template of a code. Existing substring assertions are
-  converted when their test file is next changed, not in bulk.
-  For layout findings, read the registered keys directly on `LayoutIssue`, using `kind` as the code. For optical
-  solids, read them on `SolidIssue` or in `LocalRunProblem.details` when lowering fails. The layout, control and
-  optical solids tests compare these fields with the geometry, controller inputs and expected outcomes.
+* **Diagnostic facts.** Each `ErrorCode` has an entry in `os_optics.errors.issue_facts.ISSUE_FACTS`.
+  For a `ValidationIssue`, list the `numerical_context` keys that all producers of the code supply.
+  Name measurements with their units and compare them with independently computed values in the relevant
+  physics or contract tests. Document an empty tuple for a reason code with no shared facts.
+  For layout findings, read the registered keys directly on `LayoutIssue`, using `kind` as the code.
+  For optical solids, read them on `SolidIssue` or in `LocalRunProblem.details` when lowering fails.
+  Local run listings group facts by model and path
+  as described in `MODEL_SCOPE_FACTS`.
+  Keep the finding to one sentence of at most 220 characters. Put any in-tool step in `suggested_action`.
+  Tests read the fields for measurements, locations and causes. The fixture tests check the shared keys,
+  sentence length and separation of actions. The generated result schema has a budget of 13,800 description words.
 * **A rewritten pin.** When a change of specification replaces a refusal, a withheld value or a status by a computed or
   qualified value, the tests that pinned the old behaviour are rewritten in the same commit as the behaviour: the scene
   and the independent reference stay, the new assertion pins the value and its entry, and the PR lists each one (test,
