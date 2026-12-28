@@ -448,7 +448,8 @@ def test_a_trace_refuses_a_field_whose_array_it_was_not_given():
     finer = ModulatorSubpixelField(wavelength_nm=532.0, oversampling=(2, 2), sha256="c" * 64, data_kind="assumed")
     surface = face(lcos(pattern=ModulatorPattern(content="phase_rad", uniform_value=0.0, subpixel_fields=(finer,))))
     (issue,) = [i for i in mirror_run(surface, {}).issues if i.code == "INVALID_INPUT"]
-    assert "sub-pixel field" in issue.message and "not in the pattern store" in issue.message
+    assert issue.numerical_context["reason"] == "MODULATOR_FIELD_NOT_SUPPLIED"
+    assert issue.numerical_context["sha256"] == "c" * 64
 
 
 # ------------------------------------------------------------------------------------------------ a run

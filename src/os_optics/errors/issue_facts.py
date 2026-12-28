@@ -99,6 +99,18 @@ ISSUE_FACTS: Mapping[ErrorCode, tuple[IssueFact, ...]] = {
         IssueFact("power_factor_min", None, "least multiple of the stated power the passed beam may have, over every phase of the layer"),
         IssueFact("power_factor_max", None, "largest multiple of the stated power the passed beam may have, over every phase of the layer"),
     ),
+    # Request and scene validation. More specific values (e.g. an aperture reach) depend on the reason.
+    ErrorCode.INVALID_INPUT: (IssueFact("reason", None, "input check that failed, such as REQUEST_CONTRACT or SOURCE_BUDGET"),),
+    ErrorCode.ZERO_LENGTH_VECTOR: (IssueFact("vector_name", None, "the direction or quaternion that cannot be normalized"),),
+    # Retained code names. Scene lowering normalizes nonzero directions and quaternions, so neither emits a finding.
+    ErrorCode.NON_UNIT_VECTOR: (),
+    ErrorCode.NON_UNIT_QUATERNION: (),
+    ErrorCode.DEGENERATE_SURFACE: (IssueFact("reason", None, "failed surface geometry or axis check"),),
+    ErrorCode.DUPLICATE_ID: (IssueFact("duplicate_ids", None, "sorted distinct surface IDs or actuator references used more than once"),),
+    ErrorCode.UNKNOWN_REFERENCE: (
+        IssueFact("reference_kind", None, "kind of unresolved reference (ACTUATOR, COMPONENT or WALL_ENDPOINT)"),
+        IssueFact("reference", None, "the identifier supplied by the caller"),
+    ),
     ErrorCode.ND_DENSITY_VARIES_ACROSS_BEAM: (
         IssueFact("footprint_basis", None, "GAUSSIAN for a 1/e² footprint or PUPIL_RAYS for the live pupil samples"),
         IssueFact("density_defined", None, "whether density was available throughout the sampled footprint"),

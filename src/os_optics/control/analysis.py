@@ -192,4 +192,4 @@ def _check_refs(values: dict[str, float], catalogue: dict) -> None:
     for ref in values:
         if ref not in catalogue:
             raise EngineInputError(ErrorCode.UNKNOWN_REFERENCE, f"unknown actuator {ref!r} in a disturbance / Monte Carlo spec",
-                                   location="control", known=sorted(catalogue))
+                                   location="control", reference_kind="ACTUATOR", reference=ref, known=sorted(catalogue))
