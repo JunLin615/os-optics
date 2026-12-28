@@ -13,7 +13,7 @@ from plan_helpers import (BOARD_300, MECHANICAL, MIRROR_MOUNT, THIN_POST, USER_M
 
 from os_optics import assembly_plan as ap
 from os_optics.assembly_plan.check import check_content
-from os_optics.assembly_plan.contract import AssemblyPlanErrorCode, AssemblyPlanRevisionV1, normalize_numbers
+from os_optics.assembly_plan.contract import AssemblyPlanRevisionV1, normalize_numbers
 from os_optics.assembly_plan.interfaces import frame_pose, plan_findings
 from os_optics.assembly_plan.kernel.geometry import q_conj, rotate
 from os_optics.assembly_plan.mechanical import MechanicalSources, canonical_mechanical_bytes, seal_mechanical_document
@@ -55,6 +55,25 @@ def test_seat_rules_size_and_thickness(tmp_path):
     assert ("OPTIC_IN_MOUNT", "SIZE") in _rules(wide)
     issue = finding(wide, "INTERFACE_MISMATCH")[0]
     assert issue.item_ids == ("mnt-1", "opt-1") and issue.check.value == "PLAN_INTERFACES" and issue.details["expected"] == 50.8
+
+
+def test_a_mount_swap_or_pin_cannot_choose_a_shared_seat_that_varies(tmp_path):
+    document = fixture_document()
+    sku = "OS-MECH-TEST-LENS-MOUNT-FIXED-D25"
+    shared = next(i for i in document["identities"] if i["opensci_sku"] == sku)
+    shared["profile"] = {"kind": "CONSERVATIVE", "conservative_parameters": ["seat_stop_x_mm"]}
+    path = tmp_path / "mechanical.json"
+    path.write_bytes(canonical_mechanical_bytes(seal_mechanical_document(document)))
+    plan = derive(tmp_path, mechanical=[str(path)])
+    mount = hardware(plan.head, "opt-1")["MOUNT"]
+    assert mount.identity.opensci_sku != sku
+    swapped = plan.edit([{"op": "set_hardware", "item_id": mount.item_id, "opensci_sku": sku},
+                         {"op": "pin", "item_id": mount.item_id, "pinned": True}]).revision
+    assert ("OPTIC_IN_MOUNT", "MOUNT_SEAT_STOP_VARIES") in _rules(swapped)
+    assert swapped.status.state.value == "HAS_ERRORS"
+    pinned = ap.derive_plan(plan.project(), from_plan=plan.path, mechanical=[str(path)], catalog=plan.catalog).revision
+    missing, = finding(pinned, "MOUNT_NOT_FOUND")
+    assert missing.details["near_misses"] == [{"opensci_sku": sku, "reason": "MOUNT_SEAT_STOP_VARIES"}]
 
 
 def test_post_rules_thread_diameter_and_insertion(tmp_path):

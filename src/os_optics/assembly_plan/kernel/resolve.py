@@ -648,6 +648,8 @@ def mount_incompatibility(optic: OpticRequest, mount: KMount, posts: Sequence[KP
         return "OPTIC_TOO_THICK"
     if mech.transmissive and not holds.transmissive:
         return "NO_CLEAR_APERTURE"
+    if mount.seat_stop_varies:
+        return "MOUNT_SEAT_STOP_VARIES"
     if rotation_seat.assumed_stop(mount) and not rotation_seat.eligible(optic):
         return rotation_seat.PLATE_REQUIRED
     if mount.lens_seat is not None:
@@ -4113,7 +4115,8 @@ def _no_mount_refusal(optic: _Optic, rejected: list[dict[str, Any]], incidence: 
                                          details=details, internal={"rejected": rejected})
     details["reason"] = "OPTIC_NOT_HELD"
     details["suggestion"] = {"action": CHANGE_COMPONENT,
-                             "near_misses": [k for k in kinds if k in ("OPTIC_TOO_THIN", "OPTIC_TOO_THICK", "NO_CLEAR_APERTURE")]}
+                             "near_misses": [k for k in kinds if k in (
+                                 "OPTIC_TOO_THIN", "OPTIC_TOO_THICK", "NO_CLEAR_APERTURE", "MOUNT_SEAT_STOP_VARIES")]}
     return AssemblyResolutionRefusal("NO_COMPATIBLE_MOUNT", "no available mount holds this optical product",
                                      details=details, internal={"rejected": rejected})
 

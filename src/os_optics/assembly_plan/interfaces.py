@@ -2,7 +2,8 @@
 supply and agreement with its Project, recomputed on every write and every ``plan check`` (findings of source CHECK).
 
 * PLAN_INTERFACES, per resolved chain (optic -> mount -> post -> holder -> board, with the bound catalogs' facts):
-  the seat (``INTERFACE_MISMATCH`` rules SHAPE, SIZE, THICKNESS_RANGE, THICKNESS_RANGE_UNKNOWN, TRANSMISSIVE), the post
+  the seat (``INTERFACE_MISMATCH`` rules SHAPE, SIZE, THICKNESS_RANGE, THICKNESS_RANGE_UNKNOWN, TRANSMISSIVE,
+  MOUNT_SEAT_STOP_VARIES), the post
   stud (THREAD; several fastenings allowed: ``FASTENING_VARIES``), the post in the holder (POST_DIAMETER; the insertion
   depth within the holder's interval and the post length: ``INSERTION_OUT_OF_RANGE``; the recorded depth closing the
   optic's height: ``HEIGHT_CLOSURE_MISMATCH``), the fork screw in the board (BOARD_THREAD); the mount's bore against the
@@ -226,6 +227,8 @@ def _seat_findings(chain: ResolvedChain, context: Any) -> list[FindingV1]:
             mismatch.append(("THICKNESS_RANGE", [holds.thickness_min_mm, holds.thickness_max_mm], mechanics.thickness_mm))
         if mechanics.transmissive and not holds.transmissive:
             mismatch.append(("TRANSMISSIVE", "a mount that leaves a clear aperture", "a mount without one"))
+        if mount.seat_stop_varies:
+            mismatch.append(("MOUNT_SEAT_STOP_VARIES", "a common seat stop", "seat_stop_x_mm varies by member"))
     if not mismatch and mount.cube_seat is not None:
         component = context.component(optic.design_instance_id)
         product = context.product(optic.identity.opensci_sku)
