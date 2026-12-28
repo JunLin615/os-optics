@@ -134,7 +134,13 @@ os-optics workspace transform system.ws.json --group train --axis 0,0,1 --angle 
   them as imported again. Its import group's frame moves with it when the group holds
   nothing else; a group that also holds objects of your own keeps the group rule (its frame moves when all its members
   move).
-* The result lists every moved object's pose before and after, in the design frame.
+* Select all components and all unattached observation planes to translate the design along Z or rotate it about
+  the design Z axis. If all nominal field sources propagate towards +Z, the same motion carries each configuration's
+  `component_poses` and adds the design Z translation to every declared `entrance_pupil_z_mm` in the Project and
+  configurations. A pupil computed from a stop remains computed. A partial move, lateral shift, tilt or move of an
+  already turned prescription with misaligned fields leaves those additional coordinates fixed. See the
+  [transform](../../src/os_optics/composition/operations.py) and [pupil tests](../../tests/test_system_aperture.py).
+* The result lists the selected objects' poses before and after, in the design frame.
 * Rotation arithmetic uses `+ - * /` and `sqrt` only: quarter turns are exact, other angles use fixed polynomials, so
   Supported Python builds write the same Project bit for bit.
 
