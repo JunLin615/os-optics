@@ -153,7 +153,10 @@ Ray `r(t) = o + t d̂`, `|d̂| = 1`, `t > t_min`.
     The contract refuses a mismatch between indexing and normalization
     (`SAG_NORMALIZATION_MISMATCH`), any shape with `cylinder_axis` or an axicon term
     (`SAG_SHAPE_COMBINATION_NOT_SUPPORTED`) and a profile undefined somewhere in the
-    clear aperture (`SAG_OUTSIDE_DOMAIN`).
+    clear aperture (`SAG_OUTSIDE_DOMAIN`). Engine issues identify conflicting surface fields, stated
+    and required normalization, or the offending index or powers with their inclusive bounds.
+    Undefined profiles report the local sample (`u_mm`, `v_mm`) and whether it lies in the
+    clear aperture or on the profile edge.
   - Numerics: each Zernike term is expanded once into integer monomials of
     `(a/R, b/R)`, so no trigonometric function is evaluated and one Cartesian evaluator
     serves every polynomial shape. The intersection is the bracketed solver of the
@@ -169,7 +172,8 @@ Ray `r(t) = o + t d̂`, `|d̂| = 1`, `t > t_min`.
     normalization, radius, units, vertex sag, the rays solved, the most iterations,
     the largest residual `|z − sag|` and the rays that did not converge. A ray that does
     not converge within `sag_max_iterations` continues as if it missed the surface,
-    and the run says so: `SAG_INTERSECTION_NOT_CONVERGED`, status `UNKNOWN`.
+    and the run reports `SAG_INTERSECTION_NOT_CONVERGED` with status `UNKNOWN`. Its
+    `numerical_context` gives `non_converged_rays` and `max_iterations` for that surface.
   - An element with a Zernike or XY polynomial surface has no paraxial matrix
     (`PARAXIAL_SURFACE_NOT_SUPPORTED`: its low-order terms move, tilt and bend the
     surface at the vertex); a biconic or a toroid has one per section along local X

@@ -1219,10 +1219,10 @@ def _surface_profiles(scene: Scene, solver: dict[str, SolverRecord]) -> tuple[tu
         if non_converged_rays:
             issues.append(make_issue(
                 ErrorCode.SAG_INTERSECTION_NOT_CONVERGED, Status.UNKNOWN,
-                f"the intersection of {non_converged_rays} ray(s) with {surface.surface_id} did not converge within "
-                f"{max_iterations} steps: those rays continued as if they missed the surface",
-                location=f"surface:{surface.surface_id}", non_converged_rays=non_converged_rays,
-                suggested_action="raise sag_max_iterations in the numerical configuration, or reduce the shape's steepest terms"))
+                f"the solver counted {non_converged_rays} failed intersections as misses "
+                f"after up to {max_iterations} refinement steps",
+                location=f"surface:{surface.surface_id}", non_converged_rays=non_converged_rays, max_iterations=max_iterations,
+                suggested_action="Increase sag_max_iterations in the numerical configuration and rerun the trace."))
     return tuple(profiles), issues
 
 

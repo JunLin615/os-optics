@@ -18,13 +18,11 @@ from ..contracts.components import EngineeringComponentSnapshot, ExtendedEmitter
 from ..contracts.project import Observation, ProjectSnapshot
 from .._vendor.shared_contracts.common.sag_shapes import (
     ADDITIVE_KINDS,
-    SAG_COMBINATION_NOT_SUPPORTED,
-    SAG_OUTSIDE_DOMAIN,
     ZERNIKE,
     sag_form,
     sag_value,
-    xy_terms_problem,
-    zernike_terms_problem,
+    check_xy_terms,
+    check_zernike_terms,
 )
 from .._vendor.shared_contracts.common.polygons import polygon_problem
 from ..errors import EngineInputError, ErrorCode, ModelScopeRefusal
@@ -461,8 +459,7 @@ def _check_profile_domain(s: SurfaceG, edge: ApertureG) -> None:
         for a, b in _aperture_samples(edge):
             height, ok = sag_value(s.freeform.form, a, b)
             if not ok or not math.isfinite(float(height)):
-                _refuse_shape(f"{SAG_OUTSIDE_DOMAIN}: the {s.freeform.kind} profile is not defined at "
-                              f"({a:.6g}, {b:.6g}) mm on the profile edge", s.surface_id)
+                _outside_domain(s.freeform.kind, a, b, "PROFILE_EDGE", s.surface_id)
         return
     reach = _aperture_reach(edge, s.cylindrical)
     if not conic.sqrt_term(s, np.array([reach * reach]))[1][0]:
@@ -677,28 +674,33 @@ def _aperture_samples(ap: ApertureG) -> list[tuple[float, float]]:
     return points
 
 
-def _refuse_shape(problem: str, loc: str) -> None:
-    """Raise a refused shape's reason (``CODE: message``) as its error code."""
-    code, _, message = problem.partition(": ")
-    raise EngineInputError(ErrorCode(code), message, location=loc)
+def _outside_domain(kind: str, u: float, v: float, region: str, loc: str) -> None:
+    where = "on the profile edge" if region == "PROFILE_EDGE" else "in the clear aperture"
+    raise EngineInputError(ErrorCode.SAG_OUTSIDE_DOMAIN,
+                           f"the {kind} profile is undefined at ({u:.6g}, {v:.6g}) mm {where}",
+                           location=loc, sag_kind=kind, u_mm=u, v_mm=v, region=region)
 
 
 def _lower_freeform(surf: co.SagSurface, ap: ApertureG, cfg: NumericalConfig, loc: str) -> FreeformG:
     """A surface's two-variable sag shape: every combination, term and aperture it cannot honour is refused with its reason."""
     shape = surf.sag_shape
     assert shape is not None
-    if surf.cylindrical or surf.linear_sag_coefficient is not None:
-        _refuse_shape(f"{SAG_COMBINATION_NOT_SUPPORTED}: a {shape.kind} sag shape does not combine with a cylinder or an axicon term", loc)
-    if shape.kind not in ADDITIVE_KINDS and (surf.curvature_per_mm != 0.0 or surf.conic != 0.0 or surf.aspheric_coefficients or surf.odd_aspheric_coefficients):
-        _refuse_shape(f"{SAG_COMBINATION_NOT_SUPPORTED}: a {shape.kind} sag shape replaces the vertex curvature, conic and aspheric terms", loc)
+    incompatible = [key for key in ("cylindrical", "linear_sag_coefficient") if getattr(surf, key)]
+    if shape.kind not in ADDITIVE_KINDS:
+        incompatible.extend(key for key in ("curvature_per_mm", "conic", "aspheric_coefficients", "odd_aspheric_coefficients")
+                            if getattr(surf, key))
+    if incompatible:
+        raise EngineInputError(ErrorCode.SAG_SHAPE_COMBINATION_NOT_SUPPORTED,
+                               f"{shape.kind} is incompatible with {', '.join(incompatible)}",
+                               location=loc, sag_kind=shape.kind, incompatible_fields=incompatible)
     if shape.kind == ZERNIKE:
-        problem = zernike_terms_problem(shape.indexing, shape.normalization, [term.index for term in shape.terms])
+        problem = check_zernike_terms(shape.indexing, shape.normalization, [term.index for term in shape.terms])
     elif shape.kind in ADDITIVE_KINDS:
-        problem = xy_terms_problem([(term.x_power, term.y_power) for term in shape.terms])
+        problem = check_xy_terms([(term.x_power, term.y_power) for term in shape.terms])
     else:
         problem = None
     if problem is not None:
-        _refuse_shape(problem, loc)
+        raise EngineInputError(ErrorCode(problem.code), problem.message, location=loc, **problem.facts)
     # (a Zernike sum is a polynomial defined at every radius: a clear aperture beyond its normalization radius evaluates the
     # stated terms there; the reach is stated on the surface's evidence, ``SurfaceProfileEvidence.aperture_reach_mm``)
     reach = None
@@ -708,7 +710,7 @@ def _lower_freeform(surf: co.SagSurface, ap: ApertureG, cfg: NumericalConfig, lo
     form = sag_form(shape)
     for a, b in _aperture_samples(ap):
         if not sag_value(form, a, b)[1]:
-            _refuse_shape(f"{SAG_OUTSIDE_DOMAIN}: the {shape.kind} profile is not defined at ({a:.6g}, {b:.6g}) mm in the clear aperture", loc)
+            _outside_domain(shape.kind, a, b, "CLEAR_APERTURE", loc)
     return FreeformG(form, shape.kind, getattr(shape, "indexing", None), getattr(shape, "normalization", None),
                      getattr(shape, "normalization_radius_mm", None), float(sag_value(form, 0.0, 0.0)[0]) + 0.0, aperture_reach=reach)
 

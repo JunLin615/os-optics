@@ -73,7 +73,7 @@
       "sha256": "daf26aec847b09265af7bc37ffaa8e859edfff584e794a5654e6261519f18392"
     },
     "shared_contracts/common/sag_shapes.py": {
-      "sha256": "32691957ea0a94ec8c270ce4f87dc75e819fe164eaf3797208d4bb57b6f3dfd7"
+      "sha256": "b7558146d2349033ea00b1051530646eb29de553d685054289e37c96bb6a255b"
     },
     "shared_contracts/common/text.py": {
       "sha256": "3dba9b288b8f6a54ea90c790cc9130a76ccdc39dedd5de61b982e5c0cdf260bf"
