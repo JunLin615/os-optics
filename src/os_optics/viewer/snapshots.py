@@ -106,9 +106,11 @@ def frame_name(frame) -> str | list[float]:
 
 
 def _legend_markdown(scene: ViewerScene, summary: dict[str, Any], files: dict[str, dict[str, Any]]) -> str:
+    geometry = ("Orthographic images with preview estimate screw head markers." if scene.has_estimated_screw_head
+                else "Orthographic images of the exact geometry (nothing moved or spaced).")
     lines = [f"# {scene.title}: snapshots", "",
-             f"Frame `{scene.frame}`, units mm, +Z up, right-handed. Orthographic images of the exact geometry (nothing moved or "
-             "spaced). Part ids are drawn next to each part; the legend box in each image names the colour classes.", ""]
+             f"Frame `{scene.frame}`, units mm, +Z up, right-handed. {geometry} "
+             "Part ids are drawn next to each part. The legend box in each image names the colour classes.", ""]
     lines += ["| Image | View | Scale bar | Pixels per mm |", "|---|---|---|---|"]
     for name, info in files.items():
         lines.append(f"| `{name}` | {info['title']} | {info['scale_bar_mm']:g} mm | {info['pixels_per_mm']:.3g} |")
@@ -122,6 +124,17 @@ def _legend_markdown(scene: ViewerScene, summary: dict[str, Any], files: dict[st
             size = " x ".join(f"{v:g}" for v in p["bounds"]["size_mm"])
             lines.append(f"- `{p['id']}` [{key}] {p['label']}{' - ' + p['sku'] if p.get('sku') else ''}: bounding box {size} mm, "
                          f"centre {p['center_mm']} mm")
+            if source := p.get("display_source"):
+                details = [source]
+                if "display_lod" in p:
+                    details.append(f"LOD {p['display_lod']}")
+                if "display_sha256" in p:
+                    details.append(f"SHA-256 `{p['display_sha256']}`")
+                lines.append("  - Display " + ", ".join(details))
+            if p.get("display_marker_source") == "preview_estimate":
+                lines.append("  - Screw head marker (preview estimate)")
+            if reason := p.get("display_fallback"):
+                lines.append(f"  - Fallback reason — {reason}")
     for m in summary["markers"]:
         lines.append(f"- `{m['id']}` [{m['class']}] {m['label']}: at {m['position_mm']} mm")
     if summary["beams"]:

@@ -29,6 +29,7 @@ from typing import Any
 from .._vendor.shared_contracts.assembly_preview import AssemblyLocalValidationV1
 from .._version import ENGINE_VERSION
 from .bom import purchase_line_count
+from .collision import verify_collision_binding
 from .contract import (AssemblyPlanContentV1, AssemblyPlanError, AssemblyPlanRevisionV1, CheckedWithV1, EvidenceSummaryV1,
                        FindingCheckV1, FindingSourceV1, FindingV1, ItemIdentityKindV1, LayoutValidationRefV1, OpticsResultsStateV1,
                        PlanFactBasisV1, PlanFindingCodeV1, PlanStatusV1, PurchaseSummaryV1, SupplyV1, build_revision,
@@ -36,6 +37,8 @@ from .contract import (AssemblyPlanContentV1, AssemblyPlanError, AssemblyPlanRev
 from .findings import finding_from_layout_issue, make_finding, merge_findings
 from .interfaces import plan_findings
 from .kernel.models import RESOLVER_KERNEL_VERSION
+from .kernel.rotation_seat import assumed_stop
+from .mechanical.model import MountIdentityV1
 
 #: The version of the plan-level checks (``CheckedWithV1.plan_checks_version``).
 PLAN_CHECKS_VERSION = "1.2.0"
@@ -111,12 +114,26 @@ def conservative_items(content: AssemblyPlanContentV1, context: Any) -> list[str
     return sorted(out)
 
 
-def _assumption_items(content: AssemblyPlanContentV1) -> list[str]:
+def _assumption_items(content: AssemblyPlanContentV1, context: Any) -> list[str]:
     out = []
     for item in content.items:
         placement = item.placement
         if placement is None:
             continue
+        geometry = context.mechanical.collision
+        if geometry and (proxy := geometry.profiles.get(item.identity.opensci_sku)) and proxy.quality == "derived":
+            out.append(item.item_id)
+            continue
+        if item.stage is not None:
+            out.append(item.item_id)
+            continue
+        if item.role.value in ("FORK_CLAMP", "POST_HOLDER", "MOUNT"):
+            profile = context.mechanical.identity(item.identity.opensci_sku)
+            if profile and (getattr(profile, "cube_seat", None) is not None or getattr(profile, "lens_seat", None) is not None
+                            or (isinstance(profile, MountIdentityV1) and assumed_stop(profile))
+                            or (item.role.value != "MOUNT" and "PREVIEW_ASSUMPTION" in profile.basis.values())):
+                out.append(item.item_id)
+                continue
         if (any(s.basis is PlanFactBasisV1.PREVIEW_ASSUMPTION for s in placement.settings)
                 or any(r.basis is PlanFactBasisV1.PREVIEW_ASSUMPTION for r in placement.ranges)):
             out.append(item.item_id)
@@ -206,6 +223,11 @@ def check_content(content: Any, context: Any, *, derive_findings: Iterable[Findi
     """The check of one revision's decisions (module docstring)."""
 
     revision = unchecked_revision(content)
+    verify_collision_binding(revision, context.mechanical.collision)
+    if revision.derive_options.translation_stage:
+        from .stage_binding import verify_stage
+
+        verify_stage(revision, context)
     found = plan_findings(revision, context)
     layout, projection, validation = layout_findings(revision, context, tolerances)
     found += layout
@@ -223,7 +245,7 @@ def check_content(content: Any, context: Any, *, derive_findings: Iterable[Findi
     status = PlanStatusV1(
         state=plan_state(counts), counts=counts, optics_results=state, layout_validation=layout_ref,
         evidence=EvidenceSummaryV1(conservative_profile_items=tuple(conservative_items(revision, context)),
-                                   preview_assumption_items=tuple(_assumption_items(revision))),
+                                   preview_assumption_items=tuple(_assumption_items(revision, context))),
         purchase=PurchaseSummaryV1(selected_lines=purchase_line_count(items),
                                    excluded_items=sum(1 for i in items if not i.purchase.selected),
                                    unresolved_items=sum(1 for i in items if i.supply is SupplyV1.UNRESOLVED)))

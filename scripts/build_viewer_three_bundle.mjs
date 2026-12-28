@@ -29,7 +29,7 @@ if (threePackage.version !== pinned) {
 }
 
 const EXPORTS = [
-  "AmbientLight", "BufferAttribute", "BufferGeometry", "Box3", "Color", "CylinderGeometry", "ConeGeometry", "DataTexture", "DirectionalLight",
+  "DepthTexture", "MeshDepthMaterial", "WebGLRenderTarget", "EquirectangularReflectionMapping", "PCFShadowMap", "HalfFloatType", "DataUtils", "AmbientLight", "BufferAttribute", "BufferGeometry", "Box3", "Color", "CylinderGeometry", "ConeGeometry", "DataTexture", "DirectionalLight",
   "DoubleSide", "EdgesGeometry", "Float32BufferAttribute", "GreaterDepth", "Group", "HemisphereLight", "LessEqualDepth", "Line", "LinearFilter",
   "LineBasicMaterial",
   "LineDashedMaterial", "LineSegments", "Matrix4", "Mesh", "MeshBasicMaterial", "MeshLambertMaterial", "MeshStandardMaterial",

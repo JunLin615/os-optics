@@ -23,6 +23,9 @@ finding share an id, the CHECK one is kept (``merge_findings``).
 
 from __future__ import annotations
 
+from .kernel import rotation_seat
+from .kernel.lens_seat import LENS_SEAT_RULES, WARNING_MESSAGE
+
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from typing import Any
@@ -54,7 +57,9 @@ class FindingRule:
 
 #: The ``rule`` values of an INTERFACE_MISMATCH finding (``details.rule``).
 INTERFACE_RULES = ("SHAPE", "SIZE", "THICKNESS_RANGE", "THICKNESS_RANGE_UNKNOWN", "TRANSMISSIVE", "CLEAR_APERTURE", "THREAD",
-                   "POST_DIAMETER", "BOARD_THREAD")
+                   "POST_NOT_COMPATIBLE", "POST_DIAMETER", "BOARD_THREAD", "CUBE_SEAT_GEOMETRY", "CUBE_SEAT_GROOVE_WIDTH",
+                   "CUBE_SEAT_ORIENTATION", "CUBE_SEAT_PORT_DIRECTION", "CUBE_SEAT_PORT_BLOCKED", "CUBE_SEAT_CONTACT",
+                   *LENS_SEAT_RULES, *rotation_seat.RULES)
 #: The one INTERFACE_MISMATCH rule that is UNKNOWN rather than ERROR.
 UNKNOWN_INTERFACE_RULE = "THICKNESS_RANGE_UNKNOWN"
 
@@ -81,13 +86,13 @@ _PLAN_RULES: dict[PlanFindingCodeV1, FindingRule] = {
         _S.ERROR, (1, 2), None, (_C.DERIVE,),
         "No beam height above the board is reachable by the hardware of these optics together."),
     _F.BOARD_TOO_SMALL: _rule(
-        _S.ERROR, (1,), _L.HOLDER_ON_BOARD, (_C.DERIVE,),
+        _S.ERROR, (1,), _L.HOLDER_ON_BOARD, (_C.DERIVE, _C.PLAN_LAYOUT),
         "The layout's footprint does not fit on the largest allowed board."),
     _F.SUPPORTS_COLLIDE: _rule(
-        _S.ERROR, (1, 2), None, (_C.DERIVE,),
+        _S.ERROR, (1, 2), None, (_C.DERIVE, _C.PLAN_LAYOUT),
         "The supports of these items collide; more spacing between the components is needed."),
     _F.BEAM_CLEARANCE: _rule(
-        _S.ERROR, (1, 2), None, (_C.DERIVE,),
+        _S.ERROR, (1, 2), None, (_C.DERIVE, _C.PLAN_LAYOUT),
         "This hardware blocks the beam to or from the optic."),
     _F.NO_FIXING_HOLE: _rule(
         _S.ERROR, (1, 2), _L.HOLDER_ON_BOARD, (_C.DERIVE, _C.PLAN_LAYOUT),
@@ -95,6 +100,13 @@ _PLAN_RULES: dict[PlanFindingCodeV1, FindingRule] = {
     _F.BEAM_CLIPPED_AT_INCIDENCE: _rule(
         _S.ERROR, (1, 2), _L.OPTIC_IN_MOUNT, (_C.DERIVE, _C.PLAN_INTERFACES),
         "The mount's bore clips the beam footprint at this optic's angle of incidence."),
+    _F.LENS_SEAT_PREVIEW_ASSUMPTION: _rule(
+        _S.WARNING, (2,), _L.OPTIC_IN_MOUNT, (_C.PLAN_INTERFACES,), WARNING_MESSAGE),
+    _F.ROTATION_SEAT_PREVIEW_ASSUMPTION: _rule(
+        _S.WARNING, (2,), _L.OPTIC_IN_MOUNT, (_C.PLAN_INTERFACES,), rotation_seat.WARNING_MESSAGE),
+    _F.CUBE_SEAT_PREVIEW_ASSUMPTION: _rule(
+        _S.WARNING, (2,), _L.OPTIC_IN_MOUNT, (_C.PLAN_INTERFACES,),
+        "Nominal upright cube seating uses assumed alignment. Physical fit, locking and beam clearance are unverified."),
     _F.OBLIQUE_CLEARANCE_UNVERIFIED: _rule(
         _S.UNKNOWN, (1, 2), _L.OPTIC_IN_MOUNT, (_C.PLAN_INTERFACES,),
         "The beam clearance through this mount rests on assumed bore facts and is not verified."),
@@ -203,10 +215,10 @@ _SUBJECT_ITEM_COUNTS: dict[IssueSubjectV1, tuple[int, ...]] = {
 
 def _layout_rule(code: AssemblyIssueCodeV1) -> FindingRule:
     issue = ISSUE_RULES[code]
-    checks = {_C.LAYOUT_VALIDATION}
+    checks = {FindingCheckV1.LAYOUT_VALIDATION}
     if code is AssemblyIssueCodeV1.RESERVED_SPACE_INTRUSION:
-        checks.add(_C.PLAN_LAYOUT)  # also the plan-level check against declared envelopes
-    return _rule(_ISSUE_SEVERITY.get(issue.status_effect, _S.INFO), _SUBJECT_ITEM_COUNTS[issue.subject], ANY_INTERFACE, checks,
+        checks.add(FindingCheckV1.PLAN_LAYOUT)  # also the plan-level check against declared envelopes
+    return _rule(_ISSUE_SEVERITY.get(issue.status_effect, FindingSeverityV1.INFO), _SUBJECT_ITEM_COUNTS[issue.subject], ANY_INTERFACE, checks,
                  issue.message)
 
 

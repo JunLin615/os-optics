@@ -68,6 +68,9 @@ class ViewMesh:
     thickness_mm: float | None = None  # the glass's thickness, where the run states it
     tint: float = 0.0  # what a coated or modelled face absorbs, whatever its thickness (0: the glass's path decides)
 
+    # End triangle (exclusive), sRGB, metalness, roughness. The interactive assembly page only.
+    preview_ranges: tuple[tuple[int, str, float, float], ...] = ()
+
     @property
     def studio_lit(self) -> bool:
         """Glass and metal are lit by the studio (viewer.shading); a mesh of another finish by the plain head light."""
@@ -129,6 +132,12 @@ class ViewerScene:
     identity: dict[str, Any] = field(default_factory=dict)
     notes: tuple[dict[str, Any], ...] = ()  # {code, text, ...}: English text plus the fields a localized UI needs
     source_scene: Any = None  # the OpticalSimulationSceneV1 an optical view was read from (sections are cut from it)
+
+    camera_axis: tuple[float, float, float] | None = None  # layout direction for scenes without beam paths
+
+    @property
+    def has_estimated_screw_head(self) -> bool:
+        return any(part.facts.get("display_marker_source") == "preview_estimate" for part in self.parts)
 
     @property
     def classes(self) -> list[str]:
@@ -313,11 +322,11 @@ def layout_frame(axis: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
 
 def axis_frame(scene: ViewerScene) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """``(axis, side, lift)``: the frame a camera pose is stated in. ``axis`` is the main beam's axis in the direction the
-    light travels (``main_beam_axis``; +X in a view without a beam), ``side`` and ``lift`` its ``layout_frame``: seen from
+    light travels (``main_beam_axis``; otherwise the requested camera axis or +X), ``side`` and ``lift`` its ``layout_frame``: seen from
     ``side`` with ``lift`` up the screen, the axis runs left to right (``lift`` is +Z unless the axis is nearly vertical)."""
 
     main = main_beam_axis(scene)
-    axis = main[0] if main is not None else np.array([1.0, 0.0, 0.0])
+    axis = main[0] if main is not None else np.asarray(scene.camera_axis or (1., 0., 0.))
     side, lift = layout_frame(axis)
     return axis, side, lift
 
@@ -391,7 +400,7 @@ def camera_presets(scene: ViewerScene) -> dict[str, dict[str, Any]]:
     z = np.array([0.0, 0.0, 1.0])
     beam = main_beam_direction(scene)
     if beam is None:
-        beam = np.array([1.0, 0.0, 0.0])
+        beam = np.asarray(scene.camera_axis or (1., 0., 0.))
     perp = np.array([beam[1], -beam[0], 0.0])  # beam x perp = +Z: seen from +perp, the beam runs to the right
     if float(np.dot(np.cross(-perp, z), beam)) < 0.0:
         perp = -perp
@@ -401,8 +410,9 @@ def camera_presets(scene: ViewerScene) -> dict[str, dict[str, Any]]:
     iso = _unit(horizontal * math.cos(el) + z * math.sin(el))
     iso_up = z
     main = main_beam_axis(scene)
-    axis = main[0] if main is not None else np.array([1.0, 0.0, 0.0])
-    side, side_up = layout_frame(axis)
+    axis, side, side_up = axis_frame(scene)
+    if scene.camera_axis is not None and main is None:
+        iso = _unit((side * math.cos(az) - axis * math.sin(az)) * math.cos(el) + side_up * math.sin(el))
     if main is not None and main[1] and scene.view_kind == OPTICAL_VIEW:
         az, el = math.radians(LAYOUT_AZIMUTH_OFFSET_DEG), math.radians(LAYOUT_ELEVATION_DEG)
         iso = _unit((side * math.cos(az) - axis * math.sin(az)) * math.cos(el) + side_up * math.sin(el))
@@ -460,7 +470,7 @@ def _outlines_doc(part: ViewPart) -> list[dict[str, Any]]:
              "feature": _b64(o.feature, "u1"), "faint": o.faint} for o in outline_groups(part, merge_surfaces=True) if o.see_through and o.studio_lit]
 
 
-def view_document(scene: ViewerScene) -> dict[str, Any]:
+def view_document(scene: ViewerScene, *, include_preview: bool = False) -> dict[str, Any]:
     """The JSON the browser view draws: little-endian float32 positions and normals (world mm) and uint32 triangle indices."""
 
     classes = class_table(scene.view_kind)
@@ -484,6 +494,7 @@ def view_document(scene: ViewerScene) -> dict[str, Any]:
             "meshes": [{"positions": _b64(m.positions, "<f4"), "indices": _b64(m.triangles, "<u4"), "rgb": list(m.rgb),
                         "alpha": m.alpha, "material": m.material, **({"surface": m.surface_id} if m.surface_id else {}),
                         **({"normals": _b64(m.normals, "<f4")} if m.normals is not None else {}),
+                        **({"preview_ranges": [list(row) for row in m.preview_ranges]} if include_preview and m.preview_ranges else {}),
                         "finish": {"studio_lit": m.studio_lit, "metallic": m.metallic, "roughness": m.roughness, "transmission": m.transmission,
                                    "ior": m.ior, "thickness_mm": m.thickness_mm, "tint": m.tint}} for m in p.meshes],
             **({"surfaces": [dict(f) for f in p.surfaces]} if p.surfaces else {}),

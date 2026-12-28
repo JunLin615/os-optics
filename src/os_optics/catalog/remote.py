@@ -20,11 +20,13 @@ from __future__ import annotations
 import ipaddress
 import json
 import logging
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
 import zlib
 from dataclasses import dataclass
+from http.client import HTTPException
 from typing import Any
 
 from pydantic import ValidationError
@@ -40,6 +42,10 @@ ENV_API_URL = "OPENSCI_API_URL"
 API_PREFIX = "/api/v1"
 MANIFEST_PATH = API_PREFIX + "/catalog"
 MECHANICAL_MANIFEST_PATH = MANIFEST_PATH + "/mechanical"
+ASSEMBLY_PATH = MECHANICAL_MANIFEST_PATH + "/assembly/"
+DISPLAY_PATH = MANIFEST_PATH + "/display-geometry"
+DISPLAY_TIMEOUT_SECONDS = 10.0
+DISPLAY_BLOCK_BYTES = 64 * 1024
 USER_AGENT = f"{DISTRIBUTION_NAME}/{__version__}"
 LOOPBACK_NAMES = frozenset({"localhost"})
 HTTP_OK = 200
@@ -111,8 +117,10 @@ class ManifestResponse:
 
 
 def _opener(url: str) -> urllib.request.OpenerDirector:
-    host = urllib.parse.urlsplit(url).hostname or ""
-    handlers: list[Any] = [urllib.request.ProxyHandler({})] if _is_loopback(host) else []
+    parts = urllib.parse.urlsplit(url)
+    handlers: list[Any] = [urllib.request.ProxyHandler({})] if _is_loopback(parts.hostname or "") else []
+    if parts.path.startswith(ASSEMBLY_PATH):
+        handlers.append(_NoDisplayRedirect())
     return urllib.request.build_opener(*handlers)
 
 
@@ -130,7 +138,7 @@ def _get(url: str, headers: dict[str, str], timeout: float, limit: int) -> tuple
             body = b""
         exc.close()
         return exc.code, {k.lower(): v for k, v in (exc.headers or {}).items()}, body
-    except (urllib.error.URLError, OSError, ValueError) as exc:
+    except (urllib.error.URLError, OSError, ValueError, HTTPException) as exc:
         reason = type(exc).__name__ + (f": {exc.reason}" if isinstance(exc, urllib.error.URLError) else f": {exc}")
         logger.debug("GET %s -> unreachable", urllib.parse.urlsplit(url).path)
         raise CatalogError(CatalogErrorCode.CATALOG_SERVICE_UNREACHABLE, "the catalog service could not be reached",
@@ -172,6 +180,11 @@ def fetch_manifest(url: str, *, etag: str | None, timeout: float) -> ManifestRes
         raise CatalogError(CatalogErrorCode.CATALOG_SERVICE_ERROR, "the catalog service answered with an invalid catalog manifest",
                            {"url": url, "problems": [e["msg"] for e in exc.errors()[:3]]}) from None
     return ManifestResponse(False, manifest, response_headers.get("etag"))
+
+
+def is_loopback_url(url: str) -> bool:
+    """Apply the catalog transport's local-host policy to a service URL."""
+    return _is_loopback(urllib.parse.urlsplit(url).hostname or "")
 
 
 def origin_of(url: str) -> str:
@@ -230,7 +243,9 @@ def fetch_mechanical_manifest(url: str, *, timeout: float) -> Any:
 
     from ..assembly_plan.mechanical.model import MechanicalCatalogManifestV1
 
-    status, _, body = _get(url, {"Accept": "application/json"}, timeout, MAX_MANIFEST_BYTES)
+    # Negotiate each capability independently. Older services ignore the extra headers.
+    headers = {"Accept": "application/json", "X-OpenSci-Mechanical-Schema": "1.3", "X-OpenSci-Assembly-Catalog": "1.0"}
+    status, _, body = _get(url, headers, timeout, MAX_MANIFEST_BYTES)
     logger.debug("GET %s -> %s", urllib.parse.urlsplit(url).path, status)
     if status == HTTP_NOT_FOUND:
         return None
@@ -249,3 +264,77 @@ def fetch_mechanical_manifest(url: str, *, timeout: float) -> Any:
     if path.startswith("//") or not path.isprintable() or " " in path:
         raise CatalogError(CatalogErrorCode.CATALOG_SERVICE_ERROR, "the mechanical release path is invalid", {"url": url})
     return manifest
+
+
+def fetch_assembly_catalog(manifest_location: str, entry: Any, *, timeout: float) -> bytes:
+    """Only the manifest's origin can serve the reviewed bytes. No supplied paths or redirects."""
+
+    url = origin_of(manifest_location) + ASSEMBLY_PATH + entry.sha256 + ".json"
+    status, headers, data = _get(url, {"Accept": "application/json", "Accept-Encoding": "identity"},
+                                 timeout, entry.size_bytes)
+    if status != HTTP_OK:
+        raise _service_error(url, status, data, release=True)
+    if headers.get("content-encoding", "identity").lower() != "identity":
+        raise CatalogError(CatalogErrorCode.CATALOG_INTEGRITY_FAILED, "unexpected assembly catalog encoding")
+    return data
+
+
+class _NoDisplayRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+def _display_headers(headers: Any) -> dict[str, str]:
+    normalized: dict[str, str] = {}
+    for name, value in (headers or {}).items():
+        key = name.lower()
+        if key == "cache-control" and key in normalized:
+            normalized[key] += ", " + value
+        else:
+            normalized[key] = value
+    return normalized
+
+
+def fetch_display(url: str, *, accept: str, limit: int, etag: str | None = None,
+                  trial_token: str | None = None) -> tuple[int, dict[str, str], bytes]:
+    """One bounded request. Error bodies, URLs and HTTP exception details stay out of diagnostics."""
+
+    loopback = is_loopback_url(url)
+    headers = {"User-Agent": USER_AGENT, "Accept": accept, "Accept-Encoding": "identity"}
+    if trial_token is not None:
+        if not loopback:
+            raise ValueError("display trial requires a loopback service")
+        headers["X-OpenSci-Trial"] = trial_token
+    if etag is not None:
+        headers["If-None-Match"] = etag
+    handlers: list[Any] = [_NoDisplayRedirect()]
+    if loopback:
+        handlers.append(urllib.request.ProxyHandler({}))
+    request = urllib.request.Request(url, method="GET", headers=headers)
+    deadline = time.monotonic() + DISPLAY_TIMEOUT_SECONDS
+    try:
+        with urllib.request.build_opener(*handlers).open(request, timeout=DISPLAY_TIMEOUT_SECONDS) as response:
+            received = _display_headers(response.headers)
+            if received.get("content-encoding", "identity").lower() != "identity":
+                raise ValueError("unsupported display response encoding")
+            length = received.get("content-length")
+            if length is not None and (not length.isascii() or not length.isdecimal() or int(length) > limit):
+                raise ValueError("invalid display response length")
+            body = bytearray()
+            while len(body) <= limit:
+                if time.monotonic() >= deadline:
+                    raise TimeoutError
+                block = response.read1(min(DISPLAY_BLOCK_BYTES, limit + 1 - len(body)))
+                if not block:
+                    break
+                body.extend(block)
+            if len(body) > limit:
+                raise ValueError("display response exceeds its byte limit")
+            if length is not None and len(body) != int(length):
+                raise OSError("incomplete display response")
+            return response.status, received, bytes(body)
+    except urllib.error.HTTPError as exc:
+        with exc:
+            return exc.code, _display_headers(exc.headers), b""
+    except (OSError, HTTPException):
+        raise OSError("display service temporarily unreachable") from None

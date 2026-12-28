@@ -21,14 +21,15 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 
-from .catalog import DEFAULT_MAX_GEOMETRY_CHECKS, KBoard, KHolder, KMount, KPost, OpticMechanicsV1, VisualPrimitiveV1
+from .lens_seat import LensProfile
+from .catalog import DEFAULT_MAX_GEOMETRY_CHECKS, KBoard, KClamp, KHolder, KMount, KPost, OpticMechanicsV1, VisualPrimitiveV1
 from .geometry import Pose, Quat, Vec3, YawBox, q_unit
 
 RESOLVER_KERNEL_ID = "os-optics.assembly_plan.kernel"
 #: 1.0.0: the kernel over the public mechanical catalog (``opensci.public_mechanical_catalog`` 1.0). Its rules are those
 #: of the assembly kernel 2.6.0 OpenSci ran before; its ranking breaks ties by catalog identity (delivered DOFs, unrequested
 #: capability, evidence basis, identity), so the same inputs give the same plan on every installation.
-RESOLVER_KERNEL_VERSION = "1.0.0"
+RESOLVER_KERNEL_VERSION = "1.1.0"
 
 
 class AssemblyResolutionRefusal(Exception):
@@ -225,6 +226,7 @@ class ChainPins:
     mount: str | None = None
     post: str | None = None
     holder: str | None = None
+    clamp: str | None = None
 
 
 @dataclass(frozen=True)
@@ -243,6 +245,7 @@ class OpticRequest:
     ports: tuple[PortRequest, ...] = ()
     #: identities the ranking must keep for this optic's chain (a plan's pinned hardware; None: any)
     pins: ChainPins | None = None
+    lens_profile: LensProfile | None = None
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "rotation_design", q_unit(tuple(float(c) for c in self.rotation_design)))  # taken by its direction, q / |q|
@@ -332,7 +335,7 @@ class RealizedPartV2:
     role: str  # OPTIC | OPTIC_MOUNT | POST | POST_HOLDER | BREADBOARD
     chain_key: str | None
     instance_id: str | None  # the design component this part realizes or supports
-    member: KPost | KHolder | KMount | KBoard | None
+    member: KPost | KHolder | KMount | KBoard | KClamp | None
     optic: OpticMechanicsV1 | None
     pose: Pose  # part frame in the lab
     bodies: tuple[YawBox, ...]  # collision bodies in the lab (yaw-only boxes); the optic has none of its own
@@ -423,6 +426,7 @@ class ChainTraceV2:
     mount: str
     post: str
     holder: str
+    clamp: str | None
     beam_height_mm: float
     insertion_depth_mm: float
     hole: tuple[int, int]

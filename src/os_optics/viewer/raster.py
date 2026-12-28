@@ -787,8 +787,17 @@ def _title(canvas: Canvas, scene: ViewerScene, view) -> None:
     words = view_title(scene, view)  # a narrow image: without the scene's name, then without "orthographic", then cut
     title = _fit_line((f"{scene.title} - {words}, orthographic", f"{scene.title} - {words}", words), room)
     draw_text(canvas, title, MARGIN_PX / 3, 5, halo=False)
-    subtitle = f"units: mm   design up: +Z   frame: {FRAME_WORDS.get(scene.frame, scene.frame.lower())}   exact geometry"
-    draw_text(canvas, _fit_line((subtitle,), room), MARGIN_PX / 3, 5 + GLYPH_HEIGHT * TEXT_SCALE + 4, halo=False, rgb=SUBTITLE_RGB)
+    scale = TEXT_SCALE
+    if scene.has_estimated_screw_head:
+        notice = "Screw head: preview estimate"
+        if text_size(notice)[0] > room:
+            scale = 1
+        subtitle = _fit_line((f"{notice}   units: mm   design up: +Z", notice), room * TEXT_SCALE / scale)
+    else:
+        geometry = "trial geometry" if scene.frame == "TUBE_LOCAL" or scene.identity.get("trial_geometry") else "exact geometry"
+        subtitle = f"units: mm   design up: +Z   frame: {FRAME_WORDS.get(scene.frame, scene.frame.lower())}   {geometry}"
+        subtitle = _fit_line((subtitle,), room)
+    draw_text(canvas, subtitle, MARGIN_PX / 3, 5 + GLYPH_HEIGHT * TEXT_SCALE + 4, halo=False, rgb=SUBTITLE_RGB, scale=scale)
 
 
 def _legend_rows(scene: ViewerScene) -> list[tuple[str, tuple, str]]:

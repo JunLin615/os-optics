@@ -153,3 +153,42 @@ and the presets for beams along many axes. `tests/test_viewer.py` checks the pac
 window sizes and pixel ratios; `tests/test_viewer_browser_theme.py` checks the rendered pixels of both themes (panels, stage, beam
 hue and contrast, glass outlines, legend) on a six-wavelength lens system in English and Chinese, the in-place switch, and that
 Save PNG writes identical pixels in both themes. `scripts/viewer-bundle/package-lock.json` pins the standalone page's vendored three.js build input.
+
+## Interactive assembly finishes
+
+The experimental lab assembly opens in **Engineering** mode. **Realistic** changes only the interactive WebGL
+materials, studio reflections, shadows and initial overlay preferences. Exact and spaced placement are independent.
+Any accent on a nominal design axis is a visibility aid, not the simulated wavelength. The optical simulation
+view, software snapshots, optical properties, project, collision checks and BOM do not consume these finishes.
+
+For a verified plan or composition, the display index binds finishes to a GLB digest and primitive index.
+The base plan and its overlay share one resolver for the exact mechanical version and document digest.
+An identity contributed by the synchronized assembly catalog also requires the V2 display index's
+`assembly_sha256` to match the digest of the complete assembly document. In a composition this is
+`bindings.library_sha256` from the planner. Check it before any blob download or cached mesh reuse.
+A missing or stale assembly digest leaves ordinary mechanical identities eligible.
+The Viewer applies the resolved surface properties and transforms normals with each body. A displayed
+hardware substitution must agree with the selected assembly. Ambiguous matches keep their simplified
+geometry. Only simplified hardware uses category-based estimates. Check highlights take precedence.
+Realistic initially hides labels and outlines and accents eligible design axes. Each mode retains its
+own overlay settings. Use the interactive **Save PNG** action to capture this appearance.
+
+The reference view (`os-optics view --part SKU --fetch-display`) looks up the SKU in the effective
+catalogs before opening a display source. The engineering record defines the required bodies.
+Reference poses keep their shared frame. In plans and compositions the Viewer uses solved body
+transforms and the selected fittings. These adjustments affect only presentation. The Realistic
+summary counts distinct SKUs per fidelity, including a separate parametric preview count.
+Each GLB primitive keeps its approved color, roughness, metalness and normals. Check highlighting
+can override the finish. Appearance estimates carry no mechanical or procurement authority.
+
+Run `node --test tests/test_viewer_finishes.mjs` for the presentation rules and
+`python -m pytest tests/test_view_catalog_part.py tests/test_composition_display.py tests/test_composition_motion_display.py`
+for reference geometry, replay, binding and placement.
+
+For an authorized loopback CAD trial, the optional local environment variable `OPENSCI_CAD_APPEARANCE` names
+a JSON file (up to 4 MiB) containing `version` 1 and `assets` keyed by lowercase source SHA-256. Each entry binds
+`mesh_sha256` (the SHA-256 of contiguous part-local XYZ float32 bytes followed by triangle uint32 bytes, both
+little-endian) to `ranges`. Each range is an exclusive triangle end, sRGB hex color, metalness and roughness,
+in that order. Ranges start at triangle zero, partition the whole mesh and number at most 4096 per mesh.
+The interactive page receives ranges only for matching assets. Missing or stale hints keep the neutral CAD
+appearance. The default view document and standalone exports omit private ranges. All finishes are previews.

@@ -21,7 +21,7 @@ ROOT = Path(__file__).resolve().parents[1]
 VENDOR_DIR = ROOT / "src" / "os_optics" / "_vendor"
 #: The package files the bundle has besides the manifest's: its own package markers.
 GENERATED = {"__init__.py", "shared_contracts/__init__.py", "MANIFEST.json"}
-FAMILIES = {"assembly_detail", "assembly_preview", "client_assembly_artifact", "common", "design_catalog", "optical_design",
+FAMILIES = {"assembly_detail", "assembly_preview", "client_assembly_artifact", "common", "design_catalog", "display_geometry", "optical_design",
             "optical_layout", "optical_view", "protected_assembly_delivery"}
 
 

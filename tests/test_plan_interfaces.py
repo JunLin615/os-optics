@@ -31,6 +31,23 @@ def test_a_derived_plan_has_no_plan_level_error(tmp_path):
         assert finding(plan.head, "DOF_MANUAL_FALLBACK")  # the lens' NUMERICAL Tz is met by a manual adjustment
 
 
+def test_rotation_mount_rechecks_clearance_on_hardware_change(tmp_path):
+    from dataclasses import replace
+    from os_optics.assembly_plan.interfaces import _oblique_findings, resolved_chains, _seat_findings
+
+    plan = derive(tmp_path, project=h.with_hwp(h.project("focus"), gap_mm=55.0))
+    ctx = plan.context()
+    chain, = [c for c in resolved_chains(plan.head, ctx) if c.optic.design_instance_id == "HWP"]
+    mount = chain.mount_view
+    assert mount.mount_kind.value == "ROTATION"
+    assert not _seat_findings(chain, ctx)
+    for aperture, expected in ((None, "OBLIQUE_CLEARANCE_UNVERIFIED"), (.01, "BEAM_CLIPPED_AT_INCIDENCE")):
+        chain.mount_view = replace(mount, holds=mount.holds.model_copy(update={"clear_aperture_mm": aperture}))
+        finding, = _seat_findings(chain, ctx)
+        assert finding.code.value == expected
+        assert not _oblique_findings([chain], ctx)
+
+
 def test_seat_rules_size_and_thickness(tmp_path):
     plan = derive(tmp_path)
     mount = hardware(plan.head, "opt-1")["MOUNT"]

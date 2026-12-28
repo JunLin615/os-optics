@@ -69,6 +69,7 @@ def test_the_committed_documents_load_and_round_trip():
         data = fixture_path(name).read_bytes()
         model = load_mechanical_catalog(data, publisher=publisher)
         assert model.publisher == publisher
+        assert all("collision" not in row for row in model.model_dump(mode="json")["identities"])
         assert canonical_mechanical_bytes(model) == data  # the model dump is the generator form, byte for byte
         assert model.content_digest == mechanical_content_digest(json.loads(data))
 
@@ -101,12 +102,12 @@ def test_the_content_digest_is_checked(doc):
     _refused(canonicalize_osc1_bytes(doc), E.MECHANICAL_CATALOG_DIGEST_MISMATCH)
 
 
-@pytest.mark.parametrize("version", ["1.1", "2.0", None])
+@pytest.mark.parametrize("version", ["1.4", "2.0", None])
 def test_an_unsupported_schema_version_is_refused_with_the_supported_ones(doc, version):
     doc["schema_version"] = version
     error = _refused(_bytes(doc), E.MECHANICAL_SCHEMA_UNSUPPORTED)
-    assert error.details["supported"] == list(SUPPORTED_MECHANICAL_SCHEMA_VERSIONS) == ["1.0"]
-    assert error.details["newest_supported"] == "1.0"
+    assert error.details["supported"] == list(SUPPORTED_MECHANICAL_SCHEMA_VERSIONS) == ["1.0", "1.1", "1.2", "1.3"]
+    assert error.details["newest_supported"] == "1.3"
 
 
 @pytest.mark.parametrize("data", [b"\xff\xfe", b"[1, 2]", b"{\"schema\": \"opensci.public_optical_catalog\"}", b"not json"])
@@ -207,7 +208,10 @@ def test_basis_and_profile_keys_belong_to_the_kind(doc):
 
 
 def test_param_key_sets_are_the_resolver_parameters():
-    assert PARAM_KEYS[MechanicalKindV1.POST] == {"diameter_mm", "length_mm", "top_thread"}
+    assert PARAM_KEYS[MechanicalKindV1.POST] == {
+        "diameter_mm", "length_mm", "top_thread", "top_stud_removable", "upper_tapped_thread",
+        "upper_thread_marked_depth_mm", "upper_effective_thread_depth_mm",
+    }
     assert "envelope" in PARAM_KEYS[MechanicalKindV1.POST_HOLDER] and "base.slot" in PARAM_KEYS[MechanicalKindV1.POST_HOLDER]
     assert {f"mechanism.{k}.travel" for k in ("TIP_TILT", "TRANSVERSE_TRANSLATION", "AXIAL_ROTATION")} <= PARAM_KEYS[MechanicalKindV1.MOUNT]
     assert not any("price" in k or "supplier" in k for keys in PARAM_KEYS.values() for k in keys)
@@ -412,3 +416,13 @@ def test_sources_refuse_duplicates_and_too_many_documents():
     with pytest.raises(MechanicalCatalogError) as caught:
         MechanicalSources.of(*users)
     assert caught.value.code is E.MECHANICAL_CATALOG_INVALID
+
+@pytest.mark.parametrize("schema_version", ["1.0", "1.1", "1.2", "1.3"])
+def test_supported_schemas_can_be_listed_in_release_manifest(schema_version):
+    row = {**_entry("m1.0123456789ab", "CURRENT", "2026-11-28T00:00:00Z"), "schema_version": schema_version}
+    manifest = MechanicalCatalogManifestV1.model_validate({
+        "schema": "opensci.public_mechanical_catalog.manifest", "manifest_version": "1.0",
+        "current": row, "retained": [row],
+        "release_path_template": "/api/v1/catalog/mechanical/{mechanical_version}.json",
+    })
+    assert manifest.current.schema_version == schema_version

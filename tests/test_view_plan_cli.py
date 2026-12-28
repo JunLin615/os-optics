@@ -182,3 +182,59 @@ def test_view_plan_dir_through_the_plan_opener(tmp_path, capsys, monkeypatch, pl
     summary = json.loads((tmp_path / "shots" / "scene_summary.json").read_text(encoding="utf-8"))
     assert summary["identity"]["focus_items"] == ["mnt-1", "pst-1"]
     assert summary["parts_by_class"]["POST"][0]["highlighted"] is True
+
+
+@pytest.mark.parametrize("suffix", (".STEP", ".stp", ".IgS", ".iges"))
+def test_view_local_cad_target(tmp_path, capsys, monkeypatch, plan, suffix):
+    from os_optics.cli_view import TARGET_CAD
+    from os_optics.viewer import model_loader
+
+    path = tmp_path / ("sample" + suffix)
+    assert target_kind(str(path)) == TARGET_CAD
+    seen = []
+    monkeypatch.setattr(model_loader, "cad_view_scene", lambda p: seen.append(p) or plan_view_scene(*plan))
+    code, out, _ = _run(capsys, str(path), "--snapshot", str(tmp_path / "shots"), "--views", "iso")
+    assert code == 0, out
+    assert seen == [path] and (tmp_path / "shots" / "iso.png").is_file()
+    for flag in ("--fetch-display", "--no-checks"):
+        assert _run(capsys, str(path), flag)[0] == 64
+    assert seen == [path]
+
+
+def test_local_cad_requires_explicit_worker(tmp_path, capsys, monkeypatch):
+    monkeypatch.delenv("OPENSCI_CAD_PYTHON", raising=False)
+    code, out, _ = _run(capsys, str(tmp_path / "a.step"))
+    assert code == 65 and "OPENSCI_CAD_PYTHON" in json.loads(out)["error"]["message"]
+
+
+def test_plan_display_access_follows_verified_binding(tmp_path, capsys, monkeypatch, plan):
+    from os_optics.catalog import display_geometry
+
+    requests = []
+    rev, ctx = plan
+    directory = tmp_path / "p"
+    directory.mkdir()
+    for name in ("plan.json", "history.jsonl"):
+        (directory / name).touch()
+
+    def record(**request):
+        requests.append(request)
+        return display_geometry.DisplayAssets(request["mechanical_version"], request["mechanical_sha256"], request["usage"])
+
+    monkeypatch.setattr(display_geometry, "open_display_catalog", record)
+    assert _run(capsys, str(directory), "--fetch-display")[0] != 0 and not requests
+    monkeypatch.setattr(assembly_plan, "open_plan_view", lambda *a, **kw: (rev, ctx, ()))
+    monkeypatch.delenv("OPENSCI_DISPLAY_TRIAL_TOKEN", raising=False)
+    shots = ("--snapshot", str(tmp_path / "snapshots"), "--views", "iso")
+    assert _run(capsys, str(directory), *shots)[0] == 0
+    monkeypatch.setenv("OPENSCI_DISPLAY_TRIAL_TOKEN", "x" * 40)
+    assert _run(capsys, str(directory), "--fetch-display", *shots)[0] == 0
+    html = tmp_path / "scene.html"
+    assert _run(capsys, str(directory), "--fetch-display", "--write-html", str(html))[0] == 0
+    assert [(r["fetch"], r["usage"]) for r in requests] == [
+        (False, "customer_cache"), (True, "internal_trial"), (True, "export"),
+    ]
+    assert all((r["mechanical_version"], r["mechanical_sha256"]) == (
+        ctx.mechanical.opensci.document.mechanical_version, ctx.mechanical.opensci.sha256,
+    ) for r in requests)
+    assert "x" * 40 not in html.read_text(encoding="utf-8")

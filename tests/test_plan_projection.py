@@ -75,6 +75,27 @@ def test_the_chain_closes_and_the_layout_check_runs_on_it(reference):
     assert [s.value for s in scene.settings if s.kind.value == "INSERTION_DEPTH"] == ["20"]
 
 
+def test_axial_rotation_moves_the_plate_inside_the_fixed_mount(tmp_path):
+    import derive_helpers as h
+    import plan_helpers as plans
+    from os_optics import assembly_plan as ap
+
+    plan = plans.derive(tmp_path, project=h.with_hwp(h.project("focus"), gap_mm=55.0))
+    optic = plans.item_of(plan.head, instance="HWP")
+    mount = plans.hardware(plan.head, optic.item_id)["MOUNT"]
+    adjustment, = [r for r in optic.placement.ranges if r.kind.value == "MOUNT_AXIAL_ROTATION"]
+    before = optic.placement.pose_in_lab
+    revision = plan.edit([dict(op="adjust", item_id=optic.item_id, range_id=adjustment.range_id, delta=30.)],
+                         require_check=True).revision
+    after = revision.item(optic.item_id).placement.pose_in_lab
+    assert before.position_mm == after.position_mm and before.quaternion_wxyz != after.quaternion_wxyz
+    assert revision.item(mount.item_id).placement.pose_in_lab == mount.placement.pose_in_lab
+    scene = ap.plan_preview(plan).scene
+    rotation, = [d for d in scene.dof_implementations if d.design_instance_id == "HWP"]
+    assert rotation.implemented_by_part_ref == mount.item_id
+    assert rotation.moved_part_ref == optic.item_id
+
+
 def test_dofs_come_from_the_plan_ranges(reference):
     _, _, projection = reference
     dofs = {d.axis.value: d for d in projection.package.scene.dof_implementations}

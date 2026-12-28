@@ -127,6 +127,215 @@ the placement, classified optic and hardware ids by role, or `add_anchor` with t
 [The derivation tests](../../tests/test_derive.py) compare rebuilt chains with the original plan for both resolved
 and unresolved hardware.
 
+### Reviewed component trials
+
+[ComponentTrials](../../src/os_optics/assembly_plan/component_trials.py) accepts a separately pinned
+`opensci.component_trials` input. Its entries name disjoint mechanical identities and reviewed cases.
+The optical and mechanical file digests must match. The command builds a temporary mechanical document
+with its own content digest. It never activates that document or writes a release to the catalog store.
+Only the selected case can provide the request and fit evidence to a mount, accessory or seated lens
+planner. Replacement hardware is local to that solve. External Project bindings preserve the reviewed
+datum, including the relative source and coupon geometry for clear-edge cases. Known blocked paths
+remain visible for diagnosis. A saved preview binds the inputs and any external Project. Reopening
+recomputes every result field, including the empty purchase BOM, before accepting the snapshot.
+
+An interface library contains only [single-interface cases](../../src/os_optics/assembly_plan/component_interface.py).
+Mixing these with component previews is rejected. The loader recalculates all interface cases before
+listing them. The solver uses the selected identity, its reviewed evidence and, for stage references,
+the bound base catalog. A dimension budget may use an identity without a collision model. The resulting
+`INTERFACE_ONLY` snapshot records a local fit, skips system collision checks and cannot grant ordinary
+planning or purchasing eligibility.
+
+For a cube seat with a model version conflict the default is refusal. A reviewed `cube_relief` case
+may bind `evidence.selected_reference` to the host `sku`, a lowercase `source_sha256`, the exact
+`tested_request` and scope `VIRTUAL_ONLY`. The reviewer checks the file digest before pinning the
+library. The engine checks these fields and requires a quarantined, unverified collision profile.
+The input request cannot supply this evidence. All seating and interference checks still run.
+The fit carries the conflict and reference digest, and the pose warns about the model version.
+
+An explicit `component solve --place` maps these same checks to [local poses](../../src/os_optics/assembly_plan/component_placement.py).
+The library loader still requires the reviewed inputs. For flat seats, opposed rings and fixed jaw
+openings the caller may override just the flat disc thickness. Request locks apply to the effective
+dimensions. An untested jaw thickness within the arm limit retains a contact warning. A hard
+overrun fails. A span without measured end positions stays in a midpoint frame. The `LOCAL_PLACEMENT`
+snapshot records its host, poses, warnings and assumptions. Reopening recalculates the pose from
+the pinned case and the effective thickness and compares the full snapshot. Neither mode runs a
+system collision check.
+
+[Project selection](../../src/os_optics/assembly_plan/component_project.py) resolves one instance in
+the pinned optical release, checks role, delivery and mounting eligibility, then records the Project
+hash, SKU and pose. Eligible prescriptions replace only the trial lens or disc. Orderable unmounted
+bare optics require an explicit geometry study. Simulation-only and housed products remain excluded.
+The effective request and reference data are separate. A free observation can move the reviewed
+fixture as a rigid body about the vertical. A screen projects its local footprint into that observation.
+
+The `ring_stack` interface binds an assumed pair with a reviewed working face, ring thread and host
+port. The opposed faces set the minimum occupied length. The model has no adapter datum or remaining
+travel. An optional thickness override changes the stack about the disc center.
+
+For `screen_spot` the operator pins front fixture projections in panel-centered YZ coordinates.
+The caller may change the endpoint, offset or diameter for a +X circular spot. Subtract the offset
+from the front endpoint and add half the thickness along X to find the panel center. A negative
+edge margin or nonpositive distance margin to any projected box prevents placement. The latter is
+a conservative screen. Reopening uses the effective request and the original projections.
+Neither interface derives a support chain or updates the underlying catalog facts.
+
+### Shared-board composition
+
+[Target screening](../../src/os_optics/assembly_plan/composition_target.py) tries each compatible
+choice on a fresh ledger without committing substitutions. The solve repeats approval and fit checks.
+An existing anchor gains one parent. Its native identity and pose stay fixed. For a round seat the
+signed optical axis determines the support yaw, contact determines its XY and height determines insertion.
+Explicit grid locks and existing reservations precede the search. A rigid mount can pass its own incident
+or outgoing beam segment only if both ends of the axial overlap lie strictly inside its documented bore.
+All other segments retain the ordinary box check. This check covers axes only. A composition never
+promotes a trial into a native revision or authorizes procurement.
+
+When binding a complete optical run for a branched layout, [run axes](../../src/os_optics/assembly_plan/run_axes.py)
+verify the result and its input and result hashes against the local record. The revision digest covers
+the optional `bindings.optics_run.chief_axes` polylines in design coordinates. With `check_openings`,
+every route must match the current Project, component visits, parent branch and absorbing endpoint.
+The composition transforms the matched surfaces into the board frame for both screening and viewing.
+It [checks every segment of a visit](../../tests/test_plan_run_axes.py) through a supported opening.
+Any missing or ambiguous match keeps the entire nominal set. Saved plans without these paths replay
+unchanged. Ordinary support search still uses nominal axes.
+
+The optional `part_settings` map in the pinned composition inputs is keyed by public mechanical SKU.
+[Settings validation](../../src/os_optics/assembly_plan/part_settings.py) binds it to the combined identities.
+Missing allowances are zero. A preview can report a conditional diametral or axial shortfall, with
+the signed gap and provenance. Only approximate static screening envelopes contribute an allowance
+to a pair. A neutral CAD bound for a stationary rotary mount can independently prove separation after
+a proxy hit. The original bodies still check beam paths, reservations and board edges. The ordinary
+mechanical release, construction tolerances, claim of physical fit and purchasing rules are unchanged.
+
+An optional [loaded seat](../../src/os_optics/assembly_plan/project_seat.py) binds an explicit list of
+optical SKUs to an existing recipe. The planner rechecks the selected thread variant and curved
+contact annuli, or each incident and reflected path at both ends of every mirror opening. It exempts
+only those segments in the corresponding housing body. The choice reuses a native optical instance,
+requires explicit trial approvals and records unresolved contacts separately. The same solver runs
+on candidate probes, joint placement and [replay](../../tests/test_composition_seats.py).
+
+For tubes and irises, [fork checks](../../src/os_optics/assembly_plan/kernel/tube_contact.py)
+project the fork and arm bounds at the yaw of each reachable hole. The shoulder and known screw
+head also have to stay on the board. This only establishes a single static orientation.
+
+[CompositionPlanner](../../src/os_optics/assembly_plan/composition.py) reads a local
+`opensci.assembly_plan.composition_inputs` 1.0 document. Its `bindings` contain both catalog file hashes.
+Each `libraries` key is the SHA-256 of its exact UTF-8 component library string.
+[Catalog sync](../../src/os_optics/catalog/assembly_catalog.py) negotiates optional assembly inputs
+on the mechanical manifest. It checks both active release hashes, the size, the file digest and the
+planner's nested bindings before activation. Reads recheck the cached file and the matching release
+pair. A reviewed file and its independent digest can explicitly override the synchronized input.
+The catalog browser joins preview identities by SKU. The support resolver uses the original documents.
+An existing mechanical identity can have an empty-mount recipe without redefining its geometry.
+`recipes` map names to a target SKU, kind, approved case and required actions. The service supplies
+public dimensions and installation alternatives. Private evidence stays with the reviewer.
+The caller selects a recipe and any permitted hole or position variables. Existing component and interface
+snapshots keep their own schemas and cannot be promoted through this command.
+
+The separate `opensci.assembly_plan.composition` 1.0 snapshot records its request and prior requests with
+their digests. An optional ordinary base must open and pass validation with the bound documents. Recompute
+the base context, project transform and every overlay revision before accepting a saved result. The original
+1.0 support contract and its embedded collision checks stay in force. Replaying against a changed base fails.
+
+[Layout](../../src/os_optics/assembly_plan/composition_layout.py) owns instance IDs, support parents, other
+contacts, reservations and design quantities for one attempt. The board top is at world Z=0 in millimetres.
+A fresh ledger per choice combination prevents partial reservations on retry. The engine preserves original
+instances, including the source, and checks nominal beam segments against added bodies. Native planners
+handle internal fits. Cross-group checks use solid primitives where supported, conservative envelopes for
+screening or tilt, and explicit unknowns for absent geometry. A screen overlap is a risk. Keepouts and
+the dedicated stage envelope checks can reject a placement. A local datum cannot create a board pose.
+
+[StagePayload](../../src/os_optics/assembly_plan/kernel/translation_stage.py) supplies thickness, taps and
+bounds to both selection and placement. The ordinary observation planner retains its virtual payload.
+The [stage adapter](../../src/os_optics/assembly_plan/stage_payload.py) accepts a separately bound identity
+or an empty face. A stage reference already includes its output offset. Apply only the final layer's
+accumulated translation when carrying a reviewed receiver pose into the board frame. A post replacement
+removes the stock projection before screening. Trial snapshots always prohibit purchase export.
+
+The [reference placement boundary](../../src/os_optics/assembly_plan/composition_reference.py) accepts
+separate reviewed recipes with source-labelled facts. Every such recipe requires `REFERENCE_ASSEMBLY`
+and lists the missing real-world evidence. The solver validates the selected post, face, carrier or panel
+against its local case, checks the path to the board and tags the affected rows and connections with
+`placement_basis=ASSUMED_REFERENCE`. The original identity, collision eligibility, local case and ordinary
+plan stay unchanged. The available board path depends on the declared assumptions. The input library
+must retain the prior recipe if both scopes are to be offered. Each snapshot still requires the exact
+library that produced it. Recomputing a snapshot digest cannot turn assumptions into measurements.
+
+### Native display adapters
+
+The command line supplies an authorized reader to the [display resolver](../../src/os_optics/viewer/display_geometry.py).
+Only the catalog transport handles display HTTP requests and loopback checks. The resolver can synchronize
+access to a per-reader mesh cache with a lock. It never starts threads or selects a catalog release.
+The normal viewer consumes GLB or falls back to simplified meshes. For explicitly configured local CAD,
+the [native worker adapter](../../src/os_optics/viewer/cad_worker.py) starts the selected Python reader
+with a fixed module name and a timeout. It drops the display trial token. The mesh loader checks the
+returned arrays in memory. The solver needs neither this process nor a CAD installation.
+
+The [section helpers](../../src/os_optics/layout/sections.py) cut holes and triangulate oriented 2D
+profiles with Shapely. The viewer extrudes the caps and boundaries. Preview dimensions and faceting
+do not change the collision bodies of the synchronized mechanical release.
+
+### Estimated rotation stops
+
+[Rotation seating](../../src/os_optics/assembly_plan/kernel/rotation_seat.py) applies when a `ROTATION` mount
+has a `seat_stop_x_mm` value with basis `PREVIEW_ASSUMPTION`. [Catalog mechanics](../../src/os_optics/assembly_plan/optics.py)
+check effective delivery as a bare optic, a supported flat plate form, dimensions and any modeled faces.
+The kernel requires a single round transmissive disk and places its local origin at mount
+`x = seat_stop_x_mm - axial_max_mm`. Plan checks compare the transformed rear face center and direction
+with the stop after edits. A successful nominal fit keeps an explicit warning about unverified retention.
+
+### Mount-specific post compatibility
+
+Schema `1.3` permits a threaded `SINGLE` mount to restrict post selection via `compatible_post_skus`.
+The optional array must be nonempty, sorted and unique. Each entry references a `SINGLE` post in the
+same release with matching top thread and `solid` collision geometry. The list restricts support
+enumeration, pins and plan checks. Omitting it preserves the existing thread rules. Membership conveys
+no measurement of thread engagement or depth.
+
+### Static collision profiles
+
+Schema `1.3` embeds `mode`, `quality`, `bounds_mm` and `bodies` under each OPENSCI identity's
+`collision` field. The role comes from the identity kind. `MechanicalSources` loads the profiles
+during catalog resolution. The plan pins the entire document's SHA-256 in `collision_sha256`.
+A plan using this schema reopens against that same document, with no separate collision file.
+The kernel restricts static support choices to `solid` profiles. Checks and previews reject
+a mismatched binding. See [embedded geometry tests](../../tests/test_plan_embedded_collision.py).
+
+Dedicated component previews call `KernelCatalog.for_component_planning` on the original document.
+The typed preview roles can consume `screen` profiles from an embedded release. Ordinary supports
+still require `solid`. A component catalog cannot satisfy a static plan's collision binding.
+The stage trial checks the payload and sweeps the entire reference box by each layer's cumulative
+displacement along each motion segment. Selection retries free choices while preserving user pins.
+The output binds the document's content digest and records its assumptions. This separate trial
+does not enable embedded stage geometry in an ordinary `derive --translation-stage` plan.
+See [component catalog tests](../../tests/test_plan_component_catalog.py).
+
+For boards with `thickness_mm` listed in `profile.conservative_parameters`, the envelope uses the maximum thickness. Only these boards require `collision.min_thickness_mm`, strictly between zero and that maximum. The top is at Z = 0. Side clearance uses the highest possible supporting surface at minus the minimum thickness.
+
+#### Separate files for schemas 1.0 through 1.2
+
+[The loader](../../src/os_optics/assembly_plan/collision.py) accepts bounded UTF-8 JSON with
+`schema` set to `assembly.collision/1`, the byte hash `mechanical_sha256`, a reviewed source
+catalog digest `source_digest` and `profiles` keyed by every identity of that one document.
+Each profile carries `role` (mechanical kind), `source_sha256`, `quality`, `mode`,
+`bounds_mm` (lower XYZ followed by upper XYZ) and up to 64 uniquely named `bodies`.
+A body is either a `box` with `id`, `kind`, `min_mm` and `max_mm`, or a `cylinder` with
+`id`, `kind`, `center_mm`, `radius_mm` and `height_mm` along local Z. Both use the
+mechanical part frame. Reviewed and derived profiles allow filled geometry (`solid`)
+or screening only (`screen`). Preview and quarantined profiles require `unverified` and
+an empty body list. The offline reviewer verifies source alignment, coverage and evidence.
+Runtime validates the pinned bytes and the mechanical binding without access to CAD.
+
+Pass `collision=raw_bytes, collision_sha256=verified_sha256` to `derive_plan`.
+The pin participates in the revision digest. Existing unbound plans keep their original
+serialization. Older readers may reject the optional field. The kernel filters candidates
+before ranking and uses yawed boxes and vertical cylinders during fixation search. A split
+holder keeps its orientation while the fork rotates. Plan checks rebuild the bodies from
+recorded poses after edits. The resulting findings augment the preview check. Examples
+use [synthetic hardware](../../tests/test_plan_collision.py) and
+[cylinder contact controls](../../tests/test_kernel_cylinders.py).
+
 ## 4. Public contracts
 
 ### 4.1 Frozen (physics/math layer)
@@ -164,7 +373,7 @@ snapshots (`Database model -> adapter -> Engineering*Snapshot -> engine`).
 | numpy | required, `>=2.3,<3` | vector math; shipped by Pyodide 314 (2.4.6) |
 | scipy | required, `>=1.16,<2` | interpolation (`PchipInterpolator`, `RegularGridInterpolator`); shipped by Pyodide (1.18.0) |
 | pydantic | required, `>=2.11,<3` | public contracts; Pyodide ships 2.12.5 + pydantic-core wasm |
-| shapely | required, `>=2.1,<3` | *only* `layout/` footprint / keepout polygon operations; Pyodide ships 2.1.2 |
+| shapely | required, `>=2.1,<3` | `layout/` handles footprints, keepouts and planar sections. Pyodide ships 2.1.2 |
 | networkx | not adopted | Pyodide's build depends on matplotlib; graph needs here are trees |
 | trimesh | not adopted | not in the Pyodide lock; the Engine's surfaces (analytic, and planar facets stated as vertices) are intersected with NumPy, so no Rtree/Embree question arises |
 

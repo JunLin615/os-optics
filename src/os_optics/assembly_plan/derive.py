@@ -44,6 +44,7 @@ from .. import run_control
 from ..run_monitor import RunMonitor
 from .._vendor.shared_contracts.optical_design import ProjectDocumentV2
 from .._vendor.shared_contracts.optical_design.optical_model import DesignIntentV1
+from .collision import invalid as invalid_collision
 from .contract import (CUSTOMER_TABLE_SKU, CUSTOMER_TABLE_THICKNESS_MM, DISPLAY_TEXT_MAX, PLAN_SCHEMA_ID, PLAN_SCHEMA_VERSION,
                        UNIT_AXIS_TOLERANCE, AssemblyPlanContentV1, AssemblyPlanError, AssemblyPlanErrorCode, ChainLinkKindV1,
                        DeriveOptionsV1, DofNotDeliveredReasonV1, FindingCheckV1, FindingSourceV1, FindingV1, ItemPrefixV1,
@@ -52,13 +53,23 @@ from .contract import (CUSTOMER_TABLE_SKU, CUSTOMER_TABLE_THICKNESS_MM, DISPLAY_
 from .findings import FINDING_RULES, kernel_refusal_code, make_finding
 from .chain import ChainPlacement, place_single_chain, replace_chain, slot_offset
 from .interfaces import frame_pose
+from .kernel.lens_seat import lens_profile_of
 from .kernel import (AssemblyRealizationV2, AssemblyResolutionRefusal, ChainPins, KBoard, KernelCatalog, OpticRequest, ResolutionBudget, beam_trace_settings, mount_incompatibility, resolve_assembly, table_board,
                      trace_beam_paths)
-from .kernel.assemble import ChainPoses, board_pose, chain_bodies, fixation_thread, interface_designations, link_poses
-from .kernel.catalog import FACT_BASES
+from .kernel.assemble import pose_in, ChainPoses, board_pose, chain_bodies, fixation_thread, interface_designations, link_poses
+from .kernel.catalog import (
+    CLEAR_EDGE_SUPPORT_UNSUPPORTED,
+    FACT_BASES,
+    KRectangularFilter,
+    KRotationReference,
+    RECTANGULAR_FILTER_SUPPORT_UNSUPPORTED,
+    ROTATION_REFERENCE_SUPPORT_UNSUPPORTED,
+    SELF_CENTERING_SUPPORT_UNSUPPORTED,
+    THREE_POINT_SUPPORT_UNSUPPORTED,
+)
 from .kernel.geometry import IDENTITY, Pose, Quat, Vec3, plan_bounds, q_mul, rotate, snap_quat, snap_vec, unit, yaw_direction
 from .kernel import resolve as kernel
-from .request import ClassifiedComponent, classify, kernel_request
+from .request import ClassifiedComponent, classify, kernel_request, public_ports
 
 #: The hash subject of the Project a plan binds (``ProjectBindingV1``).
 PROJECT_BINDING_SUBJECT = "project"
@@ -150,14 +161,14 @@ def _previous(revision: Any) -> _Previous:
     if revision is None:
         return _Previous()
     items = {i.item_id: i for i in revision.items}
-    carried_by = {link.a_item_id: link.b_item_id for link in revision.links}
+    carried_by = {link.a_item_id: link.b_item_id for link in revision.links if link.kind is not ChainLinkKindV1.HOLDER_ON_BOARD}
     out = _Previous(board=items.get(revision.board_item_id), revision=revision)
     for item in revision.items:
         if item.design_instance_id is None:
             continue
         out.optic[item.design_instance_id] = item
         current, hardware = item.item_id, {}
-        for role in (ItemRoleV1.MOUNT, ItemRoleV1.POST, ItemRoleV1.POST_HOLDER):
+        for role in (ItemRoleV1.MOUNT, ItemRoleV1.POST, ItemRoleV1.POST_HOLDER, ItemRoleV1.FORK_CLAMP):
             nxt = carried_by.get(current)
             if nxt is None or nxt not in items or items[nxt].role is not role:
                 break
@@ -174,7 +185,7 @@ def _pins(previous: _Previous) -> dict[str, ChainPins]:
         chosen = {role: item.identity.opensci_sku for role, item in hardware.items() if item.pinned and item.identity.opensci_sku}
         if chosen:
             pins[instance] = ChainPins(mount=chosen.get(ItemRoleV1.MOUNT), post=chosen.get(ItemRoleV1.POST),
-                                       holder=chosen.get(ItemRoleV1.POST_HOLDER))
+                                       holder=chosen.get(ItemRoleV1.POST_HOLDER), clamp=chosen.get(ItemRoleV1.FORK_CLAMP))
     return pins
 
 
@@ -266,20 +277,21 @@ def _prechecks(project: Any, classified: list[ClassifiedComponent], kcatalog: Ke
             out.append(c)
             continue
         demotion = chain_demotion(by_instance[c.instance_id], c.opensci_sku, c.mechanics, kcatalog,  # type: ignore[arg-type]
-                                  pins.get(c.instance_id))
+                                  pins.get(c.instance_id), product=catalog.get(c.opensci_sku))
         out.append(c if demotion is None else c.as_anchor(*demotion))
     return out
 
 
 def chain_demotion(component: Any, opensci_sku: str, mechanics: Any, kcatalog: KernelCatalog,
-                   pins: ChainPins | None = None) -> tuple[str, dict[str, Any]] | None:
+                   pins: ChainPins | None = None, *, product: Any) -> tuple[str, dict[str, Any]] | None:
     """Why step 2 of the module docstring would place the catalog optic ``component`` (a Project component with
     ``mechanics``) as an anchor instead of mounting it from ``kcatalog``: ``(UNSUPPORTED_OPTIC_ORIENTATION, details)``,
     ``(MOUNT_NOT_FOUND, details)``, or None when a mount of the catalog holds it."""
 
     pose = component.nominal_pose
     optic = OpticRequest(component.instance_id, opensci_sku, component.optical_role.value, tuple(pose.position_mm),  # type: ignore[arg-type]
-                         tuple(pose.quaternion_wxyz), (), mechanics, pins=pins)  # type: ignore[arg-type]
+                         tuple(pose.quaternion_wxyz), (), mechanics, ports=public_ports(product),  # type: ignore[arg-type]
+                         pins=pins, lens_profile=lens_profile_of(product))
     try:
         kernel._check_orientation(optic, kcatalog.policy)
     except AssemblyResolutionRefusal as refusal:
@@ -287,11 +299,67 @@ def chain_demotion(component: Any, opensci_sku: str, mechanics: Any, kcatalog: K
     pinned = optic.pins.mount if optic.pins is not None else None
     mounts = [m for m in kcatalog.mounts if pinned is None or m.identity == pinned]
     reasons = {m.identity: mount_incompatibility(optic, m, kcatalog.posts) for m in mounts}
+    for mount in kcatalog.gimbals:
+        if pinned == mount.identity or (
+            pinned is None and mechanics.category == "MIRROR" and mechanics.shape == mount.holds.shape
+            and abs(mechanics.size_mm - mount.holds.size_mm) <= mount.holds.size_tolerance_mm
+        ):
+            reasons[mount.identity] = "GIMBAL_SUPPORT_CHAIN_UNSUPPORTED"
+    for mount in kcatalog.clear_edges:
+        if pinned == mount.identity or (
+            pinned is None and mechanics.category == "MIRROR" and mechanics.shape == mount.holds.shape
+            and abs(mechanics.size_mm - mount.holds.size_mm) <= mount.holds.size_tolerance_mm
+        ):
+            reasons[mount.identity] = CLEAR_EDGE_SUPPORT_UNSUPPORTED
+    for mount in kcatalog.three_points:
+        if pinned == mount.identity or (
+            pinned is None and mechanics.category == "MIRROR" and mechanics.shape == mount.holds.shape
+            and abs(mechanics.size_mm - mount.holds.size_mm) <= mount.holds.size_tolerance_mm
+        ):
+            reasons[mount.identity] = THREE_POINT_SUPPORT_UNSUPPORTED
+    if pinned is not None:
+        member = kcatalog.member(pinned)
+        if isinstance(member, KRectangularFilter):
+            reasons[pinned] = RECTANGULAR_FILTER_SUPPORT_UNSUPPORTED
+        elif isinstance(member, KRotationReference):
+            reasons[pinned] = ROTATION_REFERENCE_SUPPORT_UNSUPPORTED
+    if pinned is not None and any(mount.identity == pinned for mount in kcatalog.self_centering_mounts):
+        reasons[pinned] = SELF_CENTERING_SUPPORT_UNSUPPORTED
     if not any(r is None for r in reasons.values()):
         near = [{"opensci_sku": sku, "reason": r} for sku, r in sorted(reasons.items())
                 if r not in ("SHAPE_MISMATCH", "SIZE_MISMATCH")]
         return PlanFindingCodeV1.MOUNT_NOT_FOUND.value, _bounded({"near_misses": near}, ("near_misses",))
     return None
+
+
+def _collision_options(sources: Any, options: DeriveOptionsV1, base: AssemblyPlanContentV1 | None,
+                       kcatalog: KernelCatalog | None) -> DeriveOptionsV1:
+    """Bind the evidence before selection and plan-id generation, also for in-memory derivations."""
+
+    geometry = sources.collision if sources is not None else None
+    if kcatalog is not None and not kcatalog.matches_collision(geometry):
+        raise invalid_collision("kernel catalog and collision evidence do not match")
+    if options.collision_sha256 is not None and (geometry is None or options.collision_sha256 != geometry.sha256):
+        raise invalid_collision("derive options do not match supplied evidence")
+    if base is not None and base.derive_options.collision_sha256:
+        if geometry is None or (base.external_collision_sha256 is None and not sources.embedded_collision):
+            raise invalid_collision("cannot downgrade a plan bound to collision geometry")
+    if geometry is None:
+        return options
+    if options.translation_stage:
+        raise invalid_collision("collision geometry is only supported for static support plans")
+    if base is not None:
+        if sources.embedded_collision and any(
+            ref.mechanical_version == sources.opensci.document.mechanical_version and ref.sha256 != geometry.sha256
+            for ref in base.bindings.mechanical if ref.publisher.value == "OPENSCI"
+        ):
+            raise invalid_collision("the same mechanical version cannot supply different embedded collision geometry")
+        for item in base.items:
+            if item.pinned and item.identity.kind.value in ("OS_MECH", "USER_MECH"):
+                profile = geometry.profiles.get(item.identity.opensci_sku)
+                if profile is None or profile.mode != "solid":
+                    raise invalid_collision(f"unverified pinned hardware {item.item_id}")
+    return options.model_copy(update={"collision_sha256": geometry.sha256})
 
 
 def derive_plan_content(project: Any, catalog: Any, sources: Any, options: DeriveOptionsV1, from_revision: Any = None,
@@ -309,6 +377,7 @@ def derive_plan_content(project: Any, catalog: Any, sources: Any, options: Deriv
 
     if not isinstance(project, ProjectDocumentV2):
         project = ProjectDocumentV2.model_validate(project)
+    options = _collision_options(sources, options, from_revision, kcatalog)
     if kcatalog is None:
         if sources is None or (sources.empty if hasattr(sources, "empty") else not sources.documents):
             raise AssemblyPlanError(AssemblyPlanErrorCode.MECHANICAL_CATALOG_NOT_AVAILABLE,
@@ -320,6 +389,11 @@ def derive_plan_content(project: Any, catalog: Any, sources: Any, options: Deriv
     previous = _previous(from_revision)
     pins = _pins(previous)
     boards = _catalog_boards(kcatalog, options, previous)
+    stage_request = options.translation_stage
+    if stage_request:
+        boards = tuple(b for b in boards if b.identity == stage_request.board_sku and kernel._within_limit(b, options.max_board_size_mm))
+        if not boards or options.customer_table is not None:
+            raise ValueError("STAGE_BOARD_UNAVAILABLE")
     kcatalog = kcatalog.with_boards(boards)
     classified = _prechecks(project, list(classify(project, catalog, frozenset(options.customer_owned))), kcatalog, catalog, pins)
     request = kernel_request(project, catalog, tuple(classified), max_board_size_mm=options.max_board_size_mm,
@@ -347,6 +421,13 @@ def derive_plan_content(project: Any, catalog: Any, sources: Any, options: Deriv
         builder.anchors_only(request)
     content = builder.content(plan_id=plan_id, revision=revision, parent_digest=parent_digest, sources=sources, run=run,
                               from_revision=from_revision, configuration_id=configuration_id)
+    if stage_request:
+        from .context import PlanContext
+        from .stage_binding import derive_stage
+
+        if refusal is not None:
+            raise ValueError("STAGE_NEEDS_RESOLVED_CHAIN")
+        derive_stage(content, PlanContext(project, catalog, sources, kcatalog), stage_request, from_revision)
     return DeriveOutcome(content=content, derive_findings=tuple(builder.findings), project=project, realization=realization,
                          refusal=refusal, placements=tuple(builder.placements))
 
@@ -494,16 +575,22 @@ class ChainBuilder:
         old_hardware = self.previous.chain.get(c.instance_id, {})
         resolved = placement.resolved
         orders = {}
+        split = resolved and placement.holder is not None and placement.holder.clamp is not None
+        if split:
+            orders[ItemRoleV1.FORK_CLAMP] = self._next_order()
         if resolved:
             for role in (ItemRoleV1.POST_HOLDER, ItemRoleV1.POST, ItemRoleV1.MOUNT):
                 orders[role] = self._next_order()
         optic_order = self._next_order()
         optic_placement: dict[str, Any] = {"pose_in_lab": pose_payload(placement.optic_pose), "assembly_order": optic_order}
         optic_id = self._design_item(c, optic_placement)
-        self.holder_of_instance[c.instance_id] = hw_ids[ItemRoleV1.POST_HOLDER]
+        self.holder_of_instance[c.instance_id] = hw_ids.get(ItemRoleV1.FORK_CLAMP, hw_ids[ItemRoleV1.POST_HOLDER])
         chain_ids = [optic_id, hw_ids[ItemRoleV1.MOUNT], hw_ids[ItemRoleV1.POST], hw_ids[ItemRoleV1.POST_HOLDER], self.board_id]
-        kinds = list(ChainLinkKindV1)
-        link_ids = [f"lnk-{chain_ids[k]}-{chain_ids[k + 1]}" for k in range(4)]
+        if split:
+            chain_ids.insert(-1, hw_ids[ItemRoleV1.FORK_CLAMP])
+        kinds = (ChainLinkKindV1.OPTIC_IN_MOUNT, ChainLinkKindV1.MOUNT_ON_POST, ChainLinkKindV1.POST_IN_HOLDER,
+                 ChainLinkKindV1.HOLDER_ON_BOARD)
+        link_ids = [f"lnk-{chain_ids[k]}-{chain_ids[k + 1]}" for k in range(len(chain_ids) - 1)]
         if resolved:
             self._resolved_chain(placement, c, optic_placement, hw_ids, orders, link_ids, old_hardware)
         else:
@@ -542,19 +629,33 @@ class ChainBuilder:
         optic_placement["support"] = {"parent_item_id": parents[0], "relation": relations[0], "link_id": link_ids[0]}
         hardware = ((ItemRoleV1.MOUNT, mount, poses.mount, 1), (ItemRoleV1.POST, post, poses.post, 2),
                     (ItemRoleV1.POST_HOLDER, holder, poses.holder, 3))
+        owner = ItemRoleV1.POST_HOLDER
+        if holder.clamp:
+            owner = ItemRoleV1.FORK_CLAMP
+            parents = (*parents[:3], hw_ids[owner], self.board_id)
+            relations = (*relations[:3], "MOUNTED_ON", "FASTENED_TO")
+            # The kernel's fixation frame turns toward the hole. Only the fork follows that yaw.
+            tube = Pose(poses.holder.position, IDENTITY)
+            hardware = (*hardware[:2], (ItemRoleV1.POST_HOLDER, holder, tube, 3), (owner, holder.clamp, poses.holder, 4))
         for role, view, pose, k in hardware:
             settings: list[dict[str, Any]] = []
             if role is ItemRoleV1.MOUNT:
                 settings.append({"kind": "MOUNT_ORIENTATION_YAW", "value": _fmt(_yaw_deg(pose.rotation)), "unit": "deg", "basis": "RESOLVED"})
             elif role is ItemRoleV1.POST:
                 settings.append({"kind": "INSERTION_DEPTH", "value": _fmt(poses.insertion_depth_mm), "unit": "mm", "basis": engagement})
-            else:
+            elif role is owner:
                 settings.append({"kind": "BASE_YAW", "value": _fmt(_yaw_deg(pose.rotation)), "unit": "deg", "basis": "RESOLVED"})
                 settings.append({"kind": "FIXATION_THREAD", "value": fixation_thread(holder), "unit": "NONE", "basis": "RESOLVED"})
             item_placement: dict[str, Any] = {
                 "pose_in_lab": pose_payload(pose), "assembly_order": orders[role], "settings": sorted(settings, key=lambda s: s["kind"]),
                 "support": {"parent_item_id": parents[k], "relation": relations[k], "link_id": link_ids[k]}}
-            if role is ItemRoleV1.POST_HOLDER and placement.hole is not None:
+            if role is ItemRoleV1.POST_HOLDER and holder.clamp:
+                stand = f"lnk-{hw_ids[role]}-{self.board_id}"
+                item_placement["support"] = {"parent_item_id": self.board_id, "relation": "STANDS_ON", "link_id": stand}
+                self.links.append({"link_id": stand, "kind": "HOLDER_ON_BOARD", "a_item_id": hw_ids[role],
+                                   "b_item_id": self.board_id, "datum_a": "bottom", "datum_b": "board_top",
+                                   "interface": {"designation": "FLAT-BASE"}, "b_in_a": pose_payload(pose_in(tube, Pose((0., 0., 0.))))})
+            if role is owner and placement.hole is not None:
                 item_placement["fixation"] = {"mode": "SLOT", "board_holes": [list(placement.hole)], "thread": fixation_thread(holder),
                                               "slot_offset_mm": placement.slot_offset_mm or 0.0}
             user = view.publisher == "USER"
@@ -584,10 +685,19 @@ class ChainBuilder:
         }
         chain_ids = [optic_id, *parents]
         datums = (("seat", "seat"), ("support", "top"), ("bottom", "bore_top"), ("bottom", "board_top"))
-        for k, kind in enumerate(ChainLinkKindV1):
-            self.links.append({"link_id": link_ids[k], "kind": kind.value, "a_item_id": chain_ids[k], "b_item_id": chain_ids[k + 1],
-                               "datum_a": datums[k][0], "datum_b": datums[k][1], "interface": interfaces[kind.value],
-                               "b_in_a": pose_payload(b_in_a[kind.value])})
+        if holder.clamp:
+            interfaces.pop("HOLDER_ON_BOARD")
+            interfaces["HOLDER_IN_CLAMP"] = {"designation": "STEPPED-ROUND", "diameter_mm": holder.tube_diameter_mm}
+            interfaces["CLAMP_ON_BOARD"] = {"designation": designations["HOLDER_ON_BOARD"], "thread": board.thread}
+            bore = tube.compose(Pose((0.0, 0.0, holder.height_mm)))
+            b_in_a["POST_IN_HOLDER"] = pose_in(poses.post, bore)
+            b_in_a["HOLDER_IN_CLAMP"] = pose_in(tube, poses.holder)
+            b_in_a["CLAMP_ON_BOARD"] = b_in_a["HOLDER_ON_BOARD"]
+            datums = (*datums[:3], ("shoulder", "fork"), ("bottom", "board_top"))
+        for k, kind in enumerate(interfaces):
+            self.links.append({"link_id": link_ids[k], "kind": kind, "a_item_id": chain_ids[k], "b_item_id": chain_ids[k + 1],
+                               "datum_a": datums[k][0], "datum_b": datums[k][1], "interface": interfaces[kind],
+                               "b_in_a": pose_payload(b_in_a[kind])})
         ranges, by_mechanism = self._ranges(placement, optic_id, hw_ids)
         dofs = self._dofs(placement, optic_id, ranges, by_mechanism)
         for r in ranges:
@@ -634,8 +744,9 @@ class ChainBuilder:
         if placement.hole is not None and placement.slot_offset_mm is not None:
             fork = snap_vec(rotate(poses.holder.rotation, (1.0, 0.0, 0.0)))
             s = placement.slot_offset_mm
-            add(RangeKindV1.SLOT_TRAVEL, fork, s - holder.base.slot_end_mm, s - holder.base.slot_start_mm, hw_ids[ItemRoleV1.POST_HOLDER],
-                [*above, hw_ids[ItemRoleV1.POST_HOLDER]], "RESOLVED" if _is_fact(holder, "base.slot") else "PREVIEW_ASSUMPTION",
+            add(RangeKindV1.SLOT_TRAVEL, fork, s - holder.base.slot_end_mm, s - holder.base.slot_start_mm,
+                hw_ids.get(ItemRoleV1.FORK_CLAMP, hw_ids[ItemRoleV1.POST_HOLDER]),
+                [*above, hw_ids[ItemRoleV1.POST_HOLDER], *([hw_ids[ItemRoleV1.FORK_CLAMP]] if holder.clamp else [])], "RESOLVED" if _is_fact(holder, "base.slot") else "PREVIEW_ASSUMPTION",
                 "COARSE_REPOSITION", mechanism="BASE_SLOT_TRAVEL")
         for mech in mount.mechanisms:
             basis = "RESOLVED" if _is_fact(mount, f"mechanism.{mech.kind.value}.travel") else "PREVIEW_ASSUMPTION"
@@ -758,8 +869,8 @@ class _PlanBuilder(ChainBuilder):
             key = trace.chain_key
             parts = {p.role: p for p in realization.parts if p.chain_key == key}
             optic_pose = realization.optic_lab_poses[instance]
-            fixation = fixations[kernel.pk(key, "holder")]
-            holder_pose = parts["POST_HOLDER"].pose
+            fixation = fixations[kernel.pk(key, "clamp" if trace.clamp else "holder")]
+            holder_pose = parts["FORK_CLAMP" if trace.clamp else "POST_HOLDER"].pose
             poses = ChainPoses(optic=optic_pose, mount=parts["OPTIC_MOUNT"].pose, post=parts["POST"].pose, holder=holder_pose,
                                insertion_depth_mm=trace.insertion_depth_mm)
             axis_xy = (holder_pose.position[0], holder_pose.position[1])
@@ -771,8 +882,15 @@ class _PlanBuilder(ChainBuilder):
                 poses=poses, hole=fixation.hole, holder_yaw=holder_pose.rotation, slot_offset_mm=along,
                 dofs=tuple(d for d in realization.dofs if d.instance_id == instance),
                 fallback_causes=trace.fallback_causes)
-            self.add_chain(placement, c, self.hardware_ids[instance])
+            self.add_chain(placement, c, self._chain_ids(instance, placement))
         self._anchors()
+
+    def _chain_ids(self, instance: str, placement: ChainPlacement) -> Mapping[ItemRoleV1, str]:
+        ids = self.hardware_ids[instance]
+        if placement.resolved and placement.holder is not None and placement.holder.clamp is not None:
+            old = self.previous.chain.get(instance, {}).get(ItemRoleV1.FORK_CLAMP)
+            ids[ItemRoleV1.FORK_CLAMP] = self.ids.keep_or_new(ItemPrefixV1.CLP, old.item_id if old else None)
+        return ids
 
     def _anchors(self) -> None:
         for instance in self.order:
@@ -809,7 +927,9 @@ class _PlanBuilder(ChainBuilder):
         board, fits = self._smallest_board(footprint)
         if not fits:
             board = self._smallest_board(None)[0]
-        self.translation = self._centre(board, points, lift)
+        # A free observation with an explicit stage is already registered to the board in XY.
+        self.translation = ((0.0, 0.0, self.options.beam_height_mm or 0.0) if self.options.translation_stage
+                            else self._centre(board, points, lift))
         self._board(board)
         self._allocate()
         self._anchors()
@@ -896,7 +1016,7 @@ class _PlanBuilder(ChainBuilder):
                                        placed.optic_pose.position[2])), placed.optic_pose.rotation)
                 if placed.resolved:
                     again = replace_chain(optic.instance_id, placed.optic, moved, placed.mount, placed.post, placed.holder, board,  # type: ignore[arg-type]
-                                          occupied_holes=occupied, dofs=placed.dofs)
+                                          occupied_holes=occupied, dofs=placed.dofs, lens_profile=optic.lens_profile)
                     again = ChainPlacement(**{**again.__dict__, "assumptions": placed.assumptions, "fell_back": placed.fell_back})
                     if again.hole is not None:
                         occupied.add(again.hole)
@@ -925,7 +1045,7 @@ class _PlanBuilder(ChainBuilder):
         for instance in self.order:
             c = self.classified[instance]
             if c.chain:
-                self.add_chain(placements[instance], c, self.hardware_ids[instance])
+                self.add_chain(placements[instance], c, self._chain_ids(instance, placements[instance]))
         self._anchors()
         for instance, placement in placements.items():
             if placement.resolved and placement.hole is None:

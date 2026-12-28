@@ -2,20 +2,36 @@
 
 [用户指南](README.md) · [English](../en/mechanical-catalog.md) · 简体中文
 
-本地装配方案由两份公开目录推导。[光学目录](catalog.md)描述光学元件；机械目录描述承载它们的 OpenSci 镜架、立杆、杆座和面包板（`OS-MECH-*` 料号）。它是公开文档 `opensci.public_mechanical_catalog`，版本 `1.0`。每个料号列出：
+本地装配方案由两份公开目录推导。[光学目录](catalog.md)描述光学元件；机械目录描述承载它们的 OpenSci 镜架、立杆、杆座、叉形压板和面包板（`OS-MECH-*` 料号）。它是公开文档 `opensci.public_mechanical_catalog`，支持 `1.0`、`1.1`、`1.2` 和 `1.3`。每个料号列出：
 
 - 种类以及中英文名称；
 - 方案推导读取的工程参数，例如立杆的直径、长度和螺纹，镜架的中心高度、所夹持的光学元件和调整行程；
 - 每项参数的依据（`DATASHEET`、`REVIEWED_REFERENCE`、`CAD_DERIVED`、`FAMILY_RULE` 或 `PREVIEW_ASSUMPTION`）；
 - 供查看器使用的简单形状。
 
-文档不含价格，也不含供应商数据。
+文档包含工程和预览数据，价格另行管理。
 
-有些 OpenSci 料号由多个供应商产品实现。对这些料号，文档给出一份保守参数，标记为 `CONSERVATIVE`：外包络取最大，通光孔径和行程取最小，厚度和插入深度范围取最窄。各产品之间不同的参数列在 `profile.conservative_parameters` 中。
+`1.0` 支持一体叉座。`1.1` 还支持台阶圆底杆座和独立叉形压板（`FORK_CLAMP`）。固定槽与随附螺钉归压板。引擎联合校验筒径、台阶、槽和面包板螺纹，并根据立杆两端的退让量、夹持接触覆盖深度和通孔深度计算每组杆筒的名义插深范围。标有 `PREVIEW_ASSUMPTION` 的结果仅供试装，不能证明夹持强度。
+
+一个料号对应多个硬件变体时，目录给出一份标记为 `CONSERVATIVE` 的保守参数：外包络取最大，通光孔径和行程取最小，厚度和插入深度范围取最窄。各产品之间不同的参数列在 `profile.conservative_parameters` 中。
+
+`1.2` 扩展了工程字段，引擎仍能读取 `1.0` 和 `1.1`。符合发布要求的 OpenSci `1.2` 文档可同步或导入。位移台、激光头夹、可调光阑、套筒夹和镜架镜片座等预览数据，通过 `--mechanical FILE` 显式传入本地文档。发布存储拒绝含这些预览数据的 `1.2` 文档。
+
+`1.3` 在每个 OpenSci 料号的 `collision` 字段中记录校验等级、毫米单位的边界和可用的简化几何体。普通静态支撑求解只选用 `solid` 零件。`screen` 仅供初筛，`unverified` 表示尚未验证。试用目录可包含受限的预览零件。检查范围见[本地装配方案](assembly-plan.md)。
+
+同一料号的面包板可能有多种厚度。`thickness_mm` 取最厚值，用于计算外包络。板边零件与支撑台面的间隙按 `collision.min_thickness_mm` 的最薄值检查。所有变体的板面都以 Z = 0 为基准。
+
+显示几何使用独立的可选索引，绑定 OpenSci 机械版本和文档原始字节的 SHA-256。机械目录提供工程参数与简化预览形状。位移台的有序轴键定义 `base` 之后的运动体。Viewer 要求一套显示资产覆盖完整体链，无可用整套资产时整台回退为原生简模。Viewer 的用法见[本地装配方案](assembly-plan.md)。
 
 ## 获取目录
 
 `os-optics catalog sync` 下载当前的光学目录版本。服务提供机械目录时，命令也下载当前的机械目录版本，校验其 SHA-256、大小和内容后启用。输出中的 `mechanical.outcome` 给出同步结果。
+
+服务提供[组合试装](assembly-plan.md#在同一块板上组合试装)时，`mechanical.assembly_catalog` 会给出与两份目录摘要绑定的可选构型。同步会校验下载文件和内嵌组件库，之后可离线使用。当前两份目录没有匹配构型时，仍可推导普通装配计划。
+
+`os-optics catalog mechanical list --json` 按料号合并展示，在 `assembly_catalog.choices` 中列出可选路径。简表及 `catalog mechanical show SKU` 的 `assembly` 字段也会列出试装入口。`catalog=ASSEMBLY` 的零件仅供试装，`MECHANICAL` 中的零件也可有额外的试装选项。需逐一核对选中构型的适用范围。试装通过不能证明普通支撑适配，也不授予采购权限。
+
+同步成功后，查看 `mechanical.schema_version`。版本为 `1.3` 时，`mechanical.collision` 给出各类零件数量。运行 `os-optics catalog mechanical list` 可查看每个零件的 `collision_mode`。装配参数和碰撞几何随同一份目录下载。离线求解无需下载显示模型或安装 CAD 工具。
 
 | 结果 | 含义 | 普通同步的退出码 |
 | --- | --- | --- |
@@ -30,6 +46,8 @@
 ```bash
 os-optics catalog sync --mechanical-release m1.0123456789ab
 ```
+
+恢复指定版本时会跳过可选的显示索引。需要显示几何时，可通过 Viewer 获取。
 
 清单中须仍有指定版本。命令保存该版本，保留已启用的机械目录，仅在本机尚未启用机械目录时才启用它。命令还会校验已启用的光学目录文件，损坏时重新下载同一版本。在新设备上，命令也会下载当前光学目录。输出中 `mechanical.mechanical_version` 是请求的版本，`mechanical.active` 是默认版本。无法取得指定版本或校验失败时，命令退出码为 1。可以同时传入光学目录的 `--release VERSION`。单独指定光学目录版本不影响机械目录。
 
@@ -92,3 +110,14 @@ os-optics catalog mechanical status
 - `status` 列出当前生效的文档和已存版本。
 
 没有任何文档时，这些命令的退出码为 65（`list` 和 `show`）或 1（`status`），输出会说明如何获取。
+
+显式本地 1.2 投影增加了 `LENS_TUBE` 与 `TUBE_CLAMP`，供[套筒试装](assembly-plan.md)使用。支杆需同时有可拆顶柱、上内孔匹配的证据。标注孔深不能证明有效牙深。安装夹的 M4 穿钉和同轴 M6 底口共用一个位置，只有叉形压板占用板孔。投影按需携带旋钮、工具及叉臂的接触包络。
+
+Schema 1.2 的 `TRANSLATION_STAGE` 仅供显式本地预览。列表显示有序轴键、无符号导轨轴、每轴全行程和输出面摘要。详情同时给出参考输出原点，并分别列出底座沉孔、输出面螺孔和辅助孔。预览不提供机械零位、有符号行程端点或分辨率。
+
+纯 Z 升降台沿用同一身份类型，体链为 `base → Z`。底座记录四个通孔及其过孔直径，工作面逐孔记录螺纹和 UV 中心。标称总行程和输出原点分别描述全程与参考姿态的几何。
+
+```bash
+os-optics catalog mechanical list --kind TRANSLATION_STAGE --mechanical ./mechanical.json
+os-optics catalog mechanical show STAGE_SKU --mechanical ./mechanical.json
+```

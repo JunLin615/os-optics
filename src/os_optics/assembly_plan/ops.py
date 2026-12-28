@@ -11,6 +11,8 @@ The ops are applied in order on a working copy; any refusal raises ``PLAN_OP_INV
   re-posed as it is and every retained DOF is NOT_DELIVERED -- the plan check then names the interface that does not fit;
 * the holder keeps its fixing hole when the slot still reaches it (``refix`` NEAREST_HOLE: otherwise the nearest free hole
   the slot reaches; KEEP_HOLE: the hole is kept and the check reports the slot travel exceeded);
+* ``set_frame`` changes the design-to-lab transform, keeping the Project and every hardware identity. All supports
+  are fixed together in the new frame. An anchor's derivation evidence survives the rigid transformation.
 * an optic move edits the Project (``set_component_pose`` through ``local.project_ops.update_project``) and the result says
   the Project changed (the bound run is then not current: ``check``).
 
@@ -38,7 +40,7 @@ from .contract import (CUSTOMER_TABLE_SKU, AssemblyPlanContentV1, AssemblyPlanEr
                        CustomerTableV1, FindingCheckV1, FindingSourceV1, FrameBasisV1, ItemIdentityKindV1, ItemPrefixV1, ItemRoleV1, MountingV1, OpResultV1,
                        PlanFindingCodeV1, PlanOpErrorCode, PlanOriginV1, RangeKindV1, ROTATION_RANGE_KINDS, SupplyReasonV1, SupplyV1, content_payload,
                        item_id_parts, normalize_numbers)
-from .chain import SLOT_TOLERANCE_MM, ChainPlacement, board_holes, hole_xy, place_single_chain, replace_chain
+from .chain import SLOT_TOLERANCE_MM, ChainPlacement, axis_of, board_holes, hole_xy, place_single_chain, replace_chain
 from .derive import ChainBuilder, chain_demotion, pose_payload
 from .detail import DEMOTION_CODES
 from .findings import carry_derive_findings, make_finding
@@ -46,16 +48,31 @@ from .interfaces import (board_view, chain_items, frame_pose, lab_pose_of_compon
                          resolved_chains)
 from .kernel import ChainPins, KBoard, KHolder, KMount, KPost, table_board
 from .kernel.assemble import board_pose, chain_bodies
-from .kernel.geometry import Pose, overlap_depth, q_conj, q_mul, rotate, snap_quat, snap_vec, sub
+from .kernel.catalog import (
+    CLEAR_EDGE_SUPPORT_UNSUPPORTED,
+    SELF_CENTERING_SUPPORT_UNSUPPORTED,
+    THREE_POINT_SUPPORT_UNSUPPORTED,
+    KClamp,
+    KClearEdge,
+    KSelfCentering,
+    KRectangularFilter,
+    KRotationReference,
+    ROTATION_REFERENCE_SUPPORT_UNSUPPORTED,
+    RECTANGULAR_FILTER_SUPPORT_UNSUPPORTED,
+    KThreePoint,
+)
+from .kernel.geometry import Pose, dot, overlap_depth, q_conj, q_mul, rotate, snap_quat, snap_vec, sub
 from .request import chain_optic, classify
+from .kernel.lens_seat import LensProfile, lens_profile_of
 
 #: Hardware role -> the mechanical kind its identity has.
 ROLE_KIND = {ItemRoleV1.MOUNT: "MOUNT", ItemRoleV1.POST: "POST", ItemRoleV1.POST_HOLDER: "POST_HOLDER",
-             ItemRoleV1.BREADBOARD: "BREADBOARD"}
+             ItemRoleV1.FORK_CLAMP: "FORK_CLAMP", ItemRoleV1.BREADBOARD: "BREADBOARD"}
 HARDWARE_ROLES = (ItemRoleV1.MOUNT, ItemRoleV1.POST, ItemRoleV1.POST_HOLDER)
 HARDWARE_PREFIX = {ItemRoleV1.MOUNT: ItemPrefixV1.MNT, ItemRoleV1.POST: ItemPrefixV1.PST, ItemRoleV1.POST_HOLDER: ItemPrefixV1.HLD}
 #: Two chains' bodies closer than this penetration (mm) clear each other when a holder is re-fixed.
 CLEARANCE_TOLERANCE_MM = 1e-6
+_ANTIPARALLEL_COSINE_TOL = 1e-6
 CUSTOMER_TABLE_NAME = "Customer optical table"
 #: Rotation that takes local +Z onto the lab axis of a declared cylinder.
 _SQRT_HALF = math.sqrt(0.5)
@@ -96,16 +113,21 @@ class EditOutcome:
     origin: PlanOriginV1 = PlanOriginV1.EDIT
     invalidated: set[str] = field(default_factory=set)
     known_findings: tuple[Any, ...] | None = None
+    context: Any = field(default=None, repr=False, compare=False)
 
 
 class _Edit:
     """The working copy of one edit call."""
 
-    def __init__(self, base: AssemblyPlanContentV1, project: ProjectDocumentV2, context: Any, revisions: Any) -> None:
+    def __init__(self, base: AssemblyPlanContentV1, project: ProjectDocumentV2, context: Any, revisions: Any,
+                 context_for_revision: Any) -> None:
         self.data: dict[str, Any] = content_payload(base.payload())
         self.project = project
-        self.context = context if context.project.content_hash() == project.content_hash() else context.with_project(project)
+        self.context = context
+        if context is not None and context.project.content_hash() != project.content_hash():
+            self.context = context.with_project(project)
         self.revisions = revisions
+        self.context_for_revision = context_for_revision
         self.base = base
         self.touched: set[str] = set()
         self.retired: set[str] = set()
@@ -147,8 +169,8 @@ class _Edit:
             raise self.fail(PlanOpErrorCode.ITEM_UNKNOWN, f"the Project has no component {instance_id}", instance_id=instance_id)
         return found
 
-    def board(self) -> KBoard:
-        board = board_view(self.model, self.context)
+    def board(self, model: AssemblyPlanContentV1 | None = None) -> KBoard:
+        board = board_view(model or self.model, self.context)
         if board is None:
             raise AssemblyPlanError(AssemblyPlanErrorCode.MECHANICAL_CATALOG_NOT_AVAILABLE,
                                     "the plan's board is not in the mechanical documents in use", {"op_index": self.index})
@@ -156,15 +178,18 @@ class _Edit:
 
     def hardware_view(self, sku: str | None, role: ItemRoleV1) -> Any:
         view = None if sku is None else self.context.kcatalog.member(sku)
-        expected = {ItemRoleV1.MOUNT: KMount, ItemRoleV1.POST: KPost, ItemRoleV1.POST_HOLDER: KHolder, ItemRoleV1.BREADBOARD: KBoard}[role]
+        expected = {ItemRoleV1.MOUNT: KMount, ItemRoleV1.POST: KPost, ItemRoleV1.POST_HOLDER: KHolder, ItemRoleV1.FORK_CLAMP: KClamp,
+                    ItemRoleV1.BREADBOARD: KBoard}[role]
         return view if isinstance(view, expected) else None
 
     def occupied(self, except_holder: str | None) -> set[tuple[int, int]]:
         holes: set[tuple[int, int]] = set()
         for item in self.model.items:
-            if item.role is ItemRoleV1.POST_HOLDER and item.item_id != except_holder and item.placement is not None \
+            if item.role in (ItemRoleV1.POST_HOLDER, ItemRoleV1.FORK_CLAMP) and item.item_id != except_holder and item.placement is not None \
                     and item.placement.fixation is not None:
                 holes |= {tuple(h) for h in item.placement.fixation.board_holes}  # type: ignore[misc]
+            if item.stage is not None:
+                holes.update(item.stage.holes)
         return holes
 
     def new_id(self, prefix: ItemPrefixV1) -> str:
@@ -220,10 +245,12 @@ class _Edit:
         if table is not None and (problem := table.mate_problem()):
             raise self.fail(PlanOpErrorCode.OP_MALFORMED, problem, location="customer_table.thread")
 
-    def builder(self) -> ChainBuilder:
-        return ChainBuilder(self.project, self.model, self.board())
+    def builder(self, snapshot: AssemblyPlanContentV1 | None = None) -> ChainBuilder:
+        model = snapshot or self.model
+        return ChainBuilder(self.project, model, self.board(model))
 
     def build_chain(self, optic: Any, placement: ChainPlacement, hardware_ids: dict[ItemRoleV1, str], *,
+                    snapshot: AssemblyPlanContentV1 | None = None,
                     pinned: set[str] = frozenset()) -> None:  # type: ignore[assignment]
         """Write an optic's chain from a placement (the builder's rules), keeping its supply, purchase and pins."""
 
@@ -231,10 +258,14 @@ class _Edit:
         c = replace(self.classified(instance), mounting=MountingV1.CHAIN, supply=optic.supply, supply_reason=optic.supply_reason)
         if c.mechanics is None:
             raise self.fail(PlanOpErrorCode.KIND_MISMATCH, f"{optic.item_id}: the optic has no mechanics a mount can hold")
-        b = self.builder()
-        self.require_table_mate(self.model.derive_options.customer_table)
+        model = snapshot or self.model
+        previous = chain_items(model, optic.item_id).get(ItemRoleV1.FORK_CLAMP)
+        if placement.resolved and placement.holder.clamp:
+            hardware_ids[ItemRoleV1.FORK_CLAMP] = previous.item_id if previous else self.new_id(ItemPrefixV1.CLP)
+        b = self.builder(model)
+        self.require_table_mate(model.derive_options.customer_table)
         b.add_chain(placement, c, hardware_ids)
-        old = {i.item_id: i for i in self.model.items}
+        old = {i.item_id: i for i in model.items}
         for item in b.items:
             before = old.get(item["item_id"])
             if before is not None and before.identity.opensci_sku == item["identity"].get("opensci_sku"):
@@ -265,6 +296,8 @@ class _Edit:
             if interface.get("depth_mm") is not None and interface["depth_mm"] < 0.0:
                 interface["depth_mm"] = 0.0
         chain_ids = {optic.item_id, *hardware_ids.values()}
+        if previous and ItemRoleV1.FORK_CLAMP not in hardware_ids:
+            self.retire({previous.item_id})
         self.replace_items(b.items, b.links, chain_ids)
         if not placement.resolved:
             self.derive_findings += b.findings
@@ -282,14 +315,18 @@ class _Edit:
         if mechanics is None or product is None:
             raise self.fail(PlanOpErrorCode.KIND_MISMATCH, f"{optic.item_id}: the optic has no mechanics a mount can hold")
         board = self.board()
-        holder_item = chain_items(self.model, optic.item_id).get(ItemRoleV1.POST_HOLDER)
+        hardware = chain_items(self.model, optic.item_id)
+        holder_item = hardware.get(ItemRoleV1.FORK_CLAMP) or hardware.get(ItemRoleV1.POST_HOLDER)
         occupied = self.occupied(None if holder_item is None else holder_item.item_id)
         dofs: tuple[Any, ...] = ()
         if views is not None:
             mount, post, holder = views
+            mount_axis = _reversed_lens_mount_axis(hardware.get(ItemRoleV1.MOUNT), mount, lab)
+            lens_profile = lens_profile_of(product) if mount.lens_seat is not None else None
             try:
                 request = chain_optic(component, product, ChainPins(mount=mount.identity, post=post.identity, holder=holder.identity))
-                found = place_single_chain(request, lab, self.context.kcatalog, board, occupied, request.pins)
+                found = place_single_chain(request, lab, self.context.kcatalog, board, occupied, request.pins,
+                                           reversed_mount_axis=mount_axis)
             except ValueError:
                 found = None
             if found is not None and found.resolved and (found.mount.identity, found.post.identity, found.holder.identity) == (  # type: ignore[union-attr]
@@ -297,10 +334,10 @@ class _Edit:
                 dofs = found.dofs
             if hole is not None:
                 placed = replace_chain(instance, mechanics, lab, mount, post, holder, board, hole=hole, holder_yaw=holder_yaw,
-                                       occupied_holes=occupied, dofs=dofs)
+                                       occupied_holes=occupied, dofs=dofs, lens_profile=lens_profile, mount_axis=mount_axis)
                 if placed.fixation_problem is None or not nearest:
                     return placed
-            return self.refix(optic, instance, mechanics, lab, views, board, occupied, dofs)
+            return self.refix(optic, instance, mechanics, lab, views, board, occupied, dofs, lens_profile, mount_axis)
         request = chain_optic(component, product)
         return place_single_chain(request, lab, self.context.kcatalog, board, occupied, None)
 
@@ -321,13 +358,14 @@ class _Edit:
         return bodies
 
     def refix(self, optic: Any, instance: str, mechanics: Any, lab: Pose, views: tuple[Any, Any, Any], board: KBoard,
-              occupied: set[tuple[int, int]], dofs: tuple[Any, ...]) -> ChainPlacement:
+              occupied: set[tuple[int, int]], dofs: tuple[Any, ...], lens_profile: LensProfile | None,
+              mount_axis: tuple[float, float, float] | None) -> ChainPlacement:
         """The chain fixed on the nearest free hole its slot reaches whose turned fork clears every other chain (the
         nearest free hole when none does; no hole when the slot reaches none)."""
 
         mount, post, holder = views
         others = self.other_bodies(optic.item_id)
-        first = replace_chain(instance, mechanics, lab, mount, post, holder, board, occupied_holes=occupied, dofs=dofs)
+        first = replace_chain(instance, mechanics, lab, mount, post, holder, board, occupied_holes=occupied, dofs=dofs, lens_profile=lens_profile, mount_axis=mount_axis)
         if first.hole is None or not others:
             return first
         axis = (first.poses.mount.position[0], first.poses.mount.position[1])  # type: ignore[union-attr]
@@ -340,7 +378,7 @@ class _Edit:
             if holder.base.slot_start_mm - SLOT_TOLERANCE_MM <= distance <= holder.base.slot_end_mm + SLOT_TOLERANCE_MM:
                 candidates.append((distance, hole))
         for _, hole in sorted(candidates):
-            placed = replace_chain(instance, mechanics, lab, mount, post, holder, board, hole=hole, occupied_holes=occupied, dofs=dofs)
+            placed = replace_chain(instance, mechanics, lab, mount, post, holder, board, hole=hole, occupied_holes=occupied, dofs=dofs, lens_profile=lens_profile, mount_axis=mount_axis)
             if placed.fixation_problem is not None or placed.poses is None:
                 continue
             own = [b for bs in chain_bodies(mount, post, holder, placed.poses).values() for b in bs]
@@ -352,18 +390,24 @@ class _Edit:
         hardware = chain_items(self.model, optic.item_id)
         views = tuple(self.hardware_view(hardware[r].identity.opensci_sku if r in hardware else None, r) for r in HARDWARE_ROLES)
         complete = all(v is not None for v in views) and all(hardware[r].placement is not None for r in HARDWARE_ROLES)
-        return (views if complete else None), hardware  # type: ignore[return-value]
+        if complete:
+            clamp = hardware.get(ItemRoleV1.FORK_CLAMP)
+            view = self.hardware_view(clamp.identity.opensci_sku, clamp.role) if clamp else None
+            holder = views[2].paired(views[1], view)
+            if holder and (not clamp or view):
+                return (views[0], views[1], holder), hardware
+        return None, hardware
 
     def replace_optic_chain(self, optic: Any, lab: Pose, *, keep_hole: bool = True, nearest: bool = True,
                             views: tuple[Any, Any, Any] | None = None, pinned: set[str] = frozenset()) -> None:  # type: ignore[assignment]
         current, hardware = self.current_views(optic)
         views = views or current
-        if views is None or len(hardware) != len(HARDWARE_ROLES):
+        if views is None:
             item = self.item_dict(optic.item_id)
             item["placement"]["pose_in_lab"] = pose_payload(lab)
             self.touched.add(optic.item_id)
             return
-        holder = hardware[ItemRoleV1.POST_HOLDER]
+        holder = hardware.get(ItemRoleV1.FORK_CLAMP) or hardware[ItemRoleV1.POST_HOLDER]
         hole = None
         if keep_hole and holder.placement is not None and holder.placement.fixation is not None:
             hole = tuple(holder.placement.fixation.board_holes[0])
@@ -456,33 +500,66 @@ def _optic_of_hardware(edit: _Edit, item_id: str) -> Any:
 
 
 def op_set_hardware(edit: _Edit, op: Any) -> None:
-    item = edit.item(op.item_id, *HARDWARE_ROLES)
+    item = edit.item(op.item_id, *HARDWARE_ROLES, ItemRoleV1.FORK_CLAMP)
     identity = edit.context.mechanical.identity(op.opensci_sku)
     if identity is None:
         raise edit.fail(PlanOpErrorCode.IDENTITY_UNKNOWN, f"{op.opensci_sku} is not in the mechanical documents in use",
-                        opensci_sku=op.opensci_sku)
+                        opensci_sku=op.opensci_sku, reason="NOT_IN_BASE_CATALOG",
+                        inspect="os-optics catalog mechanical show SKU")
     if identity.kind != ROLE_KIND[item.role]:
         raise edit.fail(PlanOpErrorCode.KIND_MISMATCH, f"{op.opensci_sku} is a {identity.kind}, not a {ROLE_KIND[item.role]}",
                         opensci_sku=op.opensci_sku)
+    candidate = edit.context.kcatalog.member(op.opensci_sku)
+    if candidate is None and identity.collision and identity.collision.mode != "solid":
+        raise edit.fail(PlanOpErrorCode.KIND_MISMATCH, "ordinary supports require a verified solid collision profile",
+                        opensci_sku=op.opensci_sku, reason="COLLISION_PROFILE_NOT_SOLID",
+                        collision_mode=identity.collision.mode, inspect="os-optics assembly plan compose list --sku SKU")
+    if isinstance(candidate, KRotationReference):
+        raise edit.fail(PlanOpErrorCode.KIND_MISMATCH, "rotation reference mount has no verified support chain",
+                        opensci_sku=op.opensci_sku, reason=ROTATION_REFERENCE_SUPPORT_UNSUPPORTED)
+    if item.role is ItemRoleV1.MOUNT and isinstance(candidate, KRectangularFilter):
+        raise edit.fail(PlanOpErrorCode.KIND_MISMATCH, "rectangular filter support needs a verified chain",
+                        opensci_sku=op.opensci_sku, reason=RECTANGULAR_FILTER_SUPPORT_UNSUPPORTED)
+    if item.role is ItemRoleV1.MOUNT and isinstance(candidate, KSelfCentering):
+        raise edit.fail(PlanOpErrorCode.KIND_MISMATCH, "self-centering mount support needs a verified chain",
+                        opensci_sku=op.opensci_sku, reason=SELF_CENTERING_SUPPORT_UNSUPPORTED)
+    if item.role is ItemRoleV1.MOUNT and isinstance(candidate, KThreePoint):
+        raise edit.fail(PlanOpErrorCode.KIND_MISMATCH, "three-point mount support needs a verified chain",
+                        opensci_sku=op.opensci_sku, reason=THREE_POINT_SUPPORT_UNSUPPORTED)
+    if item.role is ItemRoleV1.MOUNT and isinstance(candidate, KClearEdge):
+        raise edit.fail(PlanOpErrorCode.KIND_MISMATCH, "clear-edge mount support needs a verified chain",
+                        opensci_sku=op.opensci_sku, reason=CLEAR_EDGE_SUPPORT_UNSUPPORTED)
+    if item.role is ItemRoleV1.MOUNT and any(m.identity == op.opensci_sku for m in edit.context.kcatalog.gimbals):
+        raise edit.fail(PlanOpErrorCode.KIND_MISMATCH, "slotted mount support needs a verified chain",
+                        opensci_sku=op.opensci_sku, reason="GIMBAL_SUPPORT_CHAIN_UNSUPPORTED")
     optic = _optic_of_hardware(edit, item.item_id)
     current, hardware = edit.current_views(optic)
     views = list(edit.hardware_view(hardware[r].identity.opensci_sku if r in hardware else None, r) for r in HARDWARE_ROLES)
-    views[HARDWARE_ROLES.index(item.role)] = edit.hardware_view(op.opensci_sku, item.role)
-    if any(v is None for v in views) or len(hardware) != len(HARDWARE_ROLES):
+    clamp = hardware.get(ItemRoleV1.FORK_CLAMP)
+    fork = edit.hardware_view(clamp.identity.opensci_sku, clamp.role) if clamp else None
+    if item.role is ItemRoleV1.FORK_CLAMP:
+        fork = edit.hardware_view(op.opensci_sku, item.role)
+    else:
+        views[HARDWARE_ROLES.index(item.role)] = edit.hardware_view(op.opensci_sku, item.role)
+    if all(v is not None for v in views):
+        views[2] = views[2].paired(views[1], fork)
+    if any(v is None for v in views):
         raise edit.fail(PlanOpErrorCode.KIND_MISMATCH, f"the chain of {optic.item_id} has unresolved hardware: use rederive_chain "
                         "(or set_mounting CHAIN) to select it", optic=optic.item_id)
     lab = pose_of(optic)
     assert lab is not None
-    holder = hardware[ItemRoleV1.POST_HOLDER]
+    holder = hardware.get(ItemRoleV1.FORK_CLAMP) or hardware[ItemRoleV1.POST_HOLDER]
     hole = tuple(holder.placement.fixation.board_holes[0]) if holder.placement and holder.placement.fixation else None
     placed = edit.place_chain(optic, lab, tuple(views), hole=hole, nearest=False)  # type: ignore[arg-type]
     edit.build_chain(optic, placed, {r: hardware[r].item_id for r in HARDWARE_ROLES}, pinned={item.item_id})
 
 
 def op_set_fixation(edit: _Edit, op: Any) -> None:
-    holder = edit.item(op.item_id, ItemRoleV1.POST_HOLDER)
+    holder = edit.item(op.item_id, ItemRoleV1.POST_HOLDER, ItemRoleV1.FORK_CLAMP)
     optic = _optic_of_hardware(edit, holder.item_id)
     views, hardware = edit.current_views(optic)
+    if ItemRoleV1.FORK_CLAMP in hardware and holder.role is not ItemRoleV1.FORK_CLAMP:
+        raise edit.fail(PlanOpErrorCode.ROLE_MISMATCH, "set the fixing hole on the separate fork clamp")
     if views is None:
         raise edit.fail(PlanOpErrorCode.KIND_MISMATCH, f"the chain of {optic.item_id} has unresolved hardware")
     yaw = None
@@ -533,6 +610,18 @@ def op_set_board(edit: _Edit, op: Any) -> None:
         frame["translation_mm"] = [frame["translation_mm"][0] + shift[0], frame["translation_mm"][1] + shift[1], frame["translation_mm"][2]]
         frame["basis"] = FrameBasisV1.EDITED.value
     _replace_everything(edit)
+    if edit.model.derive_options.translation_stage:
+        from .stage_binding import refit_board
+
+        refit_board(edit, new)
+
+
+def op_set_frame(edit: _Edit, op: Any) -> None:
+    """Move the whole optical design, preserving its Project, hardware, and requested fixing holes."""
+
+    from .reframe import set_frame
+
+    set_frame(edit, op)
 
 
 def _replace_everything(edit: _Edit) -> None:
@@ -546,7 +635,7 @@ def _replace_everything(edit: _Edit) -> None:
             continue
         edit.item_dict(item.item_id)["placement"]["pose_in_lab"] = pose_payload(lab)
         edit.touched.add(item.item_id)
-    for holder in [i for i in edit.model.items if i.role is ItemRoleV1.POST_HOLDER and i.placement is not None]:
+    for holder in [i for i in edit.model.items if i.role in (ItemRoleV1.POST_HOLDER, ItemRoleV1.FORK_CLAMP) and i.placement is not None]:
         edit.item_dict(holder.item_id)["placement"].pop("fixation", None)
     for optic in [i for i in edit.model.items if i.role is ItemRoleV1.OPTIC and i.mounting is MountingV1.CHAIN]:
         edit.replace_optic_chain(optic, edit.lab_of(optic.design_instance_id), keep_hole=False)
@@ -622,6 +711,16 @@ def op_set_mounting(edit: _Edit, op: Any) -> None:
     edit.build_chain(model_optic, placed, ids)
 
 
+def _reversed_lens_mount_axis(mount: Any, view: KMount | None, lab: Pose) -> tuple[float, float, float] | None:
+    """Keep a fixed seat's axial direction when the current lens is reversed inside it."""
+
+    previous = pose_of(mount) if mount is not None else None
+    if view is None or view.lens_seat is None or previous is None:
+        return None
+    mount_axis = rotate(previous.rotation, (1., 0., 0.))
+    return mount_axis if dot(axis_of(lab), mount_axis) < -1 + _ANTIPARALLEL_COSINE_TOL else None
+
+
 def op_rederive_chain(edit: _Edit, op: Any) -> None:
     optic = edit.item(op.item_id, ItemRoleV1.OPTIC)
     if optic.mounting is not MountingV1.CHAIN:
@@ -630,14 +729,19 @@ def op_rederive_chain(edit: _Edit, op: Any) -> None:
     unknown = [k for k in op.keep if k not in {h.item_id for h in hardware.values()}]
     if unknown:
         raise edit.fail(PlanOpErrorCode.ITEM_UNKNOWN, f"keep names items outside the chain of {optic.item_id}: {', '.join(unknown)}")
-    pins = {role: hardware[role].identity.opensci_sku for role in HARDWARE_ROLES if role in hardware and hardware[role].item_id in op.keep}
+    pins = {role: hardware[role].identity.opensci_sku for role in hardware if hardware[role].item_id in op.keep}
     instance = optic.design_instance_id
     product = edit.context.product(optic.identity.opensci_sku)
     request = chain_optic(edit.component(instance), product,
-                          ChainPins(mount=pins.get(ItemRoleV1.MOUNT), post=pins.get(ItemRoleV1.POST), holder=pins.get(ItemRoleV1.POST_HOLDER)))
-    holder = hardware.get(ItemRoleV1.POST_HOLDER)
+                          ChainPins(mount=pins.get(ItemRoleV1.MOUNT), post=pins.get(ItemRoleV1.POST), holder=pins.get(ItemRoleV1.POST_HOLDER),
+                                    clamp=pins.get(ItemRoleV1.FORK_CLAMP)))
+    holder = hardware.get(ItemRoleV1.FORK_CLAMP) or hardware.get(ItemRoleV1.POST_HOLDER)
     occupied = edit.occupied(None if holder is None else holder.item_id)
-    placed = place_single_chain(request, edit.lab_of(instance), edit.context.kcatalog, edit.board(), occupied, request.pins)
+    lab = edit.lab_of(instance)
+    pinned_mount = edit.hardware_view(pins[ItemRoleV1.MOUNT], ItemRoleV1.MOUNT) if ItemRoleV1.MOUNT in pins else None
+    mount_axis = _reversed_lens_mount_axis(hardware.get(ItemRoleV1.MOUNT), pinned_mount, lab)
+    placed = place_single_chain(request, lab, edit.context.kcatalog, edit.board(), occupied, request.pins,
+                                reversed_mount_axis=mount_axis)
     ids = {role: hardware[role].item_id if role in hardware else edit.new_id(HARDWARE_PREFIX[role]) for role in HARDWARE_ROLES}
     edit.build_chain(optic, placed, ids, pinned={hardware[r].item_id for r in pins})
 
@@ -675,7 +779,8 @@ def rebound_findings(edit: _Edit) -> tuple[Any, ...]:
                 or item.identity.opensci_sku is None or component is None or mechanics is None):
             out.append(finding)
             continue
-        demotion = chain_demotion(component, item.identity.opensci_sku, mechanics, edit.context.kcatalog)
+        demotion = chain_demotion(component, item.identity.opensci_sku, mechanics, edit.context.kcatalog,
+                                  product=edit.context.product(item.identity.opensci_sku))
         if demotion is not None:
             out.append(make_finding(PlanFindingCodeV1(demotion[0]), (item.item_id,), check=FindingCheckV1.DERIVE,
                                     source=FindingSourceV1.DERIVE, details=demotion[1]))
@@ -748,22 +853,25 @@ def op_revert_to(edit: _Edit, op: Any) -> None:
     if project.content_hash() != edit.project.content_hash():
         edit.project_changed = True
     edit.project = project
-    edit.context = edit.context.with_project(project)
+    # A revert also restores the target's collision evidence for subsequent ops and for the final check.
+    edit.context = edit.context_for_revision(target) if edit.context_for_revision else edit.context.with_project(project)
 
 
 OPS = {"move_optic": op_move_optic, "adjust": op_adjust, "set_hardware": op_set_hardware, "set_fixation": op_set_fixation,
+       "set_frame": op_set_frame,
        "set_board": op_set_board, "set_supply": op_set_supply, "set_purchase": op_set_purchase, "set_mounting": op_set_mounting,
        "rederive_chain": op_rederive_chain, "pin": op_pin, "rebind_catalogs": op_rebind_catalogs,
        "declare_envelope": op_declare_envelope, "remove_envelope": op_remove_envelope, "revert_to": op_revert_to}
 
 
 def apply_ops(base: AssemblyPlanContentV1 | AssemblyPlanRevisionV1, project: ProjectDocumentV2, ops: Any, context: Any, *,
-              revisions: Any = None) -> EditOutcome:
+              revisions: Any = None, context_for_revision: Any = None) -> EditOutcome:
     """Apply ``ops`` (``AssemblyPlanOpV1`` models) to ``base`` (module docstring). ``revisions(n)`` returns
-    ``(revision, project)`` of revision ``n`` of the plan (for ``revert_to``). The outcome's ``content`` is the next
+    ``(revision, project)`` of revision ``n`` of the plan (for ``revert_to``). ``context_for_revision(target)`` resolves
+    its bound inputs. With a leading revert it may supply the first context. The outcome's ``content`` is the next
     revision's decisions without ``revision`` / ``parent_digest`` / ``origin`` set (the caller sets them)."""
 
-    edit = _Edit(base, project, context, revisions)
+    edit = _Edit(base, project, context, revisions, context_for_revision)
     results: list[OpResultV1] = []
     origin = PlanOriginV1.EDIT
     for index, op in enumerate(ops):
@@ -774,12 +882,21 @@ def apply_ops(base: AssemblyPlanContentV1 | AssemblyPlanRevisionV1, project: Pro
         edit.project_changed = False
         edit.touched = set()  # this op's touched items (merged back below)
         try:
-            OPS[op.op](edit, op)
-            edit.model  # (every op leaves valid decisions)
+            target = edit.model.item(op.item_id) if op.op in ("adjust", "set_hardware", "set_fixation") else None
+            if target is not None and target.stage is not None:
+                from .stage_binding import edit_stage
+
+                edit_stage(edit, op)
+            else:
+                OPS[op.op](edit, op)
+            validated = edit.model  # every op leaves valid decisions
         except ValueError as exc:
             raise op_error(index, PlanOpErrorCode.OP_MALFORMED, f"the op leaves an invalid plan: {str(exc)[:MAX_MESSAGE]}") from None
         touched_now, edit.touched = edit.touched, touched_before | edit.touched
-        if op.op not in KEEPS_DERIVE_FINDINGS and op.op != "revert_to":
+        if op.op == "set_frame":
+            # A lab-frame change cannot clear a catalog demotion or provide an anchor's missing mechanical data.
+            edit.invalidated |= touched_now - {item.item_id for item in validated.items if item.is_anchor}
+        elif op.op not in KEEPS_DERIVE_FINDINGS and op.op != "revert_to":
             edit.invalidated |= touched_now
         after_ids = {i["item_id"] for i in edit.data["items"]}
         results.append(OpResultV1(op_index=index, op=op.op,
@@ -795,7 +912,7 @@ def apply_ops(base: AssemblyPlanContentV1 | AssemblyPlanRevisionV1, project: Pro
             origin = PlanOriginV1.REBIND
     return EditOutcome(content=edit.data, project=edit.project, results=results, touched=edit.touched, retired=edit.retired,
                        derive_findings=edit.derive_findings, project_changed=edit.project_changed, origin=origin,
-                       invalidated=edit.invalidated, known_findings=edit.known_findings)
+                       invalidated=edit.invalidated, known_findings=edit.known_findings, context=edit.context)
 
 
 def carried_findings(base: AssemblyPlanRevisionV1, outcome: EditOutcome) -> list[Any]:

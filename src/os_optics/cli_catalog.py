@@ -59,13 +59,16 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import sys
+from dataclasses import dataclass, field
 from pathlib import Path
 
 USAGE_ERROR = 64
 LOCAL_INPUT_ERROR = 65
 VERIFY_FAILED = 66
 NOT_READY = 1
+_DIAMETER_ROUNDOFF_MM = 1e-9
 CATALOG_HELP = (
     "The public optical catalog on this device: a local store (OPENSCI_CATALOG_DIR, default ~/.opensci/catalog) "
     "synchronized with the OpenSci catalog service (OPENSCI_CATALOG_URL, else OPENSCI_API_URL, else the OpenSci service): "
@@ -93,7 +96,9 @@ MECHANICAL_DESCRIPTION = (
     "is derived from, with their engineering facts and the basis of each fact. The documents in effect are the --mechanical "
     "FILE documents (repeatable: at most one OPENSCI document and up to 8 USER documents with your own hardware, "
     "USER-MECH-*), else those OS_OPTICS_MECHANICAL_CATALOG names (paths separated by the system path separator), else the "
-    "active release 'catalog sync' or 'catalog import' stored. No token and no network are used. Exit codes: 0, 64 = an "
+    "active release 'catalog sync' or 'catalog import' stored. A synchronized catalog may also list restricted "
+    "assembly choices. Follow 'assembly plan compose list --sku SKU' to inspect limits and required approvals. "
+    "No token and no network are used. Exit codes: 0, 64 = an "
     "unreadable file, 65 = no usable mechanical catalog (or an invalid document), 1 = 'show' of an unknown identity."
 )
 SEAL_DESCRIPTION = (
@@ -104,12 +109,28 @@ SEAL_DESCRIPTION = (
     "releases come sealed from the catalog service and are not sealed here. Exit codes: 0, 64 = an unreadable FILE or "
     "an unwritable --out, 65 = not a USER mechanical document, or not a valid one once sealed."
 )
-MECHANICAL_KINDS = ("POST", "POST_HOLDER", "MOUNT", "BREADBOARD")
+MECHANICAL_KINDS = ("POST", "POST_HOLDER", "FORK_CLAMP", "MOUNT", "BREADBOARD", "LENS_TUBE", "TUBE_CLAMP",
+                    "IRIS_DIAPHRAGM", "LASER_CLAMP", "TRANSLATION_STAGE", "THREAD_ADAPTER", "OBSERVATION_SCREEN",
+                    "DETECTOR_ADAPTER")
 #: The engineering facts a one-line listing shows for each kind (``catalog mechanical list``).
 MECHANICAL_KEY_FACTS = {
     "POST": ("diameter_mm", "length_mm", "top_thread"),
     "POST_HOLDER": ("post_diameter_mm", "height_mm", "insertion_min_mm", "insertion_max_mm"),
+    "FORK_CLAMP": ("compatible_tube_diameter_mm", "slot_start_mm", "slot_end_mm", "thread", "included"),
     "MOUNT": ("mount_kind", "centre_height_mm", "post_thread"),
+    "LENS_TUBE": ("length_mm", "outer_diameter_mm", "bore", "ring_thread"),
+    "TUBE_CLAMP": ("clamp_inner_diameter_mm", "centre_height_mm", "body_thickness_mm", "mounting_holes"),
+    "IRIS_DIAPHRAGM": ("aperture_range_mm", "centre_height_mm", "bottom_thread"),
+    "TRANSLATION_STAGE": ("axis_keys", "guide_axes", "total_travel_mm", "output_normal", "output_size_mm"),
+    "DETECTOR_ADAPTER": ("overall_size_mm", "mounting_pitch_mm", "stage_clearance_diameter_mm",
+        "stage_counterbore_diameter_mm", "stage_counterbore_depth_mm"),
+    "OBSERVATION_SCREEN": ("screen_size_mm", "screen_thickness_mm", "screen_material",
+                           "clamp_included", "post_included", "post_holder_included",
+                           "included_post_diameter_mm", "included_post_length_mm"),
+    "THREAD_ADAPTER": ("optic_diameter_mm", "internal_thread", "external_thread",
+                       "body_thickness_mm", "spanner_hole_pitch_mm", "retaining_ring_count"),
+    "LASER_CLAMP": ("clamp_diameter_range_mm", "base_tilt_range_deg", "ring_centres_x_mm",
+                    "ring_axis_height_mm", "contact_points_per_ring", "support_thread"),
     "BREADBOARD": ("size_x_mm", "size_y_mm", "pitch_mm", "thread"),
 }
 #: How close a mount's held optic size must be to ``--holds-size`` (mm).
@@ -270,7 +291,10 @@ def register(catalog_commands: argparse._SubParsersAction) -> None:
     listing = mechanical_sub.add_parser("list", help="one entry per identity: sku, kind, name, key facts, profile",
                                         description=MECHANICAL_DESCRIPTION)
     listing.add_argument("--kind", choices=MECHANICAL_KINDS, help="only this kind")
-    listing.add_argument("--holds-size", type=float, metavar="MM", help="only mounts that hold an optic of this size (mm)")
+    size = listing.add_mutually_exclusive_group()
+    size.add_argument("--holds-size", type=float, metavar="MM", help="filter the holds.size_mm field only")
+    size.add_argument("--optic-diameter", type=_diameter, metavar="MM",
+                      help="discover round mounts including jaw ranges and reference seats, without claiming fit")
     listing.add_argument("--json", action="store_true", help="print the identity documents in full")
     shown = mechanical_sub.add_parser("show", help="one identity document", description=MECHANICAL_DESCRIPTION)
     shown.add_argument("sku", metavar="SKU", help="an OS-MECH-* (or USER-MECH-*) identity")
@@ -338,7 +362,8 @@ def _check(args: argparse.Namespace) -> int:
 
 def _sync(args: argparse.Namespace) -> int:
     from .catalog import CatalogError, CatalogStore, status, sync
-    from .catalog.service import MECHANICAL_ALREADY_STORED, MECHANICAL_DOWNLOADED, MECHANICAL_FAILED, sync_mechanical
+    from .catalog.service import (MECHANICAL_ALREADY_STORED, MECHANICAL_DOWNLOADED, MECHANICAL_FAILED,
+                                  sync_display_geometry, sync_mechanical)
 
     try:
         # Keep a prepared device on its optical release. Only contact its service if a file needs repair.
@@ -355,6 +380,11 @@ def _sync(args: argparse.Namespace) -> int:
     document = report.as_dict()
     if args.release is None or args.mechanical_release is not None:
         document["mechanical"] = sync_mechanical(args.mechanical_release)
+        if args.mechanical_release is None:
+            document["display_geometry"] = sync_display_geometry(document["mechanical"])
+        else:
+            # Restoring one named document must not initiate an unrelated display-index request.
+            document["display_geometry"] = {"outcome": "SKIPPED", "reason": "explicit mechanical release"}
     _out(document)
     if not report.state.usable_active:
         return NOT_READY  # never a success that leaves no usable catalog
@@ -438,31 +468,142 @@ def _documents_in_effect(sources) -> list[dict]:
 
 
 def _key_facts(identity) -> dict:
-    payload = identity.payload()
+    payload = identity if isinstance(identity, dict) else identity.payload()
     facts = {name: payload.get(name) for name in MECHANICAL_KEY_FACTS.get(payload["kind"], ())}
+    if payload["kind"] == "POST_HOLDER" and payload["base"]["kind"] == "STEPPED_ROUND":
+        return {name: payload[name] for name in ("post_diameter_mm", "height_mm", "contact_coverage_mm", "through_depth_mm")}
+    if payload["kind"] == "POST":
+        facts.update({name: payload[name] for name in (
+            "top_stud_removable", "upper_tapped_thread",
+            "upper_thread_marked_depth_mm", "upper_effective_thread_depth_mm",
+        ) if name in payload})
     if payload["kind"] == "MOUNT":
-        facts["holds"] = f"{payload['holds']['shape']} {payload['holds']['size_mm']:g} mm"
+        if "rotation_reference" in payload:
+            return {key: payload[key] for key in ("mount_kind", "centre_height_mm", "envelope", "rotation_reference")}
+        if "compatible_post_skus" in payload:
+            facts["compatible_post_skus"] = payload["compatible_post_skus"]
+        holds = payload.get("holds")
+        if holds is not None:
+            facts["holds"] = f"{holds['shape']} {holds['size_mm']:g} mm"
+        if "self_centering" in payload:
+            reference = payload["self_centering"]
+            facts["nominal_diameter_range_mm"] = [reference["diameter_min_mm"], reference["diameter_max_mm"]]
+        if "rectangular_filter" in payload:
+            facts.pop("centre_height_mm", None)
+            facts["rectangular_filter"] = payload["rectangular_filter"]
         facts["mechanisms"] = [m["kind"] for m in payload.get("mechanisms", ())]
     return facts
+
+
+@dataclass(frozen=True)
+class _AssemblyIndex:
+    extras: dict = field(default_factory=dict)
+    routes: dict = field(default_factory=dict)
+    pin: str | None = None
+    settings: dict = field(default_factory=dict)
+
+
+def _assembly_index(sources) -> _AssemblyIndex | int:
+    """Join trial identities for browsing while preserving the original catalog documents."""
+    from .assembly_plan.mechanical import canonical_mechanical_bytes
+    from .assembly_plan.mechanical.model import MechanicalSourceKind
+    from .catalog.assembly_catalog import load_assembly_catalog_for_sha
+    from .catalog.errors import CatalogError
+    from .cli_composition import optical_bytes
+
+    base = next((d for d in sources.documents if d.publisher == "OPENSCI" and d.source is MechanicalSourceKind.STORE), None)
+    if base is None:
+        return _AssemblyIndex()
+    try:
+        match = load_assembly_catalog_for_sha(base.sha256)
+        if match is None:
+            return _AssemblyIndex()
+        from .assembly_plan.composition import CompositionPlanner
+
+        raw, pin = match
+        planner = CompositionPlanner(canonical_mechanical_bytes(base.document), optical_bytes(), raw, trusted_sha256=pin)
+        extras = {k: row for k, row in planner.identities.items() if sources.identity(k) is None}
+        routes = {}
+        for name, spec in planner.recipes.items():
+            for sku in {spec["sku"], spec.get("payload")} - {None}:
+                route = routes.setdefault(sku, {"recipes": [], "component": sku in planner.trials, "preview_only": True,
+                                                "catalog": "ASSEMBLY" if sku in extras else "MECHANICAL"})
+                route["recipes"].append(name)
+        return _AssemblyIndex(extras=extras, routes=routes, pin=pin, settings=planner.part_settings)
+    except (CatalogError, ValueError, OSError, KeyError, TypeError, RecursionError) as exc:
+        _out({"status": "ERROR", "error": {"code": "INVALID_ASSEMBLY_CATALOG", "message": str(exc),
+                                           "recovery": ["os-optics catalog sync"]}})
+        return LOCAL_INPUT_ERROR
+
+
+def _diameter(text: str) -> float:
+    value = float(text)
+    if not math.isfinite(value) or value <= 0:
+        raise argparse.ArgumentTypeError("expected a positive finite diameter in mm")
+    return value
+
+
+def _diameter_match(payload, diameter):
+    """Keep nominal size, toleranced fit, reference-only seats and jaw ranges distinct."""
+    if payload["kind"] != "MOUNT":
+        return None
+    if jaw := payload.get("self_centering"):
+        if jaw["diameter_min_mm"] <= diameter <= jaw["diameter_max_mm"]:
+            return "NOMINAL_JAW_RANGE"
+    if reference := payload.get("rotation_reference"):
+        if reference["optic_diameter_mm"] == diameter:
+            return "REFERENCE_DIAMETER"
+    holds = payload.get("holds")
+    if holds and holds["shape"] == "ROUND":
+        if abs(holds["size_mm"] - diameter) <= holds["size_tolerance_mm"] + _DIAMETER_ROUNDOFF_MM:
+            return "HOLDS_DIAMETER"
+    return None
 
 
 def _mechanical_list(args: argparse.Namespace) -> int:
     sources = _mechanical_sources(args)
     if isinstance(sources, int):
         return sources
-    rows = []
-    for identity in sources.identities():
-        payload = identity.payload()
+    index = _assembly_index(sources)
+    if isinstance(index, int):
+        return index
+    extras, routes = index.extras, index.routes
+    pin, settings = index.pin, index.settings
+    rows, choices, matches = [], {}, {}
+    identities = [(i.payload(), sources.publisher_of(i.opensci_sku)) for i in sources.identities()]
+    identities.extend((extras[sku], "OPENSCI") for sku in sorted(extras))
+    for payload, publisher in identities:
         if args.kind and payload["kind"] != args.kind:
             continue
-        if args.holds_size is not None and (payload["kind"] != "MOUNT"
-                                            or abs(payload["holds"]["size_mm"] - args.holds_size) > HOLDS_SIZE_MATCH_MM):
+        holds = payload.get("holds")
+        if args.holds_size is not None and (
+            holds is None or abs(holds["size_mm"] - args.holds_size) > HOLDS_SIZE_MATCH_MM
+        ):
             continue
+        sku = payload["opensci_sku"]
+        if args.optic_diameter is not None:
+            match = _diameter_match(payload, args.optic_diameter)
+            if match is None:
+                continue
+            matches[sku] = match
+        if sku in routes:
+            choices[sku] = routes[sku]
         rows.append(payload if args.json else {
             "opensci_sku": payload["opensci_sku"], "kind": payload["kind"], "display_name": payload["display_name"],
-            "publisher": sources.publisher_of(payload["opensci_sku"]), "facts": _key_facts(identity),
+            "publisher": publisher, "facts": _key_facts(payload),
+            **({"collision_mode": payload["collision"]["mode"]} if payload.get("collision") else {}),
+            **({"assembly": routes[sku]} if sku in routes else {}),
             "profile": payload["profile"]["kind"]})
+    discovery = {}
+    if args.optic_diameter is not None:
+        discovery = {"diameter_screen": {"diameter_mm": args.optic_diameter, "matches": matches,
+                                         "scope": "SIZE_ONLY", "physical_fit": "UNVERIFIED"}}
     _out({"documents": _documents_in_effect(sources), "filters": {"kind": args.kind, "holds_size_mm": args.holds_size},
+          **discovery,
+          **({"assembly_catalog": {"sha256": pin, "identities": len(extras), "choices": choices,
+                                   **({"part_settings": {r["opensci_sku"]: settings[r["opensci_sku"]] for r in rows
+                                                         if r["opensci_sku"] in settings}} if settings else {})}}
+             if pin else {}),
           "total": len(rows), "identities": rows})
     return 0
 
@@ -471,12 +612,22 @@ def _mechanical_show(args: argparse.Namespace) -> int:
     sources = _mechanical_sources(args)
     if isinstance(sources, int):
         return sources
+    index = _assembly_index(sources)
+    if isinstance(index, int):
+        return index
+    extras, routes = index.extras, index.routes
+    pin, settings = index.pin, index.settings
     identity = sources.identity(args.sku)
-    if identity is None:
+    if identity is None and args.sku not in extras:
         _out({"status": "NOT_FOUND", "opensci_sku": args.sku, "documents": _documents_in_effect(sources),
               "next_step": "'os-optics catalog mechanical list' lists the identities in effect"})
         return NOT_READY
-    _out({"publisher": sources.publisher_of(args.sku), "identity": identity.payload()})
+    _out({"publisher": sources.publisher_of(args.sku) if identity is not None else "OPENSCI",
+          "identity": identity.payload() if identity is not None else extras[args.sku],
+          **({"part_settings": settings[args.sku], "assembly_sha256": pin} if args.sku in settings else {}),
+          **({"assembly": {**routes[args.sku], "sha256": pin,
+                           "inspect": f"os-optics assembly plan compose list --sku {args.sku}"}}
+             if args.sku in routes else {})})
     return 0
 
 

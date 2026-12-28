@@ -36,6 +36,7 @@ from .declared import PROJECT_DECLARED_GEOMETRY, declared_optic
 from .kernel import (AssemblyResolutionRequestV2, ChainPins, DofRequest, ExternalRequest, ObservationRequest, OpticMechanicsV1, OpticRequest,
                      PortRequest, ReservedEnvelope)
 from .kernel.beam import PORTS_CATEGORY
+from .kernel.lens_seat import lens_profile_of
 from .optics import MissingMechanics, mechanics_of, mounted_by_opensci, orderable
 
 #: The envelope basis of a catalog product's reserved space.
@@ -227,7 +228,7 @@ def optic_request(component: Any, classified: ClassifiedComponent, product: Any,
     pose = component.nominal_pose
     return OpticRequest(component.instance_id, classified.opensci_sku, component.optical_role.value, tuple(pose.position_mm),  # type: ignore[arg-type]
                         tuple(pose.quaternion_wxyz), _dofs(component), classified.mechanics, ports=public_ports(product),  # type: ignore[arg-type]
-                        pins=pins)
+                        pins=pins, lens_profile=lens_profile_of(product))
 
 
 def chain_optic(component: Any, product: Any, pins: ChainPins | None = None) -> OpticRequest:
@@ -240,7 +241,7 @@ def chain_optic(component: Any, product: Any, pins: ChainPins | None = None) -> 
         raise ValueError(f"the kernel holds no mechanics of {product.optical_sku} ({mechanics.reason})")
     pose = component.nominal_pose
     return OpticRequest(component.instance_id, product.optical_sku, component.optical_role.value, tuple(pose.position_mm),  # type: ignore[arg-type]
-                        tuple(pose.quaternion_wxyz), _dofs(component), mechanics, ports=public_ports(product), pins=pins)  # type: ignore[arg-type]
+                        tuple(pose.quaternion_wxyz), _dofs(component), mechanics, ports=public_ports(product), pins=pins, lens_profile=lens_profile_of(product))  # type: ignore[arg-type]
 
 
 def external_request(component: Any, classified: ClassifiedComponent) -> ExternalRequest:

@@ -38,7 +38,7 @@ from os_optics.viewer import (
     view_document,
     view_run,
 )
-from os_optics.viewer.page import ASSETS, asset_bytes, page_files, standalone_html
+from os_optics.viewer.page import ASSETS, asset_bytes, page_files
 from os_optics.viewer.png import read_png_rgb
 from os_optics.viewer.server import LOOPBACK, TOKEN_BYTES
 
@@ -340,6 +340,7 @@ def test_the_viewer_ui_speaks_english_and_chinese_with_the_same_keys():
     assert blocks is not None
     key = re.compile(r"(?:^|[,{]\s*)([A-Za-z_]+):", re.M)
     en, zh = set(key.findall(blocks.group(1))), set(key.findall(blocks.group(2)))
+    assert {"display_marker_source", "val_preview_estimate", "display_source", "display_fallback", "asPlaced"} <= en
     assert en == zh and {"iso", "top", "front", "side", "spacedBanner", "PRIMARY", "SECONDARY"} <= en
 
 

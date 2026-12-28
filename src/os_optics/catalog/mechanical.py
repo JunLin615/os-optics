@@ -16,9 +16,10 @@ disjoint identities are used together (``MechanicalSources``). Nothing here need
 Store layout (inside the catalog store directory, ``store_directory``)::
 
     mechanical/releases/<mechanical_version>.json   exact release bytes
+    mechanical/assembly/<sha256>.json   verified optional assembly inputs, separate from ordinary supports
     mechanical/state.json   {"schema": "opensci.engine.mechanical_store", "version": "1", "active": <version> | null,
                              "stored": {<version>: {"sha256", "size_bytes", "publisher", "source", "stored_at"}},
-                             "last_check": {...} | null}
+                             "last_check": {...} | null, "assembly_catalog": <optional assembly descriptor>}
 
 A release is written once (exact bytes, temporary file + rename) after its SHA-256, its size and its content were
 verified, and never replaced by different bytes (a mechanical version always denotes the same document). Every change of
@@ -43,6 +44,7 @@ from ..assembly_plan.mechanical.model import (
     OPENSCI_VERSION_PATTERN,
     PUBLISHER_OPENSCI,
     PUBLISHER_USER,
+    AssemblyCatalogEntryV1,
     LoadedMechanicalDocument,
     MechanicalCatalogError,
     MechanicalErrorCode,
@@ -86,6 +88,19 @@ def _file_has(path: Path, digest: str) -> bool:
         return hashlib.sha256(path.read_bytes()).hexdigest() == digest
     except OSError:
         return False
+
+
+def with_active_release(state: dict[str, Any], version: str, *, activate: bool,
+                        assembly_catalog: AssemblyCatalogEntryV1 | None) -> dict[str, Any]:
+    """Activate a release and its optional assembly inputs in the same atomic index update."""
+
+    if not activate and state["active"] is not None:
+        return state
+    updated = {**state, "active": version}
+    updated.pop("assembly_catalog", None)
+    if assembly_catalog is not None:
+        updated["assembly_catalog"] = assembly_catalog.model_dump(mode="json")
+    return updated
 
 
 class MechanicalStore:
@@ -135,6 +150,7 @@ class MechanicalStore:
         last_check = document.get("last_check")
         return {"schema": MECHANICAL_STATE_SCHEMA, "version": MECHANICAL_STATE_VERSION,
                 "active": active if active in stored else None, "stored": stored,
+                **({"assembly_catalog": document["assembly_catalog"]} if "assembly_catalog" in document else {}),
                 "last_check": last_check if isinstance(last_check, dict) else None}
 
     def active_version(self) -> str | None:
@@ -201,7 +217,8 @@ class MechanicalStore:
 
     def add_release(self, data: bytes, *, source: str, expected_sha256: str | None = None,
                     expected_size: int | None = None, expected_version: str | None = None,
-                    activate: bool = True) -> tuple[dict[str, Any], LoadedMechanicalDocument]:
+                    activate: bool = True,
+                    assembly_catalog: AssemblyCatalogEntryV1 | None = None) -> tuple[dict[str, Any], LoadedMechanicalDocument]:
         """Verify ``data`` and store it (unless already held), making it the active release when ``activate`` (or when
         no release is active). Returns the written index and the loaded document.
 
@@ -243,8 +260,8 @@ class MechanicalStore:
                 store._write_atomic(path, data)
             record = held if held is not None else {"sha256": digest, "size_bytes": len(data), "publisher": PUBLISHER_OPENSCI,
                                                     "source": source, "stored_at": utc_text(time.time())}
-            return {**state, "stored": {**state["stored"], version: record},
-                    "active": version if activate or state["active"] is None else state["active"]}
+            updated = {**state, "stored": {**state["stored"], version: record}}
+            return with_active_release(updated, version, activate=activate, assembly_catalog=assembly_catalog)
 
         state = self.update_state(change)
         return state, loaded

@@ -77,6 +77,12 @@ unchanged on export and merge. Without `IT` data, stating zero absorption adds a
 Review the export status together with the prescription and Project hashes. See the [AGF reader](../engine/PRESCRIPTION_IMPORT.md#pinned-agf-materials)
 and [identity reference](../engine/PRESCRIPTION_EXPORT.md#prescription-identity).
 
+## Display geometry index
+
+After a successful mechanical sync, `catalog sync` refreshes the optional display index for that exact mechanical release. The `display_geometry` result is independent of the mechanical release outcome. Sync requests the index only. The Viewer reads assets from the exact bound cache by default. On-demand fetch requires `os-optics view PLAN --fetch-display` and also supports a translation-stage plan with its explicit local mechanical input. Automatic optical catalog checks do not fetch display geometry.
+
+Sync requests the customer index by default and selects the internal trial index when `OPENSCI_DISPLAY_TRIAL_TOKEN` is set. That validation is restricted to a configured loopback service and keeps the trial index in memory. Ordinary optical and mechanical release storage follows the usual sync rules. Published customer-cache indexes require `DOWNLOADABLE` rights or higher. Export indexes require `EXPORTABLE` rights. Cache permission alone does not authorize HTML export.
+
 ## Update a saved project
 
 Projects pin the catalog versions used by their components. Synchronizing a new catalog does not rewrite an existing project.

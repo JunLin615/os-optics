@@ -2,9 +2,15 @@
 
 [User guide](README.md) · English · [简体中文](../zh-CN/assembly-plan.md)
 
-A local assembly plan says how your Project is built on a breadboard: which mount holds each optic, on which post, in which post holder, fixed on which board hole, who supplies each part and what you buy. `os-optics assembly plan` derives, edits, checks and draws it on your computer. It needs no OpenSci Account token and makes no network connection. Its inputs are the Project, the [public optical catalog](catalog.md) and the [public mechanical catalog](mechanical-catalog.md).
+A local assembly plan says how your Project is built on a breadboard: which mount holds each optic, on which post, in which post holder, fixed on which board hole, who supplies each part and what you buy. `os-optics assembly plan` derives, edits, checks and draws it on your computer. These plan commands run offline without an OpenSci Account token. Its inputs are the Project, the [public optical catalog](catalog.md) and the [public mechanical catalog](mechanical-catalog.md).
 
 The plan is checked whenever it changes. Every revision is kept, so you can reopen any of them, compare them and go back to one. When it is ready, the purchase BOM it writes is the file `os-optics order quote` sends ([Continue to hardware](hardware.md)).
+
+With a separate fork, the holder and clamp both rest on the board. The clamp (`clp-1`) turns around the tube and owns the fixing hole. Use its ID for `set_fixation`. With an integrated base, use the holder ID (`hld-1`). Both designs can share a board. The design BOM records the included screw (for example M6) on the clamp line. The purchase BOM counts the clamp once. `READY` indicates a checked layout. A quote still needs a confirmed price.
+
+For a rotation mount with an estimated axial stop, the solver and manual checks accept only bare, round, parallel-faced plates. These include waveplates, windows, filters, linear polarizers and plate beamsplitters with suitable dimensions. The plan checks that the rear face rests on the stop and reports `ROTATION_SEAT_PREVIEW_ASSUMPTION`. Confirm retainer travel, thread engagement and locking before assembly.
+
+Some mounts list compatible post SKUs under `compatible_post_skus` in `os-optics catalog mechanical list`. Choose a listed post from that release even if another post has the same thread. The solver and checks also apply this list to pinned posts and manual replacements. Check usable thread depth separately before assembly.
 
 ## Derive a plan
 
@@ -14,7 +20,7 @@ os-optics project example --kind focus > project.json
 os-optics assembly plan derive project.json --out plan
 ```
 
-`derive` places each catalog optic in a mount, post and holder at its design height and turns the holder towards the nearest free hole of the smallest breadboard that holds the layout. Your own components keep their design positions. The planner reserves space for known optical envelopes. When no hardware fits, the plan is still written and the findings explain why.
+`derive` places each catalog optic in a mount, post and holder at its design height and turns the integrated base or separate clamp towards the nearest free hole of the smallest breadboard that holds the layout. Your own components keep their design positions. The planner reserves space for known optical envelopes. When no hardware fits, the plan is still written and the findings explain why.
 
 If the origin of a mounted optic or a part you supply falls beside the board, `derive` tries the same supports again with every non-source origin included in the footprint. It can use different fixing holes or a larger allowed board. A light source may stay beside the board. If the retry cannot fit the parts within your constraints and the search budget, you keep the original layout and a `PLACEMENT_OUTSIDE_BOARD` warning for each customer-supplied optic still outside.
 
@@ -85,6 +91,41 @@ A plan of one configuration records it in each revision (`bindings.project.confi
 
 The printed commands come in three forms: `next` (texts for your default shell), `next_argv` (argument lists, for an Agent that runs them without a shell) and `next_commands` (one list of texts per shell, `posix` and, on Windows, `powershell`; `next_shells` says which shells the `next` texts are for). Replace only `RUN_DIR`, `NEW_PLAN_DIR_<id>`, `NEW_PLAN_DIR` and `DRAWING_DIR` by a directory of your own. In a text from `next` or `next_commands`, use a name or relative path without spaces or quotes, such as `run1` or `runs/zoom`: a placeholder can be the start of a longer argument (`RUN_DIR/configurations/config-1`), and a quoted path there does not stay one argument in Windows PowerShell. For a directory whose path has spaces, replace the placeholder inside the arguments of `next_argv` and run that list without a shell; `preview.zip` and `BOM.json` are written in the current directory. The commands name the `--catalog` and `--mechanical` files you gave and repeat the settings the plan records: the customer table (size, pitch, edge offset, thread and any specified thickness), the beam height, the board-size limit, the time limit and the optics that are still yours (`--customer-owned`; one you later set to OpenSci supply is not repeated). If a recorded setting is invalid, `next_note` identifies it and the commands that need it are omitted. `os-optics view PLAN --catalog FILE` reads the same optical catalog file for that view only, without importing it or changing the active release on this device, so the printed `view` carries the `--catalog` you gave. The PowerShell text of an argument that holds `"` (a JSON `--op`) picks its quoting by the PowerShell edition and `$PSNativeCommandArgumentPassing`, so it runs in Windows PowerShell 5.1 and in PowerShell 7; it also covers an argument that ends with `\` and has a space. When no PowerShell text exists (such an argument holds a line break), every text is for `posix` only and `next_note` says so.
 
+### Static collision checks
+
+When sync activates an OpenSci mechanical catalog with schema `1.3`, the solver uses the collision geometry in that catalog automatically.
+
+```bash
+os-optics catalog sync
+os-optics assembly plan derive project.json --out plan
+os-optics assembly plan check plan --json
+```
+
+The plan records the exact mechanical file's SHA-256 as `collision_sha256`. Keep that catalog in the local store to reopen the plan offline. If it is missing, [restore the bound version](mechanical-catalog.md). The Engine rejects separate collision flags for a `1.3` catalog and refuses to downgrade an existing collision-bound `1.3` plan to nominal shapes.
+
+The solver checks candidate supports against other chains, the board edge and nominal beam segments.
+It can try other fixing holes before committing. Only profiles marked `solid` are eligible. The board
+supplies its working area and hole grid. Static screening profiles, unverified profiles and moving stages
+are outside this mode. A derived frame remains a preview assumption. Direct mates still use the support
+interface checks. Results describe the supplied simplified shapes at the chosen poses. Verify physical
+tolerances, motion, fastening and access separately.
+
+#### Earlier mechanical catalogs
+
+For ordinary static supports, give the file and its trusted SHA-256 together. Obtain the hash from
+the independent catalog review. Computing a new hash from an unreviewed file defeats this check.
+
+```bash
+os-optics assembly plan derive project.json --out plan --mechanical mechanical.json --collision collision.json --collision-sha256 "$VERIFIED_SHA256"
+os-optics assembly plan check plan --mechanical mechanical.json --json
+```
+
+The file must match one mechanical document. The summary and revision record `collision_sha256`.
+Reopen, edit, check and derive with `--from` reuse the saved geometry. To replace it during derivation,
+supply a new verified pair. Missing or changed evidence blocks replay. A fresh derivation with a `1.0`–`1.2` catalog and neither
+argument keeps the built-in nominal shapes. Read the overall plan state and findings, including
+`SUPPORTS_COLLIDE`, even when the separate preview layout check passes.
+
 ## The plan directory
 
 | Entry | Content |
@@ -93,6 +134,7 @@ The printed commands come in three forms: `next` (texts for your default shell),
 | `plan.json` | a copy of the newest revision (the head) |
 | `projects/<hash>.json` | every Project a revision is bound to |
 | `mechanical/<sha256>.json` | copies of your own mechanical documents, so the plan reopens offline |
+| `collision/<sha256>.json` | copies of separately supplied collision files for older catalogs only |
 | `runs/<hash>.json` | the Local Validation record of each bound optics run |
 | `history.jsonl` | the journal: one line per derive, edit or rebind, with its op id |
 
@@ -107,14 +149,15 @@ If the copy cannot be written, exit 66 includes recovery instructions. Once all 
 revision named by the last journal entry (for example `revisions/r0002.json`) to `plan.json`. If the journal,
 revisions or bound Projects fail verification, the command exits 66 without attempting this repair.
 
-Every item has a stable id (`opt-1`, `mnt-1`, `pst-1`, `hld-1`, `brd-1`, `cmp-1`, `env-1`). An id is never reused: an edit that replaces a part keeps its id, and a removed part's id is retired.
+Every item has a stable id (`opt-1`, `mnt-1`, `pst-1`, `hld-1`, `clp-1`, `brd-1`, `cmp-1`, `env-1`). An id is never reused: an edit that replaces a part keeps its id, and a removed part's id is retired.
 
 ## Check a plan
 
 Each revision records the check made when it was written. `os-optics assembly plan check PLAN` checks it again with this Engine and the catalogs you have now. It leaves revisions unchanged. Use `--out FILE` to save the result. The check covers:
 
-- the interfaces of each chain: the optic in its mount (shape, size, thickness range, clear aperture for a transmissive optic), the mount's bore against the beam at the angle and offset at which the Project's beam meets the optic (`BEAM_CLIPPED_AT_INCIDENCE`, an error, when the bore clips the beam; `OBLIQUE_CLEARANCE_UNVERIFIED`, unknown, when only an assumed clear aperture lets the beam pass; derive picks mounts by the same rule), the mount's thread on the post, the post diameter in the holder, the insertion depth and the height it closes, the holder's thread in the board;
-- the layout: every holder on a board hole within its fork slot, no hole shared, nothing inside a declared envelope. When the holder's fork points at its hole but the slot does not reach it, as after a `move_optic` with `refix` `KEEP_HOLE`, the finding is `RANGE_EXCEEDED` with the optic's slot-travel `range_id`;
+- Each chain must fit the optic's shape, size, thickness and clear aperture. The check uses the same beam angle and offset as selection. A clipped footprint gives `BEAM_CLIPPED_AT_INCIDENCE`. Clearance that relies on an assumed aperture gives `OBLIQUE_CLEARANCE_UNVERIFIED`.
+- Check the mount thread against the post, its diameter and insertion depth against the holder, the height reached and the fixing screw against the board thread.
+- Keep each fixing hole within its fork slot, leave declared envelopes clear and avoid sharing holes. When a `KEEP_HOLE` move stays on the slot centreline but exceeds its travel, the check reports `RANGE_EXCEEDED` with the optic's slot-travel `range_id`.
 - placement: each part you place yourself: its body, or its origin when no geometry is known, below the board top (error); its origin outside the board (warning; a light source may stand beside it) or above the highest beam height the hardware reaches (warning);
 - the layout and collision check of the plan's preview package: interference between parts, parts outside the board, the beam axis blocked by hardware;
 - supply and catalogs: parts nobody supplies, optics OpenSci supplies without a mount, identities missing from the catalogs in use;
@@ -140,8 +183,9 @@ A finding whose part rests on a conservative profile of the mechanical catalog h
 | --- | --- |
 | `move_optic` | moves an optic (`delta_design_mm` or `position_design_mm`, optional `quaternion_wxyz`) in the Project; its chain follows and the holder is fixed again when its slot no longer reaches the hole (`refix` `NEAREST_HOLE`, the default; `KEEP_HOLE` keeps the hole and the check reports `RANGE_EXCEEDED`) |
 | `adjust` | moves an optic within one of its declared ranges (`range_id`, `delta`) |
-| `set_hardware` | replaces a mount, post or holder (`opensci_sku`, OS-MECH or USER-MECH) |
-| `set_fixation` | fixes a holder on another board hole (`hole: [i, j]`) |
+| `set_hardware` | replaces a mount, post, holder or clamp (`opensci_sku`, OS-MECH or USER-MECH) |
+| `set_fixation` | moves the integrated base or separate clamp to another fixing hole (`hole: [i, j]`) |
+| `set_frame` | sets absolute `translation_mm` and `yaw_deg` for the whole design. Refit existing hardware around `occupied` holes and preserve the fixing item IDs in `keep_fixations`. |
 | `set_board` | replaces the board (`opensci_sku` or `customer_table`), `recentre` to centre the layout on it |
 | `set_supply` | `OPENSCI` or `CUSTOMER_OWNED` for an item |
 | `set_purchase` | whether an item is bought, its quantity and its spare units |
@@ -197,6 +241,43 @@ When `mountable` lists optics, the CLI checks a possible edit in memory. If it w
 
 If the edit cannot be applied, the commands derive the drawn Project into a separate plan `NEW_PLAN_DIR` with the recorded settings and leave your plan unchanged. Drawing an earlier revision (`--revision N`) prints read-only commands for revision N and the draw of the head. An optic with no matching mount (`MOUNT_NOT_FOUND`) or an unsupported orientation gets no mounting command. `preview`, `view` and `bom --design` still show the plan. Drawings are never uploaded. `--locale zh-CN` draws in Simplified Chinese.
 
+### Optional display geometry
+
+The Viewer requests a V2 display index for both customer and internal views. An additional SKU from the synchronized assembly catalog requires the exact SHA-256 of that catalog in the display index, even offline. If the digest is missing or stale, the Viewer uses simplified geometry for that SKU without requesting its asset. Ordinary mechanical catalog parts remain eligible. Run `os-optics catalog sync` to refresh the catalogs.
+
+Find a SKU with `os-optics catalog mechanical list`. Run `os-optics view --part SKU --fetch-display` to inspect its reference pose. This also works for synchronized composition parts. There is no placement or fit check in this view. A missing required body sends the entire part back to its catalog primitives. If only the collision bounds are available, the preview labels the envelope. Realistic mode counts CAD models and parametric previews separately by SKU. Select a part to inspect its source and fidelity.
+
+```bash
+os-optics view preview.zip
+os-optics view plan --fetch-display
+os-optics view plan --composition support.json --fetch-display
+os-optics view stage-plan --mechanical mechanical.json --catalog optical.json --fetch-display
+os-optics view plan --fetch-display --write-html assembly.html
+```
+
+Choose **Engineering** (default) or **Realistic** in the assembly page’s Rendering menu. Engineering keeps the check colors. Realistic applies per-component GLB finishes, reflections and contact shading. Parts without detailed geometry keep their simplified meshes. Finishes are preview estimates. On first use Realistic hides labels and outlines and accents a single-color design axis with no assigned wavelength. Each mode remembers these settings. Use **Save PNG** for the interactive look. `--snapshot` uses software rendering. Display choices never change optical tracing, placement or collision checks.
+
+Pass the snapshot saved by `compose solve` to `--composition`. Include the original plan directory and catalog inputs for a bound composition. Omit the plan directory for a standalone composition. The Viewer replays the snapshot against the current revision and checks its bindings before fetching assets for the base and additional parts. Stale plans or catalogs stop the replay. Moving bodies follow the solved poses. Retaining rings, jaws and iris openings reflect the known configuration. Insufficient placement data keeps the simplified part and records the fallback reason. The standalone `compose solve --html` preview does not request detailed assets.
+
+An internal trial may specify a local appearance file with `OPENSCI_CAD_APPEARANCE`. Finishes require matching source and mesh digests. Direct CAD uses a neutral finish without a valid match. Default exports omit private finish ranges.
+
+An Assembly Preview Package opens offline using its packaged meshes. A verified plan directory uses eligible cached geometry for its exact OpenSci mechanical version and document SHA-256 by default. `--fetch-display` allows the Python client to fetch the bound index and assets on demand from the configured catalog service. A translation-stage plan also requires an explicit local `--mechanical` input.
+
+Ordinary viewing uses customer-cache permissions. Only eligible GLBs can be saved to disk, subject to cache permission and the service's cache policy. The disk cache is scoped by service origin, use, mechanical version and document digest. `--write-html` selects export permissions because the HTML embeds meshes. An authorized internal trial requires `OPENSCI_DISPLAY_TRIAL_TOKEN`, `--fetch-display` and a configured loopback service. Use the interactive view or `--snapshot` with the trial index. Trial indexes, asset bytes and CAD meshes are kept in memory by the client. The per-file limit is 32 MiB for GLB and 256 MiB for internal-trial catalog CAD (STEP or IGS with the optional worker).
+
+A stage needs one complete representation of its ordered body chain (`base` followed by the mechanical catalog's axis keys). The Viewer tries eligible internal-trial CAD with matching groups, then a complete GLB set at one LOD and fidelity. If neither passes authorization, integrity and geometry checks, the whole stage uses its native preview and reports the fallback reason. Body meshes share the stage's reference frame. The Viewer applies the saved base pose plus each body's cumulative world-space offset, including parent motion and base yaw, once. The virtual payload and observation marker use their already solved positions. Scene notes and selection details flag motion as a preview estimate. Retainers, springs and micrometers follow their assigned bodies. Their individual motion and deformation have not been measured.
+
+The native stage view shows the stage component with its board, virtual payload, observation and any specified obstacles. Clicking a visible body highlights that body, and its details identify the owning stage item and associated design BOM line when available. Static enhanced meshes retain the existing assembly item's selection. Click empty space to clear the selection. Stage display retains placement warnings and preview assumptions, including the virtual payload and any assumed travel reference or direction. Display geometry serves visual inspection only. Plan status, optical results, layout and interference checks, BOMs, package generation and purchase eligibility follow the existing engineering inputs and rules.
+
+### Open a local CAD file
+
+```bash
+os-optics view model.step
+os-optics view model.igs --write-html model.html
+```
+
+The Viewer accepts local STEP/STP and IGS/IGES files. Set `OPENSCI_CAD_PYTHON` to the Python executable in a separate environment with `opensci-display-geometry-tool` installed. The worker requires Python 3.12 or 3.13, `cadquery-ocp==7.9.3.1.1`, NumPy and Pydantic. The worker also needs matching `opensci_data.geometry.body_bindings` and `shared_contracts.display_geometry` modules. In a development checkout, add the source directories for these two packages to the worker’s Python search path. It tessellates the model in its source frame and returns a neutral mesh in millimetres. Optional `OPENSCI_CAD_CACHE_DIR` enables a private mesh cache for local files. Catalog CAD uses a separate in-memory route. Catalog IGES uses an anonymous pipe on macOS or a memory file on Linux with memfd support. Local IGES files use the worker's file reader.
+
 ## Bills of materials
 
 ```bash
@@ -231,3 +312,499 @@ body, report = ap.purchase_bom(plan)
 ```
 
 `ap.check_plan`, `ap.plan_preview`, `ap.plan_drawing` and `ap.design_bom` take a plan directory or an open plan; `ap.apply_plan_ops` edits a revision in memory. A host that is not a Python program uses the JSON API methods `derive_assembly_plan`, `check_assembly_plan`, `apply_assembly_plan_ops`, `assembly_plan_preview`, `assembly_plan_drawing`, `assembly_plan_bom` and `mechanical_catalog`. `os-optics schema assembly-plan` (also `assembly-plan-ops`, `design-bom`, `purchase-bom`, `bom-review`, `public-mechanical-catalog`) prints the JSON Schema of each document.
+
+## Trial assembly of a horizontal lens tube
+
+Use `assembly plan tube` for one lens in a tube on a removable-stud post, a stepped holder and a separate fork. This explicit local branch writes a single version 1.1 JSON file. It leaves the standard plan directory, automatic mount selection and purchase flow unchanged.
+
+```sh
+os-optics assembly plan tube --catalog optics.json --mechanical mechanical.json --project project.json --instance L --request support.json --out trial.json --viewer trial.html
+os-optics assembly plan tube --catalog optics.json --mechanical mechanical.json --project project.json --instance L --reopen trial.json --edit changes.json --out revised.json --viewer section.html --section
+```
+
+Use the actual instance ID and catalog identities. In `support.json` supply `tube_sku`, `clamp_sku`, `fork_sku` and `board_sku`. The Project supplies the lens and its pose. For a free trial omit both Project options and specify `optical_sku`, `origin_mm` and a horizontal unit `axis`. A positive `rotation_deg` rotates about +Z before `translation_mm` moves the assembly to board coordinates. Optional pins are `post_sku`, `holder_sku`, `post_xy_mm`, `center_mm` and the zero-based board `hole`. The distances `a_mm` and `center_mm` start at the negative tube end. An edit replaces only the requested input fields. Reopening verifies both catalogs, the prescription, the placement, the contacts and the BOM.
+
+The trial assumes a removed stud, an M4 through screw with a 7 mm diameter head, 4 mm head height and 8 mm under-head length, and two movable retaining rings. The assembly may need an extra ring. Check `assumptions` and `unverified` before using the result. No thread engagement, tool access, clamping strength or complete collision check is certified. This trial generates no purchase lines.
+
+## Trial assembly of a dual-ring laser clamp
+
+Bind an existing source instance to a mechanical 1.2 or 1.3 catalog and a housing request.
+
+```sh
+os-optics assembly plan laser-clamp --mechanical mechanical.json --project project.json --instance SRC --request housing.json --out trial.json
+os-optics assembly plan laser-clamp --mechanical mechanical.json --project project.json --instance SRC --reopen trial.json
+```
+
+Supply `clamp_sku`, `board_sku` and `sections` in the request. Each section has `start_mm`, `end_mm`, `diameter_mm` and a Boolean `grippable`. Cover the full housing continuously from depth zero at the front toward the rear. The bound Project source supplies the emission point and the horizontal axis from local +Z. A positive `emission_depth_mm` puts the housing front ahead of the emission point.
+
+Optional choices are `emission_depth_mm` (0), `spacer_height_mm` (25), `spacer_diameter_mm` (16), `holes` (an ordered pair of zero-based board holes, or automatic when omitted or null), `occupied` (empty), `insertion_end` (`FRONT` or `REAR`, default `FRONT`), `tilt_deg` (0) and `ring_spacing_mm` (117). The trial uses a horizontal coaxial housing and the fixed zero-tilt clamp. Keep the Ø60 zero-clearance warning when evaluating insertion.
+
+The command prints the snapshot and optionally creates a new file. Reopening recomputes the placement against the bound Project, instance and catalog and rejects changed snapshots. The design BOM references the customer source once and records the nominal support requirements. The purchase BOM is empty.
+
+Add `--html FILE` to either command to create a standalone Viewer preview. Use `--html FILE --section` for a longitudinal section through the optical axis and spacer axes. Choose distinct new paths for the snapshot and HTML. The preview uses the recomputed placement and shows schematic contacts and spacer envelopes.
+
+## Reviewed component trials
+
+Use a local trial to position a special mount, evaluate a lens seat with a replacement stud, or check
+a diaphragm, laser clamp or tube assembly. Run `os-optics catalog sync` first. When the service offers
+assembly choices for this release pair, the commands below read their checked local copies. Look for
+`assembly.component` in `os-optics catalog mechanical show SKU`. Some parts offer only a composition.
+For an independent review, supply `--library FILE --library-sha256 DIGEST` or the pair
+`OS_OPTICS_COMPONENT_LIBRARY` and `OS_OPTICS_COMPONENT_SHA256`. Match the optical and mechanical
+catalogs used to review the file. These trials leave ordinary support selection unchanged.
+
+```sh
+os-optics assembly plan component list
+os-optics assembly plan component list --kind fixed_lens --match '{"identity":{"holds":{"size_mm":12.7}}}'
+os-optics assembly plan component show SKU
+os-optics assembly plan component show SKU --case ID --request-out request.json
+os-optics assembly plan component solve SKU --case ID --request request.json --out trial.json
+os-optics assembly plan component reopen trial.json
+```
+
+Replace `SKU` and `ID` with a returned SKU and one of its `case_ids`. Use new paths for outputs.
+`--match` compares specified fields in the original `identity` and the reviewed `request`. Arrays must
+match in full. Recheck the effective opening in `result.seat.clear_aperture_mm` when replacing a ring.
+`show` includes conditions, exclusions and rejected cases. A known beam obstruction or an out-of-range
+clamp diameter excludes that case from selection. Exit 65 reports a refusal. Inspect
+`error.details.alternatives` when present. Only authorize a case consistent with the user's fixed parts.
+The optional `--request` must match the complete effective request.
+
+For a compatible `project_target`, add `--project design.json --instance TARGET` to the solve command.
+Reopen with the same `--project design.json`. Use `--project-out` only for cases with a reference Project.
+Fixed seats recalculate contact and retainer clearance from the catalog prescription. Their trial board,
+height and holes are local. Tubes use the Project lens, and irises use its circular stop. A source
+clamp still needs the reviewed housing assumptions. Free observations can translate or turn about
+the vertical. A clear-edge case also keeps its relative beam and coupon geometry.
+For a screen on a free horizontal observation, supply `--place --beam-mm D` and optionally
+`--spot-yz-mm U V`. The Project fixes the endpoint. The assumed footprint verifies neither a detector
+response nor a board attachment.
+
+Exit 0 from `solve` or `reopen` means the calculation succeeded. The `COMPONENT_PREVIEW_ONLY` snapshot
+is `INCOMPLETE`. Read `case.conditions`, `case.exclusions` and `result.design_bom` for the assumptions,
+virtual parts and required accessories. The purchase BOM stays empty. Optical clearance, physical fit,
+and collisions outside the stated scope remain unverified. Reopening recomputes the entire snapshot
+and refuses changed inputs or results.
+
+### Single-interface calculations
+
+Use the same commands for synchronized interface cases or a separate reviewed interface file with
+its independent SHA-256. Check the returned `scope` before using a result. For `INTERFACE_ONLY`, choose an
+exact case with `component list --kind stage_pattern` or
+`component list --kind jaw_contact --match '{"request":{"diameter_mm":25}}'`.
+Read `component show SKU`, then use `solve` and `reopen` as above. For cases accepting a catalog disc,
+the Project supplies its exact diameter and thickness. Do not combine this with `--thickness-mm`.
+The supported jaw positions, retainer and contact planes still apply.
+
+Read `result.fit` together with the case conditions and exclusions. A stage pattern can align mounting
+holes while the sensor side remains unknown. A jaw calculation covers one opening and the tested
+thicknesses only. Other cases cover nominal flat seats, original disc positions, opposed rings,
+bevels on virtual cubes and screw head clearance in a slot. Do not infer an adjustment range, replace
+hardware silently or add a support chain. The snapshot remains `INCOMPLETE`, with
+`collision_status=NOT_RUN`, `physical_fit=UNVERIFIED` and an empty purchase BOM.
+
+A virtual cube study can use a quarantined model only when the reviewed library explicitly identifies
+the selected file and the tested configuration. Read `result.fit.model_version_conflict` and
+`result.fit.reference_sha256`. The placement retains the `MODEL_VERSION_CONFLICT` warning.
+The check covers the virtual block only. It cannot qualify a physical cube or clear the model for planning.
+
+#### Conditional local placement
+
+Use `os-optics assembly plan component solve SKU --case ID --place --out local.json` to place the
+trial bodies at the selected interface. Reopen with `os-optics assembly plan component reopen local.json`.
+The result has `scope=LOCAL_PLACEMENT`. Read `result.placement.host_sku` and `frame` before using
+`bodies[].position_mm` and `quaternion_wxyz`. The coordinates are relative to the mount, stage or
+midpoint of the available axial span. Discs and rings are centred on their local X axis. A slot places
+an empty mount. A four-hole pattern places the plate with its local +Z along the stage output normal.
+
+When `component show` reports `local_placement.thickness_override=true`, supply the desired flat disc
+thickness with `--place --thickness-mm 3.98`. The engine recalculates the axial budget for the chosen
+flat seat, opposed rings or fixed jaw opening. Diameter, jaw angles, ring count, washer and other
+conditions remain locked. `--request` must match the entire effective `case.request`. When thickness
+changes, `case.reference` records the source inputs and conditions. The original contact evidence
+applies only at reviewed thicknesses. For a 4 mm jaw limit, an untested 3.98 mm disc has 0.02 mm
+remaining and a `JAW_CONTACT_UNVERIFIED` warning. A 4.01 mm disc fails with `ARM_INTERFERENCE`.
+
+For `ring_stack`, two assumed retaining rings face a flat disc in the `DISC_CENTER` frame.
+The nominal threads of the host and rings must match the adapter. A different `--thickness-mm`
+changes the required axial space in `result.fit.required_span_mm`. The body depth, supplied
+ring count and thread engagement remain unknown.
+
+For `screen_spot`, use `--place --endpoint-mm 100 10 50 --spot-yz-mm 2 -3 --beam-mm 4`.
+The first three numbers locate the beam center on the front face. The offset is measured from the
+screen center along Y and Z. The last number is the circular spot diameter in mm. All omitted values
+come from the case. At normal incidence along +X the front center in this example is (100, 8, 53).
+The panel center is half its thickness farther along +X. The entire spot must fit the rectangle.
+Touching its boundary is allowed. Touching a projected fixture box raises `FRONT_SHADOW_RISK`,
+which calls for review. The screen trial omits all support hardware.
+
+Read `result.placement.warnings` and `case.exclusions`. The pose covers local dimensions only. System
+collision checks, optical clearance, locking and load capacity remain unverified. The trial stays
+`INCOMPLETE`, with an empty purchase BOM.
+
+## Compose a shared board
+
+Use `os-optics assembly plan compose` when a reviewed component and an ordinary support layout must share holes and space.
+This local extension has its own revision history. It reads the ordinary plan without writing to it.
+After `os-optics catalog sync`, use `list` to discover choices for the active pair of catalogs.
+For an independent review, provide `--library FILE --library-sha256 DIGEST` with matching catalogs.
+The component and interface libraries retain their separate bindings.
+
+```bash
+os-optics assembly plan compose list
+os-optics assembly plan compose list --sku SKU
+os-optics assembly plan compose solve --request request.json --out first.json --html trial.html
+os-optics assembly plan compose edit first.json --expected-base "$FIRST_DIGEST" --request next.json --out second.json
+os-optics assembly plan compose reopen second.json
+```
+
+For an existing layout, add `--plan PLAN` to every command and copy `bindings.base_digest` from the listing into
+`base_digest` in each request. Otherwise start from a catalog board. Replace the example identifiers with the exact
+board SKU, recipe name and required actions from your reviewed inputs. Include only changes the user allows.
+
+To support a catalog optic that ordinary derivation left as an anchor, read `support_search.instances`
+in the summary. Screen its actual prescription on the existing board before reporting a missing mount.
+
+```bash
+os-optics assembly plan compose list --plan PLAN --instance ID
+os-optics assembly plan compose solve --plan PLAN --request request.json --out bound.json --html trial.html
+os-optics assembly plan compose reopen bound.json --plan PLAN
+```
+
+Copy the returned `board_sku` and `bindings.base_digest` to the request. In a group with
+`require_board: true`, copy the proposed `choice` and add only approved actions from `requires` to
+`approve`. Review `rejected` if there is no fit. A probe makes no edits. A successful group links
+the original item to the added support once and retains the SKU, pose and other chains. Omit `grid`
+to search reachable holes. An explicit hole is binding. `RESELECT_SUPPORT` permits another compatible
+holder for a seated lens or disc, or another post and holder for a tube or iris.
+For a lens seat or disc, `RESELECT_POST` separately permits a post change. Review the new post,
+insertion and assumptions in `post_fit`. A different post must still pass the stud and end checks.
+For an iris or tube near the board edge, the solver checks the oriented fork at each reachable hole,
+including its shoulder and any known screw head. Keep an explicit hole fixed if it is a design constraint.
+
+For an orderable bare optic without a mounting offer, `--geometry-only` explicitly requests a separate
+fit study for a fixed seat or supported flat-disc case. This flag is available on `component solve`
+and on `compose list --instance ID`. A composition requires `GEOMETRY_ONLY` in `approve` for that study.
+It carries no purchase or installation eligibility. Keep geometry results separate from nominal
+placements, empty fixtures, local component checks and physical acceptance.
+
+For an undersized bare parallel plate, `compose list --plan PLAN --instance ID --geometry-only`
+can also propose a `centering_sleeve` in a rotation mount. Check `fit.sleeve`, the seat stop, insertion,
+radial overlap and usable aperture. Keep the returned `choice` and approve both `GEOMETRY_ONLY`
+and `ASSUMED_CENTERING_SLEEVE` only if authorized. The customer-supplied sleeve has no catalog SKU.
+The preview assumes zero nominal clearance. Manufacture, axial capture, rotation coupling, locking
+and the swept assembly still need verification.
+
+New compositions use snapshot version 1.1. Reopening a 1.0 result preserves the original placement
+order and collision rules. Editing it keeps the original revisions. For offline review across library
+updates an operator can set `OPENSCI_ASSEMBLY_ARCHIVE` to the absolute path of a JSON array of trusted
+`assembly_catalog` manifest entries. Each entry needs its original cached bytes. Only `compose reopen`
+and `view --composition` select an archived descriptor by digest. The active optical and mechanical
+releases must still match. An archived view uses simplified geometry. New solves use the current inputs.
+
+```json
+{
+  "board_sku": "BOARD-SKU",
+  "occupied": [[2, 4]],
+  "groups": [{
+    "id": "source",
+    "locked": true,
+    "require_board": true,
+    "choices": [{"recipe": "clamped-source", "approve": ["TEST_HOUSING", "SUPPORT_SPACER"]}]
+  }]
+}
+```
+
+- Use `list --sku SKU` to inspect required actions, dimensions and limitations. A clamp binds to an existing
+  `instance` or the reviewed source. An optional pair of `holes` pins its spacers. The original emission point stays fixed.
+- Choose one or more allowed alternatives per group. `occupied` uses zero-based board indices. A supported post or
+  reference base can take `grid`. A stage takes four `holes`, a reviewed axis position in `positions_mm` or a target
+  `target_anchor_mm`. Set `auto_holes` to true for an authorized hole search in a reviewed selection frame.
+  Use `occupied_output_uv_mm` for taps on that stage. A real adapter replaces the illustrative plate.
+- `obstacles_mm` lists forbidden boxes as six numbers, minimum XYZ followed by maximum XYZ. Set `budget` to limit
+  the number of choice combinations attempted. The solver tries locked groups first and rebuilds reservations for
+  each attempt. An exhausted budget leaves alternatives unexplored.
+- An edit supplies the whole replacement request. A lock preserves the selected recipe, choices, board and placement.
+  Retain the original file for undo. Reopening rechecks every revision. Failed edits leave the prior file intact.
+- Check each group's `scope`. With `require_board` set to true, an alignment, virtual diagnostic or local-only fit
+  fails with the missing connection inputs. Empty mounts and reference bases retain their specific limits.
+  `design_bom.local_only` holds unconnected parts separately. The Viewer uses nominal geometry, envelopes and
+  markers. Read `screening.risks` and `screening.unverified` before interpreting any result.
+
+A catalog may offer an additional `ASSUMED_REFERENCE` choice for a SKU. This is an
+opt-in layout study. Read `missing`, `reference.warnings` and each entry in `reference.parameters`
+before selecting it. Each entry carries a value, its basis and its source. Bases distinguish
+documented and measured dimensions, selected parts, inferences, assumptions and calculations.
+`uses_assumptions=true` identifies calculations that depend on a hypothesis.
+
+Use the exact alternative recipe ID with `REFERENCE_ASSEMBLY` and every other permitted action
+in `approve`. You cannot provide substitute evidence in a request. With these approvals,
+`require_board` accepts a path through an assumed joint. It never certifies physical fit.
+These placements retain the original missing inputs, carry `placement_basis` in the design BOM
+and appear as assumed in the Viewer. The ordinary recipe stays independent.
+
+For an independent screen study the selected board hole determines the post and panel position.
+Use `target_endpoint_mm` to require a specific front-face spot. An incompatible endpoint fails.
+This case accepts a board only and cannot move an existing Project. An adapter on a stage replaces
+the carrier's sample optic and retainer. It follows the selected stage position.
+
+Exit 0 means the preview ran. The status remains `INCOMPLETE`, with no purchase export. Static clearance, optical
+performance, thread engagement, load capacity and actual installation require their own evidence.
+
+### Receivers on terminal observations
+
+Use the confirmed Project and its run. Keep transparent sampling planes clear. Look up each
+free absorbing endpoint by its observation ID. An observation already attached to a device
+belongs to that device. The receiver preview needs a finite aperture and a front-side terminal
+hit along the plane's positive local Z direction. Its coverage test uses the active centre,
+including any in-plane offset, and a circle enclosing the aperture. This is a design requirement,
+not a measured beam diameter.
+
+```sh
+os-optics assembly plan compose list --plan PLAN --observation OBS_ID
+```
+
+- Read `target` in board coordinates. `recipes` contains centred upright screen trials,
+  `rejected` explains unsuccessful placements, and `adapters` lists unloaded stage options.
+  Each adapter's `facing_yaw_deg` lists orientations that face the target beam. An empty list means no
+  compatible orientation. Hole patterns, travel and clearance still require a placement check.
+  Recheck the selected choice in the full board request with `require_board: true`.
+- For a horizontal path, the screen choice uses `observation` and the returned approvals
+  including `PROJECT_SCREEN`. It replaces the independent example spot. Supply only authorized
+  actions in `approve`. An optional `spot_yz_mm` moves the panel under the fixed target.
+  Positive values place the active centre to the panel's local +Y side or above its centre.
+  Inspect the fixture shadow, edge margin, post insertion and hole. A different holder or
+  post needs `RESELECT_SUPPORT` or `RESELECT_POST` respectively.
+- To plan a stage, set `"check_receivers":true` and map the stage group to the observation
+  in `stage_targets`. Try the adapter first. In `screening.detector_offsets` the
+  `target_uvn_mm` vector is relative to its outer face along local U, V and the outward normal.
+  For a facing receiver, `incident_uvn` must be [0, 0, −1]. Change the stage or its yaw if needed.
+
+To preview a customer-supplied head, add `ASSUMED_RECEIVER` to the stage choice's approvals
+and add a `receiver` object to that choice. The example assumes a camera whose active surface
+is at the front of a 12 mm deep housing, with a 5 mm spacer behind it.
+
+```json
+{"kind":"CAMERA","size_mm":[26,26,12],"active_size_mm":[8,8],"offset_uv_mm":[0,0],"spacer_mm":5}
+```
+
+Use `CAMERA`, `POWER_SENSOR`, `BEAM_PROFILER` or `SCREEN`. Give width, height and depth,
+and either a centred active rectangle or `active_diameter_mm`. For a catalog panel, supply
+`kind: SCREEN` and `sku` in place of all dimensions and authorize `REPLACE_SCREEN_SUPPORT`.
+The kit supports are removed from the placement. Both routes use an assumed attachment.
+Select the in-plane offset and spacer to suit the device. The front is one device depth plus
+the spacer above the plate. Zero spacing requires back-face overlap. A positive spacer adds
+a bridge envelope between the two contact pads. By default both offset and spacer are zero.
+
+Receiver choices enable `screening.receivers` automatically. Explicit `check_receivers` also
+reports empty endpoints. Distinguish `UNASSIGNED`, `ADAPTER_ONLY`, `DEVICE_BOUND` and
+`RECEIVER_PREVIEW`. Read the group's `receiver`, the shared risks and the design BOM together.
+Check the remaining swept volume, attachment, load, optical response and actual sensor recess separately.
+An unmodelled device window, full beam and live readout remain outside this preview.
+
+### Loaded mirrors, curved lenses and per-part allowances
+
+Inspect `os-optics catalog mechanical show SKU` for the optional `part_settings` bound to the
+composition catalog. The settings apply to previews of this SKU. Missing allowances are zero.
+The ordinary mount's `holds.size_tolerance_mm` still screens the nominal optic size.
+
+| Field | Use in a composition |
+| --- | --- |
+| `entry_diameter_mm` | Allowable shortfall in the estimated opening **diameter** for the selected thread. |
+| `thickness_mm` | Allowable axial shortfall for a reviewed loaded seat. A missing contact surface still fails. |
+| `envelope_mm` | One-sided allowance for a stationary screening envelope. Only participating screening envelopes contribute to the sum. |
+| `neutral_bounds_mm` | Additional CAD bounds of a stationary rotation mount. These can prove separation after a coarse overlap. |
+
+For a free Project instance use `compose list --plan PLAN --instance ID`. Keep the returned choice
+including `project_seat: true` and approve only the assumptions you accept. The loaded trial is
+distinct from the original empty housing or flat sample. A mirror uses its front face, actual
+thickness, assumed back support and two retaining rings. Bind the run and enable `check_openings`
+for split beams. A curved lens uses its prescription for both annular contacts. For `fit.thread_entries`
+read the selected variant, `gap_mm`, `allowance_mm`, `basis` and status. An excess blocks that variant.
+
+Check both `screening.risks` and `screening.refinements`. A conditional contact still needs inspection.
+Allowances cannot authorize a wrong part, missing aperture, blocked axis, duplicate hole or rigid
+collision. Loaded seats remain `GEOMETRY_ONLY`. Confirm the actual parts, locking and motion separately.
+
+### Compare supports before editing
+
+```bash
+os-optics catalog mechanical list --optic-diameter 25
+os-optics assembly plan alternatives PLAN --instance ID --mount SKU
+os-optics assembly plan alternatives PLAN --instance ID --fixations
+```
+
+The diameter screen covers round seats with their stated tolerances, nominal jaw ranges and reference diameters.
+It does not check contact, thickness or availability. The narrower `--holds-size` filter still reads the nominal
+`holds.size_mm` field. Inspect `catalog mechanical show SKU` for a composition-only route before swapping hardware.
+
+For an ordinary supported optic, compare the current chain with other reachable holes or repeat `--mount`
+to try named replacements and refit their supports. Each proposal runs the ordinary edit checks independently
+at `base_digest`. Inspect the proposed hardware, holes and `ranges` including axes, limits and adjustment modes.
+Preserve user restrictions on holes and parts. To accept one proposal, save its `ops` as a JSON array and run
+`assembly plan edit PLAN --ops OPS.json --expect-base DIGEST --require-check`. Verify `result_digest`.
+Query and replay overlays again. The comparison covers the base only.
+
+For an unsupported instance, read `optic_dimensions` and the `diagnosis` on each rejected choice.
+`base_supports` links interfering parts to their instances and fixing holes. Nested counts measure failed
+trials, including repeated parts. For a group conflict, set `order_budget` in the composition to a positive
+integer to try additional placement orders. The first order counts. A failed group can precede an unlocked
+blocking group. The search stops at the first viable order. Each order retains the original choices,
+approvals and fixed holes. All orders share `budget` when set. Read `search.orders` and the original failures.
+Exhaustion leaves alternatives untested. Omitting `order_budget` preserves the original single order.
+
+Within one order the solver interleaves different authorized fixtures and tries alternatives across groups.
+When a placement fails, later groups cannot repair that same failed prefix. Their combinations count as
+`skipped` and consume no further attempts. Read `search` on success or `error.details` on failure.
+`allowed = attempts + skipped + untested` covers the orders started. A failure's zero-based `choice_index`
+refers to the submitted group. A fixed stage or payload obstruction can identify its first blocking item.
+`ATTEMPT_LIMIT` and `ORDER_LIMIT` leave work open. Check `pending_orders` separately.
+`EXHAUSTIVE` covers the submitted choices for the orders tried. `OPTIMAL` reaches the score lower bound.
+Neither verifies physical fit. With no `budget` the solver imposes no additional combination limit.
+
+For upright round post holders with a documented concentric foot the solver checks circular separation
+of that base after the box test. Knobs, forks, other bodies and unknown footprints retain their own checks.
+Stage motion still uses swept envelopes.
+
+For rejected mount swaps, `details.reason` distinguishes `NOT_IN_BASE_CATALOG` (inspect the composition
+catalog too) from `COLLISION_PROFILE_NOT_SOLID` (no usable solid collision profile for this ordinary chain).
+With `check_openings`, a self-centering mount can use a full-mount axial gauge only at the reviewed diameter,
+thickness, shoulder and jaw angles. Off-center and oblique axes retain risks. Missing evidence keeps the
+envelope check. Axis clearance does not establish clearance of the full beam or retention of the optic.
+
+### Search alternative board frames
+
+Start with a checked ordinary plan and a composition request bound to its digest. Optimization creates a
+new branch. It does not edit or inherit locks from an earlier composition snapshot. Supply all required
+groups, approved actions, hole constraints and allowed choices again. For example, given a request
+containing a single permitted clamp choice in group `source` with an explicit source `instance`:
+
+```bash
+jq '{composition: (. + {check_openings:true}), frame_budget:12,
+     align_source:{group:"source",radius_mm:8}}' request.json > search.json
+os-optics assembly plan compose optimize --plan PLAN --request search.json --out NEW
+os-optics assembly plan check NEW/plan
+os-optics assembly plan compose reopen NEW/composition.json --plan NEW/plan
+os-optics view NEW/plan --composition NEW/composition.json --fetch-display
+```
+
+- Omit `align_source` to try only the supplied frames. Otherwise the search samples XY shifts for both
+  clamp feet within the specified radius of each frame. Approve the housing and spacers separately.
+- `frames` defaults to the current frame. Each entry gives absolute `translation_mm` and `yaw_deg`.
+  Add `clear_fixations` to free selected grid holes for overlays. In the outer object, `keep_fixations`
+  lists fixing holder or clamp IDs whose holes cannot change. An existing native stage, independent
+  reserved envelope or multi-hole fixation cannot be moved by this operation.
+- In `composition`, set `stage_targets` to a mapping such as `{"receiver":"image"}` from stage group to
+  observation ID. Offer stage alternatives as choices. Among equally screened combinations the search
+  minimizes the worst adapter distance, then the sum. `screening.detector_offsets` gives the remaining
+  board XYZ vector from each outer adapter face. A carrier and detector still need separate verification.
+- Set `check_openings` to check supported apertures. For a split beam, bind the complete optical run
+  with `derive --run` or `run-optics`. When all current paths match, `screening.chief_axes` maps each
+  branch to its traced path. The composition and its Viewer include refraction through both plate
+  surfaces. Each opening then reports `RUN_CHIEF_AXIS_ONLY`. Older plans, record-only bindings and
+  incomplete, stale or ambiguous routes retain `NOMINAL_AXIS_ONLY`. After rebinding, use the new
+  `base_digest` and solve again. The original snapshot still belongs to the original plan.
+  Read `screening.openings` together with the warnings. A positive margin covers the axis only.
+- `NEW/optimization.json` records the attempts, their scores or rejection reasons and the selected
+  zero-based index. `frame_budget` limits frames, `composition.budget` limits combinations per frame.
+  Check `truncated`. Failure describes only the sampled alternatives. The result remains a trial.
+
+## Manual translation stage trial
+
+After `os-optics catalog sync`, the `translation-stage`, `iris`, `laser-clamp` and `tube` commands can use a single active mechanical catalog. An explicit `--mechanical FILE` selects that file. When multiple sources are configured, choose one file. The tube command can also resolve its optical catalog from the Project or active release. Keep the same catalog for replay.
+
+To let the planner choose a stage and four board holes, replace `BOARD_SKU` with a catalog identity and save this as `select.json`.
+
+```json
+{"select":{"board_sku":"BOARD_SKU","payload":"VIRTUAL_PLATE_50X50X8","required_normal":"+Z",
+           "local_axes":["X","Y"],"quaternion_wxyz":[1,0,0,0]}}
+```
+
+```sh
+os-optics assembly plan translation-stage --request select.json --out trial.json --html trial.html
+os-optics assembly plan translation-stage --request select.json --reopen trial.json
+```
+
+Add `stage_sku`, `yaw_deg` or `holes` inside `select` to lock those choices. With embedded 1.3 geometry, the planner sweeps the reference box along each stage layer's motion. It rejects board overhang and overlap with supplied obstacles, trying other unlocked placements. The conservative box can reject a physically clear pose. The result is a component preview with an empty purchase BOM. Ordinary static chains exclude these screened components.
+
+For a Z-only lift, select `local_axes: ["Z"]` with an upward output face. Add
+`assume_reference_at_min: true` to use the reference pose as the lower end of a
+preview stroke. The allowed positive displacement reaches the nominal total
+travel, and the plan records `PREVIEW_ASSUMPTION`. With the field omitted, the
+plan accepts the reference position and provides no adjustment range. The
+midstroke option applies to the original translation stages.
+
+Each of the four virtual load plate holes must match an M6 tap within the
+hole-alignment tolerance. A missing or wrong-thread tap returns
+`PAYLOAD_PATTERN_MISMATCH` before the plan can generate a BOM.
+
+For a fixed trial with a local 1.2 file, save these choices as `stage.json`. The four zero-based hole indices form a 50 mm square. The 50 × 50 × 8 mm plate is a virtual payload with four 6.6 mm through holes on a 25 mm square.
+
+```json
+{
+  "stage_sku": "STAGE_SKU",
+  "board_sku": "BOARD_SKU",
+  "holes": [[6,4],[6,6],[8,4],[8,6]],
+  "payload": "VIRTUAL_PLATE_50X50X8",
+  "reference_from_min_mm": {"lower": 12.5, "upper": 12.5},
+  "positions_mm": {"lower": 10, "upper": 10},
+  "order": ["upper", "lower"],
+  "obstacles": [{"min_mm": [216,112,40], "max_mm": [223,119,59]}]
+}
+```
+
+```sh
+os-optics assembly plan translation-stage --mechanical mechanical.json --request stage.json --out plan.json --html stage.html
+os-optics assembly plan translation-stage --mechanical mechanical.json --request stage.json --reopen plan.json
+```
+
+Both `start_positions_mm` and `positions_mm` are absolute offsets in mm from the CAD pose. Omitted axes default to zero in each map. Every nonzero offset needs an explicit assumed distance from the lower stop, `reference_from_min_mm`. The total stroke is 25 mm per guide. The example assumes a midpoint and moves along positive base directions. The XY keys name the lower and upper layers. `order` lists each key once and defaults to the bottom-up sequence.
+
+Optional `yaw_deg` rotates the stage about board +Z in quarter turns (0, 90, 180, 270). Use `occupied` to reserve other grid holes. Filter with `required_axes` (unsigned world axes) and `required_normal` (signed world axis). The trial accepts manual control and top-entry screws. It cannot confirm locking or auxiliary-hole use.
+
+The example clears the red block by moving the upper layer first. Reversing the order gives `PATH_COLLISION`. The solid payload envelope is checked against fixed world boxes, including each straight segment. `preview_risks` reports possible overlaps or board overhang of simplified stage parts. Fasteners, access, load rating and complete physical clearance remain unverified. The design BOM counts one stage and the purchase BOM stays empty.
+
+Add `--project reference.json --observation P --project-out trial.json` to move one observation from the centre of the outer payload face at the CAD pose. Its orientation and all unbound objects stay fixed. Run the trial Project separately for new optical results. Keep the original request, catalog, Project and observation ID for re-opening. Output paths must be new and distinct.
+
+## Select a manual stage in a plan
+
+Use a local 1.2 mechanical file and one free observation. Save this example as `request.json`. The Project has observation P at (187.48799, 137.5, 46) mm with quaternion (0.5, 0.5, 0.5, 0.5). Its local X and Z point along world Y and X. The payload face must point along world +Z.
+
+```json
+{
+  "observation_id": "P", "board_sku": "BOARD_SKU",
+  "payload": "VIRTUAL_PLATE_50X50X8", "local_axes": ["X", "Z"],
+  "required_normal": "+Z", "assume_midstroke": true
+}
+```
+
+
+```sh
+os-optics assembly plan derive reference.json --out stage-plan --translation-stage request.json --mechanical mechanical.json --catalog optical.json
+os-optics assembly plan show stage-plan --items --mechanical mechanical.json --catalog optical.json
+os-optics assembly plan edit stage-plan --op '{"op":"adjust","item_id":"stg-1","range_id":"rng-stg-1-upper","delta":2}' --mechanical mechanical.json --catalog optical.json --write-project moved.json
+os-optics assembly plan check stage-plan --mechanical mechanical.json --catalog optical.json
+os-optics view stage-plan --mechanical mechanical.json --catalog optical.json --write-html stage.html
+```
+
+These plan commands return 2 for a written or inspected `INCOMPLETE` plan. The legacy preview package cannot represent the moving layers, so whole-layout validation stays unknown. The native view shows the stage subassembly only and does not support `--finding`. The design BOM includes the stage. Purchase export is disabled.
+
+An explicit request authorizes the virtual plate. Without optical support chains, the design coordinates are board coordinates plus the optional beam height. Otherwise the existing lab frame, occupied fixations and chain boxes constrain placement. Omit `stage_sku`, `holes` and `yaw_deg` to search. The selector prefers fewer axes, less travel and then central bases. The midpoint assumption enables nominal travel of ±12.5 mm. Without it only the CAD reference is available.
+
+Use the returned range IDs. Each `adjust` moves only the bound observation in the Project, so rerun optics. The stage base stays fixed. `set_hardware` matches the new SKU to the current target. For `set_fixation`, specify the minimum grid indices of the four holes and optionally a quarter-turn yaw. Reopening replays edits and checks travel and collisions. A failed edit leaves the previous revision intact.
+
+## Review an assembly order
+
+After `assembly plan check`, use a current optical run and a passing layout. A reviewed local evidence file must provide the matching plan ID, revision, content and BOM digests, millimetre envelopes, dependencies, motion offsets and a complete mapping of geometry to BOM units. Supply an independently reviewed scene to include a standalone Viewer. A digest detects changed inputs, it does not certify their geometry.
+
+```bash
+os-optics assembly plan sequence PLAN --evidence envelopes.json --request request.json --scene scene.json --out trial
+```
+
+Pin the plan digest and evidence SHA-256 in an `opensci.sequence_request/1` request. Use `entry` set to `AUTO` or a supplied route, an ordered `installed_prefix` of completed step names, a `measurements` object and an explicit boolean `allow_reorder`. Leave reordering disabled unless authorized. Use a fresh output directory. Read the decision before using the steps. Exit 0 provides a conditional preview. Exit 2 records a blocked decision without steps or a Viewer. Exit 65 refuses stale or invalid inputs. Recompute evidence after a geometry change. The output never certifies physical fit or authorizes purchase.
+
+For a customer light source represented only by a design point, explicitly list its item ID in the evidence array `source_anchors`. Only unpurchased CUSTOMER_LIGHT_SOURCE items qualify. They remain in the BOM. Read `unmodelled_sources` for the housings and installation paths excluded from screening. A source with a body must use its geometry instead.
+
+Use arrays of strings for each step's `members` and `requires`. A member sharing a unit ID must map to that unit. Install all aliases of a kit in one step. Install a part with its native support or declare the support step as a direct or transitive prerequisite in `requires`. This preserves support order during reordering.
+
+Set the supply in `units` from the design BOM. Use `native_selected` for fully selected OPENSCI lines and `native_unselected` for unselected ones. Reserve `customer_owned` for unpurchased CUSTOMER_OWNED parts. Unresolved supply, partial selection within a line and spares prevent preview.

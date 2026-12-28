@@ -51,6 +51,12 @@ FORM_CATEGORY: dict[str, tuple[str, bool]] = {
 }
 #: Mirror forms with a curved surface (optical power).
 CURVED_MIRROR_FORMS = frozenset({"CONCAVE_MIRROR", "OFF_AXIS_PARABOLIC_MIRROR"})
+_PLATE_FORMS = frozenset({
+    OpticalForm.HALF_WAVE_PLATE, OpticalForm.QUARTER_WAVE_PLATE, OpticalForm.PLANE_WINDOW, OpticalForm.LINEAR_POLARIZER,
+    OpticalForm.BANDPASS_FILTER, OpticalForm.LONGPASS_FILTER, OpticalForm.SHORTPASS_FILTER, OpticalForm.NOTCH_FILTER,
+    OpticalForm.NEUTRAL_DENSITY_FILTER, OpticalForm.PLATE_BEAMSPLITTER, OpticalForm.POLARIZING_PLATE_BEAMSPLITTER,
+    OpticalForm.BEAM_SAMPLER, OpticalForm.DICHROIC_MIRROR,
+})
 
 
 @dataclass(frozen=True)
@@ -72,6 +78,36 @@ def _f(value: Any) -> float:
 
     rounded = round(float(Decimal(str(value))), MECHANICS_DECIMALS)
     return 0.0 if rounded == 0.0 else rounded
+
+
+def _bare_parallel_plate(product: Any, form: str) -> bool:
+    """Check the delivery and substrate, including any explicit evidence against parallel plane faces."""
+
+    geometry = product.design_geometry
+    if (form not in _PLATE_FORMS or geometry.kind != "CYLINDER"
+            or getattr(product, "delivery_form", None) != DeliveredForm.OPTIC):
+        return False
+    spec = product.specifications
+    tolerance = Decimal(1).scaleb(-MECHANICS_DECIMALS)
+    if (spec.outer_diameter_mm is None or spec.thickness_mm is None or spec.wedge_angle_deg is not None
+            or abs(_d(spec.outer_diameter_mm.value) - _d(geometry.diameter_mm)) > tolerance
+            or abs(_d(spec.thickness_mm.value) - (_d(geometry.z_max_mm) - _d(geometry.z_min_mm))) > tolerance):
+        return False
+    if not product.simulation_models:
+        return False
+    for model in product.simulation_models:
+        edge = getattr(model, "edge_radius_mm", None)
+        if (model.model_kind not in {"SURFACE_SEQUENCE", "SURFACE_SET", "POLARIZATION_ELEMENT", "NEUTRAL_DENSITY"}
+                or getattr(model, "edge_half_widths_mm", None) is not None
+                or (edge is not None and abs(2 * _d(edge) - _d(geometry.diameter_mm)) > tolerance)):
+            return False
+        for face in getattr(model, "surfaces", ()):
+            if not face.is_plane or face.holes or any(_d(v) for v in getattr(face, "normal", ())[:2]):
+                return False
+        body = getattr(model, "body", None)
+        if body is not None and (not body.is_round or any(_d(v) for face in body.faces for v in face.outward_normal[:2])):
+            return False
+    return True
 
 
 def mechanics_of(product: Any) -> OpticMechanicsV1 | MissingMechanics:
@@ -105,7 +141,7 @@ def mechanics_of(product: Any) -> OpticMechanicsV1 | MissingMechanics:
         return MissingMechanics(sku, "GEOMETRY_NOT_HELD", f"{sku}:design_geometry")
     return OpticMechanicsV1(optical_sku=sku, category=category, shape=shape, size_mm=size, thickness_mm=_f(hi_d - lo_d), axial_min_mm=lo,
                             axial_max_mm=hi, transmissive=transmissive, visual=(visual,), color_rgb=color,
-                            curved=form in CURVED_MIRROR_FORMS)
+                            curved=form in CURVED_MIRROR_FORMS, bare_parallel_plate=_bare_parallel_plate(product, form))
 
 
 def orderable(product: Any) -> bool:

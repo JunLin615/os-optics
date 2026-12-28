@@ -148,6 +148,23 @@ PREPARED_IMPORTS = {"threading", "secrets"}
 MODULATOR_FIELD_MODULE = "results/modulator_field.py"
 MODULATOR_FIELD_IMPORTS = {"threading"}
 
+# Native mechanical I/O is confined to adapters. Only the configured worker can start
+# a process. The mesh decoder reads a byte stream and the resolver uses a lock, never a thread.
+CAD_WORKER = "viewer/cad_worker.py"
+COMPONENT_CLI = "cli_component.py"
+MECHANICAL_STDLIB = {
+    "assembly_plan/collision.py": {"types"},  # read-only MappingProxyType
+    "assembly_plan/mechanical/model.py": {"types"},
+    "cli_assembly_plan.py": {"contextlib", "tempfile"},  # exclusive output staging and cleanup
+    "cli_sequence.py": {"tempfile"},
+    COMPONENT_CLI: {"os"},  # library and digest supplied by the local operator
+    "cli_view.py": {"os"},  # distinguish internal trial and customer display
+    CAD_WORKER: {"os", "subprocess"},
+    "viewer/model_loader.py": {"io", "zipfile"},
+    "viewer/display_geometry.py": {"threading"},
+    CATALOG_REMOTE: {"http"},  # handle HTTPException from truncated responses
+}
+
 
 def _catalog_allowance(rel: str) -> set[str]:
     if not rel.startswith(CATALOG_PACKAGE):
@@ -176,6 +193,7 @@ def test_no_forbidden_imports(path):
     forbidden = forbidden - MONITOR_PROVIDERS_IMPORTS if rel == MONITOR_PROVIDERS else forbidden
     forbidden = forbidden - PREPARED_IMPORTS if rel == PREPARED_MODULE else forbidden
     forbidden = forbidden - MODULATOR_FIELD_IMPORTS if rel == MODULATOR_FIELD_MODULE else forbidden
+    forbidden = forbidden - MECHANICAL_STDLIB.get(rel, set())
     forbidden = forbidden - _catalog_allowance(rel)
     bad = _imports(ast.parse(path.read_text(encoding="utf-8"))) & forbidden
     assert not bad, f"{path.name} imports forbidden modules: {sorted(bad)}"
@@ -213,9 +231,38 @@ def test_only_declared_third_party_dependencies_are_imported():
         permitted |= CLI_EXIT_STDLIB if rel == CLI_EXIT_MODULE else set()
         permitted |= PREPARED_IMPORTS if rel == PREPARED_MODULE else set()
         permitted |= MODULATOR_FIELD_IMPORTS if rel == MODULATOR_FIELD_MODULE else set()
+        permitted |= MECHANICAL_STDLIB.get(rel, set())
         permitted |= _catalog_allowance(rel)
         extra = _imports(ast.parse(path.read_text(encoding="utf-8"))) - permitted
         assert not extra, f"{path.relative_to(SRC)} imports undeclared modules {sorted(extra)}"
+
+
+def test_native_mechanical_adapters_use_only_their_declared_operations():
+    for rel, module, symbol in (
+        (CATALOG_REMOTE, "http.client", "HTTPException"),
+        ("viewer/display_geometry.py", "threading", "Lock"),
+        ("assembly_plan/collision.py", "types", "MappingProxyType"),
+        ("assembly_plan/mechanical/model.py", "types", "MappingProxyType"),
+        ("viewer/model_loader.py", "io", "BytesIO"),
+        ("viewer/model_loader.py", "zipfile", "BadZipFile"),
+        ("_vendor/shared_contracts/display_geometry/catalog_v2.py", "itertools", "combinations"),
+    ):
+        tree = ast.parse((SRC / rel).read_text(encoding="utf-8"))
+        imports = [ast.unparse(n) for n in ast.walk(tree) if isinstance(n, (ast.Import, ast.ImportFrom))
+                   and module.split(".")[0] in _imports(n)]
+        assert imports == [f"from {module} import {symbol}"], rel
+    worker = ast.parse((SRC / CAD_WORKER).read_text(encoding="utf-8"))
+    uses = [n.attr for n in ast.walk(worker) if isinstance(n, ast.Attribute) and isinstance(n.value, ast.Name)
+            and n.value.id == "subprocess"]
+    assert sorted(uses) == ["DEVNULL", "PIPE", "TimeoutExpired", "run"]
+    assert "subprocess" not in _imports(ast.Module(body=[n for n in worker.body if not isinstance(n, ast.FunctionDef)]))
+    for rel, expected in (
+        (COMPONENT_CLI, ["OS_OPTICS_COMPONENT_LIBRARY", "OS_OPTICS_COMPONENT_SHA256"]),
+        (CAD_WORKER, ["OPENSCI_CAD_CACHE_DIR", "OPENSCI_CAD_PYTHON"]),
+    ):
+        tree = ast.parse((SRC / rel).read_text(encoding="utf-8"))
+        calls = [n for n in ast.walk(tree) if isinstance(n, ast.Call) and ast.unparse(n.func) == "os.environ.get"]
+        assert sorted(ast.literal_eval(n.args[0]) for n in calls) == expected
 
 
 def test_vendored_contracts_import_only_pydantic_and_the_standard_library():
@@ -239,6 +286,8 @@ def test_vendored_contracts_import_only_pydantic_and_the_standard_library():
         rel = path.relative_to(SRC).as_posix()
         permitted = allowed | ({"base64", "datetime"} if rel.startswith(PROTECTED_DELIVERY_VENDORED) else set())
         permitted |= {"cryptography"} if rel in CRYPTOGRAPHY_ALLOWED else set()
+        if rel == "_vendor/shared_contracts/display_geometry/catalog_v2.py":
+            permitted |= {"itertools"}  # pairwise validation of display entries
         extra = _imports(tree) - permitted
         assert not extra, f"{path.relative_to(SRC)} imports undeclared modules {sorted(extra)}"
         absolute = [n.module for n in ast.walk(tree) if isinstance(n, ast.ImportFrom) and n.level == 0 and n.module and n.module.startswith("opensci")]
@@ -334,12 +383,15 @@ def test_pydantic_is_not_used_in_numerical_inner_loops():
 @pytest.mark.parametrize("path", [p for p in FILES if p.name not in IO_ALLOWED], ids=lambda p: p.relative_to(SRC).as_posix())
 def test_no_io_environment_or_global_state(path):
     tree = ast.parse(path.read_text(encoding="utf-8"))
+    rel = path.relative_to(SRC).as_posix()
     for node in ast.walk(tree):
         if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id in {"open", "print", "input", "exec", "eval", "globals"}:
             pytest.fail(f"{path.name}:{node.lineno} calls {node.func.id}()")
         if isinstance(node, ast.Global):
             pytest.fail(f"{path.name}:{node.lineno} uses the 'global' statement")
-        if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name) and node.value.id == "os"                 and not path.relative_to(SRC).as_posix().startswith((CLIENT_PACKAGE, CATALOG_PACKAGE))                 and not (path.relative_to(SRC).as_posix() == MONITOR_PROVIDERS and node.attr == "environ"):
+        if (isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name) and node.value.id == "os"
+                and not rel.startswith((CLIENT_PACKAGE, CATALOG_PACKAGE))
+                and not (rel in {MONITOR_PROVIDERS, COMPONENT_CLI, CAD_WORKER} and node.attr == "environ")):
             pytest.fail(f"{path.name}:{node.lineno} touches os.{node.attr}")
         if isinstance(node, ast.Attribute) and node.attr in {"lru_cache", "cache", "cached_property"}:
             if path.relative_to(SRC).as_posix() == BUILD_ID_MODULE and node.attr == "lru_cache":
@@ -380,9 +432,16 @@ PLACEHOLDER_WORDS = re.compile(r"\b(TODO|FIXME|XXX|HACK)\b|NotImplementedError|p
 @pytest.mark.parametrize("path", CORE_FILES, ids=lambda p: p.relative_to(SRC).as_posix())
 def test_no_placeholders_or_stub_functions(path):
     text = path.read_text(encoding="utf-8")
-    m = PLACEHOLDER_WORDS.search(text)
-    assert m is None, f"{path.name}: placeholder marker {m.group(0)!r}"
     tree = ast.parse(text)
+    # The sole match in the mechanical schema must be the positive thickness field of the CAD plate.
+    markers = [(i, m.start(), m.group()) for i, line in enumerate(text.splitlines(), 1)
+               for m in PLACEHOLDER_WORDS.finditer(line)]
+    expected = []
+    if path.relative_to(SRC).as_posix() == "assembly_plan/mechanical/model.py":
+        cls = next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == "ClearEdgeV1")
+        field, = [n for n in cls.body if isinstance(n, ast.AnnAssign) and ast.unparse(n) == "placeholder_thickness_mm: Positive"]
+        expected = [(field.lineno, field.col_offset, "placeholder")]
+    assert markers == expected, path.name
     for node in ast.walk(tree):
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
             body = [b for b in node.body if not (isinstance(b, ast.Expr) and isinstance(b.value, ast.Constant))]

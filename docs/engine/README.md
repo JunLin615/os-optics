@@ -2140,6 +2140,37 @@ local plan and its checks do that -- and ships the parts for you to assemble.
 
 ### 1. Plan the assembly on this computer
 
+The agent chooses target functions and allowed changes. [Support alternatives](https://github.com/JunLin615/os-optics/blob/main/src/os_optics/assembly_plan/alternatives.py)
+evaluate ordinary edits from the same base and report replayable operations. Only the caller can apply them.
+The [tests](https://github.com/JunLin615/os-optics/blob/main/tests/test_plan_alternatives.py) cover unchanged history, replay, pins and interference.
+The [composition feedback](https://github.com/JunLin615/os-optics/blob/main/src/os_optics/assembly_plan/composition_feedback.py) resolves nested conflicts
+to native owners. Opting into bounded reordering retries competing groups with fresh occupancy ledgers.
+[Ordering tests](https://github.com/JunLin615/os-optics/blob/main/tests/test_composition_support.py) cover explicit holes, approvals, lock precedence and
+budget exhaustion. Reordering stays outside the default path so recorded single-order snapshots still replay.
+For version 1.1 [placement search](https://github.com/JunLin615/os-optics/blob/main/src/os_optics/assembly_plan/placement_search.py) interleaves choices
+and skips the product of trailing groups after a failed prefix. [Search tests](https://github.com/JunLin615/os-optics/blob/main/tests/test_placement_search.py)
+compare surviving combinations with enumeration. Old revisions replay with their original geometry and traversal.
+The [assembly catalog](https://github.com/JunLin615/os-optics/blob/main/src/os_optics/catalog/assembly_catalog.py) checks approved offline descriptors
+against the active release pair before replay. New solves always use the selected current inputs.
+The [sleeve preview](https://github.com/JunLin615/os-optics/blob/main/src/os_optics/assembly_plan/centering_sleeve.py) derives an assumed radial sleeve
+from the actual plate and rotary seat, requiring explicit approval for a geometry study and customer hardware.
+The [base checks](https://github.com/JunLin615/os-optics/blob/main/tests/test_stepped_base_collision.py) cover circular post feet, side controls and
+unverified shapes. Stage screening reports the first blocking obstacle for a specified placement.
+For fixed jaws the [contact evaluator](https://github.com/JunLin615/os-optics/blob/main/src/os_optics/assembly_plan/component_interface.py) binds an
+optional full-mount axial gauge to the exact reviewed jaw angles and disc setting. The
+[opening check](https://github.com/JunLin615/os-optics/blob/main/src/os_optics/assembly_plan/composition_openings.py) only screens complete axial visits.
+Missing data retain the conservative envelope. The gauge cannot approve a load, thread engagement or motion.
+
+The [terminal receiver check](https://github.com/JunLin615/os-optics/blob/main/src/os_optics/assembly_plan/composition_receivers.py) binds a free absorbing
+observation by ID in the same board frame as the active Project. A traced or nominal chief segment may touch its own
+receiver only at the terminal visit and inside the active area. Other paths, keepouts and adjacent bodies still use
+the common ledger. The [upright screen](https://github.com/JunLin615/os-optics/blob/main/src/os_optics/assembly_plan/project_screen.py) solves from the front
+back to the hole using approved substitutes. The [adapter payload](https://github.com/JunLin615/os-optics/blob/main/src/os_optics/assembly_plan/stage_receiver.py)
+instead propagates the actual stage pose outward and checks the resulting face against the requested plane.
+The aperture's circumscribed circle is a conservative coverage requirement. An empty adapter does not count as a detector.
+New request fields are opt-in and included in snapshot replay. Ordinary plans and their procurement status stay separate.
+See the [screen tests](https://github.com/JunLin615/os-optics/blob/main/tests/test_project_screen.py) and [receiver tests](https://github.com/JunLin615/os-optics/blob/main/tests/test_stage_receiver.py).
+
 ```bash
 os-optics catalog sync                                       # the optical and, when offered, the mechanical catalog
 os-optics assembly plan derive project.json --out plan       # a mount, post, holder and board hole for each optic
@@ -2193,7 +2224,7 @@ encode the grid as `1-4-20` and the holder mate as `1-4-20-GRID25.4`. The
 board replacements, revision history, JSON API refusals and the drawing package.
 
 `edit` applies operations as one new revision or writes nothing: `move_optic`, `adjust` (within a declared range),
-`set_hardware` (another `OS-MECH-*` or your own `USER-MECH-*` identity), `set_fixation`, `set_board`, `set_supply`,
+`set_hardware` (another `OS-MECH-*` or your own `USER-MECH-*` identity), `set_fixation`, `set_frame`, `set_board`, `set_supply`,
 `set_purchase`, `set_mounting`, `rederive_chain`, `pin`, `declare_envelope` / `remove_envelope` (space reserved for a
 part of yours known only by its size), `rebind_catalogs` and `revert_to`. A derivation finding stays with its item
 through `set_purchase` and `pin`, and `revert_to` restores the target revision's. `rebind_catalogs` evaluates a
@@ -2217,6 +2248,16 @@ So a `set_hardware` swap to a mount that clips a fold mirror's beam is found at 
 its fixing hole but whose slot does not reach it (`move_optic` with `refix` `KEEP_HOLE`, or `set_fixation` on a hole too
 near or too far) gives `RANGE_EXCEEDED` of the optic with the slot-travel `range_id`, `slot_mm` and `along_mm`, in place
 of `FIXATION_HOLE_INVALID` (which keeps the holes off the grid, off the fork's centreline or shared).
+
+The [board search](https://github.com/JunLin615/os-optics/blob/main/docs/en/assembly-plan.md#search-alternative-board-frames) applies `set_frame` independently
+to the original Project for each absolute frame. The kernel keeps hardware identities pinned, backtracks
+over shared fixations and reserves holes common to all alternatives in a group. The regular edit check
+rejects new errors and unknowns. Composition then checks a separate ledger for each combination. The score
+orders unsupported optics, base unknowns and warnings, unverified bodies, screening risks, maximum and total
+requested detector offsets, then maximum component or observation displacement. The selected edit is applied
+to a copy of the verified journal and the snapshot is replayed before publication to the new local folder.
+The nominal incidence test uses the transverse direction to distinguish roundoff at parallel incidence from
+a small physical tilt whose dot product rounds to one.
 A retained DOF the hardware does not deliver states the kernel's reason as it is (`DofNotDeliveredReasonV1`, derive's
 `DOF_REASONS`): `NOT_COMBINABLE_WITH_OTHER_DOFS` when a mount ranked after the chosen one delivers it but no compatible
 mount delivers it with the optic's other retained DOFs (was stated as `NO_COMPATIBLE_HARDWARE`, with the kernel's reason
