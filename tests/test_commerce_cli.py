@@ -2,8 +2,7 @@
 
 JSON on stdout, the documented exit codes, the token never a command-line value and never printed (except the one
 ``account token create`` without ``--save``), ``--save`` writing an owner-only token file, rotation and logout, and
-the local-design commercial flow: resolve -> preview -> order -> report -> drawing refused (75) -> confirmed -> drawing + upload
--> artifacts.
+address and order management.
 """
 
 from __future__ import annotations
@@ -134,10 +133,6 @@ def test_token_rotate_and_logout(env, capsys, tmp_path, stub):
 
 
 def test_the_commercial_flow_from_the_command_line(env, capsys, tmp_path, stub, monkeypatch):
-    from os_optics.local import example_project, run_optical_project
-
-    run_dir = tmp_path / "run"
-    run_optical_project(example_project(), output_dir=run_dir)
     monkeypatch.setenv("OPENSCI_TOKEN_FILE", str(token_file(tmp_path / "agent-token", AGENT)))
     outputs = []
 
@@ -146,24 +141,9 @@ def test_the_commercial_flow_from_the_command_line(env, capsys, tmp_path, stub, 
         outputs.append(out)
         return code, doc
 
-    code, doc = cli("resolve", str(run_dir), "--no-breadboard")
-    assert code == 0 and doc["resolution_id"] == RESOLUTION_ID and doc["replayed"] is False
-    assert json.loads(stub.state.requests[-1]["body"])["customer_constraints"] == {"include_breadboard": False}
-    assert cli("resolve", str(run_dir), "--no-breadboard")[1]["replayed"] is True
     assert cli("resolution", "show", RESOLUTION_ID)[1]["resolution_id"] == RESOLUTION_ID
     assert cli("resolution", "show", RESOLUTION_ID, "--locale", "en")[1]["locale"] == "en"
 
-    validation_out = tmp_path / "validation.json"
-    code, doc = cli("assembly", "preview", RESOLUTION_ID, "--out", str(validation_out))
-    assert code == 0 and doc["validation"]["status"] in ("PASS", "WARNING") and doc["out"] == str(validation_out)
-    assert json.loads(validation_out.read_text(encoding="utf-8"))["result_hash"] == doc["validation"]["result_hash"]
-    limited_out = tmp_path / "limited.json"
-    code, doc = cli("assembly", "preview", RESOLUTION_ID, "--out", str(limited_out), "--tolerance", "max_total_triangles=100")
-    assert code == 0 and doc["validation"]["status"] == "UNKNOWN"  # the caller's work limit, recorded in the result
-    assert json.loads(limited_out.read_text(encoding="utf-8"))["tolerances"]["max_total_triangles"] == 100
-
-    code, doc = cli("assembly", "drawing", RESOLUTION_ID, "--out", str(tmp_path / "early"))
-    assert code == 75 and doc["error"]["recovery"] == "CREATE_ORDER_FIRST" and not (tmp_path / "early").exists()
     code, doc = cli("account", "address", "list")
     assert code == 0 and doc["addresses"][0]["is_default"] is True
     code, doc = cli("account", "address", "add", "--recipient", "李四", "--phone", "13900000000", "--province", "北京",
@@ -194,75 +174,26 @@ def test_the_commercial_flow_from_the_command_line(env, capsys, tmp_path, stub, 
     assert code == 0 and doc["order"]["payment"]["state"] == "PENDING_CONFIRMATION"
     code, doc = cli("order", "withdraw", order_id)
     assert code == 67 and doc["error"]["code"] == "ORDER_NOT_WITHDRAWABLE" and doc["error"]["recovery"] == "CONTACT_OPENSCI"
-    code, doc = cli("assembly", "drawing", RESOLUTION_ID, "--out", str(tmp_path / "early"))
-    assert code == 75 and doc["error"]["recovery"] == "WAIT_FOR_PAYMENT_CONFIRMATION" and doc["error"]["hint"]
-
-    stub.state.confirm_payment()
-    out_dir = tmp_path / "drawing"
-    code, doc = cli("assembly", "drawing", RESOLUTION_ID, "--out", str(out_dir))
-    assert code == 0 and doc["delivery_ready"] is True and sorted(p.name for p in out_dir.iterdir()) == DRAWING_FILES
-    # drawings are never uploaded (#557): the summary has no upload block and no artifact set is posted
-    assert "upload" not in doc and not any(r["path"].endswith("/artifact-sets") for r in stub.state.requests)
-    code, again = cli("assembly", "drawing", RESOLUTION_ID, "--out", str(out_dir))  # regenerated: its own files replaced
-    assert code == 0 and again["files"] == doc["files"]
-    code, again = cli("assembly", "drawing", RESOLUTION_ID, "--out", str(out_dir), "--overwrite")  # accepted
-    assert code == 0 and "upload" not in again
-    code, local_only = cli("assembly", "drawing", RESOLUTION_ID, "--out", str(tmp_path / "local"), "--no-upload")
-    assert code == 0 and "upload" not in local_only and local_only["delivery_ready"] is True  # (deprecated, no effect)
-
-    code, listed = cli("artifacts", "list", RESOLUTION_ID)
-    assert code == 0 and listed["artifact_sets"] == [] and stub.state.artifact_sets == {}
-    code, doc = cli("artifacts", "show", "00000000-0000-4000-8000-000000000999")
-    assert code == 67 and doc["error"]["code"] == "ARTIFACT_SET_NOT_FOUND"
-
     grant_keys = [d["grant"]["key"] for d in stub.state.deliveries]
     text = "\n".join(outputs)
     for secret in (AGENT, AGENT[37:], *grant_keys):
         assert secret not in text
-    assert sorted(p.name for p in tmp_path.iterdir()) == sorted(
-        ["agent-token", "drawing", "home", "limited.json", "local", "run", "validation.json"])
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["agent-token", "home"]
 
 
-def test_a_diagnostic_sheet_of_a_resolution_is_written_and_exits_2(env, capsys, tmp_path, stub, monkeypatch):
-    """'assembly drawing' follows the rule of 'assembly draw': the delivery sheet exits 0; a sheet that is not delivery
-    ready (the local assembly check did not pass) is written all the same, its summary names it, and the exit code is 2."""
-    import dataclasses
-
-    from os_optics.client.api import OpenSciClient
-    from os_optics.assembly_drawing import DrawingStatusV1
-
-    monkeypatch.setenv("OPENSCI_TOKEN_FILE", str(token_file(tmp_path / "agent-token", AGENT)))
-    assert run_cli(capsys, "order", "create", RESOLUTION_ID)[0] == 0
-    stub.state.confirm_payment()
-    drawn = OpenSciClient.assembly_drawing
-
-    def diagnostic(self, *args, **kwargs):  # (the sheet of a check that did not pass)
-        drawing = drawn(self, *args, **kwargs)
-        return dataclasses.replace(drawing, result=drawing.result.model_copy(update={
-            "drawing_status": DrawingStatusV1.DIAGNOSTIC_VALIDATION_FAILED, "delivery_ready": False}))
-
-    monkeypatch.setattr(OpenSciClient, "assembly_drawing", diagnostic)
-    out_dir = tmp_path / "diagnostic"
-    code, doc, _ = run_cli(capsys, "assembly", "drawing", RESOLUTION_ID, "--out", str(out_dir), "--no-upload")
-    assert code == 2 and (doc["status"], doc["delivery_ready"]) == ("DIAGNOSTIC_VALIDATION_FAILED", False)
-    assert sorted(p.name for p in out_dir.iterdir()) == DRAWING_FILES and "upload" not in doc
-
-
-@pytest.mark.parametrize("command", [["assembly", "drawing"], ["assembly", "draw"]])
-def test_both_drawing_commands_state_the_same_exit_codes_in_their_help(capsys, command):
-    """One rule for both drawing commands: 0 = the delivery sheet, 2 = the diagnostic sheet asked for with --diagnostic,
-    65 = a check that did not pass without --diagnostic (nothing written)."""
+def test_local_drawing_exit_codes(capsys):
+    command = ["assembly", "draw"]
     with pytest.raises(SystemExit):
         main([*command, "--help"])
     codes = re.findall(r"(?<![\d.])(\d+) = ", " ".join(capsys.readouterr().out.split()))
     assert {"0", "2", "64", "65"} <= set(codes) and codes.count("65") == 1
 
 
-def test_the_drawing_help_names_the_upload_option_and_the_local_command(capsys):
+def test_the_retired_drawing_help_names_the_local_command(capsys):
     with pytest.raises(SystemExit):
         main(["assembly", "drawing", "--help"])
     text = " ".join(capsys.readouterr().out.split())
-    assert "--no-upload" in text and "assembly plan draw PLAN --out DIR" in text
+    assert "exits 67" in text and "assembly plan draw PLAN --out DIR" in text
 
 
 def test_a_service_that_cannot_be_reached_exits_69(env, capsys, monkeypatch, tmp_path):
@@ -330,22 +261,6 @@ def test_commercial_help_and_docstrings_state_the_product_only(phrase):
     assert phrase not in _commerce_help_texts().lower()
 
 
-def test_the_assembly_of_a_resolution_is_viewed_from_memory(env, capsys, tmp_path, stub, monkeypatch):
-    monkeypatch.setenv("OPENSCI_TOKEN_FILE", str(token_file(tmp_path / "agent-token", AGENT)))
-    work = tmp_path / "work"
-    work.mkdir()
-    monkeypatch.chdir(work)
-    shots = tmp_path / "shots"
-    code, doc, out = run_cli(capsys, "view", "--resolution", RESOLUTION_ID, "--snapshot", str(shots), "--views", "iso,top")
-    assert code == 0 and doc["view_kind"] and (shots / "iso.png").is_file() and (shots / "scene_summary.json").is_file()
-    code, doc, out = run_cli(capsys, "assembly", "preview", RESOLUTION_ID, "--snapshot", str(tmp_path / "shots2"))
-    assert code == 0 and set(doc["snapshots"]) >= {"iso", "summary"} and all(isinstance(v, str) for v in doc["snapshots"].values())
-    assert list(work.iterdir()) == []  # nothing of the protected package was written
-    code, _, _ = run_cli(capsys, "view", "--resolution", RESOLUTION_ID, "--write-html", str(tmp_path / "a.html"))
-    assert code == 64 and not (tmp_path / "a.html").exists()
-    assert AGENT not in out
-
-
 def test_json_output_to_a_pipe_is_utf8():
     import subprocess
     import sys
@@ -357,53 +272,6 @@ def test_json_output_to_a_pipe_is_utf8():
     text = done.stdout.decode("ascii")
     names = [p["display_name_zh_cn"] for p in __import__("json").loads(text)["products"]]
     assert names and any("一" <= ch <= "鿿" for name in names for ch in name)
-
-
-def test_the_help_says_where_the_beam_height_is_reported(capsys):
-    """The help names the fields that report the beam height and the command that shows them."""
-
-    for argv in (["resolve", "--help"], ["resolution", "show", "--help"]):
-        with pytest.raises(SystemExit):
-            main(argv)
-    text = " ".join(capsys.readouterr().out.split())
-    assert "frame.optic_axis_heights" in text and "customer_supplied_components[].axis_height_mm" in text
-    assert "resolution show ID --locale zh-CN|en" in text and "assembly.optic_axis_heights" in text
-
-
-def test_resolve_takes_the_purchase_options_and_no_beam_height(env, capsys, tmp_path, stub, monkeypatch):
-    """``--no-breadboard`` (your own optical table) or ``--assembly-service`` (OpenSci assembles it), never
-    both; without an option no constraints are sent."""
-
-    from os_optics.local import example_project, run_optical_project
-
-    run_dir = tmp_path / "run"
-    run_optical_project(example_project(), output_dir=run_dir)
-    monkeypatch.setenv("OPENSCI_TOKEN_FILE", str(token_file(tmp_path / "agent-token", AGENT)))
-    assert run_cli(capsys, "resolve", str(run_dir))[0] == 0
-    assert "customer_constraints" not in json.loads(stub.state.requests[-1]["body"])
-    assert run_cli(capsys, "resolve", str(run_dir), "--assembly-service")[0] == 0
-    assert json.loads(stub.state.requests[-1]["body"])["customer_constraints"] == {"assembly_service": True}
-    with pytest.raises(SystemExit) as refused:
-        main(["resolve", str(run_dir), "--no-breadboard", "--assembly-service"])
-    assert refused.value.code == 64
-    assert "not allowed with argument" in capsys.readouterr().err
-
-
-def test_resolve_marks_components_the_customer_supplies(env, capsys, tmp_path, stub, monkeypatch):
-    """``--customer-supplied INSTANCE_ID`` (repeatable) sends the sorted, de-duplicated instance ids as
-    ``customer_constraints.customer_supplied_components``; the help says what it means."""
-
-    from os_optics.local import example_project, run_optical_project
-
-    run_dir = tmp_path / "run"
-    run_optical_project(example_project(), output_dir=run_dir)
-    monkeypatch.setenv("OPENSCI_TOKEN_FILE", str(token_file(tmp_path / "agent-token", AGENT)))
-    assert run_cli(capsys, "resolve", str(run_dir), "--customer-supplied", "L1", "--customer-supplied", "L1")[0] == 0
-    assert json.loads(stub.state.requests[-1]["body"])["customer_constraints"] == {"customer_supplied_components": ["L1"]}
-    with pytest.raises(SystemExit):
-        main(["resolve", "--help"])
-    help_text = capsys.readouterr().out
-    assert "--customer-supplied" in help_text and "customer_supplied_components" in help_text
 
 
 def test_an_unpaid_order_is_withdrawn_from_the_command_line(env, capsys, stub, tmp_path, monkeypatch):
@@ -518,31 +386,13 @@ def test_feedback_help_names_the_rules():
     assert FEEDBACK_CATEGORY_CHOICES == FEEDBACK_CATEGORIES
 
 
-def test_resolve_takes_the_purchase_scope_and_spares_and_order_create_an_additional_order(env, capsys, tmp_path, stub,
-                                                                                          monkeypatch):
-    """``--optics-only`` sends ``purchase_scope: OPTICS_ONLY`` (exclusive with the breadboard
-    and service options), ``--spare SKU=N`` (repeatable) the spare units, ``order create --additional-order`` the
-    explicit additional Order."""
-
-    from os_optics.local import example_project, run_optical_project
-
-    run_dir = tmp_path / "run"
-    run_optical_project(example_project(), output_dir=run_dir)
+def test_order_create_an_additional_order(env, capsys, tmp_path, stub, monkeypatch):
     monkeypatch.setenv("OPENSCI_TOKEN_FILE", str(token_file(tmp_path / "agent-token", AGENT)))
-    assert run_cli(capsys, "resolve", str(run_dir), "--optics-only", "--spare", "OS-OPT-B=2", "--spare", "OS-OPT-A=1")[0] == 0
-    assert json.loads(stub.state.requests[-1]["body"])["customer_constraints"] == {
-        "purchase_scope": "OPTICS_ONLY", "spare_units": {"OS-OPT-A": 1, "OS-OPT-B": 2}}
-    for argv in (("--optics-only", "--no-breadboard"), ("--optics-only", "--assembly-service"), ("--spare", "X=0"),
-                 ("--spare", "X")):
-        with pytest.raises(SystemExit) as refused:
-            main(["resolve", str(run_dir), *argv])
-        assert refused.value.code == 64
-    capsys.readouterr()
     assert run_cli(capsys, "order", "create", RESOLUTION_ID)[0] == 0
     assert run_cli(capsys, "order", "create", RESOLUTION_ID, "--additional-order")[0] == 0
     assert json.loads(stub.state.requests[-1]["body"]) == {"resolution_id": RESOLUTION_ID, "additional_order": True}
     text = main_help(capsys, "resolve") + main_help(capsys, "order", "create")
-    assert "--optics-only" in text and "Optical Layout Drawing" in text and "--additional-order" in text
+    assert "--optics-only" in text and "--additional-order" in text
 
 
 def main_help(capsys, *command: str) -> str:

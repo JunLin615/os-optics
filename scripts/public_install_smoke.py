@@ -17,7 +17,7 @@ schema), the public catalog from Python, every reference design through local si
 Optical Simulation View (JSON and
 GLB), and the low-level Engine API. With ``--protected`` it also checks the optional AES-256-GCM dependency; with
 ``--deliveries DIR`` (holding ``preview-delivery.json`` and ``detail-delivery.json`` delivery documents that are valid
-now) it opens both in memory, validates the assembly, generates the drawing and builds the artifact uploads -- nothing
+now) it opens both in memory, validates the assembly, generates the drawing locally -- nothing
 decrypted is written to disk. It prints one JSON evidence summary and exits 0 only if every check passed.
 """
 
@@ -320,7 +320,6 @@ def protected(smoke: Smoke, require: bool, deliveries: Path | None) -> dict:
         return out
     from os_optics.assembly import validate_assembly_layout
     from os_optics.assembly_drawing import generate_assembly_drawing
-    from os_optics.client_artifacts import drawing_artifact_upload, validation_artifact_upload
     from os_optics.protected_delivery import open_detail_delivery
 
     before = sorted(p.name for p in deliveries.iterdir())
@@ -328,14 +327,12 @@ def protected(smoke: Smoke, require: bool, deliveries: Path | None) -> dict:
     detail = open_detail_delivery((deliveries / "detail-delivery.json").read_bytes(), preview=preview)
     validation = validate_assembly_layout(preview)
     drawing = generate_assembly_drawing(preview, detail)
-    uploads = [validation_artifact_upload(preview, drawing.validation), drawing_artifact_upload(drawing)]
     smoke.check("protected round trip wrote nothing", sorted(p.name for p in deliveries.iterdir()) == before)
     smoke.check("drawing delivery ready", drawing.result.delivery_ready)
     out["round_trip"] = {
         "assembly_validation": validation.status.value,
         "drawing_status": drawing.result.drawing_status.value,
         "drawing_files": sorted(drawing.files),
-        "uploads": [u.manifest.artifact_kind.value for u in uploads],
     }
     return out
 

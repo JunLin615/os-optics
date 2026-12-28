@@ -1,24 +1,7 @@
-"""Wrap what this device computed into an upload for the OpenSci client artifact store.
+"""Read-only support for historical client artifact records.
 
-The device computes (the local assembly validation, the Detailed Assembly Drawing); OpenSci stores what it computed
-as an immutable artifact set, bound to one commercial resolution. Each set is described by a
-``ClientAssemblyArtifactManifestV1`` (the artifact manifest contract):
-kind, binding (Project hash, resolution id, Customer Purchase BOM digest, source digests), generator, and the exact
-size and SHA-256 of every file; ``artifact_set_digest`` is its osc1 identity. The helpers below take every value from
-the real Engine outputs, never from the caller::
-
-    from os_optics.client_artifacts import drawing_artifact_upload, validation_artifact_upload
-
-    upload = validation_artifact_upload(preview, validation)   # ASSEMBLY_LOCAL_VALIDATION: assembly_local_validation.json
-    upload = drawing_artifact_upload(drawing)                   # ASSEMBLY_DRAWING: the four drawing files, unchanged
-    upload.manifest.artifact_set_digest
-    upload.manifest_json_bytes()                                # the manifest document the server accepts
-    upload.multipart_fields()                                   # [("manifest", ...), ("file", ...), ...] for HTTP
-
-The HTTP upload is ``multipart/form-data`` with exactly one ``manifest`` part (``application/json``) and one ``file``
-part per manifest file whose filename is the manifest filename; ``multipart_fields()`` returns exactly that, in the
-``(name, (filename, bytes, media_type))`` form common HTTP clients accept. The organization is never in the manifest:
-the server takes it from the authenticated request. This module does no I/O and no network access.
+The legacy names reproduce manifest digests from local files for comparison with recorded evidence.
+They perform no I/O. The hosted artifact store and multipart upload format are retired.
 """
 
 from __future__ import annotations
@@ -38,10 +21,6 @@ from ._vendor.shared_contracts.client_assembly_artifact import (
 from .assembly import PackageSource, load_assembly_preview, result_file_bytes
 from .assembly_drawing import AssemblyDrawing
 
-MANIFEST_PART = "manifest"
-FILE_PART = "file"
-MANIFEST_FILENAME = "manifest.json"
-MANIFEST_MEDIA_TYPE = "application/json"
 VALIDATION_FILENAME = "assembly_local_validation.json"
 
 #: The drawing statuses each drawing artifact kind carries (the server refuses any other pairing).
@@ -53,14 +32,14 @@ DRAWING_KIND_STATUS: dict[ClientArtifactKindV1, frozenset[DrawingStatusV1]] = {
 
 
 def drawing_kind_for(status: DrawingStatusV1) -> ClientArtifactKindV1:
-    """The artifact kind a drawing of ``status`` is uploaded as."""
+    """The artifact kind a drawing of ``status`` has."""
 
     return next(kind for kind, statuses in DRAWING_KIND_STATUS.items() if status in statuses)
 
 
 @dataclass(frozen=True)
 class ClientArtifactUpload:
-    """One artifact set ready to upload: its manifest and the exact bytes of every file it lists."""
+    """One historical artifact set: its manifest and the exact bytes of every file it lists."""
 
     manifest: ClientAssemblyArtifactManifestV1
     files: dict[str, bytes] = field(repr=False)
@@ -89,28 +68,20 @@ class ClientArtifactUpload:
         return self.manifest.payload()
 
     def manifest_json_bytes(self) -> bytes:
-        """The manifest document as strict UTF-8 JSON (sorted keys, LF): what the upload's ``manifest`` part carries."""
+        """The manifest document as strict UTF-8 JSON (sorted keys, LF)."""
 
         return json_file_bytes(self.manifest_payload())
-
-    def multipart_fields(self) -> list[tuple[str, tuple[str, bytes, str]]]:
-        """``[("manifest", ("manifest.json", <manifest bytes>, "application/json")), ("file", (filename, bytes,
-        media_type)), ...]``: the multipart/form-data parts of the upload, files in manifest order."""
-
-        parts = [(MANIFEST_PART, (MANIFEST_FILENAME, self.manifest_json_bytes(), MANIFEST_MEDIA_TYPE))]
-        parts += [(FILE_PART, (entry.filename, self.files[entry.filename], entry.media_type)) for entry in self.manifest.files]
-        return parts
 
 
 def drawing_artifact_upload(drawing: AssemblyDrawing,
                             *, kind: ClientArtifactKindV1 | str = ClientArtifactKindV1.ASSEMBLY_DRAWING) -> ClientArtifactUpload:
-    """The upload of one generated drawing (``os_optics.assembly_drawing.generate_assembly_drawing``).
+    """The historical manifest and files of one generated drawing (``os_optics.assembly_drawing.generate_assembly_drawing``).
 
     ``kind`` is ``ASSEMBLY_DRAWING`` for a ``DETAILED_ASSEMBLY_DRAWING`` (the default) or
     ``ASSEMBLY_DRAWING_DIAGNOSTIC`` for a ``DIAGNOSTIC_VALIDATION_FAILED`` or ``DIAGNOSTIC_VALIDATION_INCOMPLETE`` one
     (``drawing_kind_for``); any other pairing is refused
     (``ValueError``). The binding, the three source digests (preview package, detail package, the local assembly
-    validation the generator ran) and the generator all come from the drawing's own result; the four files are uploaded
+    validation the generator ran) and the generator all come from the drawing's own result; the four files are kept
     unchanged."""
 
     if not isinstance(drawing, AssemblyDrawing):
@@ -142,7 +113,7 @@ def drawing_artifact_upload(drawing: AssemblyDrawing,
 
 
 def validation_artifact_upload(preview: PackageSource, result: AssemblyLocalValidationV1) -> ClientArtifactUpload:
-    """The ``ASSEMBLY_LOCAL_VALIDATION`` upload of one local assembly validation result
+    """The ``ASSEMBLY_LOCAL_VALIDATION`` manifest of one local assembly validation result
     (``os_optics.assembly.validate_assembly_layout``, or ``AssemblyDrawing.validation``) over ``preview``, the
     verified package it checked.
 
