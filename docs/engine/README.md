@@ -2203,6 +2203,13 @@ section) without a token: each part on the board with the beam through it, colou
 parts of a finding highlighted (`--finding ID` frames them, `--revision N` shows an earlier revision); `--snapshot` works
 as for a run. From Python: `view_plan(revision, context)`, `view_assembly(preview)`.
 
+The [viewer page](../../src/os_optics/viewer/assets/viewer.js) and [snapshot renderer](../../src/os_optics/viewer/raster.py)
+outline the highlighted parts using mesh creases and view-dependent silhouettes over occluding geometry.
+The [browser test](../../tests/test_viewer_browser_pose.py) checks visibility with ordinary outlines disabled.
+The preview manifest’s `LOCAL_PLAN` terms are advisory. The package content hash does not establish provenance.
+The [CLI](../../src/os_optics/cli.py) verifies the four drawing outputs and recognizes the
+[plan's two input files](../../tests/test_plan_detail_drawing.py) alongside them without verifying those inputs.
+
 ## From design to hardware: local assembly plan, purchase BOM, Order
 
 Designing, simulating, planning the assembly, checking it and drawing it need no account and no network: `os-optics

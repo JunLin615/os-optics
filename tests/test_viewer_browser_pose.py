@@ -142,6 +142,34 @@ def _resize(page, size):
     page.wait_for_function("previous => window.__opensciViewer.width !== previous", arg=previous)
 
 
+def test_finding_outline_is_visible_on_both_parts_when_general_edges_are_off(browser, tmp_path):
+    import plan_projection_fixture as fx
+    from os_optics.assembly_plan.projection import project_plan
+    from os_optics.viewer.assembly import assembly_view_scene
+    from os_optics.viewer.model import view_document
+    from os_optics.viewer.page import standalone_html
+
+    rev = fx.revision()
+    package = project_plan(rev, fx.context(rev)).package
+    scene = assembly_view_scene(package, focus_items=("mnt-1", "pst-1"))
+    html = tmp_path / "finding.html"
+    html.write_bytes(standalone_html(view_document(scene)))
+    context, page, errors = _open(browser, html.as_uri(), WINDOWS[0], 1)
+    try:
+        outlined = page.evaluate("""() => {
+          const v = window.__opensciViewer;
+          v.showEdges = false;
+          v.applyVisibility();
+          v.renderNow();
+          return v.parts.filter(p => p.edges.some(e => e.userData.finding && e.visible &&
+            Number.isFinite(e.geometry.drawRange.count) && e.geometry.drawRange.count > 0 && !e.material.depthTest)).map(p => p.doc.id).sort();
+        }""")
+        assert outlined == ["mnt-1", "pst-1"]
+        assert errors == []
+    finally:
+        context.close()
+
+
 def test_public_camera_pose_carries_presets_and_the_original_fit_between_pages(browser, page_url):
     context, page, errors = _open(browser, page_url, WINDOWS[0], 1)
     try:
