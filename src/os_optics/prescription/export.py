@@ -198,10 +198,30 @@ class _ReadBack:
         listed = _differences(ours, theirs)
         self.summary["surface_table_equal"] = not listed
         self.differ("surface table", listed)
+        if not listed:
+            self.descriptions(reopened, table)
         self.indices(reopened, table)
         if self.writer.system_data:
             self.sources(reopened, table)
         self.system(reopened)
+
+    def descriptions(self, reopened, table: SurfaceTable) -> None:
+        """Match elements by verified sequential surface order, never by the label being checked."""
+        before = {c.instance_id: c for c in self.project.components}
+        after = {c.instance_id: c for c in reopened.components}
+        old_names = {m.model_id: m.display_name for m in self.project.optical_models or ()}
+        new_names = {m.model_id: m.display_name for m in reopened.optical_models or ()}
+        pairs = dict.fromkeys((a.element, b.element) for a, b in zip(self.table.surfaces, table.surfaces, strict=True))
+        self.summary["element_correspondence"] = [{"project": a, "reopened": b} for a, b in pairs]
+        for a, b in pairs:
+            old, new = before[a], after[b]
+            for field, original, replacement in (
+                ("display_name", old_names.get(old.optical_model_id), new_names.get(new.optical_model_id)),
+                ("custom_part.description", getattr(old.custom_part, "description", None), getattr(new.custom_part, "description", None)),
+            ):
+                if original and original != replacement:
+                    self.entries.append(ExportEntry(C.DESCRIPTION_CHANGED, DEGRADED,
+                                                    f"reopened element {b} replaces {original!r} with {replacement!r}", a, field))
 
     def indices(self, reopened, table: SurfaceTable) -> None:
         from ..native_library.materials import design_index

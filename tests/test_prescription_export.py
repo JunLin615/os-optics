@@ -77,7 +77,7 @@ def test_fixture_round_trip_reproduces_the_project(projects, tmp_path, name, con
     degraded = {e["code"] for e in report["entries"] if e["status"] == "DEGRADED"}
     # The original F/0.6 fixture passes the native pupil. Its last lens ends before an extrapolated
     # second intersection behind the image. See test_finite_last_face_does_not_clip_the_exported_pupil.
-    assert degraded == {"FIELD_WEIGHTS_UNKNOWN", "EDGE_AS_OPAQUE_RIM"}
+    assert degraded == {"FIELD_WEIGHTS_UNKNOWN", "EDGE_AS_OPAQUE_RIM", "DESCRIPTION_CHANGED"}
     assert report["read_back"]["opened"] and report["read_back"]["surface_table_equal"]
     assert report["read_back"]["max_index_difference"] == 0
     assert report["read_back"]["source_pose_max_difference"] <= 1e-12
@@ -112,8 +112,14 @@ def test_fixture_round_trip_reproduces_the_project(projects, tmp_path, name, con
     assert again.text == exported.text  # idempotent: export(P1) is Z byte for byte
 
 
-def test_traced_rays_agree_after_the_round_trip(projects, tmp_path):
+@pytest.mark.parametrize("focus_shift_mm", [0, 1])
+def test_traced_rays_agree_after_the_round_trip(projects, tmp_path, focus_shift_mm):
     p0, catalog = projects["5000548a"]
+    if focus_shift_mm:
+        data = copy.deepcopy(p0.payload())
+        position = data["observations"][0]["pose"]["position_mm"]
+        position[2] = float(Decimal(str(position[2])) + focus_shift_mm)
+        p0 = type(p0).model_validate(data)
     p1 = _reopen(export_prescription(p0, catalog=catalog).text, catalog, tmp_path)
     pupil = ((0.0, 0.0), (0.0, 0.9), (0.9, 0.0), (0.0, -0.9))
     for source in ("SRC1", "SRC2"):
@@ -852,3 +858,23 @@ def test_table_keeps_displaced_element_and_located_stop(projects):
     assert result.ok, result.report["entries"]
     assert result.table.stop_index == extract_surface_table(p0)[0].stop_index
     assert all(Decimal(s.pose["position_mm"][0]) == Decimal("0.05") for s in result.table.surfaces if s.element == "L2")
+
+
+@pytest.mark.parametrize(("name", "configuration"), CASES)
+def test_edited_labels_are_located_and_do_not_change_the_optics(projects, tmp_path, name, configuration):
+    project, catalog = projects[name]
+    base = project.configured(configuration) if configuration else project
+    edited = copy.deepcopy(base.payload())
+    first = _component(edited, "L1")
+    model = next(m for m in edited["optical_models"] if m["model_id"] == first["optical_model_id"])
+    model["display_name"] = "Front group"
+    first["custom_part"]["description"] = "Bench alignment reference"
+    result = export_prescription(edited, catalog=catalog)
+    assert result.ok
+    entries = [e for e in result.report["entries"] if e["code"] == "DESCRIPTION_CHANGED" and e["where"] == "L1"]
+    assert {e["field"] for e in entries} == {"display_name", "custom_part.description"}
+    assert all(e["status"] == "DEGRADED" for e in entries)
+    assert {"project": "L1", "reopened": "L1"} in result.report["read_back"]["element_correspondence"]
+    reopened = _reopen(result.text, catalog, tmp_path)
+    assert extract_surface_table(edited)[0].optics() == extract_surface_table(reopened)[0].optics()
+    assert export_prescription(reopened, catalog=catalog).text == result.text

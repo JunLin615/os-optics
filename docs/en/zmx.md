@@ -131,6 +131,10 @@ Export with `--format csv` to keep the relief.
 Missing active terms, unsupported solves and non-representable orders produce located errors.
 See [reading](../engine/PRESCRIPTION_IMPORT.md#reading-zmx) and [export reports](../engine/PRESCRIPTION_EXPORT.md).
 
+When handing off an edited `.zmx`, check the export report. If the stated surface data match on read-back,
+`read_back.element_correspondence` pairs the original and reopened element IDs. A `DESCRIPTION_CHANGED`
+entry identifies a replaced model name or part description. Review optical losses separately.
+
 ## Export a placed table or glass catalogue
 
 Use `os-optics project export-prescription design.json --format surface-table-json --out table.json`

@@ -114,6 +114,9 @@ os-optics surface sag project.json --surface S1 --at 0,3,6,9,12,13.8,14.2
 有效项缺失、求解方式不受支持或阶次超出表达范围时，错误信息会给出原始位置。
 详见[读取规则](../engine/PRESCRIPTION_IMPORT.md#reading-zmx)与[导出报告](../engine/PRESCRIPTION_EXPORT.md)。
 
+交付编辑后的 `.zmx` 时请检查导出报告。回读的面表数据一致时，`read_back.element_correspondence`
+列出原元件与回读元件的 ID 对应关系。`DESCRIPTION_CHANGED` 指明被替换的模型名称或零件说明。请另行检查光学信息的损失。
+
 ## 导出含位姿的面表或玻璃目录
 
 运行 `os-optics project export-prescription design.json --format surface-table-json --out table.json`
