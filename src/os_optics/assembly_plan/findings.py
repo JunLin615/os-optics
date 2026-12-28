@@ -155,9 +155,9 @@ _PLAN_RULES: dict[PlanFindingCodeV1, FindingRule] = {
         "The optical results bound to this plan are not current for its Project; run the optics again."),
     _F.CONFIGURATION_NOT_SELECTED: _rule(
         _S.WARNING, (0,), None, (_C.PLAN_OPTICS,),
-        "The Project declares configurations and this plan mounts its base geometry (details.geometry_matches lists the "
-        "configurations it equals). To plan one configuration, run them all with os-optics project run --out-dir RUN_DIR "
-        "and derive the plan from RUN_DIR/configurations/ID/project.json with --run RUN_DIR/configurations/ID."),
+        "The plan mounts the Project's base geometry. See details.geometry_matches for configurations with the same component poses. "
+        "Plan one configuration with os-optics assembly plan derive PLAN/projects/<hash>.json --configuration ID "
+        "--from PLAN --out NEW_PLAN_DIR_ID."),
     _F.OPENSCI_SUPPLIED_UNMOUNTED: _rule(
         _S.INFO, (1,), None, (_C.PLAN_SUPPLY,),
         "OpenSci supplies this optic without a mount; you mount it at its design position."),
@@ -296,6 +296,14 @@ def make_finding(code: FindingCode, item_ids: Iterable[str] = (), *, check: Find
     return finding
 
 
+# Earlier revisions store this exact message. Accept it on read without changing recorded evidence.
+_LEGACY_CONFIGURATION_MESSAGE = (
+    "The Project declares configurations and this plan mounts its base geometry (details.geometry_matches lists the "
+    "configurations it equals). To plan one configuration, run them all with os-optics project run --out-dir RUN_DIR "
+    "and derive the plan from RUN_DIR/configurations/ID/project.json with --run RUN_DIR/configurations/ID."
+)
+
+
 def finding_problems(finding: FindingV1) -> list[str]:
     """How ``finding`` breaks the rule of its code (empty when it follows it)."""
 
@@ -311,7 +319,9 @@ def finding_problems(finding: FindingV1) -> list[str]:
         problems.append(f"is reported by {' or '.join(sorted(c.value for c in rule.checks))}")
     if (finding.check is FindingCheckV1.DERIVE) != (finding.source is FindingSourceV1.DERIVE):
         problems.append("source DERIVE exactly for check DERIVE")
-    if finding.message != rule.message:
+    legacy = (finding.code is PlanFindingCodeV1.CONFIGURATION_NOT_SELECTED
+              and finding.message == _LEGACY_CONFIGURATION_MESSAGE)
+    if finding.message != rule.message and not legacy:
         problems.append("message is the code's fixed message")
     if finding.code is PlanFindingCodeV1.INTERFACE_MISMATCH and finding.details.get("rule") not in INTERFACE_RULES:
         problems.append(f"details.rule is one of {', '.join(INTERFACE_RULES)}")

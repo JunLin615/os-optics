@@ -208,7 +208,7 @@ def test_an_optic_no_mount_holds_is_not_offered_for_mounting(projects, mirror_mo
     assert code == 65 and drawn["error"]["code"] == NOTHING, drawn
     assert drawn["error"]["details"]["mountable"] == []
     assert drawn["error"]["details"]["remedy"] is None
-    assert drawn["next_argv"] and not any(word in c[:4] for c in drawn["next_argv"] for word in ("edit", "derive", "draw"))
+    assert drawn["error"]["details"]["next_argv"] and not any(word in c[:4] for c in drawn["error"]["details"]["next_argv"] for word in ("edit", "derive", "draw"))
     # with a catalog whose mount holds the lens, the same plan is offered for mounting (only you own the lens)
     code, drawn = run("assembly", "plan", "draw", plan, "--out", str(tmp_path / "drawing"))
     assert code == 65 and drawn["error"]["code"] == NOTHING, drawn
@@ -217,12 +217,12 @@ def test_an_optic_no_mount_holds_is_not_offered_for_mounting(projects, mirror_mo
     assert drawn["error"]["details"]["remedy"] == ("SET_SUPPLY_OPENSCI" if options else "REDERIVE")
     # the guarded edit of the drawn head (no derive), then the draw; the plan is bound to the mirror-only document, so the
     # edit first binds the catalog whose mount it uses (#161)
-    (edit,) = [c for c in drawn["next_argv"] if c[:4] == ["os-optics", "assembly", "plan", "edit"]]
+    (edit,) = [c for c in drawn["error"]["details"]["next_argv"] if c[:4] == ["os-optics", "assembly", "plan", "edit"]]
     assert "--expect-base" in edit and "--require-check" in edit
     ops = [json.loads(edit[i + 1]) for i, word in enumerate(edit) if word == "--op"]
     assert ops == [{"op": "rebind_catalogs"}, *expected[0]["ops"], {"op": "set_mounting", "item_id": "opt-1", "mounting": "CHAIN"}]
-    assert any(c[:4] == ["os-optics", "assembly", "plan", "draw"] for c in drawn["next_argv"])
-    assert not any(c[:4] == ["os-optics", "assembly", "plan", "derive"] for c in drawn["next_argv"])
+    assert any(c[:4] == ["os-optics", "assembly", "plan", "draw"] for c in drawn["error"]["details"]["next_argv"])
+    assert not any(c[:4] == ["os-optics", "assembly", "plan", "derive"] for c in drawn["error"]["details"]["next_argv"])
 
 
 def test_a_customer_table_of_any_accepted_size_derives_and_a_larger_one_is_refused(projects, tmp_path):

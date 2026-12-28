@@ -1,7 +1,7 @@
 """The recovery operation: the one builder of the plan commands ``os-optics assembly plan`` prints for a person or an
 Agent to run next (os-optics #146, #149).
 
-Four outputs use it: the derive summary (``next``; with its ``RUN_HAS_CONFIGURATIONS`` refusal), the ``run-optics``
+Outputs include the derive summary (``next``; with its ``RUN_HAS_CONFIGURATIONS`` refusal), the ``run-optics``
 ``CONFIGURATION_NOT_SELECTED`` refusal, the ``check`` ``RUN_HAS_CONFIGURATIONS`` refusal (under ``error.details``) and
 the ``draw`` ``DRAWING_NOTHING_TO_DIMENSION`` refusal. Every command is built as an argument list (``next_argv``) and
 rendered per shell with ``shell_words`` (``next``, ``next_shells``, ``next_commands``; ``next_note`` says what the
@@ -206,11 +206,17 @@ def pre_apply(plan: Any, head: Any, ops: Sequence[Mapping[str, Any]], mechanical
     """Apply ``ops`` to ``head`` in memory as the printed edit would (``workflow.apply_plan_ops`` with the head's Project,
     ``plan.context(head, mechanical=...)`` and ``require_check``); nothing is written."""
 
+    return pre_apply_revision(head, plan.context(head, mechanical=mechanical), ops)
+
+
+def pre_apply_revision(head: Any, context: Any, ops: Sequence[Mapping[str, Any]]) -> PreApplied:
+    """Test the guarded drawing edit on the supplied revision, including in-memory JSON API inputs."""
+
     from .assembly_plan.contract import AssemblyPlanError
     from .assembly_plan.workflow import apply_plan_ops
 
     try:
-        revision, *_ = apply_plan_ops(head, plan.project(head), list(ops), context=plan.context(head, mechanical=mechanical),
+        revision, *_ = apply_plan_ops(head, context.project, list(ops), context=context,
                                       require_check=True)
     except AssemblyPlanError as exc:
         return PreApplied(False, exc.code.value, (exc.details or {}).get("op_code"))
@@ -246,10 +252,18 @@ def _plan(*words: str) -> list[str]:
     return [*PLAN, *words]
 
 
+def _path(plan_dir: Any, *parts: str) -> str:
+    """The JSON API has no directory. Use a placeholder without exposing the process working directory."""
+
+    if plan_dir is None:
+        return "/".join(("PLAN", *parts))
+    return command_path(Path(plan_dir, *parts))
+
+
 def _stored(plan_dir: Any, revision: Any) -> str:
     from .assembly_plan.contract import PROJECTS_DIR
 
-    return command_path(Path(plan_dir) / PROJECTS_DIR / f"{revision.bindings.project.project_hash.digest}.json")
+    return _path(plan_dir, PROJECTS_DIR, f"{revision.bindings.project.project_hash.digest}.json")
 
 
 def named_command(argv: Sequence[str]) -> str:
@@ -266,7 +280,7 @@ def _view(plan_dir: str, inputs: CommandInputs, revision: list[str], recovery: R
 def summary_tail(plan_dir: Any, inputs: CommandInputs, *, drawable: bool) -> Recovery:
     """The derive summary's commands after configuration recovery. Offer draw only for a drawable revision."""
 
-    p = command_path(plan_dir)
+    p = _path(plan_dir)
     out = Recovery([_plan("show", p, "--items", *inputs.argv()), _plan("check", p, *inputs.argv())])
     _view(p, inputs, [], out)
     if drawable:
@@ -296,6 +310,23 @@ def _missing_settings(settings: SettingsArgv, what: str) -> list[str]:
     return notes
 
 
+def reopened_configurations(plan: Any, revision: Any, inputs: CommandInputs) -> dict[str, Any]:
+    """Direct derives for a reopened base geometry. Each writes a different, new plan directory."""
+
+    from .assembly_plan.interfaces import CONFIGURATION_LIST_MAX
+
+    if not any(f.code.value == "CONFIGURATION_NOT_SELECTED" for f in revision.findings):
+        return {}
+    project = plan.project(revision)
+    stored = _stored(plan.path, revision)
+    base = ["--from", _path(plan.path)] if revision.revision == plan.head.revision else []
+    note = None if base else "This historical revision supplies the Project only. Derive without the current head's settings."
+    commands = [_plan("derive", stored, *_single("--configuration", c.configuration_id), *base,
+                      "--out", f"NEW_PLAN_DIR_{c.configuration_id}", *inputs.argv())
+                for c in (project.configurations or ())[:CONFIGURATION_LIST_MAX]]
+    return next_payload(commands, note)
+
+
 def _configurations(plan_dir: Any, head: Any, project: Any, inputs: CommandInputs,
                     policy_budget: Mapping[str, Any] | None) -> Recovery:
     from .assembly_plan.interfaces import CONFIGURATION_LIST_MAX
@@ -303,7 +334,7 @@ def _configurations(plan_dir: Any, head: Any, project: Any, inputs: CommandInput
 
     if not project.configurations:
         return Recovery()
-    p = command_path(plan_dir)
+    p = _path(plan_dir)
     out = Recovery([["os-optics", "project", "run", _stored(plan_dir, head), "--out-dir", RUN_DIR, *inputs.argv(mechanical=False)]])
     opensci = {item.design_instance_id for item in head.items
                if item.role.value == "OPTIC" and item.supply.value == "OPENSCI" and item.design_instance_id is not None}
@@ -334,7 +365,7 @@ def recovery_argvs(plan_dir: Any, *, head: Any, project: Any, inputs: CommandInp
 
     if configurations:
         return _configurations(plan_dir, head, project, inputs, policy_budget)
-    p = command_path(plan_dir)
+    p = _path(plan_dir)
     if drawn is not None and drawn.revision != head.revision:
         out = read_only_tail(p, inputs, drawn.revision)
         out.argvs.append(_plan("draw", p, "--out", DRAWING_DIR, *inputs.argv()))
@@ -353,12 +384,27 @@ def recovery_argvs(plan_dir: Any, *, head: Any, project: Any, inputs: CommandInp
     return _fallback(plan_dir, head, inputs, mountable, pre_applied or PreApplied(False), run_record, policy_budget)
 
 
+def drawing_templates(head: Any, context: Any, details: Mapping[str, Any]) -> dict[str, Any]:
+    """CLI templates for the same inputs as an in-memory drawing request, assuming its revision is the head."""
+
+    from .assembly_plan.interfaces import catalog_binding_changes
+
+    mountable = details.get("mountable") or ()
+    rebind = bool(mountable and catalog_binding_changes(head, context))
+    pre = pre_apply_revision(head, context, recovery_ops(mountable, rebind=rebind)) if mountable else None
+    recovery = recovery_argvs(None, head=head, project=context.project, inputs=CommandInputs(), mountable=mountable,
+                              pre_applied=pre, rebind=rebind, policy_budget=policy_budget_of(context.mechanical))
+    recovery.notes.insert(0, "Replace PLAN with a local plan directory whose head is this revision. "
+                          "Supply the same --catalog and --mechanical files as in the drawing request.")
+    return next_payload(recovery.argvs, recovery.note)
+
+
 def _fallback(plan_dir: Any, head: Any, inputs: CommandInputs, mountable: Sequence[Mapping[str, Any]], pre: PreApplied,
               run_record: Any, policy_budget: Mapping[str, Any] | None) -> Recovery:
     """The drawing recovery when the guarded edit does not apply: derive the drawn Project into the separate plan
     NEW_PLAN_DIR with the recorded settings, OpenSci supplying the mountable optics; the drawn plan is not changed."""
 
-    p = command_path(plan_dir)
+    p = _path(plan_dir)
     ids = [entry["item_id"] for entry in mountable]
     owned = [item.design_instance_id for item in head.items
              if item.role.value == "OPTIC" and item.identity.kind.value == "OS_OPT" and item.supply.value == "CUSTOMER_OWNED"
@@ -376,7 +422,7 @@ def _fallback(plan_dir: Any, head: Any, inputs: CommandInputs, mountable: Sequen
             command = named_command(["os-optics", "assembly", "plan", "run-optics", NEW_PLAN_DIR, "--out", "RUN_DIR", *inputs.argv()])
             out.notes.append(f"NEW_PLAN_DIR has no optics run bound: bind one with: {command}")
         if (pin := head.external_collision_sha256) is not None:
-            bound += ["--collision", command_path(Path(plan_dir) / "collision" / f"{pin}.json"), "--collision-sha256", pin]
+            bound += ["--collision", _path(plan_dir, "collision", f"{pin}.json"), "--collision-sha256", pin]
         out.argvs += [_plan("derive", _stored(plan_dir, head), "--out", NEW_PLAN_DIR, *settings.argv, *bound, *inputs.argv()),
                       _plan("draw", NEW_PLAN_DIR, "--out", DRAWING_DIR, *inputs.argv())]
     return out.extend(read_only_tail(p, inputs))
@@ -462,6 +508,6 @@ def next_payload(argvs: Sequence[Sequence[str]], note: str | None = None) -> dic
     return payload
 
 
-__all__ = ["CommandInputs", "PreApplied", "Recovery", "SettingsArgv", "bound_run_record", "inputs_of", "next_payload",
-           "number_text", "pre_apply", "recovery_argvs", "recovery_ops", "run_directory_argvs", "settings_argv",
+__all__ = ["CommandInputs", "PreApplied", "Recovery", "SettingsArgv", "bound_run_record", "drawing_templates", "inputs_of", "next_payload",
+           "number_text", "pre_apply", "recovery_argvs", "recovery_ops", "reopened_configurations", "run_directory_argvs", "settings_argv",
            "summary_tail"]

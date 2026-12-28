@@ -63,7 +63,7 @@ DRAW_EPILOG = ("exit codes: 0 = the Detailed drawing; 2 = a diagnostic sheet (--
                "(only the board remains or no feature matches a drawing rule. See error.details.reason and "
                "error.details.remedy, which is null if there is no suggested change. "
                "error.details.mountable names the optics a re-derive with the same --mechanical catalog would mount. "
-               "Follow next / next_argv / next_commands. They can offer an edit of the drawn plan (--expect-base its "
+               "Follow error.details.next / error.details.next_argv / error.details.next_commands. They can offer an edit of the drawn plan (--expect-base its "
                "content_digest, --require-check) that lets OpenSci supply and mount them on the plan's own board, keeping "
                "the board, recorded derive settings, each optic's place and bound optics run, then the draw. With "
                "--revision N other than the head, only read-only commands for revision N and a draw of the head appear), "
@@ -331,7 +331,10 @@ def _show(args: argparse.Namespace) -> int:
     if args.json:
         _out(revision.payload())
     else:
-        doc = _summary(revision, plan.path, extra={"head": plan.head.revision})
+        from .cli_plan_recovery import inputs_of, reopened_configurations
+
+        recovery = reopened_configurations(plan, revision, inputs_of(args))
+        doc = _summary(revision, plan.path, extra={"head": plan.head.revision, **recovery})
         if args.items:
             doc["items"] = _items(revision)
         _out(doc)
@@ -350,6 +353,7 @@ def _alternatives(args: argparse.Namespace) -> int:
 
 def _check(args: argparse.Namespace) -> int:
     from .assembly import tolerances_with
+    from .cli_plan_recovery import inputs_of, next_payload, reopened_configurations, run_directory_argvs
 
     plan = _open(args)
     try:
@@ -364,24 +368,22 @@ def _check(args: argparse.Namespace) -> int:
         outcome = plan.check(target.revision, mechanical=args.mechanical or None, run=args.run, tolerances=tolerances)
     except AssemblyPlanError as exc:
         if exc.code is AssemblyPlanErrorCode.RUN_HAS_CONFIGURATIONS:
-            from .cli_plan_recovery import inputs_of, next_payload, run_directory_argvs
-
             recovery = run_directory_argvs(exc, args.run, "check", inputs=inputs_of(args), plan_dir=plan.path,
                                            revision=args.revision, tolerances=list(args.tolerance or ()))
             exc.details.update(next_payload(recovery.argvs, recovery.note))
         raise
     revision = outcome.revision(target)
-    drawing = outcome.drawability
+    extra = {**outcome.drawability, **reopened_configurations(plan, revision, inputs_of(args))}
     document = {"plan": {**_collision_summary(revision), "plan_dir": str(plan.path), "plan_id": revision.plan_id, "revision": revision.revision,
                          "content_digest": revision.content_digest, **_configuration(revision)},
                 "status": revision.status.model_dump(mode="json", exclude_none=True),
                 "findings": [f.model_dump(mode="json", exclude_none=True) for f in revision.findings],
                 "layout_validation": None if outcome.validation is None else outcome.validation.payload(),
-                "optics_freshness": outcome.freshness, **drawing}
+                "optics_freshness": outcome.freshness, **extra}
     if args.out:
         Path(args.out).write_text(json.dumps(document, indent=2, sort_keys=True, ensure_ascii=True) + "\n", encoding="utf-8")
     _out(document if args.json else _summary(revision, plan.path, extra={"recorded_status": target.status.state.value,
-                                                                        "out": args.out, **drawing}))
+                                                                        "out": args.out, **extra}))
     return _state_exit(revision)
 
 
@@ -495,8 +497,8 @@ def _draw(args: argparse.Namespace) -> int:
     except AssemblyPlanError as exc:
         if exc.code is not AssemblyPlanErrorCode.DRAWING_NOTHING_TO_DIMENSION:
             raise
-        _out({"status": "ERROR", "error": exc.as_dict(), **_drawing_next(plan, args, exc.details)})
-        return INPUT_REFUSED
+        exc.details.update(_drawing_next(plan, args, exc.details))
+        raise
     _out({**outcome.summary(), "out": args.out})
     return outcome.exit_code
 
@@ -974,7 +976,7 @@ def register(assembly: Any) -> None:
 
     run = add("run-optics", "run the plan's Project on this device and bind the run (a new revision); a plan of a Project "
                             "with configurations mounts its base geometry and is refused (65, CONFIGURATION_NOT_SELECTED, "
-                            "whose details.next / next_argv plan one configuration with the --catalog and --mechanical files "
+                            "whose error.details.next / error.details.next_argv plan one configuration with the --catalog and --mechanical files "
                             "given and the plan's recorded derive settings)", _run_optics)
     run.add_argument("plan_dir")
     run.add_argument("--out", required=True, metavar="RUN_DIR", help="the run directory to write")

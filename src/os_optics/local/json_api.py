@@ -2350,7 +2350,7 @@ def derive_assembly_plan(project: Any, mechanical: Any, options: Any = None, run
     derive options (``max_board_size_mm``, ``beam_height_mm``, ``customer_table``, ``customer_owned``, ``time_limit_s``);
     ``run`` a run's Local Validation record (or a run's ``{file name: bytes}`` with ``local_validation.json``) to bind; a
     run of a Project's configurations (its files with ``manifest.json``) is refused with ``RUN_HAS_CONFIGURATIONS``
-    (``details.run_configurations``: bind one configuration's run, ``configurations/<id>``, to the plan of that
+    (``details.run_configurations`` and ``details.configuration_prefixes``: bind one configuration's run, ``configurations/<id>``, to the plan of that
     configuration's ``project.json``). A Project that declares configurations is planned on its base geometry
     (finding ``CONFIGURATION_NOT_SELECTED``) unless ``configuration_id`` selects one of them: the plan is then that
     configuration's (its ``configured(id)`` Project, ``CONFIGURATION_UNKNOWN`` for an id it does not declare), records it
@@ -2444,7 +2444,7 @@ def assembly_plan_drawing(plan: Any, project: Any, mechanical: Any, options: Any
     """The assembly drawing of your design (drawing 4.2) of a plan revision: ``options``: ``{"locale": "en" | "zh-CN",
     "diagnostic": bool}``. Returns ``{"ok", "status", "files"}`` (the four drawing files, ``preview.zip`` and
     ``assembly-detail.json``). A refused drawing is ``{"ok": false, "error"}``: ``PLAN_HAS_FINDINGS`` (``details.findings``),
-    ``DRAWING_NOTHING_TO_DIMENSION`` (``details.anchor_items`` and ``details.mountable``, the plan ops of each optic a
+    ``DRAWING_NOTHING_TO_DIMENSION`` (``details.next_argv`` command templates, ``details.anchor_items`` and ``details.mountable``, the plan ops of each optic a
     re-derive with the same mechanical catalog would mount), or the layout check's ``DRAWING_REFUSED_*`` without ``diagnostic``."""
 
     from ..assembly_drawing import AssemblyDrawingError
@@ -2460,7 +2460,13 @@ def assembly_plan_drawing(plan: Any, project: Any, mechanical: Any, options: Any
         check = check_content(revision, context, derive_findings=[f for f in revision.findings if f.source.value == "DERIVE"])
         outcome = plan_drawing(revision, None, context=context, locale=options.get("locale", "en"),
                                diagnostic=bool(options.get("diagnostic", False)), findings=check.findings, validation=check.validation)
-    except (AssemblyPlanError, MechanicalCatalogError, ValidationError) as exc:
+    except AssemblyPlanError as exc:
+        if exc.code.value == "DRAWING_NOTHING_TO_DIMENSION":
+            from ..cli_plan_recovery import drawing_templates
+
+            exc.details.update(drawing_templates(revision, context, exc.details))
+        return _assembly_plan_error(exc)
+    except (MechanicalCatalogError, ValidationError) as exc:
         return _assembly_plan_error(exc)
     except AssemblyDrawingError as exc:
         return {"ok": False, "error": exc.as_dict()}
