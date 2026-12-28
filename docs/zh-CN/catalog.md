@@ -119,3 +119,52 @@ os-optics project budget-option selected.json --component W --material SILICON -
 成品窗透过率包含两面损耗，使用时应核对牌号、型号、厚度、镀膜和入射条件。厂商平均值适用于原厂完整波段及其权重，选择此指标需要 `project budget-option … --manufacturer-average`。单点数据只适用于给定波长。无法用该依据推算某个观测面时，结果会列出原因。
 
 查看现有元件时，省略 `project budget-option` 后的 `--select` 和 `-o`。尺寸或温度与当前元件不符的选项列在 `requires_change`，并说明更换条件。
+
+### 为 3–5 µm 选择记录
+
+做温度扫描时请明确选择材料 ID。[Frey 记录](../../tests/fixtures/materials/redistributable_materials.json)
+用温度相关的 Sellmeier 公式给出真空中的绝对折射率
+（[NASA CHARMS](https://ntrs.nasa.gov/citations/20070021411)，表 5、10）。
+项目温度直接进入色散公式，无需再加 `thermo_optic` 修正。波长和温度必须同时在范围内。
+
+| 记录 | 波长 | 温度 | 4 µm 绝对折射率，20 K → 300 K |
+| --- | --- | --- | --- |
+| `SI_FREY2006` | 1100–5600 nm | 20–300 K | 3.398391 → 3.426720 |
+| `GE_FREY2006` | 1900–5500 nm | 20–300 K | 3.948004 → 4.027821 |
+
+可用 `os-optics catalog material SI_FREY2006 --at-nm 4000 --temperature-c=26.85`
+核对[端点算例](../../tests/test_thermo_validity.py)。未给温度时记录指定 295 K。
+高于 300 K（26.85 °C）或在 8–12 µm 波段需另找经过验证的模型。
+即使在范围内，移动极点也会使 Si 在 4 µm、21.38386 K 附近的部分点失效。
+这两个拟合都不提供损耗或热膨胀。
+
+请检查本机记录的 `thermo_optic`、`bulk_loss` 和 `bulk_loss_note`。
+在[报告所列记录](https://github.com/JunLin615/os-optics/issues/91)中，
+`SILICON`、`CRYSTRAN_GE` 均无 Frey 的温度依赖，`CRYSTRAN_GE` 的损耗从 6650 nm 才开始。
+`SILICON`、`ZNSE` 均无体损耗数据。ZnSe 的 [Li 参考拟合](https://doi.org/10.1063/1.555705)
+覆盖 0.55–18 µm、93–618 K，[CHARMS 测量](https://stecf-poa.stsci.edu/poa/pdf/WIRE-2005-003.pdf)
+覆盖 0.54–5.6 µm、15–310 K（图 9）。报告中的 `ZNSE` 未含这类热模型。
+采用前需核对生长工艺、等级、样品和温度。仅有 10.6 µm 单点系数无法确定 3–5 µm 的行为。
+
+### 解读体透过率
+
+[项目可选数据](../../src/os_optics/material_budget_options.v1.json)不改变目录默认值。
+[Kaji 等](https://doi.org/10.1117/12.2055644)测得单晶 Si（1.3–5.4 µm）、
+单晶 Ge（2–10.5 µm）、CVD ZnSe（1.7–13.2 µm）室温内部衰减均低于 0.01 cm⁻¹。
+这是测量精度约为 0.01 cm⁻¹ 时的样品上限，吸收和散射未分开。
+确切温度、批次和其他等级需独立依据。Si 的 0.02 cm⁻¹ 仅为初筛预算假设。
+Umicore 标准光学级 Ge 在 25 °C 的上限只适用于列出的波长（本段为 3、4、5 µm）。
+Coherent 的 ZnSe 在 10.6 µm 的吸收和镀膜窗的透过率均不能给出 3–5 µm 的体损耗光谱。
+
+假设单次穿过均匀材料，不计表面损耗，取实际路程 `d`（mm，正入射时等于厚度）。
+按 `T = exp(−αd)` 从报告预算反推有效 `α = −ln(T)/d`。
+末列取 0.01 cm⁻¹ = 0.001 mm⁻¹ 为比较上限。
+
+| 预算假设 | d | T | 反推 α（mm⁻¹） | Kaji 样品 T |
+| --- | --- | --- | --- | --- |
+| Si，3–5 µm 恒定 | 22.45 mm | 97.8% | 0.000991 | >97.780% |
+| Ge，3 µm | 6.29 mm | 96.5% | 0.005664 | >99.372% |
+| Ge，4.8 µm | 6.29 mm | 94.6% | 0.008826 | >99.372% |
+
+Si 估算与报告精度相符。Ge 预算需要远高于参考样品的衰减，预算的材料等级、温度和测量依据仍不明确。
+这些比较无法验收目录记录，也无法证明损耗为零。
