@@ -356,3 +356,17 @@ def test_a_published_catalog_does_not_carry_surface_scatter():
         break
     with pytest.raises(ValidationError, match="surface scatter is declared in Project optical models"):
         PublicOpticalCatalogV2.model_validate(document)
+
+
+def test_scatter_sampling_is_checked_at_lowering_before_launch():
+    from os_optics.optics.materials.library import MaterialLibrary
+    from os_optics.scene.lower import lower_scene
+
+    scatter = SurfaceScatter(fraction=0.1, sample_count=65_537)
+    project = _dump_scene(AbsorberInteraction(scatter=scatter))
+    refused = _validate(project)
+    (issue,) = refused.issues
+    assert issue.numerical_context == {"reason": "SCATTER_BUDGET", "limit": 65_536, "sample_count": 65_537, "setting": "max_scatter_samples"}
+    cfg = NumericalConfig(max_scatter_samples=65_537)
+    scene, _ = lower_scene(project, cfg, MaterialLibrary(project.materials, cfg))
+    assert any(s.interaction.scatter and s.interaction.scatter.sample_count == 65_537 for s in scene.surfaces)

@@ -18,6 +18,7 @@ from local_helpers import project as document
 from test_return_pairs import _coat, _constant, _scene
 
 from os_optics import builders as B
+from os_optics.config import NumericalConfig
 from os_optics.contracts import ProjectSnapshot
 from os_optics.local.lowering import lower_project
 from os_optics.validation import resonance as R
@@ -430,3 +431,17 @@ def test_the_fold_analysis_counts_against_the_run_work_limit():
     (record,) = return_analysis_records(cut)
     assert (record.ended_in, record.termination, record.closed_return_screen) == ("solid_folds", "NOT_STARTED", "INCOMPLETE")
     assert entered[0] < record.work_done <= limit and record.solid_fold_work == record.work_done - entered[0]
+
+
+def test_cube_return_certificate_respects_the_per_solid_direction_budget():
+    scene, library = _scene(_solid("cube"))
+    full = R.ReturnAnalysis(scene, library, [LAMBDA])[LAMBDA]
+    (fold,) = full.solid_folds
+    assert fold.bounded and fold.cones > 1
+    cfg = NumericalConfig(max_fold_cones=1)
+    limited = R.ReturnAnalysis(scene, library, [LAMBDA], cfg=cfg)[LAMBDA]
+    (cut,) = limited.solid_folds
+    assert cut.uncertified == "CONES_NOT_CLOSED" and cut.cones == 1
+    assert not cut.bounded
+    assert limited.pairs == full.pairs
+    assert limited.closed_series is None
