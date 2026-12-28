@@ -370,6 +370,11 @@ Ray `r(t) = o + t d̂`, `|d̂| = 1`, `t > t_min`.
   probe trace ends there instead (path termination `ANNULAR_BEAM_NOT_FOLLOWED`), as does an obstruction
   that no pupil ray passes beside. The bounds are paraxial and geometric: diffraction by the obstruction (annular
   PSF, Poisson spot in the shadow, spreading beyond the bounds) is not modelled.
+  The obstruction finding records `diffraction_modelled` as false. When rays split from the annulus,
+  `ANNULAR_BEAM_NOT_FOLLOWED` gives `reference_surface_id` (null if the axis leaves the scene),
+  `surface_ids` for the other surfaces and `pupil_rays_escaping` for departing samples that leave the scene.
+  A detector that cannot count the annulus whole reports `pupil_rays_on_area` and `pupil_rays_live`
+  as geometric counts. They do not determine the annular power fraction.
 * Geometric pupil-sample basis. A beam without a valid Gaussian state (`GAUSSIAN_SEVERE_TRUNCATION` upstream,
   `GAUSSIAN_SURFACE_TOO_STRONG`, or another reason) whose chief ray passes a clear aperture that cuts some of
   its pupil rays: the pupil samples carry equal shares of the line's power (equal-power rings and azimuths,
