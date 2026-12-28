@@ -262,14 +262,20 @@ class _Writer:
             if s.stop:
                 emit("  STOP")
             asphere = s.r2 is not None or bool(s.aspheric_mm)
-            extended = len(s.aspheric_mm) > MAX_EVENASPH_TERMS
+            extended = bool(s.odd_aspheric_mm) or len(s.aspheric_mm) > MAX_EVENASPH_TERMS
             phase = s.diffractive
-            emit(f"  TYPE {BINARY_2 if phase is not None else 'XASPHERE' if extended else 'EVENASPH' if asphere else 'STANDARD'}")
+            kind = "XOSPHERE" if s.odd_aspheric_mm else "XASPHERE" if extended else "EVENASPH" if asphere else "STANDARD"
+            emit(f"  TYPE {BINARY_2 if phase is not None else kind}")
             emit(f"  CURV {curvature_text(s.radius_mm) if s.radius_mm is not None else '0.0'} 0 0 0 0 \"\"")
             if phase is not None:
                 emit(f"  PARM 0 {phase.order}")
-            if asphere:
+            if asphere or s.odd_aspheric_mm:
                 terms = [s.r2 or Decimal(0), *s.aspheric_mm]
+                if s.odd_aspheric_mm:
+                    mixed = [Decimal(0)] * max(2 * len(terms), 1 + 2 * len(s.odd_aspheric_mm))
+                    mixed[1:2 * len(terms):2] = terms
+                    mixed[2:2 + 2 * len(s.odd_aspheric_mm):2] = s.odd_aspheric_mm
+                    terms = mixed
                 if extended:
                     # A 1 mm normalization radius leaves all physical coefficients numerically unchanged.
                     for index, value in enumerate([Decimal(len(terms)), Decimal(1), *terms], 1):
@@ -325,6 +331,9 @@ class _Writer:
                 self.add(C.SURFACE_TYPE_UNREPRESENTABLE, REFUSED, f"the surface reaches A{2 + 2 * len(s.aspheric_mm)}. "
                          f"The native XASPHERE subset holds through A{2 + 2 * MAX_ASPHERIC_TERMS}.", s.where, "aspheric_coefficients")
             if s.diffractive is not None:
+                if s.odd_aspheric_mm:
+                    self.add(C.SURFACE_TYPE_UNREPRESENTABLE, REFUSED, "BINARY_2 cannot encode odd powers",
+                             s.where, "odd_aspheric_coefficients")
                 self.phase(s)
             if not 0 < s.clear_semi_diameter_mm <= s.profile_radius_mm <= s.mechanical_semi_diameter_mm:
                 self.add(C.APERTURE_UNREPRESENTABLE, REFUSED, "require 0 < clear radius <= profile radius <= mechanical radius",

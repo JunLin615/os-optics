@@ -82,7 +82,7 @@ def _node_meshes(gltf: dict[str, Any], binary: bytes, node: dict[str, Any]) -> l
 
 
 #: Surface node extras a viewer shows for a picked surface (in this order).
-SURFACE_FACTS = ("surface_id", "member_id", "role", "radius_mm", "conic", "aspheric_coefficients", "linear_sag_coefficient", "cylinder_axis", "sag",
+SURFACE_FACTS = ("surface_id", "member_id", "role", "radius_mm", "conic", "aspheric_coefficients", "odd_aspheric_coefficients", "linear_sag_coefficient", "cylinder_axis", "sag",
                  "vertex_z_mm", "origin_mm", "normal",
                  "clear_radius_mm", "clear_half_widths_mm", "aperture_center_mm", "edge_radius_mm", "edge_half_widths_mm", "coating_kind",
                  "medium_before", "medium_after",

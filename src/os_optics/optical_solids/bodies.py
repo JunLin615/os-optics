@@ -275,7 +275,7 @@ class Slab:
             rim = surface.rim
             knots = set(surface.radial_knots)
             profile = surface.profile
-            if profile.coefficients or profile.form is not None or profile.linear:
+            if profile.coefficients or profile.odd_coefficients or profile.form is not None or profile.linear:
                 stop = min(knots, default=radius)
                 knots.update(stationary(((1, profile),), 0, stop))
             if rim is not None and rim.shoulder is not None:
@@ -805,6 +805,7 @@ def _profile(surface: Any) -> Profile:
     return Profile(curvature=0.0 if surface.radius_mm is None else 1.0 / _f(surface.radius_mm),
                    conic=0.0 if surface.conic is None else _f(surface.conic),
                    coefficients=tuple(_f(a) for a in surface.aspheric_coefficients or ()), cylinder_axis=surface.cylinder_axis,
+                   odd_coefficients=tuple(_f(a) for a in surface.odd_aspheric_coefficients or ()),
                    linear=0.0 if getattr(surface, "linear_sag_coefficient", None) is None else _f(surface.linear_sag_coefficient),
                    form=None if getattr(surface, "sag", None) is None else sag_form(surface.sag))
 

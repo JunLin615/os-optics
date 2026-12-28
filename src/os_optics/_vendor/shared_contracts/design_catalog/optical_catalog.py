@@ -1455,14 +1455,15 @@ def _equivalent_profile_spellings(data: Any) -> Any:
         out = {k: v for k, v in out.items() if k != "aperture_center_mm"}
     if _zero_terms_only(data.get("sag")):
         out = {k: v for k, v in out.items() if k != "sag"}
-    coefficients = data.get("aspheric_coefficients")
-    if isinstance(coefficients, (list, tuple)) and coefficients and _is_zero(coefficients[-1]):
-        trimmed = list(coefficients)
-        while trimmed and _is_zero(trimmed[-1]):
-            trimmed.pop()
-        out = {k: v for k, v in out.items() if k != "aspheric_coefficients"}
-        if trimmed:
-            out["aspheric_coefficients"] = trimmed
+    for key in ("aspheric_coefficients", "odd_aspheric_coefficients"):
+        coefficients = data.get(key)
+        if isinstance(coefficients, (list, tuple)) and coefficients and _is_zero(coefficients[-1]):
+            trimmed = list(coefficients)
+            while trimmed and _is_zero(trimmed[-1]):
+                trimmed.pop()
+            out = {k: v for k, v in out.items() if k != key}
+            if trimmed:
+                out[key] = trimmed
     return out
 
 
@@ -1917,7 +1918,7 @@ class _SurfaceProfile:
         z(rho) = c rho^2 / (1 + sqrt(1 - (1 + k) c^2 rho^2)) + A4 rho^4 + A6 rho^6 + ... + a rho
 
     with ``c = 1 / radius_mm`` (0 without a radius), ``k = conic`` (0 when absent), ``aspheric_coefficients`` =
-    (A4, A6, ...) and ``a = linear_sag_coefficient`` (0 when absent); ``rho^2 = x^2 + y^2``, or for a cylindrical
+    (A4, A6, ...), ``odd_aspheric_coefficients`` = (A3, A5, ...) and ``a = linear_sag_coefficient`` (0 when absent); ``rho^2 = x^2 + y^2``, or for a cylindrical
     surface the square of the curved coordinate only (``cylinder_axis = "X"``: straight along X, curved along Y,
     ``rho = |y|``).
 
@@ -1955,6 +1956,8 @@ class _SurfaceProfile:
                 raise ValueError(f"surface {sid}: a conic constant needs radius_mm (the vertex radius)")
             if Decimal(self.conic) == 0:
                 raise ValueError(f"surface {sid}: omit conic for a sphere (k = 0)")
+        if self.odd_aspheric_coefficients is not None and Decimal(self.odd_aspheric_coefficients[-1]) == 0:
+            raise ValueError(f"surface {sid}: odd_aspheric_coefficients must end with a non-zero term")
         if self.aspheric_coefficients is not None and Decimal(self.aspheric_coefficients[-1]) == 0:
             raise ValueError(f"surface {sid}: aspheric_coefficients must end with a non-zero term")
         if self.linear_sag_coefficient is not None:
@@ -1986,7 +1989,7 @@ class _SurfaceProfile:
         if self.cylinder_axis is not None or self.linear_sag_coefficient is not None:
             raise ValueError(f"{SAG_COMBINATION_NOT_SUPPORTED}: surface {sid}: a {shape.kind} sag shape does not combine with "
                              "cylinder_axis or linear_sag_coefficient")
-        if shape.kind in (BICONIC, TOROIDAL) and (self.radius_mm is not None or self.conic is not None or self.aspheric_coefficients is not None):
+        if shape.kind in (BICONIC, TOROIDAL) and (self.radius_mm is not None or self.conic is not None or self.aspheric_coefficients is not None or self.odd_aspheric_coefficients is not None):
             raise ValueError(f"{SAG_COMBINATION_NOT_SUPPORTED}: surface {sid}: a {shape.kind} sag shape replaces radius_mm, conic and "
                              "aspheric_coefficients: state its sections in the shape")
         with localcontext(DECIMAL_CONTEXT):
@@ -2184,7 +2187,7 @@ class _SurfaceProfile:
 
     @property
     def is_plane(self) -> bool:
-        return self.radius_mm is None and self.aspheric_coefficients is None and self.linear_sag_coefficient is None and self.sag is None
+        return self.radius_mm is None and self.aspheric_coefficients is None and self.odd_aspheric_coefficients is None and self.linear_sag_coefficient is None and self.sag is None
 
     @property
     def is_axicon(self) -> bool:
@@ -2196,7 +2199,7 @@ class _SurfaceProfile:
     def is_aspheric(self) -> bool:
         """A conic or polynomial (even-asphere) profile."""
 
-        return self.conic is not None or self.aspheric_coefficients is not None
+        return self.conic is not None or self.aspheric_coefficients is not None or self.odd_aspheric_coefficients is not None
 
     @property
     def is_cylindrical(self) -> bool:
@@ -2245,6 +2248,11 @@ class _SurfaceProfile:
             for coefficient in self.aspheric_coefficients or ():
                 sag += Decimal(coefficient) * power
                 power *= rho_sq_mm2
+            if self.odd_aspheric_coefficients:
+                power = rho_sq_mm2 * rho_sq_mm2.sqrt()
+                for coefficient in self.odd_aspheric_coefficients:
+                    sag += Decimal(coefficient) * power
+                    power *= rho_sq_mm2
             if self.linear_sag_coefficient is not None:
                 sag += Decimal(self.linear_sag_coefficient) * rho_sq_mm2.sqrt()
             return sag
@@ -2255,7 +2263,7 @@ class _SurfaceProfile:
         features = []
         if self.linear_sag_coefficient is not None:
             features.append(f"surface {self.surface_id}: linear_sag_coefficient")
-        if self.cylinder_axis is not None and (self.conic is not None or self.aspheric_coefficients is not None):
+        if self.cylinder_axis is not None and (self.conic is not None or self.aspheric_coefficients is not None or self.odd_aspheric_coefficients is not None):
             features.append(f"surface {self.surface_id}: conic or aspheric terms on a cylindrical surface")
         return tuple(features)
 
@@ -2334,6 +2342,7 @@ class PrescriptionSurfaceV1(_SurfaceProfile, OmitAbsentFields, StrictContractMod
     radius_mm: OpticalDecimal | None = None
     conic: OpticalDecimal | None = None
     aspheric_coefficients: tuple[OpticalDecimal, ...] | None = Field(None, min_length=1, max_length=MAX_ASPHERIC_TERMS)
+    odd_aspheric_coefficients: tuple[OpticalDecimal, ...] | None = Field(None, min_length=1, max_length=MAX_ASPHERIC_TERMS)
     linear_sag_coefficient: OpticalDecimal | None = None
     cylinder_axis: CylinderAxis | None = None
     sag: SagShapeV1 | None = None
@@ -2993,6 +3002,7 @@ class PosedSurfaceV1(_SurfaceProfile, OmitAbsentFields, StrictContractModel):
     radius_mm: OpticalDecimal | None = None
     conic: OpticalDecimal | None = None
     aspheric_coefficients: tuple[OpticalDecimal, ...] | None = Field(None, min_length=1, max_length=MAX_ASPHERIC_TERMS)
+    odd_aspheric_coefficients: tuple[OpticalDecimal, ...] | None = Field(None, min_length=1, max_length=MAX_ASPHERIC_TERMS)
     linear_sag_coefficient: OpticalDecimal | None = None
     cylinder_axis: CylinderAxis | None = None
     sag: SagShapeV1 | None = None
@@ -4744,7 +4754,7 @@ class PublicOpticalProductV2(StrictContractModel):
                     raise ValueError("outer_dimensions_mm are the body's extents along local X, Y, Z")
         if self.form is OpticalForm.OFF_AXIS_PARABOLIC_MIRROR:
             mirrors = [s for s in model.surfaces if s.traced is TracedBranches.REFLECTED and s.conic is not None
-                       and Decimal(s.conic) == _PARABOLOID and s.aperture_center_mm is not None and s.aspheric_coefficients is None
+                       and Decimal(s.conic) == _PARABOLOID and s.aperture_center_mm is not None and s.aspheric_coefficients is None and s.odd_aspheric_coefficients is None
                        and s.sag is None]
             if not mirrors:
                 raise ValueError("an off-axis parabolic mirror reflects on a paraboloid (conic -1) with a decentred aperture")

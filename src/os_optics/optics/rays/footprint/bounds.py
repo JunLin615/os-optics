@@ -102,6 +102,10 @@ def _sag_range(surf: SurfaceG, rho_max: float) -> tuple[float, float]:
     for coefficient in surf.coefficients:
         poly += abs(coefficient) * power
         power *= s
+    power = rho * s
+    for coefficient in surf.odd_coefficients:
+        poly += abs(coefficient) * power
+        power *= s
     cone = surf.linear * rho
     return min(0.0, base) + min(0.0, cone) - poly, max(0.0, base) + max(0.0, cone) + poly
 
@@ -158,6 +162,10 @@ def _sag_hessian_bound(surf: SurfaceG, rho_first: float, rho_last: float) -> flo
     poly, power = 0.0, s
     for j, coefficient in enumerate(surf.coefficients):
         poly += abs(coefficient) * (2 * j + 4) * (2 * j + 3) * power
+        power *= s
+    power = rho_last
+    for j, coefficient in enumerate(surf.odd_coefficients):
+        poly += abs(coefficient) * (2 * j + 3) * (2 * j + 2) * power
         power *= s
     return conic + poly
 
@@ -617,7 +625,7 @@ def sag_tangent(cfg: NumericalConfig, surf: SurfaceG, point: Array, d: Array, re
     gap = deviation(radius) * along / abs(dn_t)
     if not math.isfinite(gap):
         return None
-    if surf.freeform is not None or surf.coefficients or surf.linear != 0.0 or surf.curvature == 0.0:
+    if surf.freeform is not None or surf.coefficients or surf.odd_coefficients or surf.linear != 0.0 or surf.curvature == 0.0:
         return normal, gap, gap
     # a conic profile bends one way (toward +n for c > 0): along the ray the surface lies on one side of the plane
     ahead = (surf.curvature > 0.0) == (dn_t > 0.0)

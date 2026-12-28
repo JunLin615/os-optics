@@ -81,6 +81,12 @@ it with the rows. Read these entries of the report before using the design:
 `XDAT 3..11` hold the corresponding coefficients. Export uses a 1 mm normalization radius. Check the
 physical coefficients in the surface table when the original file used another radius.
 
+`ODDASPHE` reads `PARM 1..8` as A1 through A8. For mixed powers, `XOSPHERE` counts
+**every** power from A1 in `XDAT 1`, uses the normalization radius in `XDAT 2` and stores the terms
+from `XDAT 3`. State all terms including zeros through the highest power, up to A18. CSV accepts
+`type=ODD` and columns named by power such as `a3,a4,a5`. The native `odd_aspheric_coefficients`
+list starts at A3. The same surface cannot combine nonzero A1 and A2.
+
 Match the drawing by power. When the vendor's a1, a2, a3 multiply r², r⁴, r⁶, use `PARM 1, 2, 3`
 or the CSV columns `a2,a4,a6`. CSV `a1` describes a cone and warns on a nonzero value. The native even
 coefficients start at A4. Both readers preserve A2 as equal X² and Y² terms with a 1 mm normalization radius.

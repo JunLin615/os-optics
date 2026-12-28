@@ -337,7 +337,7 @@ class Tracer:
         # not a rated surface (``FootprintBounds.beside`` reads its row) and not one with holes (``obstruction.filled_chief``)
         holed = {i for i, s in enumerate(scene.surfaces) if s.interaction.kind != "observe" and s.aperture.holes}
         self._cullable = frozenset(i for i in self._other_ids if scene.surfaces[i].freeform is None
-                                   and (scene.surfaces[i].coefficients or scene.surfaces[i].linear != 0.0)
+                                   and (scene.surfaces[i].coefficients or scene.surfaces[i].odd_coefficients or scene.surfaces[i].linear != 0.0)
                                    and i not in self._watch and i not in holed)
         # observation planes, physical surfaces and the surfaces that stop or turn a ray (every physical surface and the
         # absorbing planes; a transparent observation plane is virtual: it never changes, stops or retires a ray), with the

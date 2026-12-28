@@ -434,6 +434,8 @@ def _sag(surface: Any, rho: float) -> float:
     for coefficient in surface.coefficients:
         total += coefficient * power
         power *= rho * rho
+    for j, coefficient in enumerate(surface.odd_coefficients):
+        total += coefficient * rho ** (2 * j + 3)
     return total
 
 

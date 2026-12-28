@@ -60,7 +60,10 @@ The export unit is a whole Project in one configuration. A Project that declares
 position `x = y = 0` and the identity rotation (the quaternion `[1, 0, 0, 0]` or its equal, `[-1, 0, 0, 0]`).
 
 - A `SURFACE_SEQUENCE` model may have transmitting surfaces, glass media, and Project air between elements.
-  Spherical, conic and even aspheric profiles are supported. EVENASPH holds A4 to A16. XASPHERE also carries A18.
+  Spherical, conic and radial aspheric profiles are supported. The surface table adds `odd_aspheric_mm`
+  for A3, A5, ..., A17 only when present. CSV names each column by power. ZMX writes mixed terms as
+  XOSPHERE with a 1 mm normalization radius. SEQ and ZMX BINARY_2 refuse odd powers.
+  EVENASPH holds A4 to A16. XASPHERE also carries A18.
   An `r^2` term counts when it is
   written as the rotationally symmetric XY polynomial that an import makes of it.
 - A surface may carry a
@@ -224,7 +227,7 @@ Beside the [general refusals](#not-exported), these are refused and no file is w
 | `ENVIRONMENT_UNREPRESENTABLE` | A Project environment other than 20 C and 101325 Pa |
 | `WAVELENGTH_UNREPRESENTABLE` | A wavelength whose air value lies outside the reader's 180-100000 nm |
 | `IMAGE_NOT_STATED` | No image plane: the last thickness must place one, so an afocal system has no form |
-| `SURFACE_TYPE_UNREPRESENTABLE` | An `r^2` term, more than eight aspheric terms (beyond `H`), a conic or polynomial on a plane, a surface with air on both sides that is not the stop |
+| `SURFACE_TYPE_UNREPRESENTABLE` | An odd power, an `r^2` term, more than eight aspheric terms (beyond `H`), a conic or polynomial on a plane, a surface with air on both sides that is not the stop |
 | `APERTURE_UNREPRESENTABLE` | An aperture plate that is not the stop |
 | `MATERIAL_UNREPRESENTABLE` | Glass in image space; a private glass the format cannot name or tabulate |
 

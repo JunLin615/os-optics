@@ -1117,16 +1117,17 @@ class _Profile:
     edge: tuple[float, float] | None = None
     round_edge: bool = True
     form: SagForm | None = None  # a two-variable sag shape
+    odd_coefficients: tuple[float, ...] = ()
 
     @property
     def plane(self) -> bool:
-        return self.radius is None and not self.coefficients and self.linear == 0.0 and self.form is None
+        return self.radius is None and not self.coefficients and not self.odd_coefficients and self.linear == 0.0 and self.form is None
 
     @property
     def sphere(self) -> bool:
         """A whole sphere (exact crossings); a sphere held flat beyond its own edge is not one."""
 
-        return (self.radius is not None and self.conic == 0.0 and not self.coefficients and self.cylinder_axis is None
+        return (self.radius is not None and self.conic == 0.0 and not self.coefficients and not self.odd_coefficients and self.cylinder_axis is None
                 and self.linear == 0.0 and self.edge is None and self.form is None)
 
     def z(self, x: float, y: float) -> float | None:
@@ -1149,6 +1150,8 @@ class _Profile:
         for coefficient in self.coefficients:
             sag += coefficient * power
             power *= rho2
+        for j, coefficient in enumerate(self.odd_coefficients):
+            sag += coefficient * rho2 ** (j + 1.5)
         if self.linear != 0.0:
             sag += self.linear * math.sqrt(rho2)
         return self.vertex + sag
@@ -1161,7 +1164,8 @@ def _profile(model: SurfaceSequenceModelV1, index: int) -> _Profile:
                     0.0 if surface.conic is None else float(Decimal(surface.conic)),
                     tuple(float(Decimal(a)) for a in surface.aspheric_coefficients or ()), surface.cylinder_axis,
                     0.0 if surface.linear_sag_coefficient is None else float(Decimal(surface.linear_sag_coefficient)),
-                    edge, model.is_round, None if surface.sag is None else sag_form(surface.sag))  # type: ignore[arg-type]
+                    edge, model.is_round, None if surface.sag is None else sag_form(surface.sag),  # type: ignore[arg-type]
+                    tuple(float(a) for a in surface.odd_aspheric_coefficients or ()))
 
 
 @dataclass(frozen=True)

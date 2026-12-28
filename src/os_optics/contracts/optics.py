@@ -1192,7 +1192,7 @@ class _OptionalMountOutline:
     def _omit_absent_outline(self, handler: SerializerFunctionWrapHandler) -> Any:
         data = handler(self)
         if isinstance(data, dict):
-            for name in ("mount_outline", "linear_sag_coefficient", "sag_shape", "holes", "profile_edge"):
+            for name in ("mount_outline", "odd_aspheric_coefficients", "linear_sag_coefficient", "sag_shape", "holes", "profile_edge"):
                 if name in data and data[name] is None:
                     data.pop(name)
         return data
@@ -1327,11 +1327,11 @@ class SagSurface(_OptionalMountOutline, StrictModel):
     ``origin + a u + b v + sag(rho) normal`` with ``rho = sqrt(a^2 + b^2)`` (rotational) or ``rho = |a|`` (``cylindrical``:
     curved along u, straight along v) and
 
-        sag(rho) = c rho^2 / (1 + sqrt(1 - (1 + k) c^2 rho^2)) + sum_i A_(2i+4) rho^(2i+4) + L rho
+        sag(rho) = c rho^2 / (1 + sqrt(1 - (1 + k) c^2 rho^2)) + sum_{m=3..18} A_m rho^m + L rho
 
     (``c = curvature_per_mm`` = 1 / vertex radius, positive when the centre of curvature lies on the +normal side;
     ``k = conic``: 0 sphere, -1 paraboloid, < -1 hyperboloid; ``aspheric_coefficients`` = (A4, A6, A8, ...) in
-    mm^(1-2i-4); ``L = linear_sag_coefficient``, the axicon term: a cone of slope ``dz / d rho = L`` with its apex at the
+    mm^(1-2i-4), with optional ``odd_aspheric_coefficients`` = (A3, A5, ...) in mm^(1-2i-3); ``L = linear_sag_coefficient``, the axicon term: a cone of slope ``dz / d rho = L`` with its apex at the
     vertex, or on a cylinder a roof of two planes meeting along the straight axis; ``None`` = 0). The apex of an axicon
     term is a single point where the profile has no tangent plane: a ray meeting the surface within
     ``AXICON_APEX_RADIUS_MM`` of the apex (``rho`` below it) takes the surface axis as its normal, so a ray along the
@@ -1360,6 +1360,7 @@ class SagSurface(_OptionalMountOutline, StrictModel):
     conic: float = 0.0
     aspheric_coefficients: tuple[float, ...] = Field((), max_length=8, description="A4, A6, ... (even polynomial terms).")
     cylindrical: bool = Field(False, description="Curved along u only (a cylinder / acylinder), straight along v.")
+    odd_aspheric_coefficients: tuple[float, ...] | None = Field(None, max_length=8, description="A3, A5, ... A17 in mm^(1-m) for power m.")
     linear_sag_coefficient: float | None = Field(
         None, description="Axicon term L (dz / d rho, dimensionless) added to the sag; None = no axicon term (0 is read as None). "
         "Serialized only when given.")

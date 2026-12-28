@@ -89,6 +89,10 @@ def _sag_range_between(surf: SurfaceG, rho_first: float, rho_last: float) -> tup
     for coefficient in surf.coefficients:
         poly += abs(coefficient) * power
         power *= s
+    power = rho_last * s
+    for coefficient in surf.odd_coefficients:
+        poly += abs(coefficient) * power
+        power *= s
     cones = (surf.linear * rho_first, surf.linear * rho_last)
     return min(ends) + min(cones) - poly, max(ends) + max(cones) + poly
 
@@ -110,6 +114,10 @@ def _sag_ranges_between(surf: SurfaceG, rho_first: Array, rho_last: Array) -> tu
     s = last * last
     poly, power = np.zeros_like(last), s * s
     for coefficient in surf.coefficients:
+        poly = poly + abs(coefficient) * power
+        power = power * s
+    power = last * s
+    for coefficient in surf.odd_coefficients:
         poly = poly + abs(coefficient) * power
         power = power * s
     cones = (surf.linear * first, surf.linear * last)

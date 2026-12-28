@@ -167,7 +167,8 @@ GLASS_ID_PREFIX = "ID"
 CATALOGUE_TAG_MAX = 64
 #: ``report.ignored_columns[].reason``: the caller named the column (option or directive) / every cell of it is blank.
 IGNORED_DECLARED, IGNORED_BLANK = "DECLARED", "BLANK"
-#: Even-asphere columns (A4 .. A18: the native model's eight polynomial terms).
+#: Radial coefficient columns by power.
+ODD_COLUMNS = tuple(f"a{n}" for n in range(3, 18, 2))
 ASPHERIC_COLUMNS = ("a4", "a6", "a8", "a10", "a12", "a14", "a16", "a18")
 #: Columns of a coordinate break row, which decentres and turns the frame of every row after it.
 BREAK_COLUMNS = ("decenter_x", "decenter_y", "tilt_x", "tilt_y", "tilt_z", "tilts_first")
@@ -179,7 +180,7 @@ SHAPE_COLUMNS = ("norm_radius", "sag_terms", "radius_x", "conic_x", "radius_of_r
 #: Columns of a diffractive phase (with ``norm_radius``).
 PHASE_COLUMNS = ("phase_terms", "diffraction_order", "relief_design_nm", "relief_depth_um", "relief_levels")
 SURFACE_COLUMNS = ("surface", "type", "radius", "curvature", "thickness", "material", "semi_diameter", "mech_semi_diameter",
-                   "conic", "a2", *ASPHERIC_COLUMNS, "linear_sag", "cylinder_axis", "stop", "coating", "comment", *SHAPE_COLUMNS, *BREAK_COLUMNS,
+                   "conic", "a2", *ASPHERIC_COLUMNS, *ODD_COLUMNS, "linear_sag", "cylinder_axis", "stop", "coating", "comment", *SHAPE_COLUMNS, *BREAK_COLUMNS,
                    *APERTURE_COLUMNS, "glass_manufacturer", *PHASE_COLUMNS)
 SURFACE_ALIASES = {
     "surf": "surface", "label": "surface", "surface_type": "type", "r": "radius", "roc": "radius", "c": "curvature",
@@ -229,10 +230,11 @@ XY_TYPES = frozenset({"XY_POLY", "XY_POLYNOMIAL"})
 BICONIC_TYPES = frozenset({"BICONIC"})
 TOROID_TYPES = frozenset({"TOROIDAL", "TOROID"})
 SHAPE_TYPES = ZERNIKE_NOLL_TYPES | ZERNIKE_FRINGE_TYPES | XY_TYPES | BICONIC_TYPES | TOROID_TYPES
+ODD_TYPES = frozenset({"ODD", "ODDASPH", "ODDASPHE", "ODD_ASPHERE", "EXTENDED", "EXTENDED_ODD_ASPHERE"})
 EVEN_TYPES = frozenset({"EVENASPH", "EVEN_ASPHERE", "ASPHERE", "ASPHERIC"})
 DIFFRACTIVE_TYPES = frozenset({"DIFFRACTIVE", "DIFFRACT", "BINARY", "BINARY_2", "DOE", "KINOFORM"})
 SUPPORTED_TYPES = frozenset({"", "STANDARD", "SPHERE", "SPHERICAL", "PLANE", "FLAT", "CONIC",
-                             "CYLINDER", "CYLINDRICAL", "AXICON", "CONE"}) | EVEN_TYPES | SHAPE_TYPES | DIFFRACTIVE_TYPES
+                             "CYLINDER", "CYLINDRICAL", "AXICON", "CONE"}) | EVEN_TYPES | ODD_TYPES | SHAPE_TYPES | DIFFRACTIVE_TYPES
 AXICON_TYPES = frozenset({"AXICON", "CONE"})
 CYLINDER_TYPES = frozenset({"CYLINDER", "CYLINDRICAL"})
 PLANE_TYPES = frozenset({"PLANE", "FLAT"})
@@ -247,8 +249,7 @@ UNSUPPORTED_TYPE_PREFIXES = (
     (("DIFFRACT", "GRATING", "BINARY", "HOLOGRAM", "DOE", "KINOFORM"), "a diffractive surface other than a rotationally symmetric phase on a glass surface (type DIFFRACTIVE)"),
     (("PARAXIAL",), "an ideal paraxial surface (declare an IDEAL_THIN_LENS model instead)"),
     (("ODD", "EXTENDED", "QTYPE", "Q_TYPE", "CHEBYSHEV", "FREEFORM"),
-     "a profile other than plane, sphere, conic, even asphere, axicon, cylinder, Zernike, XY polynomial, biconic or toroid (an odd "
-     "asphere whose only odd term is r^1 is an axicon: give that term in linear_sag)"),
+     "a profile other than plane, sphere, conic, radial asphere, axicon, cylinder, Zernike, XY polynomial, biconic or toroid"),
 )
 MATERIAL_ID_PATTERN = re.compile(r"^[A-Z0-9][A-Z0-9_.-]*$")
 MATERIAL_ID_MAX = 64
@@ -669,7 +670,7 @@ def _surface_type(row: _Row) -> str:
                              "represent", row.at("type"))
             return kind
     row.problems.add(E.VALUE_INVALID, f"unknown surface type {row.raw('type')!r}; leave it blank or use STANDARD, PLANE, CONIC, "
-                     "EVENASPH, AXICON, CYLINDER, ZERNIKE, FZERNSAG, XY_POLY, BICONIC, TOROIDAL, DIFFRACTIVE or COORDBRK", row.at("type"))
+                     "EVENASPH, ODD, AXICON, CYLINDER, ZERNIKE, FZERNSAG, XY_POLY, BICONIC, TOROIDAL, DIFFRACTIVE or COORDBRK", row.at("type"))
     return kind
 
 
@@ -752,7 +753,7 @@ class _SurfaceReader:
         value = row.number("a2", what="the coefficient of r^2 in inverse lens units")
         if not value:
             return None
-        if (kind and kind not in EVEN_TYPES) or axis is not None or linear is not None:
+        if (kind and kind not in EVEN_TYPES | ODD_TYPES) or axis is not None or linear is not None:
             row.problems.add(E.UNSUPPORTED_FEATURE, "a2 multiplies r^2. Use a blank type or EVENASPH without cylinder_axis "
                              "or linear_sag. For XY_POLY, include the quadratic terms in sag_terms.", row.at("a2"))
             return None
@@ -761,14 +762,14 @@ class _SurfaceReader:
             self.rounded(row, "a2", row.raw("a2"), coefficient)
         return IrSagShape.quadratic(coefficient)
 
-    def aspheric(self, row: _Row) -> tuple[Decimal, ...]:
+    def aspheric(self, row: _Row, columns: tuple[str, ...]) -> tuple[Decimal, ...]:
         terms: list[Decimal] = []
-        for power, column in enumerate(ASPHERIC_COLUMNS, start=2):
+        for column in columns:
             value = row.number(column, what="an aspheric coefficient")
             if value is None or value == 0:
                 terms.append(Decimal(0))
                 continue
-            converted, exact = power_to_mm(value, self.unit, 1 - 2 * power)
+            converted, exact = power_to_mm(value, self.unit, 1 - int(column[1:]))
             if not exact:
                 self.rounded(row, column, row.raw(column), converted)
             terms.append(converted)
@@ -999,7 +1000,10 @@ class _SurfaceReader:
         conic = row.number("conic", what="a conic constant")
         if conic is not None and conic == 0:
             conic = None
-        aspheric = self.aspheric(row)
+        aspheric = self.aspheric(row, ASPHERIC_COLUMNS)
+        odd = self.aspheric(row, ODD_COLUMNS)
+        if odd and kind in EVEN_TYPES | NO_ASPHERE_TYPES:
+            row.problems.add(E.VALUE_INVALID, "odd powers require type ODD or an unspecified type", row.at("type"))
         linear = row.number("linear_sag", what="an axicon term (the cone slope dz / dr, dimensionless)")
         if linear is not None and linear == 0:
             linear = None
@@ -1024,7 +1028,7 @@ class _SurfaceReader:
                 row.problems.add(E.UNSUPPORTED_FEATURE, f"{SAG_COMBINATION_NOT_SUPPORTED}: surface type {row.raw('type')} does not combine with "
                                  "cylinder_axis or linear_sag", row.at("type"))
             if shape.kind in ("BICONIC", "TOROIDAL"):
-                if aspheric:
+                if aspheric or odd:
                     row.problems.add(E.UNSUPPORTED_FEATURE, f"{SAG_COMBINATION_NOT_SUPPORTED}: surface type {row.raw('type')} replaces the even-asphere "
                                      "terms a4 ..; a toroid's curve takes its polynomial in sag_terms", row.at("type"))
                 radius, conic = None, None  # (the shape's own section)
@@ -1061,7 +1065,8 @@ class _SurfaceReader:
         comment = row.raw("comment") or None
         return IrSurface(
             label=label, location=row.location, **{"clear_semi_diameter_mm": Decimal(0), **aperture},
-            radius_mm=radius, conic=conic, aspheric_mm=aspheric, linear_sag=linear, cylinder_axis=axis, sag=shape, diffractive=diffractive,
+            radius_mm=radius, conic=conic, aspheric_mm=aspheric, odd_aspheric_mm=odd,
+            linear_sag=linear, cylinder_axis=axis, sag=shape, diffractive=diffractive,
             thickness_mm=self.length(row, "thickness", thickness), material=self.material(row),
             mechanical_semi_diameter_mm=self.length(row, "mech_semi_diameter", mechanical),
             is_stop=stop, is_mirror=mirror, coating=coating, comment=comment,
