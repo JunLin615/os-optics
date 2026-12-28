@@ -120,6 +120,7 @@ EXCEPTIONS: tuple[Raised, ...] = (
     Raised("os_optics.optics.materials.index:_MaterialEvalError", "engine evaluation", X),  # becomes a MATERIAL_INVALID issue
     # becomes an INVALID_INPUT issue at the node-count setting (a Project run: PROJECT_INVALID naming it)
     Raised("os_optics.optics.gaussian.truncation:QuadratureRuleTooLarge", "engine evaluation", X),
+    Raised("os_optics.optics.rays.gradient:GradientPanelLimit", "engine evaluation", C),
     Raised("os_optics.validation.return_work:OutOfReturnWork", "engine evaluation", C),
     Raised("os_optics.run_control:RunStopped", "engine evaluation", C),
     # ----- the local run of a Project

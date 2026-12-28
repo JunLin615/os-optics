@@ -35,7 +35,9 @@ from dataclasses import dataclass, replace
 import numpy as np
 from numpy.typing import NDArray
 
+from ...config import DEFAULT_NUMERICAL_CONFIG, NumericalConfig
 from ...math.exact_trig import atan2, cos_sin
+from ...run_control import checkpoint
 from ...scene.model import GradientFaceG
 from ..gaussian.truncation import gauss_legendre_rule
 
@@ -45,10 +47,9 @@ Array = NDArray[np.float64]
 GL_NODES = 8
 PANEL_PHASE_RAD = 0.5 * math.pi
 #: Points per period of the path (2 pi / W along the axis) of the polyline that carries the polarization and on which the
-#: chords are checked against the scene's other surfaces; at least ``MIN_POINTS`` and at most ``MAX_POINTS`` per ray.
+#: chords are checked against the scene's other surfaces; at least ``MIN_POINTS`` and at most ``max_gradient_points`` chords per ray.
 POINTS_PER_PERIOD = 256
 MIN_POINTS = 16
-MAX_POINTS = 8192
 TWO_PI = 2.0 * math.pi
 #: Below this phase ``W t`` (rad) ``sin(W t) / W`` is taken from its series ``t (1 - (W t)^2 / 6)``; below this span ``2 W Z`` the
 #: integral of ``r^2`` from its series; a ray whose axial direction component is at most ``ACROSS_AXIS`` runs across the axis.
@@ -91,13 +92,14 @@ class Legs:
     a: Array
     b: Array
     c: Array
+    cfg: NumericalConfig
 
     def rows(self, index: int) -> Legs:
         """The leg of one ray (arrays of one element)."""
 
         k = slice(index, index + 1)
         return Legs(self.beta[k], self.w[k], self.x0[k], self.y0[k], self.p[k], self.q[k], self.z0[k], self.z_len[k], self.sign[k],
-                    self.a[k], self.b[k], self.c[k])
+                    self.a[k], self.b[k], self.c[k], self.cfg)
 
     def between(self, t0: float, t1: float) -> Legs:
         """The stretch of every ray from the axial distance ``t0`` to ``t1`` as legs of their own (the ray equation does not
@@ -109,7 +111,7 @@ class Legs:
         a = 0.5 * (x * x + px * px + y * y + py * py)
         b = 0.5 * (x * x - px * px + y * y - py * py)
         c = x * px + y * py
-        return Legs(self.beta, w, x, y, dx, dy, self.z0 + self.sign * t0, np.full(w.shape, t1 - t0), self.sign, a, b, c)
+        return Legs(self.beta, w, x, y, dx, dy, self.z0 + self.sign * t0, np.full(w.shape, t1 - t0), self.sign, a, b, c, self.cfg)
 
     def at(self, t: Array) -> tuple[Array, Array, Array, Array, Array]:
         """``(x, y, z, x', y')`` at the axial distance ``t`` (per ray, same shape as ``t`` broadcast against the rays)."""
@@ -208,7 +210,7 @@ class Legs:
 
     def point_count(self) -> int:
         periods = float(np.max(self.phase(), initial=0.0)) / TWO_PI
-        return int(min(MAX_POINTS, max(MIN_POINTS, math.ceil(periods * POINTS_PER_PERIOD))))
+        return int(min(self.cfg.max_gradient_points, max(MIN_POINTS, math.ceil(periods * POINTS_PER_PERIOD))))
 
     def with_length(self, z_len: Array) -> Legs:
         """The same rays' legs to the axial distances ``z_len`` (where each meets an end face that is not a plane across the
@@ -240,7 +242,8 @@ def _sin_over_w(s: Array, phase: Array, w: Array, t: Array) -> Array:
     return np.where(tiny, t * (1.0 - phase * phase / SINE_SERIES_DIVISOR), s / np.where(tiny, 1.0, w))
 
 
-def legs(profile: Profile | AxialProfile | CombinedProfile, x0: Array, y0: Array, z0: Array, d_local: Array, z_lo: float, z_hi: float
+def legs(profile: Profile | AxialProfile | CombinedProfile, x0: Array, y0: Array, z0: Array, d_local: Array, z_lo: float,
+         z_hi: float, cfg: NumericalConfig = DEFAULT_NUMERICAL_CONFIG
          ) -> tuple[Legs | AxialLegs | CombinedLegs, Array]:
     """The legs of rays at ``(x0, y0, z0)`` travelling along ``d_local`` (unit, local frame) to the end face ahead
     (``z_hi`` travelling +z, ``z_lo`` travelling -z). Returns the legs and a mask of rays that have one (a ray across
@@ -248,9 +251,9 @@ def legs(profile: Profile | AxialProfile | CombinedProfile, x0: Array, y0: Array
     one's ``CombinedLegs``."""
 
     if isinstance(profile, AxialProfile):
-        return _axial_legs(profile, x0, y0, z0, d_local, z_lo, z_hi)
+        return _axial_legs(profile, x0, y0, z0, d_local, z_lo, z_hi, cfg)
     if isinstance(profile, CombinedProfile):
-        return _combined_legs(profile, x0, y0, z0, d_local, z_lo, z_hi)
+        return _combined_legs(profile, x0, y0, z0, d_local, z_lo, z_hi, cfg)
     dz = d_local[:, 2]
     along = np.abs(dz) > ACROSS_AXIS
     sign = np.where(dz >= 0.0, 1.0, -1.0)
@@ -266,7 +269,7 @@ def legs(profile: Profile | AxialProfile | CombinedProfile, x0: Array, y0: Array
     a = 0.5 * (x0 * x0 + px * px + y0 * y0 + py * py)
     b = 0.5 * (x0 * x0 - px * px + y0 * y0 - py * py)
     c = x0 * px + y0 * py
-    return Legs(beta, w, x0, y0, p, q, z0, z_len, sign, a, b, c), along
+    return Legs(beta, w, x0, y0, p, q, z0, z_len, sign, a, b, c, cfg), along
 
 
 def transported(points: Array, tangents: Array, r0: Array) -> Array:
@@ -275,6 +278,8 @@ def transported(points: Array, tangents: Array, r0: Array) -> Array:
 
     r = r0
     for i in range(points.shape[0] - 1):
+        if i % POINTS_PER_PERIOD == 0:
+            checkpoint(0)
         v1 = points[i + 1] - points[i]
         c1 = np.sum(v1 * v1, axis=-1, keepdims=True)
         c1 = np.where(c1 > 0.0, c1, 1.0)
@@ -297,8 +302,6 @@ def transported(points: Array, tangents: Array, r0: Array) -> Array:
 #: start to where the integrand is singular (``AxialLegs.clear_distance``). The singularity then lies at least 3.3 half-panels from
 #: the panel's middle, where 8 nodes leave a relative error of about 1e-13.
 AXIAL_PANEL_SHARE = 0.465
-#: Most panels of one integral (a leg that comes to ``AXIAL_MIN_COS`` takes about 40; the rest is one last panel).
-AXIAL_MAX_PANELS = 256
 #: Newton steps of ``AxialLegs.clear_distance`` (it is a bound after any number of them; three come within a few percent).
 CLEAR_DISTANCE_STEPS = 3
 #: Points of the leg's polyline (the check against the scene's other surfaces, the recorded path): the ray lies in one plane, so its
@@ -307,6 +310,15 @@ AXIAL_POINTS = 32
 #: A ray in an axial medium is followed while the cosine of its angle to the axis stays at least this; nearer the turning
 #: point (``n(z) = |k|``, where the ray would turn back) it is out of model scope.
 AXIAL_MIN_COS = 0.01
+
+
+class GradientPanelLimit(ArithmeticError):
+    """The next integration step would exceed the configured panel count."""
+
+    def __init__(self, setting: str, limit: int) -> None:
+        super().__init__(f"the gradient-index path integral needs more panels than {setting} allows")
+        self.setting = setting
+        self.limit = limit
 
 
 @dataclass(frozen=True)
@@ -370,10 +382,11 @@ class AxialLegs:
     ky: Array
     z_len: Array
     sign: Array
+    cfg: NumericalConfig
 
     def rows(self, index: int) -> AxialLegs:
         k = slice(index, index + 1)
-        return AxialLegs(self.profile, self.x0[k], self.y0[k], self.z0[k], self.kx[k], self.ky[k], self.z_len[k], self.sign[k])
+        return AxialLegs(self.profile, self.x0[k], self.y0[k], self.z0[k], self.kx[k], self.ky[k], self.z_len[k], self.sign[k], self.cfg)
 
     def with_length(self, z_len: Array) -> AxialLegs:
         return replace(self, z_len=z_len)
@@ -407,33 +420,38 @@ class AxialLegs:
                 sums[i] = sums[i] + np.sum(value, axis=-2)
         return sums[0], sums[1], sums[2]
 
-    def panels(self, t0: Array, t1: Array, longest: float = math.inf, most: int = AXIAL_MAX_PANELS
+    def panels(self, t0: Array, t1: Array, longest: float | None = None
                ) -> Iterator[tuple[Array, Array, Array, Array]]:
         """The Gauss-Legendre panels of the path integrals from ``t0`` to ``t1`` in order: where each starts, its nodes
         (``(GL_NODES, rays)``), the index there and the nodes' shares of ``int dtau / R``. ``longest``: the most of that integral
-        a panel spans, about; ``most``: the most panels."""
+        a panel spans in a combined length or dispersion sum. Stop if the next panel would exceed the budget.
+        Never stretch the final panel beyond the singularity-distance or phase rule to finish early."""
 
+        setting = "max_axial_panels" if longest is None else "max_combined_panels"
+        most = getattr(self.cfg, setting)
         nodes, weights = gauss_legendre_rule(GL_NODES)
         u, wu = 0.5 * (nodes[:, None] + 1.0), 0.5 * weights[:, None]
         k = np.sqrt(self._k2())
         at, left = np.array(t0, dtype=np.float64), np.asarray(t1 - t0, dtype=np.float64)
-        for step in range(most):
+        for _ in range(most):
+            checkpoint(0)
             z = self.z0 + self.sign * at
             n = self.profile.index_z(z)
             with np.errstate(invalid="ignore", divide="ignore"):
                 panel = AXIAL_PANEL_SHARE * self.clear_distance(z, k)
-                if longest < math.inf:
+                if longest is not None:
                     panel = np.minimum(panel, longest * np.sqrt((n - k) * (n + k)))
                 # (a ray beyond the limit gets no ever shorter panels up to its turning point)
                 lost = ~(n - k > 0.25 * AXIAL_MIN_COS * AXIAL_MIN_COS * n)
-                panel = np.where(lost | ~(panel < left) | (step == most - 1), left, panel)
+                panel = np.where(lost | ~(panel < left), left, panel)
                 t = np.expand_dims(at, -2) + u * np.expand_dims(panel, -2)
                 n = self.profile.index_z(self.z0 + self.sign * t)
                 share = wu * np.expand_dims(panel, -2) / np.sqrt((n - k) * (n + k))
             yield at, t, n, share
             at, left = at + panel, np.where(panel == left, 0.0, left - panel)
             if not bool(np.any(left > 0.0)):
-                break
+                return
+        raise GradientPanelLimit(setting, most)
 
     def _slopes(self, z: Array) -> tuple[Array, Array]:
         n = self.profile.index_z(z)
@@ -496,7 +514,7 @@ class AxialLegs:
         """The stretch from the axial distance ``t0`` to ``t1`` as legs of their own."""
 
         x, y, z, _dx, _dy = self.at(np.full(self.z_len.shape, t0))
-        return AxialLegs(self.profile, x, y, z, self.kx, self.ky, np.full(self.z_len.shape, t1 - t0), self.sign)
+        return AxialLegs(self.profile, x, y, z, self.kx, self.ky, np.full(self.z_len.shape, t1 - t0), self.sign, self.cfg)
 
     def slope_bound(self, t0: Array, t1: Array) -> Array:
         """The largest slope ``|k| / R`` across the axis between the axial distances ``t0`` and ``t1`` (at the least index)."""
@@ -512,22 +530,18 @@ class AxialLegs:
         return ~(n * n * (1.0 - AXIAL_MIN_COS * AXIAL_MIN_COS) > self._k2())
 
 
-def _axial_legs(profile: AxialProfile, x0: Array, y0: Array, z0: Array, d_local: Array, z_lo: float, z_hi: float
-                ) -> tuple[AxialLegs, Array]:
+def _axial_legs(profile: AxialProfile, x0: Array, y0: Array, z0: Array, d_local: Array, z_lo: float, z_hi: float,
+                cfg: NumericalConfig) -> tuple[AxialLegs, Array]:
     dz = d_local[:, 2]
     along = np.abs(dz) > ACROSS_AXIS
     sign = np.where(dz >= 0.0, 1.0, -1.0)
     n = profile.index_z(z0)
     z_end = np.where(sign > 0.0, z_hi, z_lo)
     z_len = np.maximum(0.0, (z_end - z0) * sign)
-    return AxialLegs(profile, x0, y0, z0, n * d_local[:, 0], n * d_local[:, 1], z_len, sign), along
+    return AxialLegs(profile, x0, y0, z0, n * d_local[:, 0], n * d_local[:, 1], z_len, sign, cfg), along
 
 
 # --------------------------------------------------------------------------- combined radial and axial gradient-index media
-
-#: Most panels of ``CombinedLegs``' length and dispersion sums (each at most a quarter period of ``r^2``).
-COMBINED_MAX_PANELS = 4096
-
 
 @dataclass(frozen=True)
 class CombinedProfile:
@@ -628,7 +642,7 @@ class CombinedLegs:
         longest = PANEL_PHASE_RAD / (2.0 * float(self.across.w[0]))
         zero = np.zeros(self.z_len.shape)
         start = zero
-        for at, t, n, share in self.axial.panels(zero, self.z_len, longest, COMBINED_MAX_PANELS):
+        for at, t, n, share in self.axial.panels(zero, self.z_len, longest):
             inside = self.axial._integrals(np.broadcast_to(at, t.shape), t)[0]
             yield share, n, self.across.r2(start + inside)
             start = start + np.sum(share, axis=0)
@@ -698,16 +712,16 @@ def _oscillation(w: Array, x: Array, y: Array, kx: Array, ky: Array, axial: Axia
     b = 0.5 * (x * x - px * px + y * y - py * py)
     c = x * px + y * py
     one = np.ones(w.shape)
-    return Legs(one, w, x, y, kx, ky, np.zeros(w.shape), sigma, one, a, b, c)
+    return Legs(one, w, x, y, kx, ky, np.zeros(w.shape), sigma, one, a, b, c, axial.cfg)
 
 
-def _combined_legs(profile: CombinedProfile, x0: Array, y0: Array, z0: Array, d_local: Array, z_lo: float, z_hi: float
-                   ) -> tuple[CombinedLegs, Array]:
+def _combined_legs(profile: CombinedProfile, x0: Array, y0: Array, z0: Array, d_local: Array, z_lo: float, z_hi: float,
+                   cfg: NumericalConfig) -> tuple[CombinedLegs, Array]:
     n = profile.index_at(x0 * x0 + y0 * y0, z0)
     kx, ky = n * d_local[:, 0], n * d_local[:, 1]
     w = np.full(x0.shape, profile.n0 * profile.g)
     whole = np.sqrt(kx * kx + ky * ky + (w * w) * (x0 * x0 + y0 * y0))
-    base, along = _axial_legs(profile.axis, x0, y0, z0, d_local, z_lo, z_hi)
+    base, along = _axial_legs(profile.axis, x0, y0, z0, d_local, z_lo, z_hi, cfg)
     axial = replace(base, kx=whole, ky=np.zeros(whole.shape))
     return CombinedLegs(profile, axial, _oscillation(w, x0, y0, kx, ky, axial)), along
 
