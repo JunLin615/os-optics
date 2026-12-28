@@ -154,6 +154,12 @@ class MaterialEvaluator:
         alpha = 0.0 if alpha is None else alpha
         return alpha if self.scattering_per_mm == 0.0 else alpha + self.scattering_per_mm
 
+    def trace_wavelength(self, wavelength_nm: float) -> float:
+        """Wavelength to read for a traced index, provided the caller records a hold when it differs."""
+        lo, hi = self.band_nm
+        slack = self.cfg.tabulated_range_tol_nm
+        return lo if wavelength_nm < lo - slack else hi if wavelength_nm > hi + slack else wavelength_nm
+
     def index(self, wavelength_nm: float, *, location: str | None = None) -> tuple[float | None, ValidationIssue | None]:
         """Return ``(n, None)`` or ``(None, issue)``. Outside the validity band the index is not stated (never extrapolated):
         a data-coverage limit, ``OUT_OF_MODEL_SCOPE`` for the quantities behind it."""
@@ -170,7 +176,7 @@ class MaterialEvaluator:
                 wavelength_nm=wavelength_nm,
                 valid_min_nm=lo,
                 valid_max_nm=hi,
-                suggested_action="use a material valid at this wavelength or supply a model covering it",
+                suggested_action="Supply dispersion data covering the incident wavelength.",
             )
         if self._refusal is not None:
             code, message, context = self._refusal

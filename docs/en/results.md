@@ -8,6 +8,11 @@ For source-qualified infrared throughput scenarios, see [infrared material budge
 
 ## Read the run directory
 
+A completed `project run --out-dir RUN` replaces the previous run at that location. Choose a new directory
+to keep both. After an interruption, use `project verify RUN` to check the saved files and
+`results freshness RUN --project P` to compare them with the Project. See the
+[run directory reference](../engine/RESULTS_AND_EXPORT.md#run-directory-replacement-and-recovery).
+
 | File | Contents |
 | --- | --- |
 | `manifest.json` | Overall status, target outcomes, identities, and file hashes |
@@ -167,6 +172,14 @@ An element beside a beam can turn part of it onto a rated surface. That surface'
 in `turned_light`, with the surfaces that turn it (`turned_at`) and the most irradiance it can bring there. The
 bound is wide, so the rating can stay undecided even where little light arrives. Move the element in
 `turned_at` clear of the beam to remove it.
+
+A surface's rating comparison reports each available exposure bound divided by the stated rating as
+`utilization_lower_bound` or `utilization_upper_bound`. Check the comparison's status before treating the
+ratio as a verdict. If the rating explicitly covers every beam diameter and polarization, record
+`"unrestricted_conditions": ["beam_diameter", "polarization"]` with that evidence in `basis`.
+Then a surface reached only by light left out of the trace can still be within the rating when the other
+conditions apply and its upper exposure bound stays at or below the threshold. Leave unknown conditions
+unspecified. Behind a tabulated lens, `unvalidated_surfaces` identifies any missing exposure validation.
 
 ## Exit codes
 
@@ -526,6 +539,10 @@ selects a 257 × 257 grid. In Python and JSON queries use `"work_limits":{"sampl
 For `results geometric-psf` use `--max-launch-grid` (default 512), or supply `work_limits={"launch_grid": 600}`
 in Python. Radiometry requests accept a `work_limits` object whose keys depend on the integration method.
 See `os-optics schema reverse-radiometry-work-limits` or `os-optics schema forward-radiometry-work-limits`.
+
+[Cold-stop analysis](cold-stop.md) also supports request limits. Inside a detector model, including a nested one,
+`"work_limits": {"pixel_count": 8192}` permits up to 8192 pixels per axis for explicit or fitted arrays.
+Set `qe_rows` in the same object for a longer quantum efficiency table. Both default to 4096.
 
 ## Units and conventions
 

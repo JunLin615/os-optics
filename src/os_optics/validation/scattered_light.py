@@ -67,9 +67,13 @@ def scattered_at_plane(scattered: ScatterTrace | None, observation_id: str) -> t
 
     if scattered is None:
         return ()
-    return tuple(_plane_line(line.line, line.rows.get(observation_id)).model_copy(update={
-        "scatter_surface_id": line.origin.surface_id, "parent_path_id": line.origin.path_id, "power_out_of_scope_at": line.origin.power_scope})
-        for line in scattered.lines)
+    results = []
+    for line in scattered.lines:
+        sample = _plane_line(line.line, line.rows.get(observation_id))
+        scope = tuple(dict.fromkeys((*line.origin.power_scope, *sample.power_out_of_scope_at)))
+        results.append(sample.model_copy(update={"scatter_surface_id": line.origin.surface_id,
+                                                  "parent_path_id": line.origin.path_id, "power_out_of_scope_at": scope}))
+    return tuple(results)
 
 
 def scattered_sources(scattered: ScatterTrace | None) -> tuple[SampledSourceLine, ...]:
@@ -152,8 +156,7 @@ def scatter_issues(trace: TraceOutput, library: MaterialLibrary, scattered: Scat
             f"{ev.scattering_per_mm:.6g} /mm) and not followed: it may reach any plane, whose power is then not complete",
             location=f"material:{medium}", scattered_power_W=power, scattering_coefficient_per_mm=ev.scattering_per_mm,
             anisotropy_g=ev.anisotropy_g,
-            suggested_action="read power_upper_bound_W and untraced_power_W of the planes; the transmitted beams carry "
-                             "exp(-(absorption + scattering) x path) of their power"))
+            suggested_action="Read power_upper_bound_W and untraced_power_W on the observation planes."))
     return issues
 
 

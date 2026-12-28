@@ -13,6 +13,8 @@ import math
 import numpy as np
 import pytest
 
+from surface_fact_helpers import assert_facts
+
 from os_optics import ValidationRequest, evaluate
 from os_optics._vendor.shared_contracts.optical_design import ProjectDocumentV2
 from os_optics.assembly_plan.declared import _transmissive
@@ -373,13 +375,14 @@ def test_light_in_other_orders_is_a_named_loss_and_bounds_what_a_plane_may_recei
     assert not screen.power_complete
     assert screen.power_upper_bound_W >= screen.total_power_W + sinks[SINK] * (1 - 1e-9)
     (note,) = [i for i in result.issues if i.code == "DIFFRACTIVE_ORDERS_NOT_TRACED"]
-    assert note.numerical_context["efficiency"] == pytest.approx(share, rel=1e-9)
+    assert_facts(note, wavelength_nm=633.0, order=1, efficiency=pytest.approx(share, rel=1e-9))
 
 
 def test_without_a_relief_the_order_is_traced_and_its_power_is_only_bounded():
     bare = {k: v for k, v in RELIEF.items() if k != "relief"}
     unknown, ideal = run(plate(bare, absorbing=True)).result, run(plate({**bare, "ideal_efficiency": True}, absorbing=True)).result
-    assert "DIFFRACTIVE_EFFICIENCY_NOT_STATED" in codes(unknown)
+    issue = next(i for i in unknown.issues if i.code == "DIFFRACTIVE_EFFICIENCY_NOT_STATED")
+    assert_facts(issue, wavelength_nm=633.0, order=1)
     a, b = arrival(unknown).beam, arrival(ideal).beam
     assert a.power_W is None and b.power_W > 0
     assert a.gaussian.q_x_mm == b.gaussian.q_x_mm and a.direction == b.direction and a.optical_path_length_mm == b.optical_path_length_mm
@@ -403,6 +406,13 @@ def test_fine_zones_carry_a_warning_that_the_scalar_efficiency_is_too_high():
     specs = [{**RELIEF, "coefficients_rad": a} for a in (["-300"], ["-60000"], turned)]
     found = [run(plate(d, waist=1.5, screen=8.0)).result for d in specs]
     assert ["DIFFRACTIVE_EFFICIENCY_APPROXIMATE" in codes(r) for r in found] == [False, True, True]
+    # A quadratic phase has slope 2 |a1| r / R², greatest at the last of eight equal-power rings.
+    outer = 1.5 * math.sqrt(math.log(16.0) / 2.0)
+    period = 2 * math.pi * 10**2 / (2 * 60000 * outer)
+    share = np.sinc(1 - 587.5618 / 633.0 * (bk7(633.0) - 1) / (bk7(587.5618) - 1)) ** 2
+    issue = next(i for i in found[1].issues if i.code == "DIFFRACTIVE_EFFICIENCY_APPROXIMATE")
+    assert_facts(issue, wavelength_nm=633.0, order=1, efficiency=pytest.approx(share, rel=1e-9),
+                 zone_period_mm=pytest.approx(period, rel=1e-9))
 
 
 def test_a_flat_plate_with_a_phase_is_assembled_as_a_lens():
@@ -414,7 +424,8 @@ def test_a_flat_plate_with_a_phase_is_assembled_as_a_lens():
 def test_an_order_that_does_not_propagate_ends_the_path_with_its_light_accounted_for():
     spec = {**PHASE, "coefficients_rad": [-3.0e5], "ideal_efficiency": True}
     result = evaluate(request([face("S", 0.0, 0.0, "air", "glass", diffractive=spec)], start=(4.0, 0.0, -10.0), end=20.0, medium="glass"))
-    assert "DIFFRACTIVE_ORDER_NONPROPAGATING" in codes(result)
+    issue = next(i for i in result.issues if i.code == "DIFFRACTIVE_ORDER_NONPROPAGATING")
+    assert_facts(issue, wavelength_nm=550.0, order=1)
     assert not result.observations[0].arrivals
     assert result.power_budget.conserved and ledger(result)[SINK] == pytest.approx(1.0, abs=1e-9)
     assert result.observations[0].status != "PASS"

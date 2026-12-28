@@ -153,7 +153,10 @@ Ray `r(t) = o + t d̂`, `|d̂| = 1`, `t > t_min`.
     The contract refuses a mismatch between indexing and normalization
     (`SAG_NORMALIZATION_MISMATCH`), any shape with `cylinder_axis` or an axicon term
     (`SAG_SHAPE_COMBINATION_NOT_SUPPORTED`) and a profile undefined somewhere in the
-    clear aperture (`SAG_OUTSIDE_DOMAIN`).
+    clear aperture (`SAG_OUTSIDE_DOMAIN`). Engine issues identify conflicting surface fields, stated
+    and required normalization, or the offending index or powers with their inclusive bounds.
+    Undefined profiles report the local sample (`u_mm`, `v_mm`) and whether it lies in the
+    clear aperture or on the profile edge.
   - Numerics: each Zernike term is expanded once into integer monomials of
     `(a/R, b/R)`, so no trigonometric function is evaluated and one Cartesian evaluator
     serves every polynomial shape. The intersection is the bracketed solver of the
@@ -169,7 +172,8 @@ Ray `r(t) = o + t d̂`, `|d̂| = 1`, `t > t_min`.
     normalization, radius, units, vertex sag, the rays solved, the most iterations,
     the largest residual `|z − sag|` and the rays that did not converge. A ray that does
     not converge within `sag_max_iterations` continues as if it missed the surface,
-    and the run says so: `SAG_INTERSECTION_NOT_CONVERGED`, status `UNKNOWN`.
+    and the run reports `SAG_INTERSECTION_NOT_CONVERGED` with status `UNKNOWN`. Its
+    `numerical_context` gives `non_converged_rays` and `max_iterations` for that surface.
   - An element with a Zernike or XY polynomial surface has no paraxial matrix
     (`PARAXIAL_SURFACE_NOT_SUPPORTED`: its low-order terms move, tilt and bend the
     surface at the vertex); a biconic or a toroid has one per section along local X
@@ -750,13 +754,13 @@ the gamma difference falling by about four per doubling of the lines.
   the power's `value_basis` entry states `HELD_AT_NEAREST_STATED_POINT`, the
   value the data was read at and the data's range), a power-derived target on
   it reports the value and is undecided, and a `COATING_OUT_OF_RANGE` notice
-  names the path. A sampled ray of an extended emitter, a probe of untraced
-  light and the rays of an analysis end there instead. A retarder, a Faraday
-  rotator or an attenuator whose response at the line is not stated passes the
-  light straight on with a power and polarization that are not computed (its
-  issue states `power_upper_bound_W`): what arrived is booked once to
-  `TERMINATED_OUT_OF_MODEL`, and each plane behind records the light with no
-  power and the bound (a probe of untraced light ends there).
+  names the path. Sampled rays and analysis traces also carry the estimate.
+  A probe continues with the held data. Its full branch power remains available
+  at every plane and surface as light of unknown fate. Estimated crossings
+  cannot reduce the bound. A tabulated retarder or Faraday rotator reads the
+  nearest row outside its domain. Its downstream polarization and power carry
+  the estimate. For an attenuator with no stated response, the light continues
+  with unknown power and polarization and the upper bound at the element.
 * Discrete spectrum: `{(λⱼ, wⱼ)}` with `Σ wⱼ = 1`; each component is traced
   independently with `n(λⱼ)`; powers `wⱼ P`. Different λ never interfere.
 * Continuous spectrum (`SourceSpec.spectral_density`, `optics/interference/spectrum.py`): a density `S(λ)` over the vacuum
@@ -792,8 +796,13 @@ the gamma difference falling by about four per doubling of the lines.
 
 ### Applicability / failure modes
 
-Outside `[λ_min, λ_max]` a material returns `MATERIAL_OUT_OF_RANGE` (`OUT_OF_MODEL_SCOPE`: a data-coverage limit
-for the light behind it) — never extrapolated. Sellmeier poles (`λ² ≈ Cᵢ`), non-positive `n²`,
+Outside `[λ_min, λ_max]`, a direct index query reports `MATERIAL_OUT_OF_RANGE`.
+A trace reads the nearest band endpoint for the index, retaining the actual wavelength
+of the light. This applies at launch and at interfaces, including gratings, crystals
+and gradient-index media. The trace records where it read the index. Positions,
+directions, optical paths, Gaussian states and powers downstream are estimates and
+cannot decide targets. Loss data and other response functions keep their own domains.
+Sellmeier poles (`λ² ≈ Cᵢ`), non-positive `n²`,
 non-monotone wavelength tables, coating grid outside range, negative
 absorption → structured errors. Coherence length undefined ⇒ coherence-based
 metrics are `UNKNOWN`.
@@ -2088,17 +2097,22 @@ usually just before it) and the excitation's vacuum wavelength `lambda_ex`.
 
 1. The Project without the samples' emission and without targets is traced (the excitation trace, identified by
    `excitation_input_hash`). The power `P_ex` of `lambda_ex` arriving at the plane is read from `power_by_wavelength` (every
-   source that emits `lambda_ex` adds; the other wavelengths do not excite the sample). It is known, or lies between two ends:
+   source that emits `lambda_ex` adds; the other wavelengths do not excite the sample). It may be known or bounded between two ends:
    the light the trace does not follow, such as the reflections between the faces of a lens before the sample, may arrive too, up to
    the plane's `power_upper_bound_W`, and a share taken before the plane or beside its active area may not. The emission is linear in
    `P_ex`, so it is traced from the least excitation (`excitation_power_W`); what the rest may add (`excitation_power_max_W`,
    `power_max_W` of each line) is part of the emission line's input and booked as the ledger's `SOURCE_NOT_DERIVED`, power of unknown fate.
    Every reading of the emission is then a lower bound with that part named in its `value_basis`; an excitation that may be 0 traces no
-   emission and leaves the emission's planes undecided up to that power. Where nothing bounds the excitation from above (light that may
-   cross a transparent plane again and again; an absorbing excitation plane receives it once), or a beam of it is out of model scope, the Project is refused
-   with `SAMPLE_EXCITATION_NOT_KNOWN` (`details`: `observation_id`, `wavelength_nm`, `quantity_state`): the emission is never
-   guessed. A source that emits no `lambda_ex` is refused the same way; light that does not reach the plane is a known zero,
-   and the sample then emits nothing.
+   emission and leaves the emission's planes undecided up to that power. When a transparent plane may receive light
+   repeatedly, the upper end can remain open. The sample still emits from the supported lower end. If the excitation
+   itself is outside model scope, that lower end is zero. `excitation_unbounded_reason` explains both cases. The ledger
+   balances only the launched power and marks each affected line with `emission_unbounded_reason`. The additional emission
+   may reach any plane, even an absorbing one. Readings that include the line name the sample under `SOURCE_NOT_DERIVED`
+   and have no finite upper bound on that extra light. Power and detection targets on it are indeterminate. A target
+   selecting a different source or wavelength still uses its own lines. See the bare lens and grating controls in
+   [test_weak_signal_chain.py](../../tests/test_weak_signal_chain.py).
+   If no source emits `lambda_ex`, the run reports `SAMPLE_EXCITATION_NOT_KNOWN`. Light known to miss the plane
+   yields a known zero, and the sample then emits nothing.
 2. Photon numbers: the excitation photon rate is `N_ex = P_ex lambda_ex / (h c)` (exact SI `h`, `c`).
    * Fluorescence: the absorbed share is `a = 1 - 10^-A` from the decadic `absorbance` `A`, or `absorbed_fraction` as stated.
      When both are supplied, the reader keeps absorbance if the fraction agrees within four ulps of
@@ -2744,10 +2758,10 @@ A thin plane whose field axis is the plane's normal `z` (local +Z of a `FARADAY_
 A reciprocal rotation or retarder has no such sign: its matrix does not depend on `d . z`, so going through it and coming back
 undoes the turn, while a Faraday rotator doubles it. `theta` and `T` are the stated rows of the model: linear in the vacuum
 wavelength between rows (`LINEAR`, over the rows' span) or at the rows' exact wavelengths (`POINTS_ONLY`, and a one-row
-table). A wavelength outside that domain has no response: the light passes the plane straight on with a power and
-polarization that are not computed (`MODEL_WAVELENGTH_OUTSIDE_BAND`, `OUT_OF_MODEL_SCOPE`, with `power_upper_bound_W`; power
-ledger `TERMINATED_OUT_OF_MODEL`, an unknown fate, once), so no power of that line exists behind it, only its bound and
-geometry; other lines keep theirs. Nothing is extrapolated or held from a nearby row, and no
+table). Outside that domain a trace uses the nearest row as an estimate
+(`MODEL_WAVELENGTH_OUTSIDE_BAND`). In a gap between exact rows the shorter wavelength
+wins a tie. This rule also applies to tabulated retardance. The transmitted power
+and polarization behind the element are estimates for that path alone. No
 Verdet constant, magnet field or temperature law is applied: the rotation at a condition other than the stated
 `operating_conditions` is not computed. `valid_aoi_deg`, `operating_conditions` and `evidence` are optional statements of
 the model: without `valid_aoi_deg` no angle of incidence is checked, and a table without `evidence` is an assumed response
@@ -3597,11 +3611,15 @@ Gauss-Legendre rule in the radius (3 panels to `aperture_quad_extent_sigmas` bea
 along the chief ray onto the plane; the same mean from half the nodes per axis must agree within 1e-9, else the power behind is out of
 model scope (`TRANSMISSION_MAP_VARIES_ACROSS_BEAM`). Without a Gaussian footprint the chief ray's `A²` is used and the power is out of
 scope where `A²` varies across the live pupil rays. Pupil rays carry their own `A`.
+The issue's `variation_basis` identifies the comparison. `QUADRATURE` gives the full and coarse estimates in
+`power_factor` and `coarse_power_factor`. `PUPIL_RAYS` gives the range of sampled values in `power_spread`.
+A patterned mirror array uses `MIRROR_STATES`, with `mirror_state` and its `state_share` (null when unknown).
 
 **Gaussian beam.** A phase that is a plane across the footprint (uniform phase, linear ramp) steers the beam (`apply_grating`: the
 anamorphic map of a constant tangential wavevector) and keeps it Gaussian. When the phase less its best-fitting plane varies by more
 than 0.01 rad RMS over the footprint, the beam behind the element is not a Gaussian beam: its Gaussian quantities are unavailable
-(`TRANSMISSION_MAP_PHASE_STRUCTURE`) and it goes on as rays with its power.
+(`TRANSMISSION_MAP_PHASE_STRUCTURE`) and it goes on as rays with its power. The notice carries
+`phase_residual_rad` and `tolerance_rad` through any later report of that Gaussian failure.
 
 **Diffraction.** The element turns rays by the local phase gradient; diffraction by structure finer than the beam is not computed in the
 run. The imaging analysis (P10h) and the wavefront read the rays' optical paths, which carry `φ`; its sampling checks (`PUPIL_UNDERSAMPLED`)
@@ -3668,6 +3686,9 @@ flat facets, not the curved surface, which lies within `max_chord_deviation_mm` 
 and the direction error this makes is not bounded by the chord deviation alone. Flat facets carry none of the surface's curvature, so a
 beam's Gaussian state ends at the first one (`GAUSSIAN_UNDEFINED_AFTER_FACETS`, with the chord deviation) and the first-order ray-transfer
 matrix is not reported behind it; rays, powers and polarization are traced on.
+
+Mesh refusals identify the cause in `refusal` (`OPEN_REFRACTING_SHEET`, `CRYSTAL`, `PATCH_BUDGET` or `TOPOLOGY`).
+They include `triangle_count` and `approximation`. Tessellated surfaces also give `max_chord_deviation_mm`.
 
 Domain. Refused as out of the model's scope (status `OUT_OF_MODEL_SCOPE`, termination `OUT_OF_MODEL_SCOPE`, issue
 `FACET_SURFACE_NOT_TRACED` naming the surface, its approximation and the reason): an open sheet (`closed` false) that refracts between two
@@ -4388,11 +4409,11 @@ numerical Fourier integral of the relief (2e-9), the matrix and the Abbe number,
   merging paths.
 * Termination reasons: `ESCAPED, CLIPPED, ABSORBED, DETECTED, OUTSIDE_ACCEPTANCE, BLOCKED_BY_BACK_SIDE, MAX_INTERACTIONS,
   ZERO_POWER, GRAZING_INCIDENCE, MEDIUM_MISMATCH, MATERIAL_OUT_OF_RANGE, COATING_OUT_OF_RANGE, DEGENERATE_SURFACE,
-  TRACE_BUDGET, LEFT_THROUGH_SIDE, ANNULAR_BEAM_NOT_FOLLOWED, TRUNCATED_BEAM_NOT_FOLLOWED, ND_UNCOATED_REGION, FARADAY_RESPONSE_UNAVAILABLE`
+  TRACE_BUDGET, LEFT_THROUGH_SIDE, ANNULAR_BEAM_NOT_FOLLOWED, TRUNCATED_BEAM_NOT_FOLLOWED, ND_UNCOATED_REGION`
   (`TRUNCATED_BEAM_NOT_FOLLOWED` is no longer produced, and `ANNULAR_BEAM_NOT_FOLLOWED` only where no pupil ray passes beside
-  an obstruction: a beam whose power is not computed goes on as geometry and ends where the geometry does, with
-  `final_power_W` null; `COATING_OUT_OF_RANGE`, `ND_UNCOATED_REGION`, `FARADAY_RESPONSE_UNAVAILABLE` and
-  `RETARDANCE_UNAVAILABLE` end only a probe of untraced light). `OUTSIDE_ACCEPTANCE`: an absorbing plane stops a
+  an obstruction. A beam whose power is not computed goes on as geometry with `final_power_W` null.
+  `ND_UNCOATED_REGION` ends only a probe of untraced light. Older traces can also end with
+  `FARADAY_RESPONSE_UNAVAILABLE` or `RETARDANCE_UNAVAILABLE`). `OUTSIDE_ACCEPTANCE`: an absorbing plane stops a
   beam on its active area outside its acceptance cone without detecting it.
 * Observation planes have no front: a plane observes (and an absorbing one absorbs) a beam from either side, and its
   acceptance cone is two-sided -- the AOI is measured from the normal line, `arccos |d . n|`, so a beam travelling

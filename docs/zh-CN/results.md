@@ -8,6 +8,10 @@
 
 ## 阅读运行目录
 
+`project run --out-dir RUN` 完成后会替换该目录中的上一次运行。若要保留两次运行，请指定新目录。
+运行中断后，可用 `project verify RUN` 检查保存的文件，用 `results freshness RUN --project P` 与项目比对。
+详见[运行目录参考](../engine/RESULTS_AND_EXPORT.md#run-directory-replacement-and-recovery)。
+
 | 文件 | 内容 |
 | --- | --- |
 | `manifest.json` | 整体状态、目标结果、标识和文件哈希 |
@@ -142,6 +146,12 @@ os-optics results freshness run --project project.json
 光束旁边的元件可能把一部分光转到有功率额定值的表面上。该表面的曝光结果会在 `turned_light` 中列出这部分光，
 包括使其转向的表面（`turned_at`）以及它在该处可能产生的最大辐照度。这个上界较宽，因此即使到达的光很少，
 额定值也可能无法判定。将 `turned_at` 中的元件移出光束即可消除这部分光。
+
+表面额定值比较中的 `utilization_lower_bound` 和 `utilization_upper_bound` 分别为曝光量下界和上界除以标称额定值。
+请结合比较状态判断是否符合额定值。只有额定值明确覆盖所有光束直径和偏振态时，才能填写
+`"unrestricted_conditions": ["beam_diameter", "polarization"]`，并在 `basis` 中说明依据。
+此时，若仅有追迹中忽略的微弱光可能到达表面，且其他条件适用、曝光量上界不超过阈值，仍可判定符合额定值。
+未知条件请留空。若查表透镜后的曝光量缺少验证，`unvalidated_surfaces` 会列出相应表面。
 
 ## 退出码
 
@@ -456,6 +466,10 @@ JSON API 的 `capabilities()["analysis_work_limits"]` 按请求列出这些信�
 对 `results geometric-psf`，使用 `--max-launch-grid`（默认 512），在 Python 中可传入 `work_limits={"launch_grid": 600}`。
 辐射度分析请求使用 `work_limits` 对象，各积分方法可用的字段分别见
 `os-optics schema reverse-radiometry-work-limits` 和 `os-optics schema forward-radiometry-work-limits`。
+
+[冷光阑分析](cold-stop.md)也支持请求级上限。在探测器模型中（包括嵌套模型），
+`"work_limits": {"pixel_count": 8192}` 允许显式指定或按图幅计算的像素数每轴最多为 8192。
+如需更长的量子效率表，请在同一对象中设置 `qe_rows`。两项上限默认为 4096。
 
 ## 单位与约定
 

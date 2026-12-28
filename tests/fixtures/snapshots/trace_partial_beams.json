@@ -51,7 +51,7 @@
     "untraced_power_W": 0.0003445855223846396
    },
    "status": "NOT_APPLICABLE",
-   "suggested_action": "place the plane where the beam's chief ray crosses it, or outside the beam's envelope, to read its power; a finite bound decides a power target on this plane only in the direction it proves (a maximum at or above it is met, a minimum above it is not); other power limits and beam metrics are not decided"
+   "suggested_action": "Read power_upper_bound_W and partial_before_surface_ids for this crossing."
   }
  ],
  "layout": null,
@@ -233,7 +233,7 @@
   "prng_id": null,
   "project_hash_identity_masked": "095ce299f91d3c84a335de5c2f37bc23dbd46dc6d76645245db7d32622ff480c",
   "random_seed": null,
-  "result_hash": "9fb91064b99145e345c1bb03631af05ab820930d449bfbace10bf1c7584c84e1",
+  "result_hash": "5ef18be9cf7ed3dc37b4de03cc7d0ec5d2f28ec8d595f13d7dc7fadd04723910",
   "trace_hash": "3923766e772f712c2876dba21c787b4277e943bc0077a225151d2efc3887a34d",
   "warnings": []
  },

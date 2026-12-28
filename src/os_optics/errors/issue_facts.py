@@ -61,6 +61,16 @@ class GaussianAlignment(StrEnum):
 
 _TRUNCATION = (IssueFact("loss_fraction", None, "share of the beam's power the aperture takes"),)
 
+_DIFFRACTIVE_ORDER = (
+    IssueFact("order", None, "signed order followed by the trace"),
+    IssueFact("wavelength_nm", "nm", "vacuum wavelength of the incident beam"),
+)
+_DIFFRACTIVE_SHARE = (*_DIFFRACTIVE_ORDER, IssueFact("efficiency", None, "share of transmitted power in the followed order"))
+_SOURCE_GRID = (
+    IssueFact("pitch_mm", "mm", "source field grid spacing along each axis"),
+    IssueFact("realizations", None, "number of realizations of the field"),
+)
+
 ISSUE_FACTS: Mapping[ErrorCode, tuple[IssueFact, ...]] = {
     ErrorCode.GAUSSIAN_HIGH_NA: (
         IssueFact("far_field_half_angle_rad", "rad", "larger far-field half angle of the two beam axes"),
@@ -93,6 +103,34 @@ ISSUE_FACTS: Mapping[ErrorCode, tuple[IssueFact, ...]] = {
         IssueFact("aoi_deg", "deg", "angle of incidence on the polarizing element"),
         IssueFact("warn_deg", "deg", "angle above which the thin-element polarization model is reported (retarder_warn_aoi_deg)"),
     ),
+    ErrorCode.SAG_SHAPE_COMBINATION_NOT_SUPPORTED: (
+        IssueFact("sag_kind", None, "two-variable shape family"),
+        IssueFact("incompatible_fields", None, "surface fields that conflict with the stated shape"),
+    ),
+    ErrorCode.SAG_NORMALIZATION_MISMATCH: (
+        IssueFact("indexing", None, "Zernike indexing convention"),
+        IssueFact("normalization", None, "declared coefficient normalization"),
+        IssueFact("expected_normalization", None, "coefficient normalization required for this indexing"),
+    ),
+    ErrorCode.SAG_TERM_NOT_SUPPORTED: (
+        IssueFact("term_family", None, "NOLL, FRINGE or XY_POLYNOMIAL"),
+        IssueFact("term", None, "one Zernike index or the ordered pair of XY powers"),
+        IssueFact("term_min", None, "minimum permitted value of each entry"),
+        IssueFact("term_max", None, "maximum permitted index or sum of powers"),
+        IssueFact("term_problem", None, "DUPLICATE or OUT_OF_RANGE"),
+    ),
+    # No issue is emitted. Zernike terms extend beyond normalization and surface_profiles records the aperture reach.
+    ErrorCode.SAG_APERTURE_BEYOND_NORMALIZATION: (),
+    ErrorCode.SAG_OUTSIDE_DOMAIN: (
+        IssueFact("sag_kind", None, "two-variable shape family"),
+        IssueFact("u_mm", "mm", "first transverse coordinate where the profile is undefined"),
+        IssueFact("v_mm", "mm", "second transverse coordinate where the profile is undefined"),
+        IssueFact("region", None, "CLEAR_APERTURE or PROFILE_EDGE"),
+    ),
+    ErrorCode.SAG_INTERSECTION_NOT_CONVERGED: (
+        IssueFact("non_converged_rays", None, "ray intersections traced as misses after failed refinement"),
+        IssueFact("max_iterations", None, "most refinement steps used at this surface"),
+    ),
     ErrorCode.CRYSTAL_LAYER_INTERFERENCE: (
         IssueFact("layer_thickness_mm", "mm", "thickness of the layer between the two parallel crystal faces"),
         IssueFact("round_trip_path_mm", "mm", "optical path difference between successive passages of the layer"),
@@ -107,6 +145,66 @@ ISSUE_FACTS: Mapping[ErrorCode, tuple[IssueFact, ...]] = {
         IssueFact("od_max", None, "greatest optical density across the beam's footprint"),
         IssueFact("od_variation", None, "od_max - od_min"),
         IssueFact("od_variation_tolerance", None, "variation above which the chief ray's transmittance does not stand for the beam"),
+    ),
+    ErrorCode.ND_UNCOATED_REGION: (
+        IssueFact("wavelength_nm", "nm", "vacuum wavelength of the incident beam"),
+        IssueFact("power_upper_bound_W", "W", "upper bound on the power behind the attenuator"),
+    ),
+    ErrorCode.TRANSMISSION_MAP_PHASE_STRUCTURE: (
+        IssueFact("phase_residual_rad", "rad", "RMS phase variation after subtracting the best fitting plane"),
+        IssueFact("tolerance_rad", "rad", "largest RMS residual allowed for a Gaussian beam"),
+    ),
+    ErrorCode.TRANSMISSION_MAP_VARIES_ACROSS_BEAM: (
+        IssueFact("variation_basis", None, "QUADRATURE or PUPIL_RAYS for an amplitude map, MIRROR_STATES for a patterned device"),
+    ),
+    ErrorCode.TRANSMISSION_MAP_EVANESCENT: (
+        IssueFact("wavelength_nm", "nm", "vacuum wavelength of the incident beam"),
+    ),
+    ErrorCode.DIFFRACTIVE_EFFICIENCY_NOT_STATED: _DIFFRACTIVE_ORDER,
+    ErrorCode.DIFFRACTIVE_ORDERS_NOT_TRACED: _DIFFRACTIVE_SHARE,
+    ErrorCode.DIFFRACTIVE_EFFICIENCY_APPROXIMATE: (
+        *_DIFFRACTIVE_SHARE,
+        IssueFact("zone_period_mm", "mm", "smallest zone period sampled by the beam"),
+    ),
+    ErrorCode.DIFFRACTIVE_ORDER_NONPROPAGATING: _DIFFRACTIVE_ORDER,
+    ErrorCode.FACET_SURFACE_NOT_TRACED: (
+        IssueFact("refusal", None, "OPEN_REFRACTING_SHEET, CRYSTAL, PATCH_BUDGET or TOPOLOGY"),
+        IssueFact("triangle_count", None, "number of triangles in the mesh"),
+        IssueFact("approximation", None, "FACETED_EXACT or TESSELLATED_FROM_CAD"),
+    ),
+    ErrorCode.FACET_EDGE_DIVIDES_BEAM: (
+        IssueFact("facet_surface", None, "mesh containing the patch the chief ray meets"),
+        IssueFact("loss_fraction", None, "share of the beam falling beyond the patch"),
+    ),
+    ErrorCode.GAUSSIAN_UNDEFINED_AFTER_FACETS: (
+        IssueFact("facet_surface", None, "mesh approximating a curved surface"),
+        IssueFact("max_chord_deviation_mm", "mm", "declared chord deviation of the tessellation"),
+    ),
+    # These are reasons on a target metric, without their own ValidationIssue context.
+    ErrorCode.DETECTION_QUANTITY_UNAVAILABLE: (),
+    ErrorCode.CAPABILITY_NOT_COMPUTED: (),
+    ErrorCode.FACET_FACE_FITTED: (
+        IssueFact("faces", None, "first fitted faces above the notice threshold"),
+        IssueFact("face_count", None, "total fitted faces above the notice threshold"),
+        IssueFact("max_face_deviation_mm", "mm", "greatest distance of a corner from its fitted plane"),
+        IssueFact("part_size_mm", "mm", "diagonal of the mesh bounding box"),
+        IssueFact("notice_fraction", None, "notice threshold as a fraction of the part size"),
+        IssueFact("coplanar_tolerance_mm", "mm", "distance within which corners count as coplanar"),
+    ),
+    ErrorCode.U_AXIS_PROJECTED: (
+        IssueFact("axis_field", None, "surface field holding the stated direction"),
+        IssueFact("tilt_deg", "deg", "angle removed by projecting the axis onto the surface plane"),
+        IssueFact("tolerance_rad", "rad", "angular tolerance for the projection notice"),
+    ),
+    ErrorCode.SOURCE_FIELD_UNDERSAMPLED: (
+        *_SOURCE_GRID,
+        IssueFact("largest_phase_step_rad", "rad", "greatest phase step between lit neighbours"),
+        IssueFact("phase_step_limit_rad", "rad", "largest allowed phase step"),
+        IssueFact("realization", None, "zero-based index of the realization with the greatest phase step"),
+    ),
+    ErrorCode.SOURCE_FIELD_EVANESCENT: (
+        *_SOURCE_GRID,
+        IssueFact("largest_transverse_sine", None, "largest transverse phase gradient divided by the medium wavenumber"),
     ),
 }
 

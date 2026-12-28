@@ -6,9 +6,11 @@ behind it. Section letters are kept so that references to them stay valid.
 
 ## B. Physics model limits
 
-* **Ideal thin lens** is aberration-free with constant `f`; real-lens aberrations only appear through `singlet_lens` (exact spherical refraction) for *rays*;
-  the Gaussian layer is paraxial (Coddington) for every element.
-* **Surfaces are planes, spheres and sag profiles** (conic + even asphere, rotationally symmetric or cylindrical); apertures are circle / rectangle / ellipse / D shape /
+* **Ideal thin lens.** The ideal constant-focal-length model has no aberration. Traced rays through
+  real surface sequences can show aberrations. The Gaussian layer uses a paraxial approximation.
+* **Surface geometry.** The ray model includes planes, spheres, sag profiles (including cylindrical,
+  aspheric, axicon and freeform profiles) and planar facet patches (section C2).
+  Apertures can be circular, rectangular, elliptical, D-shaped or a
   simple polygon, optionally decentred (+ central circular obstruction on a circle), with an opaque mount ring or an explicit mount outline, and
   plane and sag surfaces may have holes through the element (no surface inside them). A beam whose chief ray passes through a hole goes on with its
   power; the part of its footprint on the surface around the hole is light beside an element (not taken out of the beam). The 3D view draws
@@ -67,7 +69,7 @@ behind it. Section letters are kept so that references to them stay valid.
   strongly curved or steeply tilted surfaces, and arrivals whose pupil rays spread more than `gaussian_max_ray_spread_ratio` (2) times as wide as any
   aberration-free beam with that Gaussian envelope (`GAUSSIAN_ABERRATION_DOMINATED`, PHYSICS_SCOPE P4.2b) → `OUT_OF_MODEL_SCOPE` (no numbers). Below that
   limit the Gaussian numbers are paraxial and carry the aberration unflagged (the real spot may be up to about `√(1 + r²)` times the Gaussian radius). Diffraction from apertures, pinholes and spatial filters is not propagated.
-* **Chief ray + deterministic pupil samples only.** Where the chief ray meets a physical surface or an absorbing plane (on its active area), the pupil rays
+* **Chief ray and deterministic pupil samples in a beam packet.** Where the chief ray meets a physical surface or an absorbing plane (on its active area), the pupil rays
   that would first meet another such surface are retired (`diverged`); a transparent observation plane never retires a ray. The packet's power and Gaussian
   beam stay those of the chief's path, so a beam partly falling on a physical surface its chief ray misses is delivered at full power downstream. The ray-path
   export records the surface each retired ray would have reached (`next_surface_id`, `counted_with_chief`); the local catalog runtime turns that into
@@ -126,12 +128,14 @@ behind it. Section letters are kept so that references to them stay valid.
 * **Diffractive phases** on refracting faces are traced in one order with scalar efficiency at normal incidence. The other orders and the light reflected
   there are a named loss (`UNTRACED_DIFFRACTION_ORDERS`) that may reach any plane. Imaging and MTF results leave out the veil they add. A phase without a
   stated relief has no efficiency, and powers behind it are upper bounds (`PHYSICS_SCOPE.md`, P10o).
-* **Partial clipping** at an aperture reduces the chief-ray power by the analytic Gaussian fraction; the clipped remainder is lost (no branch). A beam whose chief ray is
-  on the opaque rim beyond the clear aperture is terminated (`CLIPPED`, structured issue with AOI, projected aperture and centre-to-edge distance) even if its Gaussian tail
-  would partly pass; that tail is not traced on. Such light (and untraced reflections / coating transmissions, light passing beside an element's support, a beam's tail
-  on an active area it is not counted on) is not part of any plane's power, but a plane no traced beam reaches is not a known 0 W while it may arrive there: each
-  such branch is followed through the optics by a probe trace without pupil rays, and its own ghosts recursively, to every order above `negligible_power_fraction` x
-  the line power (PHYSICS_SCOPE P10). The probes trace on the run's `max_paths` / `max_trace_steps` where the Project states a power rating or an assessable
+* **Partial clipping.** The [aperture calculation](../../src/os_optics/optics/rays/footprint/clipping.py)
+  uses a Gaussian fraction where the beam permits it, or a sampled fraction on the geometric basis.
+  A chief ray on an opaque rim can leave other pupil rays inside the opening. In supported cases one
+  becomes the reference ray and the passing rays continue (`reference_ray_promoted_at`).
+  See [the vignetted beam example](../../tests/test_local_run_artifacts.py). Light beside a small lens
+  can also continue as a separate branch (below). Neither case makes an unknown tail zero.
+  Probe traces follow untraced branches such as reflections, coating transmission and tails that
+  reach an active area. These probes can carry pupil rays. They use the run's `max_paths` / `max_trace_steps` where the Project states a power rating or an assessable
   target whose metric reads this light's bound (`power_W`, `coherent_power_W`, the detector metrics, the two-beam irradiance and visibility metrics,
   `power_rating_utilization`: `UNTRACED_BOUND_METRICS`); otherwise on an allowance of the run's limits, each at most the Engine default (512 paths, 2048
   steps), so a `compute_budget` raised for the beam trace alone does not raise it ([`probe_budget`](../../src/os_optics/validation/untraced.py),
@@ -313,13 +317,18 @@ behind it. Section letters are kept so that references to them stay valid.
   1.03 % at 1550 nm: a 0.72 mm beam 2.5 mm past the focus of a 50 mm plano-convex lens). Its rays need four grid points per 2 pi of phase
   (`SOURCE_FIELD_UNDERSAMPLED`); a speckle screen is Gaussian to the central-limit approximation; an intensity map's angular law is
   the same at every point; grids written in the Project hold at most 256 points per axis.
+  A geometric point source with `point_pupil_sine` launches a cone from one point with the stated
+  half-angle sine. Gaussian quantities are outside that model.
 * **Time** enters only as delays on the static trace (`group_delay_ps`, `phase_delay_ps`, `time_delay_ps`: envelope and carrier
   delays, no pulse shape or dispersion broadening). Vibration, timing noise, time series and feedback are refused: a Project is
   evaluated at one instant.
-* **Interference** is a *pairwise* analytic two-beam model (plane-wave phase with Gaussian envelopes at the chief-ray axial position). Coherent sums of three or more beams
-  are not computed; curvature of the wavefront across the overlap region is ignored (a warning fires when the footprint spans > 10 % of the Rayleigh range);
-  coherence is `|γ| = exp(−(OPD/L_c)²)` with a user-supplied `L_c` or Gaussian linewidth — multimode / non-Gaussian spectra are not modelled.
-  Irradiance is the transverse-flux intensity `|E|²` normalized to the beam power (relevant to thin-resist absorption), not the Poynting flux through the substrate plane.
+* **Interference.** The [coherent sum](../../src/os_optics/validation/superposition.py) combines
+  any number of supported beams on a plane by integrating the Gaussian envelopes and their pairwise
+  cross terms. See the [three-beam phasor test](../../tests/test_coherent_superposition.py).
+  Phase is plane-wave across each envelope. This approximation omits wavefront curvature across
+  the overlap region. Coherence depends on relative group delay and group-delay dispersion in
+  the Gaussian spectrum model. Check the reported bounds when phase or delay is unknown.
+  The transverse irradiance `|E|²` and the power flux through the observation plane differ for tilted beams.
 * **Materials and media**: every material is evaluated on the vacuum wavelength by one rule (a law on air wavelengths at
   `λ / n_ref(λ)`, an index relative to air times `n_ref(λ)`, `n_ref` the source's reference air). A native Project operates in
   its environment (air at a temperature and pressure, default 20 °C / 101325 Pa; zero pressure is vacuum; a declared model's
@@ -339,7 +348,7 @@ behind it. Section letters are kept so that references to them stay valid.
   not stated, never 100 %. Group index and group-delay dispersion are analytic for formula laws; a measured table gives no
   group delay (its derivatives are not established). Tabulated data are interpolated (PCHIP/linear) inside their validity
   band only.
-* **Observation planes** are virtual and unbounded: each records every live ray of a beam that crosses it before the surface that would stop or turn that ray,
+* **Observation planes** can be transparent or absorbing and can have a finite active area. Each records every live ray of a beam that crosses it before the surface that would stop or turn that ray,
   where that ray crosses it, whatever the other planes and the declaration order (planes through one point, coplanar, opposite or tilted). Adding a
   transparent plane changes no other plane's, target's or exposure's result; it is one more trace step (`max_trace_steps`: a budget-limited run may stop
   elsewhere), and an escaping path's recorded length ends at the chief ray's last event, which the plane may be. An absorbing plane with an active area
@@ -469,16 +478,21 @@ behind it. Section letters are kept so that references to them stay valid.
 * Layout is **2.5D**: one height slab per component; plan-view footprints, bounding-box-pruned pair distances, moving envelopes by sequential sweeps
   (rotation is sampled, `moving_envelope_rotation_samples=9`), tool/cable regions are *declared* polygons. Mounting holes, fasteners, cable bend radius and tool
   reachability are not computed.
-* Control: sensors are `centroid_u`, `centroid_v`, `power` at an observation plane; Jacobian by central finite differences (no analytic sensitivity); LM is local
-  (no global optimization); capture scan covers at most two DOFs on a regular serpentine grid; disturbances are modelled as offsets of the same DOFs. There is no
-  separate API for parameter sweeps, randomized disturbances or resets (sweeps are repeated `validate` calls).
-* **Performance**: every control evaluation re-lowers and re-traces the whole scene (no incremental cache). The reference run took 0.57 s for the standard 100-component benchmark and 1.2 s for the control fixture (sensitivity, capture scan, two disturbances and six Monte Carlo samples).
+* **Control.** The [sensor calculation](../../src/os_optics/control/readings.py) uses
+  `centroid_u_mm`, `centroid_v_mm` and `power_W` on observation planes. Each reading traces
+  the scene at the requested actuator offsets without pupil rays. Central differences give the
+  Jacobian. The Levenberg–Marquardt solver seeks a local solution. The capture scan covers one
+  or two actuator coordinates on a serpentine grid.
+  [Recoverability and Monte Carlo](../../src/os_optics/control/analysis.py) support explicit
+  disturbance vectors and seeded uniform or normal draws. These are static offsets.
 
 ## C2. Scattered light, thin samples and facet surfaces
 
 * Surface scatter is single scatter per traced beam, leaving from the beam's chief-ray hit point (the footprint is not resolved),
   `LAMBERTIAN` or `COSINE_POWER` only, incoherent and unpolarized; light a scattered ray scatters again, light of probe traces and
-  the scatter events beyond the 64 strongest of a run are booked `SURFACE_SCATTER` and not followed. Bulk scattering is booked
+  the scatter events beyond `max_scatter_origins` (default 64, strongest first) are booked
+  `SURFACE_SCATTER` and not followed. See the [scatter tracer](../../src/os_optics/optics/rays/scatter_trace.py)
+  and [origin budget tests](../../tests/test_surface_and_bulk_scatter.py). Bulk scattering is booked
   `BULK_SCATTER` and not followed (no volume emission, `anisotropy_g` reported only). The planes their source lines light then read
   a power that is not complete.
 * A thin complex-transmission sample turns rays by its local phase gradient (geometric); diffraction by its structure is not

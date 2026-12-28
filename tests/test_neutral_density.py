@@ -15,6 +15,8 @@ import math
 import numpy as np
 import pytest
 
+from surface_fact_helpers import assert_facts
+
 from os_optics.local import LocalRunError, LocalRunErrorCode, lower_project, run_optical_project
 from os_optics.optics.attenuation import ND_FOOTPRINT_OD_TOLERANCE, AttenuatorG, transmission_error_estimate
 
@@ -120,6 +122,8 @@ def test_beyond_the_gradient_the_uncoated_transmittance_applies_or_the_beam_is_o
     run = run_optical_project(_document(nd_model(GRADIENT), beam_yz=(15.0, 0.0)))
     codes = {(i.code.value, i.status.value) for i in run.result.issues}
     assert ("ND_UNCOATED_REGION", "OUT_OF_MODEL_SCOPE") in codes
+    issue = next(i for i in run.result.issues if i.code == "ND_UNCOATED_REGION")
+    assert_facts(issue, wavelength_nm=632.8, power_upper_bound_W=pytest.approx(POWER_W))
     assert run.result.power_budget.total_sinks["TERMINATED_OUT_OF_MODEL"] == pytest.approx(POWER_W, rel=1e-12)
     (target,) = run.result.targets
     # (no value; the plane's proven interval [0, bound] meets the target's minimum of 0 W, and nothing above it)

@@ -159,8 +159,7 @@ class ModulatorInteractions:
         from_pos, same_side = interfaces.side(pk, surf, h)
         if not from_pos:
             self.accounting.issue(make_issue(ErrorCode.BLOCKED_BY_BACK_SIDE, Status.WARNING, "the beam hits the back of a modulator and is blocked",
-                                   location=f"surface:{surf.surface_id}",
-                                   suggested_action="turn the modulator's active face (local +Z) toward the beam"))
+                                   location=f"surface:{surf.surface_id}"))
             self.paths.end_event(pk, "blocked_back_side")
             pk.alive[:] = False
             return BLOCKED_BACK
@@ -334,7 +333,7 @@ class ModulatorInteractions:
         if not float(sin2[0]) < 1.0:
             self._report_issue(pk, surf, MODULATOR_BEAM_NOT_FOLLOWED, "evanescent",
                                   f"the modulated light leaving {surf.surface_id} is not traced: the pattern's phase ramp turns it beyond grazing "
-                                  "(evanescent)", "reduce the phase ramp across the beam below 2 pi n / lambda", reason="EVANESCENT",
+                                  "(evanescent)", "Inspect the phase gradient in the modulator analysis.", reason="EVANESCENT",
                                   tangential_direction=math.sqrt(float(sin2[0])))
             return beams
         d_steer = tangential + np.sqrt(np.maximum(1.0 - sin2, 0.0))[:, None] * surf.normal[None, :]
@@ -357,7 +356,8 @@ class ModulatorInteractions:
                 steered = steered.invalidated(ErrorCode.TRANSMISSION_MAP_PHASE_STRUCTURE, (
                     f"the modulator's pattern, less its best-fitting phase ramp, varies by {ramp.residual:.4g} rad RMS across the beam's "
                     f"spot (tolerance {PHASE_RESIDUAL_TOL_RAD:g} rad): the modulated light is not a Gaussian beam and its optical path is not "
-                    "defined; its direction is the mean ramp's"))
+                    "defined; its direction is the mean ramp's"),
+                    phase_residual_rad=ramp.residual, tolerance_rad=PHASE_RESIDUAL_TOL_RAD)
         why_a = open_split if pk.polarization_open else PATTERN_DIFFRACTION_WHY if trace is None else SUBPIXEL_WHY
         coupled_a = (shown_jones is not None and bool(np.any(shown_jones.ab != 0.0))) or (trace is not None and trace.ab_max > 0.0)
         if coupled_a:
@@ -488,7 +488,7 @@ class ModulatorInteractions:
                 gstate = gstate.invalidated(ErrorCode.TRANSMISSION_MAP_VARIES_ACROSS_BEAM, (
                     f"the modulator's mirrors show both states across the beam's spot ({state} share "
                     f"{'not known' if share is None else format(share, '.6g')}): the light each state reflects is not a Gaussian beam "
-                    "and its optical path is not defined"))
+                    "and its optical path is not defined"), variation_basis="MIRROR_STATES", mirror_state=state, state_share=share)
             beams.append(_DeviceBeam(state, d_out, e1, e2, jones, pk.alive & leaves, gstate, False, fraction,
                                      None if patterned else np.zeros_like(pk.opl), why, float(incidence_deg(float(cos_m[0]), d_in[0], normals[0])), True))
         return beams

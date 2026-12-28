@@ -36,10 +36,10 @@ def _interface(q: complex, a: float, k: float) -> complex:
     return q / (a - k * q)
 
 
-def _no_state(state: GState, code: ErrorCode, text: str) -> GState:
+def _no_state(state: GState, code: ErrorCode, text: str, **facts: float | str | None) -> GState:
     """No first-order state exists behind this step: a valid state takes the code; one that is already not valid keeps its
     own reason."""
-    return state.invalidated(code, text) if state.valid else state
+    return state.invalidated(code, text, **facts) if state.valid else state
 
 
 def _aoi_limit(state: GState, aoi_deg: float, text: str, cfg: NumericalConfig) -> GState:
@@ -130,6 +130,7 @@ class LocalCurvature:
     dir2: Array
     # the surface has no curvature the model can use (an axicon): the Gaussian state becomes invalid with this code / text
     undefined: tuple[ErrorCode, str] | None = None
+    undefined_facts: tuple[tuple[str, float | str | None], ...] = ()
 
 
 def _interface_powers(qt: complex, qs: complex, *, refract: bool, kt: float, ks: float, n1: float, n2: float, cos_i: float,
@@ -170,7 +171,7 @@ def apply_local_curvature(
     radius against the smallest local radius of curvature ``1 / max|k|``) as well. A surface without usable curvature
     (``curvature.undefined``: an axicon) invalidates the state with its code."""
     if curvature.undefined is not None:
-        return _no_state(state, *curvature.undefined)
+        return _no_state(state, *curvature.undefined, **dict(curvature.undefined_facts))
     k1, k2 = curvature.k1, curvature.k2
     k_max = max(abs(k1), abs(k2))
     if k_max > 0.0:

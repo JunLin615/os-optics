@@ -498,8 +498,10 @@ def plane_reach(trace: TraceOutput, scene: Scene, library: MaterialLibrary, coun
         for branch, outcome in probes.results:
             line = (branch.source_id, branch.spectral_index)
             # untraced light whose fate is not known is named by why (not by the kind of light it started as)
-            if not outcome.traced:
-                _add(unfollowed.setdefault(line, {}), PROBE_BUDGET, branch.power_W)
+            if not outcome.traced or outcome.held:
+                # A held value can change the route and any split. Do not spend the bound on estimated crossings.
+                kind = PROBE_OUT_OF_MODEL if outcome.held else PROBE_BUDGET
+                _add(unfollowed.setdefault(line, {}), kind, branch.power_W)
                 continue
             _add(unfollowed.setdefault(line, {}), PROBE_BUDGET, outcome.not_followed_W)
             for rec in outcome.arrivals:
@@ -537,7 +539,7 @@ def plane_reach(trace: TraceOutput, scene: Scene, library: MaterialLibrary, coun
         crossings.setdefault((rec.observation_id, (rec.source_id, rec.spectral_index)), []).append(rec)
     turned: list[tuple[TurnedShare, UntracedBranch | None]] = [
         (share, None) for share in trace.turned_shares if (share.source_id, share.spectral_index) in relevant]
-    turned.extend((share, branch) for branch, outcome in probes.results for share in outcome.turned_shares)  # (a probe's: its own light)
+    turned.extend((share, branch) for branch, outcome in probes.results if not outcome.held for share in outcome.turned_shares)  # (a probe's: its own light)
     if turned and observation_ids:
         turned_light = turned_light or TurnedLight(scene, library, cfg)
     else:
@@ -778,7 +780,7 @@ def turned_arrivals(trace: TraceOutput, probes: Probes, turned_light: TurnedLigh
     inputs = {(i.source_id, i.spectral_index): i.power_W for i in trace.inputs}
     past = {s.surface_id for s in turned_light.scene.surfaces if s.interaction.kind == "observe"}
     shares = [(PAST_ACTIVE_AREA if share.surface_id in past else TURNED_LIGHT, share) for share in trace.turned_shares]
-    shares.extend((branch.kind, share) for branch, outcome in probes.results for share in outcome.turned_shares)
+    shares.extend((branch.kind, share) for branch, outcome in probes.results if not outcome.held for share in outcome.turned_shares)
     out: list[TurnedArrival] = []
     for kind, share in shares:
         negligible = cfg.negligible_power_fraction * inputs.get((share.source_id, share.spectral_index), 0.0)
@@ -868,9 +870,10 @@ def surface_reach(trace: TraceOutput, probes: Probes, cfg: NumericalConfig) -> S
     roots: dict[LineKey, dict[str, float]] = {}  # (the sum of the square roots of each kind's pieces)
     for branch, outcome in probes.results:
         line = (branch.source_id, branch.spectral_index)
-        if not outcome.traced:
-            _add(unfollowed.setdefault(line, {}), PROBE_BUDGET, branch.power_W)
-            _add(roots.setdefault(line, {}), PROBE_BUDGET, math.sqrt(branch.power_W))
+        if not outcome.traced or outcome.held:
+            kind = PROBE_OUT_OF_MODEL if outcome.held else PROBE_BUDGET
+            _add(unfollowed.setdefault(line, {}), kind, branch.power_W)
+            _add(roots.setdefault(line, {}), kind, math.sqrt(branch.power_W))
             continue
         _add(unfollowed.setdefault(line, {}), PROBE_BUDGET, outcome.not_followed_W)
         # (the branches the budget did not reach, n of them: their square roots sum to at most sqrt(n x their power))
