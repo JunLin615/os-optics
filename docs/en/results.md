@@ -345,6 +345,33 @@ Each imaging curve’s JSON `scope` identifies the field. With a system aperture
 finite object. Without a system aperture, `SOURCE_AXIS` gives the angle relative to the first beam in the run
 (`field_reference_source_id`), which may itself be off axis. Angles are unsigned.
 
+**Optional MTF requirements.** For a Project dictionary, choose one of the three lists below.
+Use your own field source, observation plane, wavelength, direction (`tangential` or `sagittal`)
+and pairs of frequency in lp/mm and minimum MTF. Omit all three to skip MTF assessment.
+
+```python
+from os_optics.local.mtf import mtf_targets
+
+field = dict(source_id="SRC", observation_id="image", wavelength_nm=587.5618,
+             direction="tangential")
+points = [(10, 0.80), (30, 0.50), (50, 0.20)]
+single = mtf_targets("one", **field, points=[(30, 0.40)])
+independent = mtf_targets("points", **field, points=points)
+sampled = mtf_targets("curve", **field, points=points, curve=True)
+project.setdefault("targets", []).extend(sampled)
+```
+
+`project run` measures diffraction MTF on the beam-normal plane at the last crossing.
+Independent points say nothing between frequencies. Curve mode expands a piecewise linear
+minimum into targets at the knots and each segment midpoint, including 0.35 at 40 lp/mm here.
+It samples the optics directly, without extrapolation or any claim between samples.
+Read `results targets` for each row's `mtf` facts and `mtf_summary` for the smallest signed margin
+and missing samples. Any known failure gives `UNMET`. Otherwise a gap gives `INDETERMINATE`.
+All samples must pass for `MET`. The run manifest records the samples under `mtf_targets`.
+A midpoint links to its two knots via `left_knot_id` and `right_knot_id`.
+After changing a knot, regenerate the curve. Inconsistent midpoints remain indeterminate.
+Check `mtf_summary.uncovered_intervals` for segments with a missing or undecided sample.
+
 To read the MTF at 50 or 100 cycles/mm, use `results imaging` with `--format text`.
 Each quantity with a `values_ref` gets one line with its state and point count. MTF and OTF
 lines show the frequency range and `@50` and `@100` values where available. Each polychromatic

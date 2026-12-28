@@ -95,7 +95,7 @@ OUT_OF_SCOPE_METRICS: dict[str, str] = {
     "pinhole_far_field": "exact far-field propagation behind a pinhole is not modelled by this Engine",
     "far_field_pattern": "diffraction far-field patterns are not a target of a run; 'os-optics results pupil-field' computes the scalar low-NA focal field of a pupil",
     "psf": "point spread functions are not a target of a run; 'os-optics results imaging' computes them for a run's image plane, 'os-optics results pupil-field' the scalar low-NA focal field of a pupil",
-    "mtf": "MTF is not a target of a run; 'os-optics results imaging' computes the diffraction and geometric MTF of a run's image plane",
+    "mtf": "use mtf_tangential or mtf_sagittal with frequency_lp_per_mm for Project targets; 'os-optics results imaging' computes the diffraction and geometric MTF of a run's image plane",
     "partial_polarization": "depolarization (an element whose Mueller matrix is not a Jones matrix) is not modelled by this "
                             "Engine; a partially polarized source is (source polarization PARTIAL or UNPOLARIZED, metric "
                             "degree_of_polarization)",

@@ -161,10 +161,12 @@ from ..manifest.canonical import canonical_json, sha256_hex
 from ..run_control import checkpoint
 from ..validation.alignment import ALIGNMENT_METRICS
 from ..validation.exposures import ELEMENT_METRICS
-from ..validation.metrics import COHERENCE_METRICS, CONTROL_METRICS, LAYOUT_METRICS, OBSERVATION_METRICS, PAIR_METRICS
+from ..validation.metrics import COHERENCE_METRICS as COHERENCE_METRICS
+from ..validation.metrics import CONTROL_METRICS, LAYOUT_METRICS, OBSERVATION_METRICS, PAIR_METRICS
 from ..contracts.metrics import MetricDescriptor
 from ..validation.descriptors import metric_descriptors as _metric_descriptors
 from ..validation.mechanical import MECHANICAL_METRICS
+from ..validation.descriptors import MTF_METRICS
 from ..validation.detection import DETECTION_METRICS
 from ..validation.nonlinear import NONLINEAR_METRICS
 from ..validation.scope import out_of_scope_metric
@@ -267,6 +269,7 @@ def target_metrics() -> dict[str, str]:
     metrics.update({name: spec[0] for name, spec in ALIGNMENT_METRICS.items()})
     metrics.update(ELEMENT_METRICS)
     metrics.update({name: spec[0] for name, spec in MECHANICAL_METRICS.items()})
+    metrics.update(MTF_METRICS)
     metrics.update(DETECTION_METRICS)
     metrics.update(NONLINEAR_METRICS)
     return dict(sorted(metrics.items()))
@@ -675,6 +678,13 @@ def _aperture(aperture: CircularApertureV1 | RectangularApertureV1 | None) -> Ci
 
 def _target_metric_problem(target: TargetV1) -> LocalRunProblem | None:
     where = f"target {target.target_id}"
+    if target.metric in MTF_METRICS:
+        if (target.source_id is None or target.wavelength_nm is None or target.minimum is None
+                or target.source_id_b is not None or target.device_instance_id is not None
+                or target.maximum is not None or target.target_value is not None or target.unit not in (None, "1")):
+            return LocalRunProblem(LocalRunErrorCode.TARGET_INVALID,
+                                   "MTF needs one source_id, wavelength_nm and a dimensionless minimum only", where)
+        return None
     if target.metric in LAYOUT_METRICS or target.metric in CONTROL_METRICS:
         return LocalRunProblem(
             LocalRunErrorCode.TARGET_INVALID,

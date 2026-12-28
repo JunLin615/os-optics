@@ -119,7 +119,17 @@ EXPOSURE_NOT_COUNTED = (
     "(EXPOSURE_BOUND_WITHHELD)"
 )
 
+MTF_METRICS = {"mtf_tangential": "1", "mtf_sagittal": "1"}
+
 DESCRIPTORS: tuple[MetricDescriptor, ...] = (
+    *(MetricDescriptor(name=name, unit=unit, kind="observation",
+                       definition=f"Diffraction MTF, {name[4:]}, at frequency_lp_per_mm in a Project run.",
+                       selectors=("observation_id", "source_id", "wavelength_nm", "parameters.frequency_lp_per_mm",
+                                  "parameters.left_knot_id", "parameters.right_knot_id"),
+                       reference_frame="Beam-normal image plane, last crossing, centroid reference",
+                       model_basis="Direct sample from results imaging (mtf_only), one source and wavelength.",
+                       validity="Requires Project model scope and a known, converged diffraction sample.")
+      for name, unit in MTF_METRICS.items()),
     _obs("power_W", "W", "Power the plane receives from the matching beams, the sum of their powers with no interference term (counted "
          "arrivals: inside the active area, or with at least capture_min_power_fraction of their Gaussian power inside it): on an "
          "absorbing plane the detected power (each beam's power on the active area, the power ledger's DETECTED; "

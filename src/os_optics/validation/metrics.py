@@ -172,6 +172,7 @@ from .observations import POWER_SUM_METRICS, capped_by_launch, turned_harmonics
 from .power import LineFate, left_out_parts, line_fate
 from .scope import out_of_scope_explanation, out_of_scope_metric
 from .mechanical import MECHANICAL_METRICS, mechanical_value
+from .descriptors import MTF_METRICS
 from .detection import DETECTION_METRICS, LIGHT_QUANTITIES, detect
 from .outcome import quantity_state_of
 from .nonlinear import NONLINEAR_METRICS, nonlinear_value
@@ -473,7 +474,7 @@ CONTROL_METRICS = {
     "numerical_rank": "1",
 }
 
-ALL_SUPPORTED = (set(OBSERVATION_METRICS) | set(PAIR_METRICS) | set(ALIGNMENT_METRICS) | set(ELEMENT_METRICS) | set(LAYOUT_METRICS)
+ALL_SUPPORTED = (set(MTF_METRICS) | set(OBSERVATION_METRICS) | set(PAIR_METRICS) | set(ALIGNMENT_METRICS) | set(ELEMENT_METRICS) | set(LAYOUT_METRICS)
                  | set(CONTROL_METRICS) | set(MECHANICAL_METRICS) | set(DETECTION_METRICS) | set(NONLINEAR_METRICS))
 #: Two-beam metrics that describe the geometry of the fringe pattern. Where the two beams do not overlap on the plane
 #: (``BEAMS_NOT_OVERLAPPING``: their spatial overlap is at or below ``interference_min_overlap``) no fringe forms: a target
@@ -516,6 +517,7 @@ TAKEN_SHARE_METRICS = frozenset({"power_W"}) | (POWER_DERIVED_METRICS & frozense
 #: plane; the rating utilization reads the exposures with the untraced light; a conversion reads the ledger; a declared
 #: limit reads nothing. A target's thresholds never enter it.
 METRIC_REQUIRES: dict[str, tuple[str, ...]] = {
+    **{metric: (PLANE_READINGS,) for metric in MTF_METRICS},
     **{metric: (PLANE_BOUNDS,) if metric in POWER_SUM_METRICS else (PLANE_READINGS, POWER_LEDGER) if metric in POLARIZATION_METRICS
        else (PLANE_READINGS,) for metric in OBSERVATION_METRICS},
     **{metric: (PLANE_READINGS,) for metric in ALIGNMENT_METRICS},
@@ -1632,6 +1634,8 @@ def _measure(
     scope_key = out_of_scope_metric(m)
     if scope_key is not None:
         return MetricValue(None, "", Status.OUT_OF_MODEL_SCOPE, (ErrorCode.OUT_OF_MODEL_SCOPE.value,), out_of_scope_explanation(scope_key))
+    if m in MTF_METRICS:
+        return MetricValue(None, "1", Status.UNKNOWN, message="MTF needs a Project evaluation with model scope")
     if m not in ALL_SUPPORTED:
         return MetricValue(None, "", Status.UNKNOWN, (ErrorCode.UNSUPPORTED_METRIC.value,), f"unknown metric {m!r}")
     if m in DETECTION_METRICS:

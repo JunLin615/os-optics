@@ -29,12 +29,15 @@ import math
 from collections.abc import Mapping
 from typing import Any
 
-from .descriptors import DESCRIPTOR_BY_NAME
+from .descriptors import DESCRIPTOR_BY_NAME, MTF_METRICS
 from .mechanical import KIND_PARAMETERS, MECHANICAL_METRICS
 from .scope import out_of_scope_metric
 
 #: The value type of every parameter key a metric can take.
 PARAMETER_TYPES: dict[str, str] = {
+    "frequency_lp_per_mm": "number",
+    "left_knot_id": "string",
+    "right_knot_id": "string",
     "path_id": "string",
     "path_id_a": "string",
     "path_id_b": "string",
@@ -54,7 +57,10 @@ METRIC_PARAMETERS: dict[str, tuple[str, ...]] = {
     **{metric: KIND_PARAMETERS[kind] for metric, (_unit, kind, _motion) in MECHANICAL_METRICS.items()},
 }
 #: Parameters a target on a metric must give: metric -> keys.
-REQUIRED_PARAMETERS: dict[str, tuple[str, ...]] = {"estimated_exposure_time_s": ("dose_mj_per_cm2",)}
+REQUIRED_PARAMETERS: dict[str, tuple[str, ...]] = {
+    "estimated_exposure_time_s": ("dose_mj_per_cm2",),
+    **{metric: ("frequency_lp_per_mm",) for metric in MTF_METRICS},
+}
 #: Parameters whose value is greater than 0.
 POSITIVE_PARAMETERS = frozenset({"dose_mj_per_cm2"})
 #: The selector of a metric that reads an observation plane (``MetricDescriptor.selectors``).
@@ -123,11 +129,15 @@ def parameter_problems(metric: str, parameters: Mapping[str, Any]) -> list[tuple
         if kind is not None and not _type_ok(kind, value):
             problems.append((key, f"parameter {key!r} must be {TYPE_WORDS[kind]}, not {_shown(value)} "
                                   f"({VALUE_WORDS.get(type(value), type(value).__name__)})"))
+        elif key == "frequency_lp_per_mm" and value < 0:
+            problems.append((key, "frequency_lp_per_mm must be nonnegative"))
         elif key in POSITIVE_PARAMETERS and not value > 0:
             problems.append((key, f"parameter {key!r} must be greater than 0, not {_shown(value)}"))
     for key in REQUIRED_PARAMETERS.get(metric, ()):
         if key not in parameters:
             problems.append((key, f"metric {metric!r} needs parameter {key!r}: add it to the target's parameters"))
+    if metric in MTF_METRICS and ("left_knot_id" in parameters) != ("right_knot_id" in parameters):
+        problems.append(("left_knot_id", "a linear midpoint needs both left_knot_id and right_knot_id"))
     selection, crossings = set(PAIR_PATH_SELECTION), {"crossing_index_a", "crossing_index_b"} & set(parameters)
     if crossings and accepted is not None and selection <= set(accepted) and not selection <= set(parameters):
         problems.append((min(crossings), "crossing_index_a and crossing_index_b select crossings of the two paths: give both, "

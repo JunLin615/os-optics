@@ -599,6 +599,8 @@ class RunResults:
 
         from ..local.record import target_row_bases
 
+        from ..local.mtf import mtf_summary
+
         self._need("targets")
         status = _object(self._facts().get("status"))
         scientific = self._scientific_summary()
@@ -633,7 +635,7 @@ class RunResults:
                          for row in rows if row["status"] == "OUT_OF_MODEL_SCOPE"]
         out_of_model = _distinct_findings(out_of_model)
         in_model_scope = False if out_of_model else (None if scope is None else True)
-        return {"run": self.identity(), "validation_status": status.get("validation_status"), "engine_status": self.result.status.value,
+        return {**mtf_summary(rows), "run": self.identity(), "validation_status": status.get("validation_status"), "engine_status": self.result.status.value,
                 "outcome": None if scientific.outcome is None else scientific.outcome.model_dump(mode="json"),
                 "in_model_scope": in_model_scope, "targets": rows, "counts": dict(sorted(counts.items())),
                 "assessments": dict(sorted(assessments.items())),
