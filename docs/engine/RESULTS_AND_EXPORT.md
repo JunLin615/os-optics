@@ -42,7 +42,8 @@ results = load_run("run")            # a run directory, its {file name: bytes}, 
 
 | Call | Answer |
 |---|---|
-| `describe()` | run identity (Engine version / build, input / result / trace hashes, Project hash, catalog release; `engine_input_hash` repeats `input_hash` under the name the network export and `check_project` use), status, integrity, the result types present, conventions, files |
+| `describe()` | run identity (Engine version / build, input / result / trace hashes, Project hash, catalog release; `engine_input_hash` repeats `input_hash` under the name the network export and `check_project` use), status, integrity, the result types present, conventions, files and every Engine issue with its full `numerical_context`, `affected_targets` and `suggested_action` |
+| `targets()` | target assessments and model validity, including the first Engine finding per code and location in `out_of_model_issues`. Use `describe()["issues"]` for all occurrences |
 | `monitors()` / `monitor(id)` | observation planes: resolved frame, active area, absorbing extent, arrivals; in full: every `ArrivalResult`, crossings outside the active area, power by wavelength, coherent superpositions, two-beam interference, the stated detector's reading (`detection`), targets |
 | `paths()` / `segments(path)` | the beam-path tree (parent, children, branch surface / kind, depth, termination, power at start / end, OPL, planes crossed) and every chief-ray segment |
 | `power_budget()` | `PowerBudget` plus flat rows: per source line the input, every sink, the power observed at each monitor and the residual |
@@ -2259,6 +2260,22 @@ execution `CANCELLED` (termination `CANCELLED`), `stop` (`cause` `CALLER` / `MEM
 `phases`, `completed_phases`, `done` / `total` / `unit`, the limit and the measured or estimated bytes), every observation
 and target in `affected_observation_ids` / `affected_target_ids`, and the monitor's `progress` (seconds per phase, peak
 memory read, run-file bytes written). Its record is written into the run directory it was given (`run_stopped.json`).
+
+**Reading findings.** Engine issues in the transverse handoff also retain the full issue fields. A Project check
+uses `warnings[].details` for the affected source lines, model band and origin. Tabulated models include `rows_nm`,
+the interpolation rules and `point_tolerance_rel`. A malformed target's details give its metric and the original
+diagnostic in `problem`, plus the parameter and supplied value for a parameter warning.
+
+In a cavity analysis, `arrays.injection.traced_arrival` records surfaces met, `power_unknown_at`, screen cuts
+and sample counts where available. Each `screen_cuts` fraction describes that screen alone. The quantity interval
+gives the resulting bounds. `source_problem` carries axial and lateral offsets in mm, the direction cosine and
+coaxial tolerance for an alignment failure. A positive axial offset points from the input mirror into the cavity.
+
+Pupil-field grid refusals include the affected spot and window (`spot_uv_mm`, `window_half_width_mm`) or the
+transform size and applicable limit. A missing relative phase identifies the affected beams in `path_ids`.
+When an incoherent calculation is available, `alternative_composition` gives that option and
+`excluded_path_ids` names beams it would omit. The focal-field analysis exposes these facts in
+`FocalFieldError.context`, the CLI's `error.context` and the JSON API's `error.problems[0].context`.
 
 **Monitor providers.** A package installed beside the Engine can watch the evaluations nobody monitors -- a script's
 `EvaluationSession` loop, `os-optics project run` in a terminal -- through the entry-point group

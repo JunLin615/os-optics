@@ -108,13 +108,13 @@ def test_truncation_keeps_the_power_exact_and_marks_the_downstream_beam():
     assert validity["beam_parameters"] == "TRUNCATED_GAUSSIAN" and validity["tem00_field_applicable"] is False
     assert [t["surface_id"] for t in validity["truncated_upstream"]] == ["STOP/stop"]
     assert [i["code"] for i in validity["issues"]] == ["GAUSSIAN_TRUNCATION"]
-    assert "power_W is exact" in validity["statement"]
     expected = 0.001 * (1 - math.exp(-2 * a**2 / w_stop**2))
     assert after["power_W"] == pytest.approx(expected, rel=1e-6)
     # the share the stop cut, against the closed form exp(-2 a^2 / w^2) of a centred round opening: far above the run's
     # warning share, so the trace's own judgement stands
     cut = math.exp(-2 * a**2 / w_stop**2)
     (row,) = validity["truncated_upstream"]
+    assert validity["issues"][0]["numerical_context"]["loss_fraction"] == pytest.approx(cut, rel=1e-6)
     assert row["power_fraction"] == pytest.approx(cut, rel=1e-6) and row["warned"] is True and cut > 1e-3
     assert validity["truncated_power_fraction"] == row["power_fraction"]
     assert validity["field_intensity_ripple"] == pytest.approx(2 * math.sqrt(cut) + cut, rel=1e-6)
@@ -151,7 +151,6 @@ def test_a_cut_below_the_runs_warning_share_keeps_tem00_and_is_stated_in_numbers
     assert validity["truncated_power_fraction"] == row["power_fraction"]
     ripple = validity["field_intensity_ripple"]
     assert ripple == pytest.approx(2 * math.sqrt(cut) + cut, rel=1e-6)
-    assert "gaussian_clip_warn_fraction" in validity["statement"] and "Unclipped" not in validity["statement"]
     assert document["schema_version"] == "1.2"
     assert document["numerical_settings"] == {"gaussian_clip_warn_fraction": 1e-3, "gaussian_scope_divergence_rad": 0.3}
     assert [i["code"] for i in validity["issues"]] == []  # the trace did not warn here
@@ -254,7 +253,7 @@ def test_a_withheld_gaussian_and_an_embedded_gaussian_are_stated():
     assert severe["power_W"] > 0
     multimode = _results(_stop_project({"opening_radius_mm": "8"}, m2=1.5)).handoff("pupil")["beams"][0]
     assert multimode["validity"]["beam_parameters"] == "EMBEDDED_GAUSSIAN"
-    assert "M^2 alone does not determine" in multimode["validity"]["statement"]
+    assert multimode["gaussian"]["m2_x"] == 1.5 and not multimode["validity"]["tem00_field_applicable"]
 
 
 # ------------------------------------------------------------------------------------------------ element outline
@@ -347,7 +346,7 @@ def test_phase_and_optical_path_are_withheld_behind_an_ideal_thin_lens():
     assert len(behind["beams"]) == 2
     for beam in behind["beams"]:
         assert beam["phase_rad"] is None and beam["optical_path_length_mm"] is None
-        assert beam["validity"]["phase_defined"] is False and "thin lens" in beam["validity"]["statement"]
+        assert beam["validity"]["phase_defined"] is False and len(beam["validity"]["statement"]) <= 220
         assert beam["gaussian"] is not None and beam["power_W"] > 0.0
     assert "Behind an ideal or tabulated thin lens" in behind["conventions"]["phase_reference"]
     before = results.handoff("before")

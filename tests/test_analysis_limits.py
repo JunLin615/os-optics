@@ -53,7 +53,7 @@ def test_an_explicit_large_transform_keeps_parseval_and_respects_the_output_limi
     assert result["power"]["parseval_relative_residual"] < 1e-12
     small = pupil_field({**PUPIL, "work_limits": {"fft_size": 4098, "output_points": 10},
                          "output": {"half_extent_mm": [0.2, 0.2]}})
-    assert small["reason"] == "GRID_INVALID" and "10" in small["message"]
+    assert small["reason"] == "GRID_INVALID" and small["max_output_points"] == 10
 
 
 def test_omitting_limits_preserves_settings_and_the_original_fft_guard():
