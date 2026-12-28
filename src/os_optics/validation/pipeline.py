@@ -659,7 +659,7 @@ def _surface_exposures_node(ev: _Evaluation) -> _Exposed:
     gains = _return_gains(ev, readers) if readers != TRACED else None
     untraced = replace(surface_reach(trace, probes, cfg), turned=turned_arrivals(trace, probes, _turned_light(ev), cfg)) if (
         probes is not None and _rated(ev)) else None
-    held = _held(trace, scene, lowered.library, cfg, probes) if untraced is not None and probes is not None else {}
+    held = _held(trace, scene, lowered.library, cfg, probes, untraced) if untraced is not None and probes is not None else {}
     room = surface_room(scene)
     surface_hits = combine_surface_hits(trace.surface_hits, secondary.sampled)
     issues: list[ValidationIssue] = []
@@ -830,6 +830,16 @@ def _exposures(trace, scene, library, cfg, project, watch, surface_hits, power_b
         if not stored and (any(line in found.unfollowed for line in lines) or all(
                 found.left_out_root.get(line, 0.0) >= untraced.left_out_root.get(line, 0.0) for line in lines)):
             break
+        # The new omitted branches can start further along a lens return. Bound their
+        # own launch envelopes and retain the larger count for lines sharing a wavelength.
+        if held:
+            for wavelength, faces in _held(trace, scene, library, cfg, deeper, found).items():
+                kept = held.setdefault(wavelength, {})
+                for sid, count in faces.items():
+                    previous = kept.get(sid)
+                    if previous is None or (previous.field_bound is not None and (
+                            count.field_bound is None or count.field_bound > previous.field_bound)):
+                        kept[sid] = count
         untraced = merge_reach(untraced, found, lines)
         exposure = build_exposure_report(surface_hits, project, cfg, power_budget, untraced, metric_scope, media,
                                          gains, room, converters, held)
@@ -1072,11 +1082,13 @@ def _followed(trace: TraceOutput, cfg: NumericalConfig, probes: Probes):
     return hits, {(i.source_id, i.spectral_index): i.power_W for i in trace.inputs}, open_lines
 
 
-def _held(trace: TraceOutput, scene: Scene, library: MaterialLibrary, cfg: NumericalConfig, probes: Probes) -> LensHolds:
+def _held(trace: TraceOutput, scene: Scene, library: MaterialLibrary, cfg: NumericalConfig, probes: Probes, reach) -> LensHolds:
     """The lens bodies that may hold the left-out light of a probe pass (``validation/lens_bodies.py``)."""
     if not lens_bodies(scene):
         return {}
-    return held_light(scene, library, cfg, *_followed(trace, cfg, probes))
+    faint = {(i.source_id, i.spectral_index): (i.wavelength_nm, reach.levels_W[i.source_id, i.spectral_index])
+             for i in trace.inputs if (i.source_id, i.spectral_index) in reach.left_out_W}
+    return held_light(scene, library, cfg, *_followed(trace, cfg, probes), faint)
 
 
 def diffraction_roots(project: ProjectSnapshot, scene: Scene,

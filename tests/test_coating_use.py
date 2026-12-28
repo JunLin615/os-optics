@@ -339,13 +339,14 @@ def test_the_ar_lens_train_keeps_its_recorded_bounds():
     """The AR lens train of the ring-return census: a constant 0.25 % coating with no record, three singlets, 1064 nm, its rating at a
     50 mm test beam (the recorded bounds of ``probe_363``, re-recorded after the share beside a support was resolved upward
     to the ledger resolution, 887d482a6 and 2cb461bb1: both rose by about 1e-8 relative; and again once #319 computed that share as a tail
-    integral, without the rounding: down by 1e-8)."""
+    integral, without the rounding: down by 1e-8). Re-recorded upward for #31 to include arbitrarily long sequences of total
+    and partial reflections and all return sweeps between the singlets."""
     project = lens_train(coating(0.0025))
     parts = tuple(c.model_copy(update={"power_ratings": (_catalog_rating(LAM, 1e6),)}) if c.instance_id == "L2" else c for c in project.components)
     result = run(project.model_copy(update={"components": parts}))
     bounds = {s.surface_id: s.ratings[0].exposure_upper_bound for s in result.exposures.surfaces if s.ratings}
-    assert bounds["L2/front"] == pytest.approx(11475.815977, rel=1e-9)
-    assert bounds["L2/back"] == pytest.approx(7395.672291, rel=1e-9)
+    assert bounds["L2/front"] == pytest.approx(593353.3795526322, rel=1e-9)
+    assert bounds["L2/back"] == pytest.approx(554192.4018958071, rel=1e-9)
     assert not [i for i in result.issues if i.code.value == "EXPOSURE_BOUND_WITHHELD"]
 
 
@@ -651,7 +652,8 @@ def _catalog_rating(wavelength: float, value: float, diameter: float = 50.0) -> 
 
 # (re-recorded -- the examples are designed and traced in air at 20 C and 101325 Pa, n_air ~ 1.00027: the lens sits at its
 # focal distance in that air and its faces reflect by the index relative to it, so the bounds moved by ~1e-5 of themselves)
-@pytest.mark.parametrize("kind, bound, lower", [("focus", 0.0678118219129554, 0.06322741613546895), ("folded", 0.07043914888547562, 0.06225003017381916)])
+# Re-recorded the focus lens after enclosing all orders of reflection in the faint field (#31).
+@pytest.mark.parametrize("kind, bound, lower", [("focus", 0.0713004084267906, 0.06319950076851037), ("folded", 0.07043914888547562, 0.06225003017381916)])
 def test_the_reference_lens_keeps_its_recorded_bound(real_catalog_store, kind, bound, lower):
     """The Designer's ``focus`` and ``folded`` lens, coated ``AR_400-1100R0.01T0.99_AOI0-10`` (0-10 deg air-equivalent, N-BK7 at 780
     nm): the public glass has unknown transmission; an explicit test-only lossless copy retains the census's

@@ -1,7 +1,8 @@
 """The exposure bound's counts of left-out light against independent references (issue #31).
 
 One piece of left-out light, wherever it starts, brings every surface at most ``crossing_field(surface) x factor(surface)`` times
-its own amplitude (``validation/resonance.py``) -- or the surface has no bound and the run names the path. The references here are
+its own amplitude (``validation/resonance.py``), with lens crossings raised to the all-orders count
+(``validation/lens_enclosure.py``) where larger -- or the surface has no bound and the run names the path. The references here are
 written in this file and share no step with the counts under test:
 
 * ``_RayTree``: the specular ray tree of a scene, every reflection and transmission a ray of its own, its amplitudes at each surface
@@ -371,6 +372,47 @@ def test_weak_turn_can_feed_a_lossless_lens_return():
         assert {i.location for i in _withheld(result) if i.numerical_context["cause"] == "LIGHT_HELD_IN_LENS"} == {"surface:L/front", "surface:L/back"}
 
 
+def test_a_missed_critical_ray_cannot_certify_the_lens(monkeypatch):
+    """Suppress the witnesses in a case where the independent tree exceeds the partial-reflection count."""
+    monkeypatch.setattr(lens_bodies._Walk, "branches", lambda *args: [])
+    project = _fed_at(85.0)
+    tree = _RayTree(project)
+    assert any(value > tree.count(sid) for sid, value in tree.most(12).items())
+    for maximum in (None, 1.0):
+        result = run(_rated(project, maximum=maximum))
+        assert _bounds(result) == {"L/front": None, "L/back": None}
+        assert {i.location for i in _withheld(result) if i.numerical_context["cause"] == "LENS_RETURN_NOT_CERTIFIED"} == {
+            "surface:L/front", "surface:L/back"}
+        assert all(t.assessment.value == "INDETERMINATE" for t in result.targets)
+
+
+def test_all_orders_count_covers_the_train_without_samples(monkeypatch):
+    counts = []
+    real = lens_bodies.enclosure
+
+    def recorded(*args):
+        count, reason = real(*args)
+        assert count is not None, reason
+        counts.append(count)
+        return count, reason
+
+    monkeypatch.setattr(lens_bodies._Walk, "branches", lambda *args: [])
+    monkeypatch.setattr(lens_bodies, "enclosure", recorded)
+    project = _train(3)
+    result = run(_rated(project))
+    reference = _RayTree(project).most(4, cut=0.001)
+    assert len(reference) == 6 and max(reference.values()) <= min(counts)
+    assert all(value is not None for value in _bounds(result).values())
+
+
+def test_a_faint_line_without_launch_data_cannot_inherit_another_beams_certificate():
+    scene, library = _scene(_fed_at(0.0))
+    line = ("S", 0)
+    held = lens_bodies.held_light(scene, library, NumericalConfig(), (), {line: 1.0}, faint={line: (LAM, 1e-9)})
+    assert held[LAM]["L/front"].field_bound is None
+    assert held[LAM]["L/front"].uncertified
+
+
 def test_lens_screen_exhaustion_leaves_the_bound_open(monkeypatch):
     monkeypatch.setattr(lens_bodies, "MAX_LIVE_RAYS", 0)
     result = run(_rated(_fed_at(0.0)))
@@ -730,8 +772,8 @@ DESIGNS = {
 
 @pytest.mark.parametrize("name", DESIGNS)
 def test_common_designs_keep_their_bounds_and_decisions(name, real_catalog_store, monkeypatch):
-    """The screens for held light and for returns through curved faces change nothing in a design that has neither: every bound, notice
-    and target decision is what it is without them."""
+    """The all-orders lens enclosure can change the faint field and hence the depth of probing.
+    No design in this table loses a finite bound or changes a notice or target decision."""
     build, wavelength, met = DESIGNS[name]
     project = build()
     rated = _rated(project, wavelength or project.components[0].source.wavelength_nm)
@@ -742,5 +784,9 @@ def test_common_designs_keep_their_bounds_and_decisions(name, real_catalog_store
     monkeypatch.setattr(pipeline, "held_light", lambda *args: {})
     monkeypatch.setattr(closed_returns, "curved_returns", lambda sc: ())
     without = run(rated)
-    assert _bounds(without) == bounds and _withheld(without) == _withheld(result)
+    original = _bounds(without)
+    assert bounds.keys() == original.keys() and all(value is not None for value in original.values())
+    assert _withheld(without) == _withheld(result)
+    if not lens_bodies.lens_bodies(_scene(project)[0]):
+        assert bounds == original
     assert [(t.target_id, t.assessment) for t in without.targets] == [(t.target_id, t.assessment) for t in result.targets]

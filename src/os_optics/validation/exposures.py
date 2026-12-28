@@ -3432,13 +3432,17 @@ def build_exposure_report(hits: list[SurfaceHit], project: ProjectSnapshot, cfg:
 
         def factor_of(wavelength_nm: float, surface_id: str = surface_id) -> float:
             if lens_holds and surface_id in lens_holds.get(wavelength_nm, {}):
-                return math.inf
+                if lens_holds[wavelength_nm][surface_id].field_bound is None:
+                    return math.inf
             found = gains.get(wavelength_nm) if gains else None
             return 1.0 if found is None else found.exposure_factor(surface_id)
 
         def crossings_of(wavelength_nm: float, surface_id: str = surface_id) -> float:
             found = gains.get(wavelength_nm) if gains else None
-            return math.inf if found is None else found.crossing_field(surface_id)
+            crossings = math.inf if found is None else found.crossing_field(surface_id)
+            if lens_holds and surface_id in lens_holds.get(wavelength_nm, {}):
+                crossings = max(crossings, lens_holds[wavelength_nm][surface_id].field_bound or 0.0)
+            return crossings
 
         classes = _classes(contribs, cfg, unknown_lines, faint_lines, n_of, factor_of, crossings_of, continuous)
         closed = {x.wavelength_nm: gains[x.wavelength_nm].closed_cycles for x in faint_lines
@@ -3708,9 +3712,12 @@ def _withheld(surface_id: str, faint_lines: list[_FaintLine], gains: Mapping[flo
     records: list[ReturnPair] = []
     holds: list[LensHold] = []
     for wavelength in sorted({x.wavelength_nm for x in faint_lines}):
-        if lens_holds and surface_id in lens_holds.get(wavelength, {}):
-            holds.append(lens_holds[wavelength][surface_id])
         found = gains.get(wavelength) if gains else None
+        if lens_holds and surface_id in lens_holds.get(wavelength, {}):
+            hold = lens_holds[wavelength][surface_id]
+            if hold.field_bound is None and (not hold.uncertified or found is None or (
+                    math.isfinite(found.exposure_factor(surface_id)) and math.isfinite(found.crossing_field(surface_id)))):
+                holds.append(hold)
         if found is None or math.isfinite(found.exposure_factor(surface_id)):
             continue
         uses += [use for use in found.refused_coatings if use.surface_id == surface_id]
@@ -3860,7 +3867,16 @@ def _withheld_notices(surface_id: str, element_id: str, withheld: _Withheld) -> 
             wavelength_nm=[wavelength], cause="COATING_USE_REFUSED_ON_FACING_SURFACE",
             return_pair_surfaces=[", ".join(pair) for pair in shown], suggested_action=action, **counted))
     if withheld.holds:
-        unfinished = [hold.wavelength_nm for hold in withheld.holds if hold.at is None]
+        for hold in withheld.holds:
+            if hold.uncertified:
+                out.append(make_issue(
+                    ErrorCode.EXPOSURE_BOUND_WITHHELD, Status.NOT_APPLICABLE,
+                    f"The exposure upper bound on {surface_id} is withheld at {hold.wavelength_nm:g} nm because "
+                    f"the number or strength of lens returns through {', '.join(hold.surfaces)} is unknown. "
+                    f"In this model {hold.uncertified}.",
+                    location=f"surface:{surface_id}", element_id=element_id, surface_id=surface_id, quantity="exposure_upper_bound",
+                    wavelength_nm=[hold.wavelength_nm], cause="LENS_RETURN_NOT_CERTIFIED", lens_surfaces=list(hold.surfaces)))
+        unfinished = [hold.wavelength_nm for hold in withheld.holds if hold.at is None and not hold.uncertified]
         if unfinished:
             out.append(make_issue(
                 ErrorCode.EXPOSURE_BOUND_WITHHELD, Status.NOT_APPLICABLE,

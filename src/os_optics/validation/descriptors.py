@@ -121,10 +121,11 @@ PLANE_POWER_VALIDITY = ("a plane with no traced arrival reads 0 W only where it 
 EXPOSURE_NOT_COUNTED = ("the internal folds of a plane-faced solid (a cube's diagonal and faces, a penta prism's mirrors, total internal "
                         "reflection there) counted: its certified closed walks add to the open paths' count, and a solid without a certified "
                         "sum of them is a closed return, as is a plane-faced solid the fold analysis does not take (two or more media, a crystal, faces that "
-                        "bound no one convex body) whose faces may close a fold; no bound on the faces of a curved lens body in which left-out light, followed as "
-                        "sampled rays through at most two reflections at lens faces, meets a face beyond its critical angle or passes a face "
-                        "twice before its next reflection (EXPOSURE_BOUND_WITHHELD); further lens reflections are outside the screen. "
-                        "Weak turns at mirrors, splitters and plane faces are followed. An unfinished walk withholds lens bounds. "
+                        "bound no one convex body) whose faces may close a fold; exposure on curved lens bodies requires an "
+                        "all-orders count over the launch envelopes of left-out light. For certified spherical singlets the field "
+                        "count includes total and partial reflections and repeated sweeps through a train. Use at least this count "
+                        "in place of open-path crossings on those faces. A sampled total reflection or repeated refraction, "
+                        "an unfinished walk or no such certificate withholds the lens bound (EXPOSURE_BOUND_WITHHELD). "
                         "A wedge that may return"
                         " light by total internal reflection or a tilted stack without a certified sum is a closed return")
 
