@@ -24,7 +24,9 @@ from .outcome import ResultOutcome
 
 
 class TargetResult(BasisCarrier, OmitAbsentFields, StrictModel):
-    absent_omitted: ClassVar[tuple[str, ...]] = ("value_basis", "validity")
+    absent_omitted: ClassVar[tuple[str, ...]] = ("value_basis", "validity", "unvalidated_surfaces")
+
+    unvalidated_surfaces: tuple[str, ...] = ()
 
     target_id: str
     device_id: str | None = None
@@ -87,7 +89,8 @@ class PolarizationStateSummary(StrictModel):
     ``S0 = |Ex|^2 + |Ey|^2``, ``S1 = |Ex|^2 - |Ey|^2``, ``S2 = 2 Re(conj(Ex) Ey)``, ``S3 = 2 Im(conj(Ex) Ey)``; ``s1..s3`` are
     normalized by ``S0``. ``s3 = -1`` is right circular (``JonesVector.right_circular``: clockwise viewed facing the source),
     ``+1`` left circular. ``ellipticity_deg = asin(s3) / 2`` (0 linear, -45 right circular). The major axis is given as a 3D
-    unit vector (``major_axis``, design frame; sign arbitrary) and as its angle in the observation plane
+    unit vector (``major_axis``, design frame). The first component in x, y, z order whose magnitude is within
+    1e-9 relative of the largest magnitude is positive. Its angle in the observation plane is also reported
     (``azimuth_in_plane_deg``: from the plane's u axis toward v, in [0, 180); ``None`` for circular light)."""
 
     s1: float
@@ -987,7 +990,7 @@ class PowerBudgetLine(OmitAbsentFields, StrictModel):
     generates (a second harmonic, ``NonlinearConversionResult``) names the line it is generated from (``generated_from``,
     ``<source>#<index>``): its input is the harmonic power generated, which that line books as ``NONLINEAR_CONVERSION``."""
 
-    absent_omitted: ClassVar[tuple[str, ...]] = ("generated_from", "observed_out_of_scope_at")
+    absent_omitted: ClassVar[tuple[str, ...]] = ("generated_from", "observed_out_of_scope_at", "emission_unbounded_reason")
 
     source_id: str
     spectral_index: int
@@ -1005,6 +1008,8 @@ class PowerBudgetLine(OmitAbsentFields, StrictModel):
     residual_W: float = 0.0
     conserved: bool = True
     generated_from: str | None = None
+    emission_unbounded_reason: str | None = Field(
+        None, min_length=1, description="Sample emission has no upper bound. Input, sinks and conservation describe only the power launched.")
 
 
 class ElementPowerLine(StrictModel):
@@ -1098,8 +1103,15 @@ class RatingCondition(OmitAbsentFields, StrictModel):
     model_config = schema_description("One condition of a power rating (regime, wavelength, pulse duration, repetition rate, beam diameter, polarization, angle, exposure definition) against the light on a surface: whether it is verified, differs (with the effect on the rated threshold) or cannot be checked (with the reason), and the values compared. The model, its derivations and its cases: help(os_optics.contracts.RatingCondition).")
 
     absent_omitted: ClassVar[tuple[str, ...]] = ("effect", "reason", "rated", "rated_low", "rated_high", "design", "design_low",
-                                                 "design_high", "tolerance")
+                                                 "design_high", "tolerance", "light_state", "share", "quantity",
+                                                 "share_basis", "share_source_ids", "beam_share")
 
+    light_state: Literal["FOLLOWED", "FOLLOWED_AND_LEFT_OUT", "LEFT_OUT_ONLY", "UNBOUNDED"] | None = None
+    share: float | None = Field(None, ge=0, description="Fraction in quantity on the basis identified by share_basis.")
+    quantity: Literal["peak", "surface", "power", "energy", "fluence", "linear", "linear_fwhm"] | None = None
+    share_basis: Literal["OFF_LINE", "UNKNOWN_SIZE", "OUTSIDE_STATE", "CENTRE_MINIMUM", "BEAM_MAXIMUM"] | None = None
+    share_source_ids: tuple[str, ...] = ()
+    beam_share: float | None = Field(None, ge=0, description="Largest fraction outside the polarization among retained beams.")
     condition: RatingConditionKind
     state: RatingConditionState
     effect: RatingConditionEffect | None = None
@@ -1141,7 +1153,9 @@ class ExposureHit(BasisCarrier, OmitAbsentFields, StrictModel):
 
     model_config = schema_description("One traced beam meeting one surface (a path's pass_index-th arrival): its incident power, Gaussian radii, angle of incidence and footprint there, and the peak irradiance, linear power density and, for a pulsed source, fluence and pulse energy of its Gaussian profile. A value is null where the beam's power or profile is not known there; status and reason say why. The model, its derivations and its cases: help(os_optics.contracts.ExposureHit).")
 
-    absent_omitted: ClassVar[tuple[str, ...]] = ("miss_distance_mm", "value_basis")
+    absent_omitted: ClassVar[tuple[str, ...]] = ("miss_distance_mm", "value_basis", "unvalidated_surfaces")
+
+    unvalidated_surfaces: tuple[str, ...] = ()
 
     path_id: str
     source_id: str
@@ -1299,10 +1313,15 @@ class RatingComparison(BasisCarrier, OmitAbsentFields, StrictModel):
     ``notes``: what the comparison used (the diameter definition of P / d, the polarization found at the beams, a typical
     value)."""
 
-    model_config = schema_description("One power rating of an element compared with the exposure of one of its surfaces: the rating, each of its conditions against the light (conditions), the exposure in the rating's unit with its bounds, the utilization (exposure / rated value) and the status. utilization is null where the exposure has no upper bound or no rating condition relates the rating to the light; status and conditions say which. The model, its derivations and its cases: help(os_optics.contracts.RatingComparison).")
+    model_config = schema_description("One power rating of an element compared with the exposure of one of its surfaces: the rating, each of its conditions against the light (conditions), the exposure in the rating's unit with its bounds, the utilization (exposure / rated value) and the status. A range has utilization bounds even where there is no point value. Applicability and status determine whether it decides a verdict. The model, its derivations and its cases: help(os_optics.contracts.RatingComparison).")
 
     absent_omitted: ClassVar[tuple[str, ...]] = ("exposure_upper_bound", "unverified_conditions", "rated_threshold_low",
-                                                 "rated_threshold_high", "value_basis")
+                                                 "rated_threshold_high", "value_basis", "utilization_lower_bound",
+                                                 "utilization_upper_bound", "unvalidated_surfaces")
+
+    unvalidated_surfaces: tuple[str, ...] = ()
+    utilization_lower_bound: float | None = Field(None, description="Exposure lower bound divided by rating_value.")
+    utilization_upper_bound: float | None = Field(None, description="Exposure upper bound divided by rating_value.")
 
     rating_index: int
     regime: Literal["CW", "PULSED"]

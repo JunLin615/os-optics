@@ -57,6 +57,8 @@ os-optics order quote bom.json
 
 审核文件 `bom.review.json` 默认与 `bom.json` 保存在同一目录。发送请求前，命令会检查该位置是否可写，即使报价结果是 `ORDERABLE`、无需写出审核文件，也会检查。如果目录只读，请用 `--review-out FILE` 指定已有文件夹中的可写位置。文件夹不存在或文件无法写入时，命令会在发送前停止（`REVIEW_OUT_UNWRITABLE`，退出码 64）。审核文件也不能覆盖清单或被确认的文件（`REVIEW_OUT_COLLISION`，退出码 64）。
 
+详见[审核文件输出检查](../engine/RESULTS_AND_EXPORT.md#review-output-checks)。
+
 OpenSci 逐行审核清单，返回以下三种结果之一。
 
 - **每一行都可以供应**（`ORDERABLE`，退出码 0）。输出给出价格和下一条命令 `os-optics order create RESOLUTION_ID`。如果报价时用了 `--api-url`，下一条命令会带上同一个 `--api-url`，订单会发到同一个服务。

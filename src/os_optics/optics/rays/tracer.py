@@ -1310,8 +1310,7 @@ class Tracer:
                                    f"{pk.wavelength_nm!r} nm light from a grating order of mixed TE and TM meets {surf.surface_id}, whose share "
                                    "depends on the polarization: the response states powers, not the relative phase of the two "
                                    "components, so its power is not known from here on and its direction is",
-                                   location=f"surface:{surf.surface_id}", path_id=pk.path_id, wavelength_nm=pk.wavelength_nm, incident_power_W=power, reason="POLARIZATION",
-                                   suggested_action="send purely TE or purely TM light to the grating to keep the order's polarization known"))
+                                   location=f"surface:{surf.surface_id}", path_id=pk.path_id, wavelength_nm=pk.wavelength_nm, incident_power_W=power, reason="POLARIZATION"))
         self._flow(pk, SINK_UNMODELLED_RESPONSE, power, surf, "grating order of unknown polarization")
         pk.jones = np.zeros_like(pk.jones)
         pk.power_bound_W, pk.polarization_open = power, False
@@ -1433,9 +1432,7 @@ class Tracer:
             f"the power of beam {pk.path_id} behind {surf.surface_id} is not computed, at most {power:.4g} W: {why}",
             location=f"surface:{surf.surface_id}", path_id=pk.path_id, power_upper_bound_W=power, untraced_power_W=power,
             reason_code=reason.value, **pk.gstate.issue_facts(surf.surface_id), **ctx,
-            suggested_action="Read numerical_context.power_upper_bound_W as a bound. For geometry at monitor crossings, "
-                             "use 'os-optics results rays RUN --path PATH_ID' on a saved run with full ray data. "
-                             "The transmitted power remains unknown."))
+            suggested_action="Read numerical_context.power_upper_bound_W and inspect the geometry with os-optics results rays RUN --path PATH_ID."))
         self._power_not_computed(pk, surf, TRUNCATED_NOT_FOLLOWED)
         return None
 

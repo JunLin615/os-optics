@@ -201,6 +201,19 @@ def _direct_plane_frame(s: SurfaceG) -> bool:
             and dot(s.origin, axis) == 0.0 for axis in (s.u_axis, s.v_axis)))
 
 
+# A nearly parallel, unbounded observation has no aperture to reject a spurious far crossing.
+# Resolve the excess over parallel_dot_tol against the rounding of two rotated unit vectors.
+OBSERVATION_PARALLEL_ROUNDOFF = 8.0 * 2.0**-52
+
+
+def plane_parallel_roundoff(s: SurfaceG) -> float:
+    if s.interaction.kind == "observe":
+        active = s.interaction.active_aperture
+        if active is None or active.shape == "none":
+            return OBSERVATION_PARALLEL_ROUNDOFF
+    return 0.0
+
+
 class PlaneBatch:
     """All plane surfaces of a scene stacked into arrays: ray parameters for every (plane, ray) pair in one vectorized pass.
 
@@ -225,6 +238,7 @@ class PlaneBatch:
         # (P, N) layout: every plane quantity as a contiguous (P, 1) column, so each product runs along the rays
         self._origin_cols = _columns(self.origin)
         self._normal_cols = _columns(self.normal)
+        self._parallel_roundoff = np.array([plane_parallel_roundoff(s) for s in surfaces], dtype=np.float64)[:, None]
         # the bounded supports, by shape: their in-plane coordinates are needed (an unbounded plane's support is everything)
         self._groups = [_SupportGroup(self, np.flatnonzero(self.shape == code), code) for code in (1, 2, _OTHER_SHAPE)]
         self._groups = [g for g in self._groups if g.rows.size]
@@ -256,7 +270,7 @@ class PlaneBatch:
         numer = (c0 - o_cols[0]) * n0  # (origin - o) . n, as _intersect_plane
         numer += (c1 - o_cols[1]) * n1
         numer += (c2 - o_cols[2]) * n2
-        ok = np.abs(denom) > cfg.parallel_dot_tol
+        ok = np.abs(denom) > cfg.parallel_dot_tol + self._parallel_roundoff
         t = np.where(ok, numer / np.where(ok, denom, 1.0), np.inf)
         valid = ok & (t > cfg.ray_min_advance_mm)
         t = np.where(valid, t, np.inf)
@@ -400,7 +414,7 @@ def _intersect_plane(s: SurfaceG, o: Array, d: Array, cfg: NumericalConfig) -> H
     n = s.normal
     denom = dot(d, n)
     numer = dot(s.origin - o, n)
-    ok = np.abs(denom) > cfg.parallel_dot_tol
+    ok = np.abs(denom) > cfg.parallel_dot_tol + plane_parallel_roundoff(s)
     safe = np.where(ok, denom, 1.0)
     t = np.where(ok, numer / safe, np.inf)
     valid = ok & (t > cfg.ray_min_advance_mm)
