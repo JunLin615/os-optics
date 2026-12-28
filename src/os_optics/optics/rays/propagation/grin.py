@@ -306,7 +306,7 @@ def gradient_gaussian(cfg: NumericalConfig, pk: _Packet, profile: RodProfile, gr
     bx_out = carried(g0.bx)
     transfer = gradient_transfer(profile, grin, p_in, d_in, g0.bx, g0.by, exit_point, exit_d, bx_out)
     if transfer is None:
-        return g0.invalidated(ErrorCode.GAUSSIAN_LARGE_AOI, "the beam meets a gradient-index rod's end face near grazing")
+        return g0.invalidated(ErrorCode.GAUSSIAN_LARGE_AOI, "the beam meets a gradient-index rod's end face near grazing", gaussian_check="GRIN_GRAZING")
     jac, bx, by, bx_out = transfer
     coupling = max(abs(jac[i, j]) for i, j in ((0, 1), (0, 3), (1, 0), (1, 2), (2, 1), (2, 3), (3, 0), (3, 2)))
     scale = max(1.0, float(np.max(np.abs(jac))))
@@ -326,7 +326,7 @@ def gradient_gaussian(cfg: NumericalConfig, pk: _Packet, profile: RodProfile, gr
         mx_out = carried(mx)
         transfer = gradient_transfer(profile, grin, p_in, d_in, mx, my, exit_point, exit_d, mx_out)
         if transfer is None:
-            return g0.invalidated(ErrorCode.GAUSSIAN_LARGE_AOI, "the beam meets a gradient-index rod's end face near grazing")
+            return g0.invalidated(ErrorCode.GAUSSIAN_LARGE_AOI, "the beam meets a gradient-index rod's end face near grazing", gaussian_check="GRIN_GRAZING")
         jac, bx, by, bx_out = transfer
         coupling = max(abs(jac[i, j]) for i, j in ((0, 1), (0, 3), (1, 0), (1, 2), (2, 1), (2, 3), (3, 0), (3, 2)))
         if coupling > cfg.gaussian_astig_align_tol * max(1.0, float(np.max(np.abs(jac)))):
@@ -346,7 +346,8 @@ def gradient_gaussian(cfg: NumericalConfig, pk: _Packet, profile: RodProfile, gr
         a, b, c, d = jac[k, k], jac[k, 2 + k] / n_in, n_out * jac[2 + k, k], n_out * jac[2 + k, 2 + k] / n_in
         if abs(a * d - b * c - 1.0) > GRADIENT_SYMPLECTIC_TOL:
             return g0.invalidated(ErrorCode.GAUSSIAN_LARGE_AOI, "the gradient-index rod's first-order transfer about the chief ray "
-                                  f"is not resolved (determinant {a * d - b * c:.6g})")
+                                  f"is not resolved (determinant {a * d - b * c:.6g})", gaussian_check="GRIN_TRANSFER",
+                                  transfer_determinant=a * d - b * c, determinant_tolerance=GRADIENT_SYMPLECTIC_TOL)
         reduced = q / n_in
         qs.append(n_out * (a * reduced + b) / (c * reduced + d))
     by_out = np.cross(exit_d, bx_out)

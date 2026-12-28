@@ -20,7 +20,8 @@ a wedge's repeated lossless bounces. Even in a row of three planes, the back fac
 then via the front face, in either order. Only parallel planes can use the stack's conserved momentum and all-orders
 series. A tilted row outside the homogeneous analysis gives a closed return without a series. An element with a curved face is not a solid here: the closed-return screen
 searches the trails through its curved faces (``closed_returns.curved_returns``) and ``validation/lens_bodies.py`` the light its
-lens bodies hold; walks among its plane faces alone are searched by neither (a prism with one curved face).
+lens bodies hold. Neither counts walks among its plane faces alone. When two plane faces of such an element
+are nonparallel, give the element no certified sum (``CURVED_FACE``).
 
 Directions. Inside a homogeneous body light goes straight between two reflections, and a reflection at a plane maps its
 direction by the face's mirror image. Light gets into the body only through a face, refracted: its direction lies within the
@@ -62,20 +63,22 @@ Transmission through a face or an internal plane is at most 1 in amplitude.
 The bound. A walk is a sequence of states joined by steps; its light is at most the product of its steps' bounds (in power,
 of their squares). Erase its loops at every face (the parts between two visits of one face): what is left visits distinct
 faces -- an open path the open-path count already counts --, and what was erased are closed walks from a face back to it.
-Per face ``s``, ``F`` holds the first returns between its states (walks from a state at ``s`` to one at ``s`` that meet
-``s`` nowhere between); every closed walk at ``s`` is a run of first returns, so they sum to ``C = F 1 + F C`` from each
-state, and ``G_s = 1 + max C`` (no certified sum: no bound). The runs of alternations with a face the pairs already count are
-``A_s`` (``_loop``). So the walks with a loop other than those add, over all open paths ``s_1 .. s_j`` with their meeting
-counts ``m``, at most ``prod m r (prod G - prod A)``: ``ReturnGains`` adds ``sum_j j! (e_j(m r G) - e_j(m r A))`` to the open
-paths' count of a piece's field (``crossing_field``), and with the power sums ``G2``, ``A2`` the same to its power
-(``crossings``); the walks without such a loop keep their count. The open paths' own reflectance bound of a face of such a
+For each face ``s``, the sum ``C`` of all nonempty walks ending at that
+face, from each state, solves ``C = W 1_s + W C``, with ``W`` the step weights and ``1_s`` the indicator of states at
+``s``. Thus ``G_s = 1 + max C`` over starting states at ``s`` includes every closed walk there, the empty walk included.
+Split a walk at the last visit to its first face, then at the last visit to the next face and so on. Its remaining
+faces are distinct and each is decorated with one of these walks. For an open path with meeting counts ``m`` and
+reflection bounds ``r``, the walks with at least one nonempty loop add at most ``prod(m r) (prod G - 1)`` in amplitude,
+and similarly in power with squared weights. This includes multiple alternations with different partners and loops at
+several faces on the same path. The separate pair factor can overcount some of them.
+The open paths' own reflectance bound of a face of such a
 solid is at least its largest step bound (total internal reflection included). Every sum is certified, not estimated: ``y``
 with ``b + W y <= y`` checked row by row in the computed values (with a rounding allowance) holds every partial sum of
 ``sum_k W^k b`` (``_certified``).
 
-Which solids. A solid whose steps close a walk through three or more faces (a fold) has its ``G``; any other (a window, a
-plate, a dove prism: light that meets each face once between the returns of one pair) keeps the pair and
-open-path treatment unchanged except where a wedge's steps reach a critical angle. Such a wedge has no certified
+Which solids. A solid with at least three nonparallel faces has its ``G``, even when a walk returns to a face in a
+different direction and never repeats a state. A two-face solid keeps its pair treatment except where a wedge's
+steps reach a critical angle. Such a wedge has no certified
 pair sum. A tilted row of three or more planes needs its own sum even where there is no three-face fold. A fold solid whose returns have no certificate (a lossless or nearly lossless return, a cone
 set that does not close) gives no bound: its faces are a closed return without a series
 (``ReturnGains.closed_cycles``), and no surface the left-out light reaches has an exposure upper bound. Once the steps found
@@ -87,13 +90,6 @@ silvered closes a lossless walk of states although the light itself moves on and
 a penta's two silvered faces and a third met beyond the critical angle), and a corner cube's cones, imaged again by its partly
 reflecting entrance face, do not close within ``CONE_LIMIT``. That is the analysis' limit, not a lossless return of the light:
 ray trees inside these meshes over the light the model admits find every circulation passing a partial reflection.
-
-The pairs' share. The walks subtracted as the pairs' (``A``) are those whose loops are runs of alternations with a paired
-face; the pair factor ``1 + sum G_p`` counts one run with one partner per walk. A walk whose loops are such runs at two or
-more faces of one open path, or one run alternating with two partners at one face, is left to the pairs but counted by
-neither: its share is second order in ``A - 1`` (at most ``prod A - 1 - sum (A - 1)`` over the solid's faces; 1.1e-3, 1.5e-3
-and 3.7e-3 of ``prod G`` on the catalog cubes and penta prism). The bound rests on that share being within the counts' other
-allowances; it is not proven here.
 
 Work. The analysis counts its work against the return-light analysis' limit (``validation/return_work.py``, stage
 ``solid_folds``): ``fold_cell_work`` units per batch of aperture cell pairs it tests, a unit per direction cone it compares a
@@ -140,18 +136,16 @@ CELLS = 4
 #: may cut into (past it the level's pairs stand as they are: conservative).
 LEVELS = 6
 PAIR_LIMIT = 300000
-#: Rounds of the iterations of the first-return sums and their certificate.
+#: Rounds of the iterations of the closed-walk sums and their certificate.
 ROUNDS = 2048
 #: The relative margin the certificate keeps over its iterate, and the rounding allowance of its row check.
 MARGIN = 1e-9
 ROUNDING = 1e-12
-#: The relative resolution at which the iterations of the first-return sums and of their certificate's direction stop: far
+#: The relative resolution at which the iterations of the closed-walk sums and of their certificate's direction stop: far
 #: above the rounding of their sums (whose last bits follow the poses' last bits), far below ``MARGIN``. The certificate
 #: (``MARGIN``, the residual over ``1 - lam``, the row check) holds wherever they stop, and both converge geometrically,
 #: so they stop at the same round whatever those bits.
 CERTIFY_RESOLUTION = 1e-12
-#: Rounds of the partial sum that bounds the alternations' runs from below (fewer rounds: a lower sum, still a bound).
-LOWER_ROUNDS = 64
 #: The pairs of cells one pair is cut into (each cell in 2 x 2).
 CHILD_PAIRS = 16
 #: The relative allowance (of the face's offset and size) within which an aperture counts as on a face's body side.
@@ -167,8 +161,7 @@ ANGLE_PAD_RAD = 1e-12
 class SolidFold:
     """One plane-faced solid's internal returns at one wavelength: per face (``surfaces``, ids) its largest step bound
     (``step``: amplitude, total internal reflection included), the sum of its closed walks in amplitude (``loop``, ``G``) and
-    in power (``loop_power``, ``G2``) (inf: not bounded), the part of those runs of alternations with a face it pairs with
-    alone (``alternation``, ``A``; ``alternation_power``, ``A2``: the pairs count them), the coating uses of its steps an
+    in power (``loop_power``, ``G2``) (inf: not bounded), the coating uses of its steps an
     air-equivalent record does not hold for (``refused``: those faces have no exposure upper bound); whether a walk closes through three or more faces (``fold``), whether a
     step reaches a critical angle (``total_reflection``), and the number of direction cones (``cones``)."""
 
@@ -180,8 +173,6 @@ class SolidFold:
     fold: bool
     total_reflection: bool
     cones: int
-    alternation: tuple[float, ...] = ()
-    alternation_power: tuple[float, ...] = ()
     refused: tuple = ()
     #: Why the solid's returns have no certified sum (``None``: they have one, ``bounded``): ``HELD_LOSSLESS_STATE_WALK`` (its
     #: states close a walk that keeps all the light, beside a fold), ``CONES_NOT_CLOSED`` (its direction cones do not close
@@ -218,15 +209,15 @@ def _spender(counter: WorkCounter | None) -> Spend:
     return lambda units: counter.spend(units, SOLID_FOLD_STAGE)
 
 
-def solid_folds(sc: _Scene, paired: frozenset[frozenset[str]] = frozenset()) -> tuple[SolidFold, ...]:
+def solid_folds(sc: _Scene) -> tuple[SolidFold, ...]:
     """The internal returns of every plane-faced solid of the scene that has a fold (module docstring), in the order of its
     first surface, and of every plane-faced solid this analysis does not take with nonparallel faces (no certified sum:
-    module docstring, "Solids it does not take"). ``paired``: the pairs of surface ids whose returns the pair bounds count (finite). Its work counts against
+    module docstring, "Solids it does not take"). Its work counts against
     ``sc.work`` (``OutOfReturnWork`` at the limit)."""
     found = []
     solids, refused = _classified(sc)
     for solid in solids:
-        fold = _analyse(sc, solid, paired)
+        fold = _analyse(sc, solid)
         if fold is not None:
             found.append(fold)
     for solid, why in refused:
@@ -245,6 +236,7 @@ NOT_ONE_CONVEX_BODY = "NOT_ONE_CONVEX_BODY"
 BODY_SIDE_UNDETERMINED = "BODY_SIDE_UNDETERMINED"
 BODY_INDEX_UNKNOWN = "BODY_INDEX_UNKNOWN"
 SOURCE_INSIDE_BODY = "SOURCE_INSIDE_BODY"
+CURVED_FACE = "CURVED_FACE"
 GRATING_FACE = "GRATING_FACE"
 UNBOUNDED_APERTURE = "UNBOUNDED_APERTURE"
 
@@ -292,7 +284,10 @@ def _classified(sc: _Scene) -> tuple[list[_Solid], list[tuple[_Solid, str]]]:
             continue
         media = {m for i in members for m in (sc.surfaces[i].medium_pos, sc.surfaces[i].medium_neg)}
         refuse = _refusal(sc, owner, members, media, refused)
-        if any(sc.surfaces[i].geometry != "plane" for i in members):
+        planes = [i for i in members if sc.surfaces[i].geometry == "plane"]
+        if len(planes) < len(members):
+            if len(planes) >= 2 and _tilted(sc, planes):
+                refuse(CURVED_FACE)
             continue
         if any(not math.isfinite(sc.faces[i].radius) for i in members):
             refuse(UNBOUNDED_APERTURE)
@@ -777,7 +772,7 @@ def _entering(sc: _Scene, solid: _Solid, a: int, spend: Spend = _no_count) -> li
 # ------------------------------------------------------------------------------------------------ the analysis
 
 
-def _analyse(sc: _Scene, solid: _Solid, paired: frozenset[frozenset[str]] = frozenset()) -> SolidFold | None:
+def _analyse(sc: _Scene, solid: _Solid) -> SolidFold | None:
     from .resonance import _HALF_PI, _PI, _cos_sin, _dot, _reflected
 
     members = solid.members
@@ -913,21 +908,15 @@ def _analyse(sc: _Scene, solid: _Solid, paired: frozenset[frozenset[str]] = froz
     fold = _closes_through_three(out, surface_of)
     if not fold and wedge and reaches_critical:
         return _unbounded(sc, solid, len(cones.axes), WEDGE_CRITICAL_ANGLE)
-    if not fold:
-        return None  # (a solid whose light meets each face once between returns of one pair: the pairs count it)
-    loop, loop_power, alternation, alternation_power = [], [], [], []
+    if not fold and (len(members) <= 2 or not _tilted(sc, members)):
+        return None  # (the pair or the parallel stack)
+    # The direction can change on return. A face visited twice need not belong to a cycle of the state graph.
     ids = [sc.surfaces[i].surface_id for i in members]
-    for s in members:
-        partners = frozenset(t for t in members if frozenset((sc.surfaces[s].surface_id, sc.surfaces[t].surface_id)) in paired)
-        g, a = _loop(out, surface_of, s, 1, partners, spend)
-        g2, a2 = _loop(out, surface_of, s, 2, partners, spend)
-        loop.append(g)
-        alternation.append(a)
-        loop_power.append(g2)
-        alternation_power.append(a2)
+    loop = [_loop(out, surface_of, s, 1, spend) for s in members]
+    loop_power = [_loop(out, surface_of, s, 2, spend) for s in members]
     certified = all(math.isfinite(g) for g in loop) and all(math.isfinite(g) for g in loop_power)
     return SolidFold(solid.owner_id, tuple(ids), tuple(step_bound[i] for i in members), tuple(loop), tuple(loop_power), fold,
-                     reaches_critical, len(cones.axes), tuple(alternation), tuple(alternation_power), _uses(sc, solid, refusals),
+                     reaches_critical, len(cones.axes), _uses(sc, solid, refusals),
                      None if certified else SUM_NOT_CERTIFIED)
 
 
@@ -1079,7 +1068,7 @@ def _unbounded(sc: _Scene, solid: _Solid, cones: int, why: str) -> SolidFold:
     members = solid.members
     inf = tuple(math.inf for _ in members)
     return SolidFold(solid.owner_id, tuple(sc.surfaces[i].surface_id for i in members), tuple(1.0 for _ in members), inf, inf,
-                     True, True, cones, inf, inf, uncertified=why)
+                     True, True, cones, uncertified=why)
 
 
 def _closes_through_three(out: list[list[tuple[int, float, float]]], surface_of: list[int]) -> bool:
@@ -1125,92 +1114,27 @@ def _closes_through_three(out: list[list[tuple[int, float, float]]], surface_of:
 
 
 def _loop(out: list[list[tuple[int, float, float]]], surface_of: list[int], s: int, power: int,
-          paired: frozenset[int], spend: Spend = _no_count) -> tuple[float, float]:
-    """(``G_s``, ``A_s``) for face ``s`` (``power`` 1: amplitude; 2: power).
+          spend: Spend = _no_count) -> float:
+    """Sum of all walks back to face ``s`` including the empty walk (1 for amplitude, 2 for power).
 
-    ``F`` holds the first returns between the states at ``s``: ``F[x][z]`` sums the walks from state ``x`` that next meet
-    ``s`` in state ``z`` (certified: the walks through the other states, ``_certified``). Every closed walk at ``s`` from ``x``
-    is a run of first returns, so they sum to ``C(x)`` with ``C = F 1 + F C`` (certified the same way), and ``G = 1 + max C``.
-    ``F_a`` keeps the first returns that go to a face ``s`` pairs with (``paired``) and straight back, the alternations the
-    pairs count; their runs sum to ``C_a`` (bounded above, and below by a partial sum, ``C_low``). The runs with at least one
-    other return sum to ``C - C_a`` at most ``D = max (C - C_low)``, so ``A = 1 + max C_a`` and ``G = A + D`` hold the
-    telescoping of ``ReturnGains._looped``. (inf, inf): a sum not certified."""
-    n = len(out)
-    at = [surface_of[x] == s for x in range(n)]
-    homes = [x for x in range(n) if at[x]]
+    One step either ends at the face or continues on a nonempty walk ending there. A step onto the face may
+    also continue, counting the later visit separately. Take the worst starting state on this face.
+    """
+    homes = [x for x, surface in enumerate(surface_of) if surface == s]
     if not homes:
-        return 1.0, 1.0
-    pick = 1 if power == 1 else 2
-    others = [x for x in range(n) if not at[x]]
-    position = {x: k for k, x in enumerate(others)}
-    home = {x: k for k, x in enumerate(homes)}
-    rows: list[list[tuple[int, float]]] = []
-    for x in others:
-        rows.append([(position[y], weights[pick - 1]) for y, *weights in out[x] if not at[y]])
-    # the walks from each other state that next meet s in each state at s
-    through: list[list[float]] = []
-    for z in homes:
-        b = [sum_into(out[x], z, pick) for x in others]
-        y = _certified(rows, b, spend)
-        if y is None:
-            return math.inf, math.inf
-        through.append(y)
-    first: list[list[tuple[int, float]]] = []
-    alternate: list[list[tuple[int, float]]] = []
-    for x in homes:
-        row, alt = [], []
-        for zk, z in enumerate(homes):
-            total = straight = 0.0
-            for y, *weights in out[x]:
-                w = weights[pick - 1]
-                if y == z:
-                    total += w
-                elif not at[y]:
-                    total += w * through[zk][position[y]]
-                    if surface_of[y] in paired:
-                        straight += w * sum_into(out[y], z, pick)
-            if total > 0.0:
-                row.append((zk, total * (1.0 + ROUNDING)))
-            if straight > 0.0:
-                alt.append((zk, straight))
-        first.append(row)
-        alternate.append(alt)
-    loops = _certified(first, [_row_sum(row) * (1.0 + ROUNDING) for row in first], spend)
-    if loops is None:
-        return math.inf, math.inf
-    alt_up = _certified([[(k, w * (1.0 + ROUNDING)) for k, w in row] for row in alternate],
-                        [_row_sum(row) * (1.0 + ROUNDING) for row in alternate], spend)
-    if alt_up is None:
-        return math.inf, math.inf
-    # (a partial sum of the alternations' runs: below their sum, each product rounded down)
-    low_rows = [[(k, w * (1.0 - ROUNDING)) for k, w in row] for row in alternate]
-    low_b = [_row_sum(row) * (1.0 - ROUNDING) for row in low_rows]
-    alt_low = [0.0] * len(homes)
-    for _ in range(LOWER_ROUNDS):
-        spend(1 + sum(len(row) for row in low_rows) // FOLD_ENTRIES_PER_UNIT)
-        alt_low = [(b + _row_sum(row, alt_low)) * (1.0 - ROUNDING) for b, row in zip(low_b, low_rows)]
-    extra = 0.0
-    for c, c_low in zip(loops, alt_low):
-        extra = max(extra, c - c_low)
-    paired_sum = 1.0 + max(alt_up)
-    return (paired_sum + extra) * (1.0 + ROUNDING), paired_sum
-
-
-def _row_sum(row: list[tuple[int, float]], x: list[float] | None = None) -> float:
-    """``sum w`` (or ``sum w x[k]``) over a row, plain additions in order (``sum`` is compensated on some Pythons only)."""
-    total = 0.0
-    for k, w in row:
-        total += w if x is None else w * x[k]
-    return total
-
-
-def sum_into(row: list[tuple[int, float, float]], z: int, pick: int) -> float:
-    """The weights of the steps of ``row`` into state ``z``."""
-    total = 0.0
-    for y, *weights in row:
-        if y == z:
-            total += weights[pick - 1]
-    return total
+        return 1.0
+    rows = [[(step[0], step[power]) for step in row] for row in out]
+    direct = []
+    for row in rows:
+        total = 0.0
+        for y, weight in row:
+            if surface_of[y] == s:
+                total += weight
+        direct.append(total)
+    walks = _certified(rows, direct, spend)
+    if walks is None:
+        return math.inf
+    return (1.0 + max(walks[x] for x in homes)) * (1.0 + ROUNDING)
 
 
 def _certified(rows: list[list[tuple[int, float]]], b: list[float], spend: Spend = _no_count) -> list[float] | None:

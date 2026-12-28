@@ -20,7 +20,7 @@ from .font import GLYPH_HEIGHT, text_mask
 from .outline import face_normals as _face_normals
 from .outline import outline_groups
 from .model import ViewerScene, ViewMesh, camera_angles, camera_presets, fit_distance, frame_points, scene_points
-from .palette import AXIS_RGB, BACKGROUND_RGB, BEAM_STYLES, EDGE_DARKEN, HALO_RGB, TEXT_RGB, class_table
+from .palette import AXIS_RGB, BACKGROUND_RGB, BEAM_STYLES, EDGE_DARKEN, FINDING_OUTLINE_RGB, HALO_RGB, TEXT_RGB, class_table
 from .shading import BEAM_CASING_ALPHA, BEAM_CASING_EXTRA_PX, BEAM_CASING_RGB, FAINT_EDGE_SHARE, OPTICAL_VIEW, backdrop, beam_needs_casing, glass_edge, luminance, mesh_normals, shade
 
 SUPERSAMPLE = 2
@@ -561,12 +561,16 @@ def render_view(scene: ViewerScene, view, width: int, height: int, *, labels: bo
     draw_see_through(canvas, cam, see_through)
     edge_rgb, edge_alpha = glass_edge(scene.view_kind)
     # outlines: features always, silhouettes for this view; a see-through optic hidden inside its mount is drawn dotted
-    for part in scene.parts:
+    for part in sorted(scene.parts, key=lambda p: bool(p.facts.get("highlighted"))):
         for group in outline_groups(part, merge_surfaces=scene.view_kind == OPTICAL_VIEW):
             facing = np.einsum("ijk,k->ij", group.sides, cam.forward)
             silhouette = np.sign(facing[:, 0]) != np.sign(facing[:, 1])
             keep = group.feature | silhouette
             if not keep.any():
+                continue
+            if part.facts.get("highlighted"):
+                draw_lines(canvas, cam, group.points[keep, 0], group.points[keep, 1], FINDING_OUTLINE_RGB,
+                           width_px=2.0, depth_test=False)
                 continue
             clear = group.see_through
             colour = edge_rgb if clear else tuple(c * EDGE_DARKEN for c in group.rgb)

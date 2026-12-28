@@ -8,6 +8,10 @@
 
 ## 阅读运行目录
 
+`project run --out-dir RUN` 完成后会替换该目录中的上一次运行。若要保留两次运行，请指定新目录。
+运行中断后，可用 `project verify RUN` 检查保存的文件，用 `results freshness RUN --project P` 与项目比对。
+详见[运行目录参考](../engine/RESULTS_AND_EXPORT.md#run-directory-replacement-and-recovery)。
+
 | 文件 | 内容 |
 | --- | --- |
 | `manifest.json` | 整体状态、目标结果、标识和文件哈希 |
@@ -171,6 +175,11 @@ JSON 摘要在 `exit_contract` 中注明所用规则。无法修改命令行的�
 `max_paths` 或 `max_trace_steps`。要进一步跟随鬼像光，请声明与之相关的功率目标，或使用
 `os-optics results ghosts`。
 
+Project 的 `compute_budget` 还控制光源采样。超出采样限额的输入会被拒绝。
+使用 `os-optics capabilities` 可查看每个设置的含义和预估计算开销。可调高 `max_lower_boxes`、
+`max_region_boxes` 或 `max_path_boxes`，以收紧光束到达观测面前被截获的功率界限。
+若微弱光导致功率额定值无法判定，可调高 `max_deeper_passes` 以允许更多轮探测追迹。
+
 有效请求若声明了追迹模型之外的内容，会以状态 `OUT_OF_MODEL_SCOPE` 被拒绝：在 `requirements` 和
 `aggregate` 下退出码为 3，在 `execution` 下为 1。对于不是有效请求的输入，`validate` 在任何规则下都以 1 退出。
 
@@ -208,6 +217,11 @@ os-optics view run
 os-optics view run --write-html view.html
 os-optics view run --snapshot shots
 ```
+
+运行 `os-optics project evaluate --describe` 可比较各项输出的计算开销，运行
+`os-optics project evaluate --describe untraced_light` 可查询单项说明。
+`description` 提供英文和简体中文说明，`cost` 列出实测耗时区间、参考毫秒数、监测阶段和基准测试命令。
+所选计算的参考耗时包含其依赖项，实际耗时会随设计和机器而变化。
 
 若只需显示光束路径及其在观测面上的光斑，可运行
 `os-optics project evaluate project.json --outputs primary_view --scene-out preview.json`。
@@ -422,6 +436,23 @@ print(results.describe())
 print(results.power_budget())
 Path("arrivals.csv").write_bytes(results.export("arrivals", "csv"))
 ```
+
+## 分析计算量上限
+
+成像、离焦扫描、传感器成像、鬼像、光瞳场、焦场和采样光源场分析均接受可选的 `work_limits` 对象。各项填写正整数，只影响本次请求。
+例如，在成像请求中用 `{"launch_grid":300,"convergence":false,"work_limits":{"launch_grid":300}}` 计算一次每边 300 点的网格。
+单独提高上限不会要求发射更多光线。每个发射圆盘有 90,000 个候选点，启用收敛性检查后，加密网格另有 360,000 个候选点。
+离焦扫描须将这些选项置于 `imaging` 中，在顶层用 `work_limits.focus_offsets_mm` 指定位置数量上限。
+
+用 `os-optics schema imaging-request` 或相应请求的结构定义查看默认值与 `preflight_cost`。
+JSON API 的 `capabilities()["analysis_work_limits"]` 按请求列出这些信息。估算只针对单项操作，未计入其他缓冲区、重复计算和解释器开销。
+提高上限前请检查内存和采样要求。
+
+- 光瞳场的 `fft_size` 按轴检查，自动补零时也生效。仅一个 4098 × 16 的 complex128 平面就占 1,049,088 字节。
+  `output_points` 限制返回矩形的总点数。采样光源场分别用 `padding`、`map_points`、`field_points` 控制各项上限。
+- 焦场检查输出图的边长 `samples` 和请求的采样数 `grid_cells`、`quadrature_nodes`，自动增大采样数和加密可能使用更多点。
+  成像分析的点扩散函数加密到 `work_limits.psf_samples` 为止，该上限须为偶数。
+- 提高 `work_limits.max_bounce_order` 后可请求更多次反射。分支数可能随反射阶数呈指数增长。路径和步数预算及物理适用性检查仍生效。
 
 ## 单位与约定
 

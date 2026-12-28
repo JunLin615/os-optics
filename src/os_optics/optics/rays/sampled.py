@@ -9,7 +9,7 @@ bounds that come with them.
 Composition: samples have no phase relation. Their powers add; nothing here holds or compares a phase.
 
 Budget: a sample takes no part in ``max_paths`` and ``max_trace_steps``, which bound beams and their run files. Its rays are
-bounded by the declared ``sample_count`` (``EMITTER_SAMPLE_COUNT_MAX`` per line), by ``max_interactions_per_path`` per
+bounded by the declared ``sample_count`` (``max_emitter_samples`` per line), by ``max_interactions_per_path`` per
 ray, and by a ray-step budget of ``max_interactions_per_path`` steps per declared sample over the run, shared by the samples
 and their branches (only a partially reflecting surface that sends rays back and forth reaches it). When it is spent the
 ray being traced stops, the samples not launched yet are not launched, and their power is booked to the ledger's

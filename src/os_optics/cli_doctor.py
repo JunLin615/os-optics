@@ -10,7 +10,7 @@ installed versions of the required packages against their declared ranges; wheth
 open Assembly Preview / Assembly Detail deliveries) is installed; the local public optical catalog store (active
 release, stored releases, last check against the catalog service, automatic check interval); whether
 ``OPENSCI_API_URL`` and an Account token source are configured for the commercial steps (the token itself is never
-printed); and ``next_steps``: concrete commands for everything that is missing.
+printed); monitor provider registration and enablement in this process; and ``next_steps``: concrete commands for everything that is missing.
 
 The check is local and offline: it never contacts OpenSci, so it does not test the connection (``connection.tested`` is
 false and ``connection.commands`` names the two commands that do: ``os-optics catalog check`` asks the catalog service,
@@ -81,7 +81,8 @@ DOCTOR_DESCRIPTION = (
     "supported, platform, installed package versions, whether the [protected] extra is installed, the local public "
     "optical catalog store (catalog.status: OK, or DOWNLOAD_ON_FIRST_USE on a fresh install -- the current release, a "
     "few MB, is downloaded by the first command that needs it or by 'os-optics catalog sync'), whether "
-    "OPENSCI_API_URL and an Account token (OPENSCI_TOKEN, OPENSCI_TOKEN_FILE or ~/.opensci/token) are configured, and "
+    "OPENSCI_API_URL and an Account token (OPENSCI_TOKEN, OPENSCI_TOKEN_FILE or ~/.opensci/token) are configured, "
+    "monitor provider registration, enablement and skipped providers in this process, and "
     "next_steps: each with the check, what it is needed_for and the commands that fix it. Two readiness facts stand "
     "apart: ready.local_design says whether this interpreter can run a Project (a supported Python and the required "
     "packages; a Project of declared optical models or native components needs nothing more), ready.catalog whether "
@@ -405,6 +406,8 @@ def _set_env_commands(name: str, value: str) -> list[str]:
 def doctor_report() -> dict[str, Any]:
     """The ``opensci.engine.doctor`` document (see the module docstring)."""
 
+    from .monitor_providers import provider_report
+
     dist = _distribution()
     minimum = "{}.{}".format(*MIN_PYTHON)
     python_ok = sys.version_info >= MIN_PYTHON
@@ -507,6 +510,7 @@ def doctor_report() -> dict[str, Any]:
         "packages": core,
         "protected_extra": {"installed": protected_ok, "packages": protected},
         "catalog": catalog,
+        "monitor_providers": provider_report(),
         "commercial": {"api_url": api_url, "token": token},
         "connection": CONNECTION_NOTE,
         "ready": {"local_design": engine_ready, "catalog": catalog_ready,

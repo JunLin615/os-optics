@@ -68,9 +68,42 @@ class Setting:
 
         return getattr(DEFAULT_NUMERICAL_CONFIG, self.name)
 
+    @property
+    def preflight_cost(self) -> str:
+        """How the input changes computational work, in operations rather than host-dependent wall time."""
+        return _COSTS.get(self.name, "One scalar comparison per use. No additional samples are allocated by this limit.")
+
     def as_dict(self) -> dict[str, Any]:
         return {"name": self.name, "home": self.home.value, "path": self.path, "default": self.default, "unit": self.unit,
-                "direction": self.direction.value, "meaning": self.meaning}
+                "direction": self.direction.value, "meaning": self.meaning, "preflight_cost": self.preflight_cost}
+
+
+_COSTS = {
+    "max_emitter_samples": "Five Sobol coordinates (40 bytes) per ray before conversion to position, direction and polarization.",
+    "max_density_lines": "One wavelength and weight per bin. A convergence check also integrates twice as many bins.",
+    "max_density_rows": "Two values per row and up to one pass through the rows per bin edge.",
+    "max_source_grid_samples": "Rows times columns values per plane, 8 bytes each as a float64 array. A field has two planes.",
+    "max_speckle_grid_samples": "Each screen adds a margin of three correlation lengths on each side before convolution.",
+    "max_speckle_realizations": "One generated phase screen per realization over the extended grid.",
+    "power_epsilon_W": "Lowering the floor may extend each path to max_interactions_per_path.",
+    "negligible_power_fraction": "Lowering the fraction can increase branching up to max_paths and max_trace_steps.",
+    "aperture_quad_sector_nodes": "For N nodes, quadratic rule construction, 8 N bytes per float array and N samples per sector.",
+    "nonlinear_quadrature_rel_tol": "Tighter agreement can require more integration nodes for each focused overlap.",
+    "interference_wavelength_tol_nm": "Wider matching admits more pairs, up to max_interference_pairs per observation.",
+    "max_paths": "One packet per active path, up to max_trace_steps total steps.",
+    "max_trace_steps": "Each step intersects candidate surfaces with the path's rays.",
+    "max_interactions_per_path": "One physical interaction per step at most, shared run limit max_trace_steps.",
+    "max_interference_pairs": "Up to N pair calculations per plane for a budget of N.",
+    "max_return_analysis_work": "One unit per cone test, 1000 per reflecting pair, plus solid-fold tests.",
+    "pupil_ring_count": "9 + pupil_ring_count times pupil_points_per_ring rays per beam.",
+    "pupil_points_per_ring": "9 + pupil_ring_count times pupil_points_per_ring rays per beam.",
+    "max_scatter_origins": "One scatter sample sequence per admitted origin within the trace step limit.",
+    "max_mesh_patches": "One intersection per candidate patch per ray.",
+    "max_lower_boxes": "Four children per refined cell, each charged for its stretches against max_path_boxes.",
+    "max_region_boxes": "One test per cell and longitudinal interval, shared with max_path_boxes.",
+    "max_path_boxes": "At most N cell and interval tests per traced path for a budget of N.",
+    "max_deeper_passes": "Up to N additional probe traces, each with its own path and step limits.",
+}
 
 
 _R, _L, _W, _A = (SettingDirection.RAISE_ACCEPTS_MORE, SettingDirection.LOWER_ACCEPTS_MORE, SettingDirection.WORK_LIMIT,
@@ -88,6 +121,16 @@ _TABLE: dict[str, tuple[str, SettingDirection, str]] = {
     "pupil_points_per_ring": ("1", _A, "points on each pupil ring"),
     "max_scatter_origins": ("1", _W, "scattering origins whose scattered light is traced as rays, the strongest first"),
     "max_mesh_patches": ("1", _W, "traced planar patches one faceted surface may have"),
+    "max_lower_boxes": ("1", _W, "boxes across the whole leg for one refinement of a possible surface crossing"),
+    "max_region_boxes": ("1", _W, "boxes examined in a sag surface region before using a coarser bound"),
+    "max_path_boxes": ("1", _W, "boxes examined over all surface crossing bounds on one beam path"),
+    "max_deeper_passes": ("1", _W, "extra probe passes to decide a power rating limited by faint light"),
+    "max_emitter_samples": ("1", _W, "sampled rays per emitter spectral line"),
+    "max_density_lines": ("1", _W, "quadrature lines per continuous spectrum"),
+    "max_density_rows": ("1", _W, "input rows per tabulated spectral density"),
+    "max_source_grid_samples": ("1", _W, "points per axis of a sampled intensity or field grid"),
+    "max_speckle_grid_samples": ("1", _W, "points per axis of a generated speckle field"),
+    "max_speckle_realizations": ("1", _W, "realizations per speckle source"),
     # ---- numerical_settings ---------------------------------------------------------------------------------------
     "power_epsilon_W": ("W", _L, "absolute power at or below which a path ends"),
     "negligible_power_fraction": ("1", _R, "share of a source line's power below which light is not followed, probed or listed"),
@@ -116,7 +159,7 @@ _TABLE: dict[str, tuple[str, SettingDirection, str]] = {
     "rating_polarization_fraction_tol": ("1", _R, "share of a beam's power outside a rating's polarization that still matches"),
     "rating_unlocated_light_share": ("1", _R, "share of a surface's light that unlocated light may carry for a rating condition to be verified"),
     "design_point_wavelength_rel": ("1", _R, "relative distance from a single design wavelength within which published values are used"),
-    "design_point_retarder_wavelength_rel": ("1", _R, "the same for a multi-order retarder"),
+    "design_point_retarder_wavelength_rel": ("1", _R, "relative distance from a multi-order retarder design wavelength within which published values are used"),
     "design_point_angle_metallic_reflector_deg": ("deg", _R, "distance from a metallic reflector's single design angle within which its values are used"),
     "design_point_angle_dielectric_high_reflector_deg": ("deg", _R, "distance from a dielectric high reflector's single design angle within which its values are used"),
     "design_point_angle_anti_reflection_deg": ("deg", _R, "distance from an anti-reflection coating's single design angle within which its values are used"),

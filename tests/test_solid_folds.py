@@ -21,7 +21,7 @@ from os_optics import builders as B
 from os_optics.contracts import ProjectSnapshot
 from os_optics.local.lowering import lower_project
 from os_optics.validation import resonance as R
-from os_optics.validation.solid_folds import solid_folds
+from os_optics.validation.solid_folds import _loop, solid_folds
 
 LAMBDA = 633.0
 
@@ -216,6 +216,22 @@ def test_the_certified_closed_walks_hold_every_traced_internal_walk(kind, tilt):
         assert sampled.get(sid, 0.0) <= bound * (1.0 + 1e-9) + 1e-15, (sid, sampled.get(sid), bound)
 
 
+@pytest.mark.parametrize("power", (1, 2))
+def test_closed_walk_sum_allows_switching_partners_and_loops_on_multiple_faces(power):
+    """From A a return through B or C weighs 1/4 in amplitude. At each return both choices are available again.
+    On an open path either or both faces may carry a return, in either order."""
+    steps = [[(1, 0.5, 0.25), (2, 0.5, 0.25)], [(0, 0.5, 0.25)], [(0, 0.5, 0.25)]]
+    exact = 1.0 / (1.0 - 2 * 0.25**power)
+    series = _loop(steps, [0, 1, 2], 0, power)
+    assert exact <= series <= exact * (1.0 + 1e-7)
+    # Two surfaces with identical return sums. Each open path of length two includes the product term.
+    sums = tuple(_loop(steps, [0, 1, 2], 0, order) for order in (1, 2))
+    gains = R.ReturnGains(LAMBDA, reflecting=((0.5, 1), (0.5, 1)), loops=(sums, sums))
+    weight = 0.5**power
+    expected = 2 * weight * (exact - 1) + 2 * weight**2 * (exact**2 - 1)
+    assert expected <= gains._looped(power) <= expected * (1.0 + 1e-7)
+
+
 def test_the_penta_prisms_fold_is_its_analytic_round_trip():
     """Entrance face, both mirrors, exit face, both mirrors back: r_in r_out r_m^4 (0.0707^2 x 0.995^4 = 0.0049005)."""
     scene, library, (fold,), gains = _analysis(_solid("penta"))
@@ -230,14 +246,14 @@ def test_the_penta_prisms_fold_is_its_analytic_round_trip():
 
 def test_a_cube_splitters_internal_fold_raises_its_faces_bounds_a_little():
     """The catalog cubes: the fold (S1, diagonal, S4, diagonal, S1: 0.0025 in amplitude) and the parallel faces' returns;
-    the alternations with a paired face are left to the pairs."""
+    the sum includes alternations even when the pair calculation counts some of them separately."""
     _, _, (fold,), gains = _analysis(_solid("cube"))
     loop = dict(zip(fold.surfaces, fold.loop))
     assert 0.0075 <= loop["P/S1"] - 1.0 <= 0.0077
     plain = R.ReturnGains(gains.wavelength_nm, gains.by_surface, gains.pairs, gains.reflectors, gains.reflectance, gains.legs,
                           gains.once, gains.per_leg, gains.reflecting)
     for sid in ("P/S1", "P/S3", "P/S5"):
-        assert plain.crossing_field(sid) < gains.crossing_field(sid) <= 1.01 * plain.crossing_field(sid)
+        assert 1.0572 < gains.crossing_field(sid) / plain.crossing_field(sid) < 1.0573
         assert plain.crossings(sid) <= gains.crossings(sid) <= 1.01 * plain.crossings(sid)
 
 
@@ -291,13 +307,21 @@ def _windows_and_lenses():
     return ProjectSnapshot(components=(laser, *windows, *lenses)), 1064.0
 
 
-def test_a_scene_without_a_fold_solid_keeps_its_factors_bit_for_bit():
-    """Windows, coated lenses and a dove prism (each face met once between returns of one pair): no solid is analysed, no
-    loop is added."""
-    for project, lam in (_windows_and_lenses(), (_solid("dove"), LAMBDA)):
-        scene, library = _scene(project)
-        gains = R.return_gains(scene, library, [lam])[lam]
-        assert gains.loops == () and gains.solid_folds == ()
+def test_windows_and_lenses_keep_their_pair_counts():
+    project, lam = _windows_and_lenses()
+    scene, library = _scene(project)
+    gains = R.return_gains(scene, library, [lam])[lam]
+    assert gains.loops == () and gains.solid_folds == ()
+
+
+def test_a_dove_prism_counts_returns_even_without_a_cycle_through_three_faces():
+    """The same face may be visited again from a different direction, including by total internal reflection."""
+    scene, library, (fold,), gains = _analysis(_solid("dove"))
+    assert not fold.fold and fold.total_reflection
+    assert fold.bounded and gains.loops and max(fold.loop) > 1.2
+    sampled = _sampled_returns(scene, library)
+    for sid, bound in zip(fold.surfaces, fold.loop):
+        assert sampled.get(sid, 0.0) <= bound - 1 + 1e-8
 
 
 def test_an_unbounded_fold_is_a_closed_return_without_a_series():
@@ -309,7 +333,7 @@ def test_an_unbounded_fold_is_a_closed_return_without_a_series():
     scene, library = _scene(project)
     original = F._loop
     try:
-        F._loop = lambda *args, **kwargs: (math.inf, math.inf)  # (as a lossless return gives)
+        F._loop = lambda *args, **kwargs: math.inf  # (as a lossless return gives)
         gains = R.return_gains(scene, library, [LAMBDA])[LAMBDA]
     finally:
         F._loop = original
@@ -344,7 +368,7 @@ def test_a_fold_solid_under_the_three_way_closed_return_screen():
     need = bounded.work.steps
     original = F._loop
     try:
-        F._loop = lambda *args, **kwargs: (math.inf, math.inf)  # (as a lossless return gives)
+        F._loop = lambda *args, **kwargs: math.inf  # (as a lossless return gives)
         unbounded = R.ReturnAnalysis(scene, library, [LAMBDA])
         held = unbounded[LAMBDA]
         # (one unit short of what this analysis needs: its fold analysis, which the work limit counts, does less here)

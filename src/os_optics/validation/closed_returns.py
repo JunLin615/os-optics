@@ -25,10 +25,10 @@ internal folds (a prism's or a cube's, total internal reflection there included)
 ``validation/solid_folds.py``: their certified closed walks add to the open paths' count (``ReturnGains.loops``), and a fold
 solid without a certified sum joins this screen's cycles with no series (``resonance._gains_at``: the screen's answer is
 then ``POTENTIAL_RETURN``, never ``COMPLETED_NO_RETURN``; a screen that reached its work limit stays ``INCOMPLETE``). A
-plane-faced solid that analysis does not take (two or more media, a crystal, faces that bound no one convex body) whose faces
-may close a fold joins the cycles the same way (``solid_folds._classified``); a row of planes keeps the pair and open-path
-bounds (for tilted planes, that they hold its closed walks through three or more planes is not shown: issue #420). Light
-total internal reflection holds in a lens body is ``validation/lens_bodies.py``'s. This
+solid of several media with nonparallel plane faces that analysis cannot handle joins the cycles the same way
+(``solid_folds._classified``), including tilted stacks and prisms with a curved face. A wedge can also return light by
+total internal reflection, so its two faces join the cycles if its cone analysis cannot rule that out. Light
+held by total internal reflection in a lens body is screened by ``validation/lens_bodies.py``. This
 is not a general refractive trapping solver.
 
 Curved refracting surfaces. ``curved_returns`` searches the closed trails through a curved refracting surface -- two coated

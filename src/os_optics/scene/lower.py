@@ -11,6 +11,7 @@ import numpy as np
 from numpy.typing import NDArray
 
 from ..config import NumericalConfig
+from ..source_limits import source_budget_problem
 from ..contracts import optics as co
 from ..contracts.optics import JONES_PASSIVITY_TOL
 from ..contracts.components import EngineeringComponentSnapshot, ExtendedEmitter, SourceSpec
@@ -764,6 +765,9 @@ def _lower_sag(owner: str, surf: co.SagSurface, pose: Pose, cfg: NumericalConfig
 
 def _lower_source(owner: str, pose: Pose, spec: SourceSpec, cfg: NumericalConfig, library: MaterialLibrary) -> SourceG:
     loc = f"component:{owner}/source:{spec.source_id}"
+    problem = source_budget_problem(spec, cfg)
+    if problem is not None:
+        raise EngineInputError(ErrorCode.INVALID_INPUT, problem, location=loc)
     sp = pose.compose(_lower_pose(spec.local_pose, cfg, loc))
     library.evaluator(spec.medium, location=loc)
     if spec.spectrum:
@@ -863,6 +867,9 @@ def _lower_pattern(spec: ExtendedEmitter, cfg: NumericalConfig, library: Materia
 
 def _lower_emitter(owner: str, pose: Pose, spec: ExtendedEmitter, cfg: NumericalConfig, library: MaterialLibrary) -> EmitterG:
     loc = f"component:{owner}/source:{spec.source_id}"
+    problem = source_budget_problem(spec, cfg)
+    if problem is not None:
+        raise EngineInputError(ErrorCode.INVALID_INPUT, problem, location=loc)
     sp = pose.compose(_lower_pose(spec.local_pose, cfg, loc))
     library.evaluator(spec.medium, location=loc)
     total = correctly_rounded_sum(line.weight for line in spec.spectrum)

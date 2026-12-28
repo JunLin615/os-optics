@@ -179,3 +179,9 @@ Si 估算与报告精度相符。Ge 预算需要远高于参考样品的衰减�
 或在允许指定坐标系时将 `frame.origin` 设为 `MODEL_ORIGIN`。例如，`plane_z_mm: 2` 表示薄透镜
 位于局部 +Z 方向 2 mm 处。项目检查若扩大声明的外形以容纳光学元件，会报告 `DESIGN_GEOMETRY_EXTENDED`。
 请对照 `details.stated` 和 `details.used`。
+
+## 复制组合棱镜
+
+对于由多个实体组成的目录棱镜，`os-optics project model-from-catalog SKU` 返回 `optical_models`。
+将完整列表、所用材料和镀膜加入项目，在组件中指定第一个模型。其余模型分别描述各实体及其光轴。
+Python 接口为 `os_optics.local.declared_models`。

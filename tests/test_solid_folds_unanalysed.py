@@ -188,6 +188,16 @@ def test_a_glan_prism_whose_bodies_may_fold_has_no_bound():
     assert (fold.owner_id, fold.uncertified) == ("X", "SEVERAL_BODY_MEDIA") and gains.closed_return_screen == "POTENTIAL_RETURN"
 
 
+def test_a_curved_face_cannot_hide_the_prisms_plane_returns():
+    prism = _extruded(TRIANGLE, lambda _: "GLASS")
+    cap = _doublet().surfaces[0]
+    mixed = prism.model_copy(update={"surfaces": (*prism.surfaces, cap)})
+    gains = _gains(ProjectSnapshot(components=(FEED, mixed), materials=(GLASS,)))
+    (fold,) = gains.solid_folds
+    assert fold.uncertified == "CURVED_FACE" and gains.closed_return_screen == "POTENTIAL_RETURN"
+    assert all(gains.crossing_field(sid) == math.inf for sid in fold.surfaces)
+
+
 def test_a_body_of_unknown_index_has_no_bound():
     """A prism whose glass has no index at the wavelength (its data end at 700 nm) gives the analysis no body index: a closed
     return with ``BODY_INDEX_UNKNOWN``. Before, it was passed over and its faces kept the counts that leave its folds out."""

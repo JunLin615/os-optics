@@ -236,7 +236,7 @@ def _sequence_section(geom: OpticBodyGeometryV1, axis: str, tolerance: float) ->
                       "polygon": polygon, "centre_thickness_mm": _r(geom.surfaces[k + 1].vertex_z_mm - geom.surfaces[k].vertex_z_mm),  # type: ignore[operator]
                       "edge_thickness_mm": [_r(thickness[0]), _r(thickness[-1])] if thickness else None})
     out: dict[str, Any] = {"surfaces": surfaces, "media": media, "outline_mm": [_r(-e), _r(e)]}
-    if len(geom.surfaces) == 1:  # the unmodelled substrate (as the 3D view draws it): to the far face of the design body
+    if len(geom.surfaces) == 1 and not geom.surfaces[0].substrate_free:
         from .optic_mesh import _design_extent_z
 
         z_lo, z_hi = _design_extent_z(geom)

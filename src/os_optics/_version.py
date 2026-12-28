@@ -324,7 +324,8 @@ MANIFEST_VERSION = "1.0.0"
 # (negligible_power_fraction), the power-rating match windows (rating_*), the tolerances of published design points
 # (design_point_*) and the scatter-origin and mesh-patch budgets (max_scatter_origins, max_mesh_patches) -- every default
 # today's value; a Project sets them through numerical_settings and compute_budget.
-NUMERICAL_CONFIG_VERSION = "1.7.0"
+# 1.8.0 records the source sampling, surface crossing and deeper exposure probe budgets.
+NUMERICAL_CONFIG_VERSION = "1.8.0"
 
 # Physics model versions recorded in every ValidationManifest.
 MODEL_VERSIONS: dict[str, str] = {

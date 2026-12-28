@@ -328,7 +328,7 @@ from .compile import (
     engine_material_id,
     paraxial_matrix,
 )
-from .declared import declared_copy
+from .declared import declared_copy, declared_models
 from .errors import LocalRunError, LocalRunErrorCode, LocalRunProblem
 from .example import (
     EXAMPLE_KINDS,
@@ -469,7 +469,7 @@ __all__ = [
     "cavity_analysis",
     "compile_element",
     "compile_model",
-    "declared_copy",
+    "declared_copy", "declared_models",
     "declared_design_geometry",
     "declared_frame",
     "detect_runtime_kind",

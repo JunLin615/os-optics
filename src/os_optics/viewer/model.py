@@ -21,7 +21,7 @@ from typing import Any
 import numpy as np
 
 from .outline import outline_groups
-from .palette import BEAM_STYLES, IDENTITY_MATERIALS, class_table
+from .palette import BEAM_STYLES, FINDING_OUTLINE_RGB, IDENTITY_MATERIALS, class_table
 from .shading import OPTICAL_VIEW, beam_needs_casing, shading_document
 
 ASSEMBLY_VIEW = "EXPERIMENTAL_LAB_ASSEMBLY"
@@ -464,10 +464,12 @@ def _bounds_doc(lo: np.ndarray, hi: np.ndarray) -> dict[str, list[float]]:
 
 
 def _outlines_doc(part: ViewPart) -> list[dict[str, Any]]:
-    """The see-through surfaces' outlines: end points and side normals of each edge (float32) and whether it is always drawn."""
+    """Edges and side normals for highlighted parts or see-through surfaces."""
 
     return [{**({"surface": o.surface_id} if o.surface_id else {}), "points": _b64(o.points, "<f4"), "sides": _b64(o.sides, "<f4"),
-             "feature": _b64(o.feature, "u1"), "faint": o.faint} for o in outline_groups(part, merge_surfaces=True) if o.see_through and o.studio_lit]
+             "feature": _b64(o.feature, "u1"), "faint": o.faint}
+            for o in outline_groups(part, merge_surfaces=not part.facts.get("highlighted"))
+            if part.facts.get("highlighted") or (o.see_through and o.studio_lit)]
 
 
 def view_document(scene: ViewerScene, *, include_preview: bool = False) -> dict[str, Any]:
@@ -498,7 +500,8 @@ def view_document(scene: ViewerScene, *, include_preview: bool = False) -> dict[
                         "finish": {"studio_lit": m.studio_lit, "metallic": m.metallic, "roughness": m.roughness, "transmission": m.transmission,
                                    "ior": m.ior, "thickness_mm": m.thickness_mm, "tint": m.tint}} for m in p.meshes],
             **({"surfaces": [dict(f) for f in p.surfaces]} if p.surfaces else {}),
-            **({"outlines": _outlines_doc(p)} if scene.view_kind == OPTICAL_VIEW else {}),
+            **({"outlines": _outlines_doc(p)} if scene.view_kind == OPTICAL_VIEW or p.facts.get("highlighted") else {}),
+            **({"finding_outline": list(FINDING_OUTLINE_RGB)} if p.facts.get("highlighted") else {}),
         } for p in scene.parts],
         "beams": [{
             "id": b.beam_id, "rgb": list(b.rgb), "wavelength_nm": b.wavelength_nm, "facts": b.facts,

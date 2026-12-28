@@ -335,26 +335,26 @@ class Transmission:
         footprint, across, varies = None, "", False
         if pk.gstate.valid and not pk.chief_obstructed:
             footprint = att.footprint_points(h.point[0], pk.d[0], pk.gstate.bx, pk.gstate.by, pk.gstate.radius("x"), pk.gstate.radius("y"))
-            across = "the beam's 1/e^2 footprint"
+            across = "GAUSSIAN"
         else:  # no Gaussian footprint (invalid upstream, or an annulus): the live pupil rays sample the beam
             rays = np.flatnonzero(pk.alive[pk.pupil_slice()]) + 1
             rays = rays[np.isfinite(h.point[rays]).all(axis=1)]
             if rays.size:
                 footprint = h.point[rays]
-                across = "the beam's live pupil rays (it has no valid Gaussian state)"
+                across = "PUPIL_RAYS"
         if footprint is not None and att.kind != "fixed":
             od_min, od_max, defined = att.footprint_density_range(footprint)
             delta = od_max - od_min
             if not defined or delta > ND_FOOTPRINT_OD_TOLERANCE:
-                text = (f"the optical density varies by {delta:.3g} across {across} (tolerance "
-                        f"{ND_FOOTPRINT_OD_TOLERANCE:g}){'' if defined else ', part of which is uncoated without a stated transmittance'}: "
-                        "the chief-ray transmittance no longer represents the beam, so its power is out of model scope from here on")
+                text = (f"Optical density varies by {delta:.3g} across the beam, so the chief ray cannot establish its power."
+                        if defined else "Part of the beam meets an uncoated region with no stated transmittance, leaving the beam power unknown.")
+                facts = dict(od_min=od_min, od_max=od_max, od_variation=delta, od_variation_tolerance=ND_FOOTPRINT_OD_TOLERANCE,
+                             footprint_basis=across, density_defined=defined,
+                             transmission_error_estimate=transmission_error_estimate(delta) if defined else None)
                 self.accounting.issue(make_issue(ErrorCode.ND_DENSITY_VARIES_ACROSS_BEAM, Status.OUT_OF_MODEL_SCOPE, text,
-                                       location=f"surface:{surf.surface_id}", path_id=pk.path_id, od_min=od_min, od_max=od_max,
-                                       od_variation=delta, od_variation_tolerance=ND_FOOTPRINT_OD_TOLERANCE,
-                                       transmission_error_estimate=transmission_error_estimate(delta) if defined else None))
+                                                 location=f"surface:{surf.surface_id}", path_id=pk.path_id, **facts))
                 if pk.gstate.valid:
-                    pk.gstate = pk.gstate.invalidated(ErrorCode.ND_DENSITY_VARIES_ACROSS_BEAM, text)
+                    pk.gstate = pk.gstate.invalidated(ErrorCode.ND_DENSITY_VARIES_ACROSS_BEAM, text, **facts)
                     self.accounting.gaussian_reported.add((pk.path_id, ErrorCode.ND_DENSITY_VARIES_ACROSS_BEAM.value))  # reported here, once
                 varies = True
         uncoated = ~np.isfinite(t_rays)

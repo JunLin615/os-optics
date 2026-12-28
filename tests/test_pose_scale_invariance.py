@@ -557,7 +557,7 @@ def test_a_design_turned_about_a_general_axis_near_normal_and_grazing_incidence_
 
 
 #: The work of the fold prism's return screen at unit quaternions in the reference's unit-index medium.
-PRISM_FOLD_GENERAL_RETURN_WORK = 558992
+PRISM_FOLD_GENERAL_RETURN_WORK = 574850
 
 
 def _return_analysis(result: dict) -> tuple[dict, str, list[str]]:
@@ -569,7 +569,7 @@ def _return_analysis(result: dict) -> tuple[dict, str, list[str]]:
 
 @pytest.mark.parametrize("s", SCALES)
 def test_the_return_analysis_of_a_design_turned_about_a_general_axis_does_the_unit_runs_work(s):
-    """The fold prism design turned about a general axis: the iterations of the solid folds' first-return sums stop at a
+    """The fold prism design turned about a general axis: the iterations of the solid folds' closed-walk sums stop at a
     stated relative resolution (``CERTIFY_RESOLUTION``), not at the bit where their sums repeat, so the return analysis's
     work count (562346 / 562395 / 562496 when they stopped at that bit), its solid-fold work and its termination are the
     unit run's under a scaled pose; a budget just below that work stops every run the same way."""
