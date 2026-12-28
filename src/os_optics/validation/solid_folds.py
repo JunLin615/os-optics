@@ -14,19 +14,11 @@ aperture -- a mesh solid's planar patch -- by its corners, exactly; any other by
 
 Solids it does not take. A plane-faced element of two or more media outside that (two or more body media -- a cemented
 compound prism, a Glan prism's two bodies --, a crystal body, faces that bound no one convex body -- an L, U or chevron, two plates in one element --, a
-body side no face middle decides, a body index not known, a source inside, a grating face) whose planes may close a walk through three or more of them (``_may_fold``: three or more planes that
-do not stand in a row) has no certified sum: a ``SolidFold`` of no bound whose ``uncertified`` says why
-(``SEVERAL_BODY_MEDIA``, ``CRYSTAL_BODY``, ``NOT_ONE_CONVEX_BODY``, ``BODY_SIDE_UNDETERMINED``, ``BODY_INDEX_UNKNOWN``, ``SOURCE_INSIDE_BODY``,
-``GRATING_FACE``), a closed return like a fold solid without a certificate. The open paths and the pairs count no such walk,
-the closed-return screen searches none inside one element (``validation/closed_returns.py``), and nothing here bounds it: no
-path is shown to exceed the counts there, but no bound may rest on a walk nothing counts. Every other plane-faced element keeps
-the pair and open-path treatment unchanged: one of two faces (a waveplate, a crystal plate: its walks alternate, the pairs'
-returns) and a row of planes (``_row``: in an order in which each plane has every plane before it on one side and every plane
-after it on the other -- a cemented stack, a Wollaston or a Rochon prism; light a plane reflects stays on the side it came
-from, so between two reflections it crosses the planes between them and its reflections run along the row as in a stack of
-plates, which the open paths and the pairs count: for parallel planes the closed-return screen's all-orders series; for
-tilted planes in a row, that those counts hold every closed walk through three or more of its planes -- back, cement, back,
-front, back -- is not shown, issue #420). An element with a curved face is not a solid here: the closed-return screen
+body side no face middle decides, a body index not known, a source inside, a grating face) has no certified sum if its
+planes can fold light or stand at different angles. The pair screen excludes total internal reflection and cannot count
+a wedge's repeated lossless bounces. Even in a row of three planes, the back face can return light via the middle face,
+then via the front face, in either order. Only parallel planes can use the stack's conserved momentum and all-orders
+series. A tilted row outside the homogeneous analysis gives a closed return without a series. An element with a curved face is not a solid here: the closed-return screen
 searches the trails through its curved faces (``closed_returns.curved_returns``) and ``validation/lens_bodies.py`` the light its
 lens bodies hold; walks among its plane faces alone are searched by neither (a prism with one curved face).
 
@@ -38,7 +30,7 @@ cone ``asin(n_out / n_in)`` about the inward normal, which every refracted direc
 the image of an entering cone under a sequence of face reflections: the cones of a solid are generated from the entering
 cones by the faces' mirror images (a cone keeps its half angle under a plane's reflection), merged where one holds another
 or their axes agree within ``MERGE_RAD`` (the merged cone holds both), at most ``CONE_LIMIT`` of them, widened at most ``WIDEN_LIMIT`` times; a solid whose cones
-do not close within that limit is not bounded here (a fold solid: no bound; a solid of two faces: unchanged).
+do not close within that limit is not bounded here (parallel two-face plates keep their pair treatment).
 
 Steps. A state is (cone, the face the light last left -- reflected by it or entered through it --, the part of that face's
 aperture it can leave from: a box on the face's grid, the whole aperture for light that enters). Light in a state meets
@@ -82,8 +74,9 @@ with ``b + W y <= y`` checked row by row in the computed values (with a rounding
 ``sum_k W^k b`` (``_certified``).
 
 Which solids. A solid whose steps close a walk through three or more faces (a fold) has its ``G``; any other (a window, a
-plate, a wedge, a dove prism: light that meets each face once between the returns of one pair) keeps the pair and
-open-path treatment unchanged. A fold solid whose returns have no certificate (a lossless or nearly lossless return, a cone
+plate, a dove prism: light that meets each face once between the returns of one pair) keeps the pair and
+open-path treatment unchanged except where a wedge's steps reach a critical angle. Such a wedge has no certified
+pair sum. A tilted row of three or more planes needs its own sum even where there is no three-face fold. A fold solid whose returns have no certificate (a lossless or nearly lossless return, a cone
 set that does not close) gives no bound: its faces are a closed return without a series
 (``ReturnGains.closed_cycles``), and no surface the left-out light reaches has an exposure upper bound. Once the steps found
 close a walk of lossless steps (weight 1: total internal reflection, an uncoated mirror) and a fold, no sum is certified
@@ -227,7 +220,7 @@ def _spender(counter: WorkCounter | None) -> Spend:
 
 def solid_folds(sc: _Scene, paired: frozenset[frozenset[str]] = frozenset()) -> tuple[SolidFold, ...]:
     """The internal returns of every plane-faced solid of the scene that has a fold (module docstring), in the order of its
-    first surface, and of every plane-faced solid this analysis does not take whose faces may close a fold (no certified sum:
+    first surface, and of every plane-faced solid this analysis does not take with nonparallel faces (no certified sum:
     module docstring, "Solids it does not take"). ``paired``: the pairs of surface ids whose returns the pair bounds count (finite). Its work counts against
     ``sc.work`` (``OutOfReturnWork`` at the limit)."""
     found = []
@@ -253,66 +246,22 @@ BODY_SIDE_UNDETERMINED = "BODY_SIDE_UNDETERMINED"
 BODY_INDEX_UNKNOWN = "BODY_INDEX_UNKNOWN"
 SOURCE_INSIDE_BODY = "SOURCE_INSIDE_BODY"
 GRATING_FACE = "GRATING_FACE"
+UNBOUNDED_APERTURE = "UNBOUNDED_APERTURE"
 
 
-def _may_fold(sc: _Scene, members: list[int]) -> bool:
-    """Whether the planes ``members`` of one element may close a walk through three or more of them: three or more planes that
-    do not stand in a row (``_row``)."""
-    return len(members) >= 3 and not _row(sc, members)
-
-
-def _row(sc: _Scene, members: list[int]) -> bool:
-    """Whether the planes ``members`` stand in a row: in an order in which each one's plane has every plane before it on one
-    side and every one after it on the other (each aperture whole, by its corners or its extent, within ``CONVEX_TOL``; a
-    window, a cemented stack, a Wollaston prism). Light a plane reflects stays on the side it came from, so between two
-    reflections it crosses the planes between them, and its reflections run along the row as in a stack of plates: the open
-    paths' and the pairs' count of a row (``validation/resonance.py``); for tilted planes that this holds every closed walk
-through three or more of them is not shown (issue #420)."""
-    from .resonance import _dot, _extent
-
-    side: dict[tuple[int, int], int] = {}
-    for a in members:
-        fa = sc.faces[a]
-        base = _dot(fa.centre, fa.axis)
-        size = CONVEX_TOL * (1.0 + abs(base) + fa.radius)
-        for b in members:
-            if b == a:
-                continue
-            corners = _corners(sc, b)
-            if corners is None:
-                low, high = _extent(sc.faces[b], fa.axis)
-            else:
-                along = [_dot(c, fa.axis) for c in corners]
-                low, high = min(along), max(along)
-            if low >= base - size:
-                side[a, b] = 1
-            elif high <= base + size:
-                side[a, b] = -1
-            else:
-                return False  # (b's aperture reaches across a's plane)
-    # (an end has every other plane on one side; each plane's place is the number of planes on that end's side of it)
-    ends = [a for a in members if len({side[a, b] for b in members if b != a}) == 1]
-    if not ends:
-        return False
-    end = ends[0]
-    place = {a: (0 if a == end else sum(1 for b in members if b != a and side[a, b] == side[a, end])) for a in members}
-    order = sorted(members, key=lambda a: place[a])
-    for k, a in enumerate(order):
-        before, after = order[:k], order[k + 1:]
-        if len({side[a, b] for b in before}) > 1 or len({side[a, b] for b in after}) > 1:
-            return False
-        if before and after and side[a, before[0]] == side[a, after[0]]:
-            return False
-    return True
+def _tilted(sc: _Scene, members: list[int]) -> bool:
+    """A common normal is needed for the stack's conserved momentum. A dot product near one can lose a small tilt."""
+    axis = sc.faces[members[0]].axis
+    opposite = tuple(-x for x in axis)
+    return any(sc.faces[i].axis not in (axis, opposite) for i in members[1:])
 
 
 def _refusal(sc: _Scene, owner: str, members: list[int], media: set[str],
              refused: list[tuple[_Solid, str]]) -> Callable[[str], None]:
-    """What notes the element ``owner`` as not taken, with why: where it holds two or more media and its surfaces may
-    close a fold (``_may_fold``) -- a solid whose folds this analysis does not bound --, else nothing."""
+    """What notes the element ``owner`` as not taken, with why: where it holds two or more media and its planes lack a common normal."""
 
     def refuse(why: str) -> None:
-        if len(media) >= 2 and _may_fold(sc, members):
+        if len(media) >= 2 and _tilted(sc, members):
             refused.append((_Solid(owner, members, {}, math.nan), why))
 
     return refuse
@@ -325,7 +274,7 @@ def _solids(sc: _Scene) -> list[_Solid]:
 
 def _classified(sc: _Scene) -> tuple[list[_Solid], list[tuple[_Solid, str]]]:
     """The plane-faced solids this analysis takes (module docstring, "The solid"), and the plane-faced elements it does not take
-    whose faces may close a fold (``_may_fold``), each with why (module docstring, "Solids it does not take")."""
+    with nonparallel faces, each with why (module docstring, "Solids it does not take")."""
     from .resonance import NEGATIVE, POSITIVE, REFLECTING, _dot, _extent, _side_resolution
 
     def _inside(at: float, base: float, side: int) -> bool:
@@ -339,11 +288,14 @@ def _classified(sc: _Scene) -> tuple[list[_Solid], list[tuple[_Solid, str]]]:
     refused: list[tuple[_Solid, str]] = []
     for (owner, _mesh), indices in by_owner.items():
         members = [i for i in indices if sc.kinds[i] in REFLECTING]
-        if len(members) < 2 or any(not math.isfinite(sc.faces[i].radius) for i in members):
+        if len(members) < 2:
             continue
         media = {m for i in members for m in (sc.surfaces[i].medium_pos, sc.surfaces[i].medium_neg)}
         refuse = _refusal(sc, owner, members, media, refused)
         if any(sc.surfaces[i].geometry != "plane" for i in members):
+            continue
+        if any(not math.isfinite(sc.faces[i].radius) for i in members):
+            refuse(UNBOUNDED_APERTURE)
             continue
         if any(sc.kinds[i] == "diffraction_grating" for i in members):
             refuse(GRATING_FACE)
@@ -829,6 +781,8 @@ def _analyse(sc: _Scene, solid: _Solid, paired: frozenset[frozenset[str]] = froz
     from .resonance import _HALF_PI, _PI, _cos_sin, _dot, _reflected
 
     members = solid.members
+    wedge = len(members) == 2 and _tilted(sc, members)
+    needs_sum = len(members) >= 3 or wedge
     spend = _spender(sc.work)
     cones = _Cones(spend)
     starts: list[tuple[int, int]] = []  # (cone, face)
@@ -944,19 +898,21 @@ def _analyse(sc: _Scene, solid: _Solid, paired: frozenset[frozenset[str]] = froz
                 if len(cones.axes) > before or seen_half.get(j) != cones.core[j]:
                     queue.append(j)
         if cones.full:
-            return _unbounded(sc, solid, len(cones.axes), CONES_NOT_CLOSED) if len(members) >= 3 else None
+            return _unbounded(sc, solid, len(cones.axes), CONES_NOT_CLOSED) if needs_sum else None
         settled = (len(cones.axes), tuple(cones.core))
         found = _steps(sc, solid, cones, starts, step_angles, planes)
         if found is None or found is HELD:
             why = HELD_LOSSLESS_STATE_WALK if found is HELD else CONES_NOT_CLOSED
-            return _unbounded(sc, solid, len(cones.axes), why) if len(members) >= 3 else None
+            return _unbounded(sc, solid, len(cones.axes), why) if needs_sum else None
         if (len(cones.axes), tuple(cones.core)) == settled:
             break
     else:
-        return _unbounded(sc, solid, len(cones.axes), ROUNDS_NOT_SETTLED) if len(members) >= 3 else None
+        return _unbounded(sc, solid, len(cones.axes), ROUNDS_NOT_SETTLED) if needs_sum else None
     states, out, step_bound, reaches_critical, refusals = found
     surface_of = [s for _, s in states]
     fold = _closes_through_three(out, surface_of)
+    if not fold and wedge and reaches_critical:
+        return _unbounded(sc, solid, len(cones.axes), WEDGE_CRITICAL_ANGLE)
     if not fold:
         return None  # (a solid whose light meets each face once between returns of one pair: the pairs count it)
     loop, loop_power, alternation, alternation_power = [], [], [], []
@@ -1112,6 +1068,7 @@ def _heads_out(sc: _Scene, solid: _Solid, cones: _Cones, k: int, t: int) -> bool
 HELD = "held"
 
 #: Why a solid's returns have no certified sum (``SolidFold.uncertified``).
+WEDGE_CRITICAL_ANGLE = "WEDGE_CRITICAL_ANGLE"
 HELD_LOSSLESS_STATE_WALK = "HELD_LOSSLESS_STATE_WALK"
 CONES_NOT_CLOSED = "CONES_NOT_CLOSED"
 ROUNDS_NOT_SETTLED = "ROUNDS_NOT_SETTLED"

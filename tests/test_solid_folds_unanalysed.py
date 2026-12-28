@@ -3,8 +3,8 @@
 The open paths' and the pairs' counts leave out every walk that closes through three or more faces of one solid, and the fold
 analysis (``validation/solid_folds.py``) bounds those walks only in a convex plane-faced solid of one isotropic glass. A
 plane-faced solid of two glasses or more, of a crystal or of a non-convex body whose faces may close such a walk is a closed
-return without a series: no surface the left-out light reaches has an upper bound, and the run names the solid and why. Rows of
-planes close no such walk and keep their counts; so does a lens body, which is no plane-faced solid.
+return without a series: no surface the left-out light reaches has an upper bound, and the run names the solid and why. Stacks of
+parallel planes keep their all-orders series; so does a lens body, which is no plane-faced solid.
 
 Every power rating is fixture data declared in the test project.
 """
@@ -151,10 +151,8 @@ def _doublet() -> EngineeringComponentSnapshot:
     return first.model_copy(update={"surfaces": surfaces})
 
 
-def test_rows_of_planes_and_lens_bodies_keep_their_counts():
-    """A solid whose planes stand in a row (a cemented stack of two glasses; a Wollaston and a Rochon prism of two crystals) closes
-    no fold: light a plane reflects stays on its side, so its reflections run along the row as in a stack of plates, which the
-    pairs and the open paths count. A cemented doublet is a lens body, not a plane-faced solid: its counts stand."""
+def test_parallel_planes_and_lens_bodies_keep_their_counts():
+    """Parallel stacks retain the all-orders series and the cemented doublet uses the lens analysis."""
     def face(sid, x, normal, positive, negative):
         return PlaneSurface(surface_id=sid, origin_mm=(x, 0.0, 0.0), normal=normal, aperture=CircularAperture(radius_mm=12.0),
                             medium_positive=positive, medium_negative=negative, interaction=RefractInteraction(coating=_constant(0.0025)))
@@ -168,12 +166,15 @@ def test_rows_of_planes_and_lens_bodies_keep_their_counts():
         assert not gains.solid_folds and "solid_folds" not in gains.closed_return_kinds, name
     # (a stack of parallel planes keeps its all-orders series of ``validation/closed_returns.py``; the doublet the open paths' count)
     assert all(gains.crossing_field(f"L/{s.surface_id}") < math.inf for s in _doublet().surfaces)
+
+
+def test_tilted_crystal_rows_have_no_all_orders_certificate():
     for form in ("WOLLASTON_PRISM", "ROCHON_PRISM"):
         doc = local_project([source(position=(-100.0, 0.0, 0.0), wavelength_nm=633.0, waist_mm=0.3),
                              element("X", "splitter", sku(form), catalog_version="2000-01-01.1")], [plane("OUT", (60.0, 0.0, 0.0), radius_mm=40.0)])
         scene, library = _scene(lower_project(doc, catalog=prisms()).request.project)
         gains = resonance.return_gains(scene, library, [633.0])[633.0]
-        assert not gains.solid_folds and gains.closed_return_screen == "COMPLETED_NO_RETURN", form
+        assert gains.solid_folds and gains.closed_return_screen == "POTENTIAL_RETURN", form
 
 
 def test_a_glan_prism_whose_bodies_may_fold_has_no_bound():
