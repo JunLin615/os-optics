@@ -269,7 +269,7 @@ computation as `q / |q|`, which may differ from the unit quaternion in its last 
   (`validation.resonance.SIDE_ABS_TOL_MM`, `SIDE_REL_TOL`); within it the answer is that the surface lies on either side
   and meets the hull. Coplanar faces (a window's, a cube splitter's) sit exactly level or a few 1e-14 mm apart by
   rounding, and the screen's work count and outcome do not follow that bit;
-* the iterations of a solid's first-return sums and of their certificate stop where a round moves no entry by more than
+* the iterations of a solid's closed-walk sums and of their certificate stop where a round moves no entry by more than
   1e-12 of the largest (`validation.solid_folds.CERTIFY_RESOLUTION`), not where the sums repeat bit for bit: they
   converge geometrically, so the round where they stop, and the return analysis's work count, do not follow the last
   bits of the poses. The certificate keeps its margin (`MARGIN`, 1e-9) and its row check wherever the iteration stops;
