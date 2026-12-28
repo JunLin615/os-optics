@@ -149,6 +149,9 @@ JSON 摘要在 `exit_contract` 中注明所用规则。无法修改命令行的�
 | `aggregate` | `PASS`、`WARNING` 或 `NOT_APPLICABLE` | `FAIL` | `UNKNOWN` | `OUT_OF_MODEL_SCOPE` |
 | `execution` | 计算完成 | 部分完成或失败 | | |
 
+如果一条光束谱线出现算术错误，引擎可保留其他谱线的结果，并报告 `PARTIAL` 和 `NUMERICAL_FAILURE`。
+被舍弃谱线的全部功率计入 `SOURCE_NOT_TRACED`，仍可能到达探测器。
+
 回返光分析达到 Project `compute_budget` 中的 `max_return_analysis_work` 时，运行报告
 `RETURN_ANALYSIS_BUDGET`：依赖该分析的上界保持 `UNKNOWN`，运行为 `PARTIAL`，因此在
 `requirements` 下退出码为 3，在 `aggregate` 下为 2。提高该限额即可得到这些上界。
@@ -348,6 +351,13 @@ JSON 文档，包含各物理量的状态、区间和收敛依据、模型有效
 对光栅，`results grating-orders` 给出追迹得到的各衍射级次方向。对晶体、空间光调制器或透射图，
 可用 `results rays` 查看投影后的光线。梯度折射率棒内的两轴发生耦合时，
 高斯模型没有可替代的算法。仍可查看已记录的观测面交点处的主光线和光瞳采样光线。
+
+对于有限距离的点物，在 `GAUSSIAN_BEAM` 光源模型中加入 `"point_pupil_sine": 0.4`。
+该值为物方 NA 除以物方介质折射率，须大于零且小于一。光线从光源原点沿局部 +Z 轴周围的锥内发出，
+包括边缘光线。Project 保留高斯束腰参数，但它们不决定光锥，高斯状态也不再有效。
+用 `results rays` 查看到达的光线。`launch_offset_x` 和 `launch_offset_y` 分别为横向方向余弦除以所声明的正弦值。
+光线在此坐标系下按等面积环带采样，每环取外缘。增加环数和方位采样数可检查截光结果。
+成像分析默认重新追迹整个光锥。要缩小光锥，可用 `launch_radius_beam_radii` 指定正弦半径的比例，上限为一。
 
 ```bash
 os-optics results geometric-psf run-focus --monitor focal_plane --source-id SRC \

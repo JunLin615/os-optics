@@ -91,6 +91,8 @@ class ReturnWork:
     stage: str | None = None
     before: int = 0
     fold_steps: int = 0
+    #: Minimum cost of the pair screen if preflight skipped it, zero otherwise.
+    skipped_pair_work_min: int = 0
 
 
 @dataclass(frozen=True)
@@ -140,7 +142,16 @@ class WorkCounter:
 
     def __init__(self, limit: int | None = None, before: int = 0) -> None:
         self.limit, self.steps, self.stage, self.before, self.fold_steps = limit, 0, None, before, 0
+        self.skipped_pair_work_min = 0
         self._reported = 0  # (the units the run's monitor has been told of)
+
+    def require_pairs(self, count: int) -> None:
+        """Skip the screen when its base cost alone exceeds the remaining budget."""
+        units = count * (count - 1) // 2 * PAIR_SCREEN_WORK
+        if self.limit is not None and self.steps + units > self.limit:
+            self.skipped_pair_work_min = units
+            self.stage = PAIR_STAGE
+            raise OutOfReturnWork
 
     def spend(self, units: int, stage: str) -> None:
         """Spend ``units`` in ``stage``; raises ``OutOfReturnWork`` (the units not spent) where they would pass the limit."""
@@ -155,7 +166,7 @@ class WorkCounter:
             self._reported = self.steps
 
     def record(self) -> ReturnWork:
-        return ReturnWork(self.steps, self.limit, self.stage is not None, self.stage, self.before, self.fold_steps)
+        return ReturnWork(self.steps, self.limit, self.stage is not None, self.stage, self.before, self.fold_steps, self.skipped_pair_work_min)
 
 
 __all__ = ["BUDGET_EXHAUSTED", "CHECKPOINT_WORK", "CLOSED_RETURN_STAGE", "COMPLETED_NO_RETURN", "ClosedReturnSearch",

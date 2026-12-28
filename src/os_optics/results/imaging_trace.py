@@ -294,7 +294,7 @@ class _ImagingRecorder(_RayPathRecorder):
 
     def packet_started(self, pk: _Packet, surface_id: str | None) -> None:
         super().packet_started(pk, surface_id)
-        if surface_id is None:
+        if surface_id is None and pk.src.point_pupil_sine is None:
             self.launch_radii[pk.path_id] = (pk.gstate.radius("x"), pk.gstate.radius("y"))
         self.media[pk.path_id] = self.media.get(pk.parent_path_id or "", ())
         self.power_at_plane[pk.path_id] = []
@@ -457,7 +457,8 @@ def trace_scene_fields(scene: Scene, library: MaterialLibrary, cfg: NumericalCon
                        geometry_only: bool = False, evidence: TraceEvidence | None = None) -> dict[tuple[str, float], FieldRays]:
     """Trace an already lowered analysis scene with the same recorder as the run's imaging analysis. ``evidence``: filled with
     the events and chief ray of every path."""
-    sources = [replace(src, pupil_layout=grid.offsets, ring_count=1, points_per_ring=int(grid.offsets.shape[0]))
+    sources = [replace(src, pupil_layout=(grid.offsets / max(1., grid.radius) if src.point_pupil_sine is not None else grid.offsets),
+                       ring_count=1, points_per_ring=int(grid.offsets.shape[0]))
                for src in scene.sources if src.source_id in wanted]
     whole, scene = scene, replace(scene, sources=sources, emitters=[])
     recorder = _RayPathRecorder(keep_fields=True) if direct_only else _ImagingRecorder(OBSERVATION_PREFIX + observation_id)

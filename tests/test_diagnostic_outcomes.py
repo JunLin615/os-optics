@@ -332,3 +332,39 @@ def test_a_transparent_plane_receives_nothing_outside_its_cone_and_the_beam_goes
     det = next(o for o in result.observations if o.observation_id == "det")
     assert det.total_power_W == 0.0 and det.power_by_wavelength[0].power_W == 0.0
     assert one_arrival(result, "behind").beam.power_W == pytest.approx(P_W, rel=1e-12)
+
+
+@pytest.mark.parametrize("method", ["_root_packet", "_trace"])
+def test_line_arithmetic_failure_discards_all_partial_state(monkeypatch, method):
+    from os_optics.optics.rays.tracer import Tracer
+
+    lasers = tuple(B.laser(name, wavelength_nm=wl, power_W=P_W, waist_radius_mm=0.3, position=(0, 0, 20), direction=X)
+                   for name, wl in (("good", 532.0), ("bad", 780.0)))
+    plane = B.observation_plane("d", position=(60, 0, 20), normal=X, radius_mm=10.0, absorbing=True)
+    project = ProjectSnapshot(components=lasers, observations=(plane,), targets=(_target("max", "d", maximum=1.5 * P_W),))
+    original = getattr(Tracer, method)
+
+    def fail_after_work(tracer, item, *args):
+        result = original(tracer, item, *args)
+        if (item if method == "_root_packet" else item.src).source_id == "bad":
+            raise OverflowError
+        return result
+
+    monkeypatch.setattr(Tracer, method, fail_after_work)
+    from os_optics import EngineConfiguration, ValidationRequest
+    from os_optics._vendor.shared_contracts.optical_design.scientific_result import ExecutionRecordV1
+    from os_optics.validation.ray_paths import validate_with_ray_paths
+
+    request = ValidationRequest(project=project, configuration=EngineConfiguration(run_layout=False, run_control=False))
+    result, trace = validate_with_ray_paths(request)
+    assert len(trace.paths) == 1
+    execution = ExecutionRecordV1.model_validate(result.outcome.execution.model_dump(mode="json"))
+    assert (execution.outcome, execution.termination, execution.complete) == ("PARTIAL", "NUMERICAL_FAILURE", False)
+    assert _issue(result, "NUMERICAL_FAILURE", "source:bad").status == Status.UNKNOWN
+    assert result.power_budget.conserved
+    lines = {line.source_id: line for line in result.power_budget.lines}
+    assert lines["bad"].sinks == {"SOURCE_NOT_TRACED": P_W}
+    assert lines["good"].sinks == {"DETECTED": pytest.approx(P_W)}
+    assert len(result.paths) == len(result.observations[0].arrivals) == 1
+    assert not result.observations[0].power_complete
+    assert result.targets[0].status is not Status.PASS

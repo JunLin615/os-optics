@@ -25,6 +25,7 @@ point (``directions``: after that point's interaction; a ray stopped there keeps
 ``opl_defined[k]`` is False from the step after a thin lens, a Faraday rotator or a diffraction grating on (its per-ray optical path is not modelled). Every pupil
 ray carries the same share ``1 / pupil_ray_count`` of the sampled power (equal-power rings, ``optics/rays/pupil.py``) and its
 ``launch_offset``: its source-plane offset in units of the source's 1/e^2 radii (x along the source frame x, y along y).
+For a point pupil it gives the transverse launch direction cosines divided by ``point_pupil_sine`` instead.
 
 ``ray_paths_document(trace)`` is the JSON document of a trace (the run directory's ``ray_data.json``). Its recording level
 (``RAY_DATA_LEVELS``) says what it holds: ``full`` (the default) every chief and pupil ray as above; ``summary`` the chief
@@ -48,7 +49,7 @@ from ..contracts.request import ValidationRequest
 from ..contracts.results import ValidationResult
 from ..evaluation.capabilities import SECONDARY_RAYS
 from ..optics.rays.path_ids import BRANCH_SUFFIX_PATTERN  # noqa: F401  (the path-id grammar, for the optical view)
-from ..optics.rays.pupil import pupil_offsets
+from ..optics.rays.pupil import point_pupil, pupil_offsets
 from ..optics.rays.sampled import SampledTrace
 from ..optics.rays.tracer import ESCAPED, TraceObserver, _Packet
 from ..run_control import checkpoint, phase
@@ -130,6 +131,7 @@ class RayPath:
     opl_defined: tuple[bool, ...] = ()
     ring_count: int = 0
     points_per_ring: int = 0
+    point_pupil_sine: float | None = None
 
 
 @dataclass(frozen=True)
@@ -159,6 +161,7 @@ class _Recording:
     points_per_ring: int
     pupil_count: int = 0
     ring_count: int = 0
+    point_pupil_sine: float | None = None
     surfaces: list[str | None] = field(default_factory=list)
     points: list[NDArray[np.float64]] = field(default_factory=list)
     opl: list[NDArray[np.float64]] = field(default_factory=list)
@@ -269,6 +272,7 @@ class _RayPathRecorder:
     def packet_started(self, pk: _Packet, surface_id: str | None) -> None:
         self.epoch += 1
         rec = _Recording(pk.src.owner_id, pk.src.points_per_ring, pk.pupil_total, pk.src.ring_count, keep_fields=self.keep_fields)
+        rec.point_pupil_sine = getattr(pk.src, "point_pupil_sine", None)
         rec.start(surface_id, pk)
         self._live[pk.path_id] = rec
 
@@ -315,7 +319,10 @@ def _vec(v: NDArray[np.float64]) -> Vec3:
 def _pupil_rays(rec: _Recording, termination: str) -> tuple[PupilRayPath, ...]:
     last_step = len(rec.points) - 1
     rays = []
-    launch = pupil_offsets(1.0, 1.0, rec.ring_count, rec.points_per_ring) if rec.pupil_count else np.zeros((0, 2))
+    if not rec.pupil_count:
+        return ()
+    launch = (point_pupil(rec.ring_count, rec.points_per_ring) if rec.point_pupil_sine is not None
+              else pupil_offsets(1.0, 1.0, rec.ring_count, rec.points_per_ring))
     for i in range(1, rec.pupil_count + 1):
         reached_steps = [k for k in range(len(rec.points)) if bool(rec.reached[k][i])]
         if not reached_steps:  # removed before this branch started: it belongs to an ancestor path only
@@ -353,6 +360,7 @@ def _ray_path(path: OpticalPath, rec: _Recording) -> RayPath:
         chief_exit_direction=_vec(rec.directions[-1][0]) if path.termination == ESCAPED else None,
         pupil_ray_count=rec.pupil_count, pupil_rays=_pupil_rays(rec, path.termination),
         chief_directions=tuple(_vec(d[0]) for d in rec.directions), chief_opl_mm=tuple(float(o[0]) if ok else None for o, ok in zip(rec.opl, rec.opl_ok)),
+        point_pupil_sine=rec.point_pupil_sine,
         opl_defined=tuple(rec.opl_ok), ring_count=rec.ring_count, points_per_ring=rec.points_per_ring,
     )
 
@@ -469,6 +477,7 @@ def _path_document(path: RayPath, full: bool) -> dict[str, Any]:
                   "exit_direction": None if path.chief_exit_direction is None else list(path.chief_exit_direction)},
         "opl_defined": list(path.opl_defined),
         "pupil": {"ray_count": path.pupil_ray_count, "ring_count": path.ring_count, "points_per_ring": path.points_per_ring,
+                  **({"point_pupil_sine": path.point_pupil_sine} if path.point_pupil_sine is not None else {}),
                   "power_weight_per_ray": (1.0 / path.pupil_ray_count) if path.pupil_ray_count else None,
                   **({"rays": [_pupil_ray_document(r) for r in path.pupil_rays]} if full else {})},
     }

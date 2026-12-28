@@ -137,7 +137,7 @@ LOCATED_AT_LISTED = 16
 _CAUSE_TEXT = {
     SINK_PATH_LIMIT: "the run's trace budget left {w} W untraced (MAX_PATHS)",
     SINK_INTERACTION_LIMIT: "{w} W stopped at the per-path interaction limit (MAX_INTERACTIONS)",
-    SINK_SOURCE_NOT_TRACED: "{w} W of source lines was not launched (no medium data at the source)",
+    SINK_SOURCE_NOT_TRACED: "{w} W of source lines could not be traced",
     SINK_TERMINATED_OUT_OF_MODEL: "{w} W left the model on paths ended out of model scope",
     SINK_UNMODELLED_RESPONSE: ("{w} W whose fate a response model does not state may reach it (UNMODELLED_RESPONSE: what a tabulated thin "
                                "lens does not deliver into its focused beam, what a diffraction grating's response does not give to the "
@@ -172,7 +172,7 @@ _CAUSE_TEXT = {
     PROBE_BUDGET: "{w} W of untraced light was not followed: the trace budget for following it was reached (MAX_PATHS)",
     PROBE_INTERACTION_LIMIT: "{w} W of untraced light stopped at the per-path interaction limit (MAX_INTERACTIONS)",
     PROBE_POWER_FLOOR: "{w} W of untraced light stopped at the power floor (ZERO_POWER)",
-    SAMPLED_BRANCH: "{w} W that sampled rays leave behind at surfaces (reflections the trace does not follow) may reach it",
+    SAMPLED_BRANCH: "{w} W that sampled rays leave behind at surfaces (reflections or transmissions) may reach it",
     PROBE_SCATTERED: "{w} W of untraced light was scattered by a surface or a medium and is not followed",
 }
 _ORDER = UNKNOWN_FATE_SINKS + REACH_KINDS

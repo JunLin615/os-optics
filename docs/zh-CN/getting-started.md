@@ -48,6 +48,10 @@ os-optics project example --kind beam_expander | Out-File -Encoding utf8 project
 （`UNSTATED_PHASE_AS_INTERFACE`）。经过理想薄透镜、法拉第旋光器或光栅时，它是按薄元件光程得到的
 `ESTIMATE`（`THIN_ELEMENT_PATH`）。只有在相位未定的调制器光束之后，它才没有数值，结果中列出 `PHASE_UNDEFINED`。
 
+在到达光束表中，`value_basis` 标出薄元件后主光线光程和相位的估计值。这些估计值不能用来生成波前或交接光束的绝对相位。
+当相对延迟没有上界时，即使两束光均已指定相干长度，相干因子也只能限定在 0 到 1 之间。
+光谱已知时，光束对的结果还列出每毫米的延迟灵敏度及相关的元件通行记录。
+
 ## 3. 运行仿真
 
 ```bash

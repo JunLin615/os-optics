@@ -504,6 +504,8 @@ def _divergence(scene: Scene, library: MaterialLibrary, wavelength_nm: float) ->
     """The largest far-field half angle (rad) of the scene's sources at this wavelength (``M^2 lambda / (pi n w0)``)."""
     widest = 0.0
     for src in scene.sources:
+        if src.point_pupil_sine is not None:
+            continue  # the full geometric cone is used directly below
         n = _index(library, src.medium, wavelength_nm) or 1.0
         for w0, m2 in ((src.w0x, src.m2x), (src.w0y, src.m2y)):
             widest = max(widest, m2 * wavelength_nm * NM_TO_MM / (math.pi * n * w0))
@@ -1369,6 +1371,9 @@ class _Scene:
         self.beams: list[tuple[_Face, _Leg]] = []
         for src in scene.sources:
             direction = _unit(src.direction)
+            if src.point_pupil_sine is not None:
+                self.beams.append((_point(src.position, 0., direction), _cone(direction, _asin(src.point_pupil_sine), EITHER)))
+                continue
             ball = _point(src.position, RETURN_ANGLE_SIGMAS * _source_radius(src, library, wavelength_nm), direction)
             self.beams.append((ball, _cone(direction, spread, EITHER)))
         # (a thin lens turns a ray by its height above the lens's axis, through the surface's origin: a decentred aperture
@@ -2088,6 +2093,10 @@ def _pairs(sc: _Scene) -> tuple[float, list[ReturnPair]]:
     reflecting = [i for i, kind in enumerate(sc.kinds) if kind in REFLECTING]
     # (a surface that reflects nothing at any angle on either side pairs with nothing)
     reflects = {i for i in reflecting if sc.coefficients(i, EITHER, 0.0, _HALF_PI)[0] > 0.0}
+    # No partial screen can supply a factor. Every pair below needs at least its base charge,
+    # even when geometry rules it out immediately. Avoid building quadratic cone tables in vain.
+    if counter is not None:
+        counter.require_pairs(len(reflects))
     excess = 0.0
     found: list[ReturnPair] = []
 

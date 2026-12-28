@@ -129,8 +129,11 @@ def test_the_waits_follow_the_equal_jitter_exponential_schedule(server, jitter, 
     assert sleeps == expected and len(server.requests) == 7 and set(keys(server)) == {KEY}
 
 
-@pytest.mark.parametrize("status", [502, 504])
-def test_502_and_504_are_repeated(server, status):
+@pytest.mark.parametrize("status", [502, 503, 504])
+def test_undeclared_service_codes_are_repeated_at_gateway_statuses(server, status):
+    from os_optics.client.errors import RETRY_POLICY
+
+    assert "UPSTREAM_UNAVAILABLE" not in RETRY_POLICY
     server.script[:] = [refusal(status, "UPSTREAM_UNAVAILABLE"), refusal(status, "UPSTREAM_UNAVAILABLE"), ok()]
     t, sleeps = transport(server.url)
     assert post(t).status == 200
@@ -393,3 +396,32 @@ def test_paused_artifact_uploads_name_whose_uploads_and_for_how_long(scope, who)
     assert "paused for 10 min (retry_after_seconds 600)" in bare.hint
     bare.retry_after_seconds = None
     assert "until the time the service gives (Retry-After)" in bare.hint
+
+
+def test_every_client_code_has_an_explicit_retry_policy():
+    import ast
+    import inspect
+
+    from os_optics.client import api, errors
+
+    # Cover named codes, hints, and the service literals handled directly by derive_recovery.
+    known = {name for module in (api, errors) for name, value in vars(module).items()
+             if name.isupper() and value == name and name != "COMPONENTS"}
+    known.update(errors.CODE_HINTS)
+    known.update(errors.DELIVERABLE_REFUSALS)
+    for node in ast.walk(ast.parse(inspect.getsource(errors.derive_recovery))):
+        if isinstance(node, ast.Compare) and isinstance(node.left, ast.Name) and node.left.id == "code":
+            known.update(part.value for part in ast.walk(node) if isinstance(part, ast.Constant) and isinstance(part.value, str))
+    assert known <= errors.RETRY_POLICY.keys()
+    assert all(isinstance(value, errors.RetryClass) for value in errors.RETRY_POLICY.values())
+    assert errors.NON_TRANSIENT_CODES == {code for code, mode in errors.RETRY_POLICY.items() if mode is errors.RetryClass.NEVER}
+
+
+@pytest.mark.parametrize("code", ["TOKEN_MALFORMED", "AUTHORIZATION_EXPIRED", "ORDER_OPTION_RETIRED", "FEEDBACK_RATE_LIMITED"])
+def test_known_non_retry_and_retry_later_refusals_override_a_gateway_status(server, code):
+    server.script[:] = [refusal(503, code), ok()]
+    t, sleeps = transport(server.url)
+    with pytest.raises(OpenSciApiError) as refused:
+        post(t)
+    assert refused.value.code == code and refused.value.recovery is not Recovery.RETRY
+    assert len(server.requests) == 1 and not sleeps

@@ -212,6 +212,7 @@ class EvaluationSession:
         # ray paths and model-scope findings of the latest evaluation, and the hash of the latest Project identified)
         self._parsed: _Parsed | None = None
         self._pupil: _PupilLowering | None = None
+        self._checked: Any = None  # latest pending check for run_project
         self._derived: _Derived | None = None
         self._hashed: tuple[ProjectDocumentV2, str] | None = None
         self._counts["reposed"] = 0

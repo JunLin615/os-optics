@@ -132,23 +132,14 @@ def test_library_and_imported_units_bound_their_members_tightly(producer, real_c
     assert len(inside) == 1 and inside[0]["other_instance_id"] == "U"
 
 
-def test_a_declared_polarization_elements_plane_rule_is_stated_plainly():
-    """Final follow-up NIT: the contract keeps ``plane_z_mm`` free (it is the catalog's field too); the Engine refuses a
-    declared polarization element off its frame origin and says what to do instead."""
-
+def test_a_polarization_element_may_be_offset_from_its_frame_origin():
     built = json_api.build_native_model("polarizer.linear", {"transmittance": "0.9", "extinction_ratio": "1000", "diameter_mm": "25.4",
                                                              "valid_band_nm": ["400", "700"]})
     document = _base()
-    for plane_z, ok in (("0", True), ("2", False)):
-        candidate = copy.deepcopy(document)
-        model = copy.deepcopy(built["optical_model"])
-        model["model"]["plane_z_mm"] = plane_z
-        candidate["optical_models"] = [model]
-        candidate["components"].append(copy.deepcopy(built["component_template"]))
-        reply = json_api.check_project(candidate)
-        assert reply["ok"] is ok, reply
-    (problem,) = reply["error"]["problems"]
-    assert problem["code"] == "OPTICAL_MODEL_INVALID"
-    message = problem["message"]
-    assert "plane is its frame origin, so plane_z_mm must be 0 (it is 2)" in message
-    assert "move the component 2 mm along its local +Z" in message and "Engine's rule for declared polarization elements" in message
+    model = copy.deepcopy(built["optical_model"])
+    model["model"]["plane_z_mm"] = "2"
+    model["frame"]["origin"] = "MODEL_ORIGIN"
+    document["optical_models"] = [model]
+    document["components"].append(copy.deepcopy(built["component_template"]))
+    reply = json_api.check_project(document)
+    assert reply["ok"], reply

@@ -70,6 +70,7 @@ from ..design_catalog.enums import CoatingKind, FrameReferenceAxis, ModelFidelit
 from ..design_catalog.optical_catalog import (
     FACE_NORMAL_FORMS,
     FORMS_BY_CATEGORY,
+    MAX_POLYHEDRON_VERTICES,
     MODEL_KINDS_BY_CATEGORY,
     POLARIZING_PRISM_FORMS,
     PORTS_FORMS,
@@ -225,7 +226,7 @@ _POLARIZATION_ELEMENT_BY_CATEGORY = {OpticalCategory.WAVEPLATE: PolarizationElem
                                      OpticalCategory.POLARIZER: PolarizationElementKind.LINEAR_POLARIZER}
 
 
-class OpticSurfaceV1(StrictContractModel):
+class OpticSurfaceV1(OmitAbsentFields, StrictContractModel):
     """One optical surface of an ``OPTIC_BODY``, in the element frame (from the simulation model the run used).
 
     Placement: a coaxial surface (surface sequence, polarization element) has its vertex at ``vertex_z_mm`` on local Z;
@@ -257,6 +258,7 @@ class OpticSurfaceV1(StrictContractModel):
     radius_mm: float | None = None
     conic: float | None = None
     aspheric_coefficients: tuple[float, ...] | None = Field(None, min_length=1, max_length=8)
+    _omit_when_none = ("odd_aspheric_coefficients",)
     odd_aspheric_coefficients: tuple[float, ...] | None = Field(None, min_length=1, max_length=8)
     linear_sag_coefficient: float | None = None
     cylinder_axis: Literal["X", "Y"] | None = None
@@ -541,7 +543,7 @@ class OpticBodyGeometryV1(OmitAbsentFields, StrictContractModel):
     z_max_mm: float | None = None
     center_mm: Vector3 | None = None
     half_extents_mm: Vector3 | None = None
-    vertices_mm: tuple[Vector3, ...] | None = Field(None, min_length=4, max_length=32)
+    vertices_mm: tuple[Vector3, ...] | None = Field(None, min_length=4, max_length=MAX_POLYHEDRON_VERTICES)
     category: OpticalCategory | None = None
     form: OpticalForm | None = None
     reference_axis: FrameReferenceAxis | None = None
@@ -659,7 +661,7 @@ class OpticBodyGeometryV1(OmitAbsentFields, StrictContractModel):
                 raise ValueError("surfaces must be ordered by strictly increasing vertex_z_mm")
             if len(self.media) != len(self.surfaces) - 1:
                 raise ValueError("media must have exactly one entry per gap between consecutive surfaces")
-            if self.reference_axis is FrameReferenceAxis.FACE_NORMAL and self.surfaces[-1].vertex_z_mm != 0.0:
+            if not self.is_declared and self.reference_axis is FrameReferenceAxis.FACE_NORMAL and self.surfaces[-1].vertex_z_mm != 0.0:
                 raise ValueError("a FACE_NORMAL body's coated face is its last surface, at z = 0")
         elif self.model_kind == "POLARIZATION_ELEMENT":
             if len(self.surfaces) != 1 or roles != ["POLARIZATION_ELEMENT"] or self.media or self.polarization is None or self.edge_radius_mm is None:
@@ -844,7 +846,7 @@ class OpticalUnitGeometryV1(OmitAbsentFields, StrictContractModel):
     z_max_mm: float | None = None
     center_mm: Vector3 | None = None
     half_extents_mm: Vector3 | None = None
-    vertices_mm: tuple[Vector3, ...] | None = Field(None, min_length=4, max_length=32)
+    vertices_mm: tuple[Vector3, ...] | None = Field(None, min_length=4, max_length=MAX_POLYHEDRON_VERTICES)
     ports: tuple[UnitPortV1, ...] | None = Field(None, min_length=1)
     members: tuple[UnitMemberV1, ...] = Field(min_length=1, max_length=64)
     status: Literal[GeometryStatusV1.NOMINAL] = GeometryStatusV1.NOMINAL

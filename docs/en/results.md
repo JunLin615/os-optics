@@ -174,6 +174,10 @@ command line you cannot change.
 | `aggregate` | `PASS`, `WARNING` or `NOT_APPLICABLE` | `FAIL` | `UNKNOWN` | `OUT_OF_MODEL_SCOPE` |
 | `execution` | Calculation completed | Partial or failed | | |
 
+If arithmetic fails on one beam line, the Engine can keep the remaining lines and report
+`PARTIAL` with `NUMERICAL_FAILURE`. The discarded line’s entire power is `SOURCE_NOT_TRACED`
+and may still reach a detector.
+
 A run whose return-light analysis reaches `max_return_analysis_work` in the Project's
 `compute_budget` reports `RETURN_ANALYSIS_BUDGET`: the bounds that depend on that analysis
 stay `UNKNOWN` and the run is `PARTIAL`, so it exits 3 under `requirements` and 2 under
@@ -406,6 +410,15 @@ For a grating, `results grating-orders` gives the traced order directions. For a
 modulator or transmission map, inspect the projected rays with `results rays`. In a gradient-index rod
 with coupled axes there is no alternative Gaussian calculation. The chief and pupil rays remain
 available at recorded monitor crossings.
+
+For rays from a finite point object, add `"point_pupil_sine": 0.4` to a `GAUSSIAN_BEAM` source model.
+Use the object NA divided by the object medium index, strictly between zero and one. This samples a cone
+from the source origin around its local +Z, including the rim. The Gaussian waist settings stay in the Project
+but do not set the cone or give a valid Gaussian state. Read `results rays` for the arriving rays. Their
+`launch_offset_x` and `launch_offset_y` are transverse direction cosines divided by the declared sine.
+The rings sample equal areas in those coordinates at each ring’s outer edge. Increase the ring and azimuth
+counts to check clipping. Imaging retraces the full cone by default. For a smaller cone,
+`launch_radius_beam_radii` gives the fraction of its sine radius, capped at one.
 
 ```bash
 os-optics results geometric-psf run-focus --monitor focal_plane --source-id SRC \
