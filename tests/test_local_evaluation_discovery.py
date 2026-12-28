@@ -267,11 +267,11 @@ def test_a_preset_is_described_by_what_it_selects_and_what_it_leaves_out():
         assert preset["leaves_out"] == [c for c in every if c not in preset["members"]]
     readings = json_api.evaluation_capabilities("readings")["preset"]
     assert readings["leaves_out"] == ["solid_check", "power_ledger", "untraced_light", "plane_bounds", "surface_exposures",
-                                      "beam_pairs", "requirements", "record", "view"]
-    assert json_api.evaluation_capabilities("complete")["preset"]["leaves_out"] == []
-    # (what the preset leaves out is what its default reply lists as not computed, and its summary names the requirements)
+                                      "beam_pairs", "requirements", "record", "primary_view", "view"]
+    assert json_api.evaluation_capabilities("complete")["preset"]["leaves_out"] == ["primary_view"]
+    # The optional primary preview is outside the scope of a complete run.
     reply = json_api.evaluate_project(_focus(), ["readings"])
-    assert [row["capability"] for row in reply["evaluation"]["not_computed"]] == readings["leaves_out"]
+    assert [row["capability"] for row in reply["evaluation"]["not_computed"]] == [c for c in readings["leaves_out"] if c != "primary_view"]
     assert "the requirements (no declared target is assessed)" in readings["summary"]
 
 

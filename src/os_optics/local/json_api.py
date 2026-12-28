@@ -1679,6 +1679,7 @@ def _evaluation_reply(evaluation: Any) -> dict[str, Any]:
         "model_scope_issues": None if evaluation.model_scope_issues is None else [i.as_dict() for i in evaluation.model_scope_issues],
         "identity": evaluation.identity,
         **({} if evaluation.optical_solids is None else {"optical_solids": evaluation.optical_solids.as_dict()}),
+        **({} if evaluation.primary_view is None else {"primary_optical_scene": evaluation.primary_view.payload()}),
         **({} if evaluation.optical_view is None else {"optical_scene": evaluation.optical_view.payload()}),
         **({} if evaluation.readings is None else
            {"readings": [quantize(json.loads(r.model_dump_json(by_alias=True)), sig, floor) for r in evaluation.readings]}),
@@ -3005,11 +3006,12 @@ def project_layout(document: Any, view_settings: Any = None, grating_orders: Any
 
 
 @api_method("analysis")
-def optical_scene_glb(scene: Any) -> dict[str, Any]:
+def optical_scene_glb(scene: Any, *, display: bool = False) -> dict[str, Any]:
     """The glTF 2.0 binary of an Optical Simulation View scene (``OpticalSimulationSceneV1``): the ``optical_scene`` that
     ``evaluate_project`` and ``evaluate_prepared`` return when ``view`` is computed, or that ``run_project`` returns.
     ``{"ok": True, "files": {"optical_scene.glb": bytes}}``: the bytes a run directory holds for that scene. A document
-    that is not such a scene: ``INPUT_INVALID``, naming what does not fit."""
+    that is not such a scene: ``INPUT_INVALID``, naming what does not fit. With ``display=True``, use the coarser
+    screen mesh and report its chord tolerance in the GLB extras."""
 
     from ..optical_view.artifacts import GLB_FILE
     from ..optical_view.glb import scene_glb_bytes
@@ -3021,7 +3023,9 @@ def optical_scene_glb(scene: Any) -> dict[str, Any]:
         where = ".".join(str(part) for part in first["loc"]) or "the document"
         return _input_invalid(f"scene is not an optical scene (opensci.optical_simulation_scene): {where}: {first['msg']}; "
                               "give the optical_scene of an evaluation that computed view, or of a run")
-    return {"ok": True, "files": {GLB_FILE: scene_glb_bytes(document)}}
+    if not isinstance(display, bool):
+        return _input_invalid("display must be a boolean")
+    return {"ok": True, "files": {GLB_FILE: scene_glb_bytes(document, display=display)}}
 
 
 #: A layout whose drawing fails at the design's positions and sizes (e.g. parts so far apart that its numbers overflow).

@@ -27,7 +27,8 @@ EVALUATE_DESCRIPTION = (
     "traced and detected power; the plane's traced power and quantity state; the coherent sums where two or more beams "
     "arrive), the issues, the model-scope findings and the identity. An arrival's direction, phase and polarization are not "
     "in the reply: read them in Python from Evaluation.results() (arrivals(), monitor(id)), or with 'results' from a run "
-    "directory 'project run --out-dir' writes. 'view' builds the 3D Optical Simulation View of what the evaluation traced, "
+    "directory 'project run --out-dir' writes. 'primary_view' draws the beam trace alone in primary_optical_scene, "
+    "omitting sampled emission and scatter. 'view' builds the 3D Optical Simulation View of what the evaluation traced, "
     "without the record, the plane bounds or the targets it does not select: the reply carries the scene as optical_scene "
     "(the scene a run directory holds, its engine_run naming this evaluation's result); '--scene-out FILE' and '--glb-out "
     "FILE' compute the view beside the outputs and write the scene JSON and its glTF binary there instead of printing the "
@@ -212,7 +213,7 @@ def _evaluate(args: argparse.Namespace) -> int:
             return USAGE_ERROR
     outputs = _ids(args.outputs)
     scene_files = [(name, Path(path)) for name, path in (("json", args.scene_out), ("glb", args.glb_out)) if path]
-    if scene_files and "view" not in (outputs or ()):
+    if scene_files and not {"view", "primary_view"}.intersection(outputs or ()):
         outputs = [*(outputs or ["readings"]), "view"]  # (the files need the view: it is computed beside the outputs)
     monitor = RunMonitor(_progress_printer(args.progress), preflight=False)
     # (a host's monitor provider observes the evaluation beside this command's own monitor: os_optics.monitor_providers)
@@ -226,7 +227,8 @@ def _evaluate(args: argparse.Namespace) -> int:
         if "stopped" in reply:
             return stopped_exit_code(contract, interrupted=bool(monitor.cancelled))
         return LOCAL_INPUT_ERROR if reply["error"]["code"] == json_api.LOCAL_RUN_ERROR else USAGE_ERROR
-    if scene_files and (problem := _write_scene(reply["optical_scene"], scene_files)) is not None:
+    scene_key = "optical_scene" if "optical_scene" in reply else "primary_optical_scene"
+    if scene_files and (problem := _write_scene(reply[scene_key], scene_files)) is not None:
         _json_out({"ok": False, "error": {"code": "INPUT_INVALID", "message": problem}})
         return USAGE_ERROR
     if assesses is None and "requirements" not in reply["evaluation"]["executed"]:
@@ -238,7 +240,7 @@ def _evaluate(args: argparse.Namespace) -> int:
             return USAGE_ERROR
     if chosen is None and assesses is None:
         contract = selection_contract("requirements" in reply["evaluation"]["executed"])
-    document = {k: v for k, v in reply.items() if k != "ok" and not (scene_files and k == "optical_scene")}
+    document = {k: v for k, v in reply.items() if k != "ok" and not (scene_files and k == scene_key)}
     _json_out({**document, "exit_contract": contract})
     outcome = None if reply["outcome"] is None else ResultOutcome.model_validate(reply["outcome"])
     return exit_code(contract, status=reply["status"], outcome=outcome)

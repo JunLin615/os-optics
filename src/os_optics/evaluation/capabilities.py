@@ -42,6 +42,7 @@ RAY_PATHS = "ray_paths"
 MODEL_SCOPE = "model_scope"
 RECORD = "record"
 VIEW = "view"
+PRIMARY_VIEW = "primary_view"
 RUN_FILES = "run_files"
 
 #: Presets, usable wherever capability ids are. ``complete``: every Engine capability the request's configuration enables
@@ -235,6 +236,11 @@ CAPABILITIES: tuple[Capability, ...] = (
         "checked as solids.",
         requires=(SOLID_CHECK, MODEL_SCOPE), produces=("local_validation",), phases=("record",), complete_scope=True,
         method="The run's identity, hashes, target outcomes and plane quantities bound to the Project."),
+    Capability(
+        PRIMARY_VIEW, LOCAL, PRESENTATION,
+        "A scene of the primary beam trace and its footprints, without sampled emission or scattered light.",
+        requires=(RAY_PATHS,), produces=("primary_optical_scene",), phases=("observation_results", "scene"),
+        method="Project the retained beam trace onto the observation planes without tracing secondary rays."),
     Capability(
         VIEW, LOCAL, PRESENTATION,
         "The Optical Simulation View scene of a run.",
@@ -445,6 +451,6 @@ __all__ = [
     "LOCAL_CAPABILITIES", "LOCAL_PRESET_MEMBERS", "MODEL_SCOPE",
     "PHYSICS_CAPABILITIES", "PLANE_BOUNDS", "PLANE_READINGS", "POWER_LEDGER", "PRESENTATION", "PRESETS", "RAY_PATHS", "READINGS",
     "RECORD", "RECORDING", "REQUIREMENTS", "RUN_FILES", "SCENE", "SECONDARY_RAYS", "SOLID_CHECK", "SURFACE_EXPOSURES", "UNTRACED_LIGHT",
-    "VIEW",
+    "PRIMARY_VIEW", "VIEW",
     "Capability", "analyses", "canonical", "capability", "capability_ids", "capability_table", "exports", "level_capabilities",
 ]

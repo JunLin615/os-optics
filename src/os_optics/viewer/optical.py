@@ -240,7 +240,7 @@ def optical_scene_from(scene: OpticalSimulationSceneV1, gltf: dict[str, Any], bi
                               "text": f"{p.part_id} lies {distance:g} mm from the optics: the default framing shows the optics, "
                                       "'Fit all' shows everything"})
     return ViewerScene(
-        view_kind=OPTICAL_VIEW, frame=scene.frame, title="Optical Simulation View", parts=tuple(parts), beams=tuple(beams), markers=(),
+        view_kind=OPTICAL_VIEW, frame=scene.frame, title="Primary beams only" if scene.beam_scope else "Optical Simulation View", parts=tuple(parts), beams=tuple(beams), markers=(),
         focus_min=lo, focus_max=hi, bounds_min=np.asarray(scene.bounds.min_mm, dtype=float), bounds_max=np.asarray(scene.bounds.max_mm, dtype=float),
         identity={"scene_content_hash": scene.content_hash(), "project_hash": scene.project.project_hash.digest,
                   "engine_input_hash": scene.engine_run.input_hash.digest, "catalog_version": scene.catalog_version},

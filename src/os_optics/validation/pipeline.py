@@ -486,7 +486,19 @@ def _plane_readings_node(ev: _Evaluation) -> _Readings:
     lowered: _Lowered = ev.product(SCENE)
     beams: _Traced = ev.product(BEAM_TRACE)
     secondary: _Secondary = ev.product(SECONDARY_RAYS)
-    project, cfg, scene, trace = ev.project, ev.cfg, lowered.scene, secondary.trace
+    return _arrival_readings(ev.project, ev.cfg, lowered.scene, beams, secondary)
+
+
+def primary_footprints(request: ValidationRequest, state: EvaluationState) -> tuple[set[str], list[ObservationResult]]:
+    """Read the primary trace for display without publishing partial arrivals as plane readings."""
+    beams: _Traced = state.product(BEAM_TRACE)
+    readings = _arrival_readings(request.project, request.configuration.numerical, state.product(SCENE).scene,
+                                 beams, _Secondary(beams.trace, None, None, ()))
+    return {path.path_id for path in beams.trace.paths}, readings.observations
+
+
+def _arrival_readings(project: ProjectSnapshot, cfg: NumericalConfig, scene: Scene, beams: _Traced, secondary: _Secondary) -> _Readings:
+    trace = secondary.trace
     obs_ids = [o.observation_id for o in project.observations]
     arrivals, aberration_issues = check_gaussian_aberration(trace.arrivals, cfg)
     kept, rejected = split_arrivals(arrivals, scene, cfg, beams.quad_rule)

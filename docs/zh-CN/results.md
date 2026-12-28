@@ -209,6 +209,12 @@ os-optics view run --write-html view.html
 os-optics view run --snapshot shots
 ```
 
+若只需显示光束路径及其在观测面上的光斑，可运行
+`os-optics project evaluate project.json --outputs primary_view --scene-out preview.json`。
+场景标有 `beam_scope: PRIMARY_ONLY`，不追迹扩展光源或散射光。若设计中只有扩展光源，预览中就没有光束。
+选择 `view` 可包含采样光线。两种模式下，`--glb-out` 均使用常规导出网格。
+如需较小的屏幕显示文件，可向 `json_api.optical_scene_glb(scene)` 传入 `display=True`。
+
 浏览器查看器提供预设视角、元件选择、光束显隐和中英文标签。它跟随系统的浅色或深色外观，3D 场景也一起切换；在页面地址后加 `?theme=light` 或 `?theme=dark` 可指定其一。浅色场景中每条光束保留其波长的颜色，只在需要保持清晰可读时加深。**保存 PNG** 和 `--snapshot` 始终按运行本身的图像配色绘制，与页面当前的主题无关。截图输出包含正交视图 PNG、`scene_summary.json` 和图例。
 
 ### 保存和恢复相机视角

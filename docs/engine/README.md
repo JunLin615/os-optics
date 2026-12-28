@@ -801,6 +801,25 @@ as `optical_scene`; `os-optics project evaluate project.json --outputs view` pri
 `--pupil-rays` choosing the pupil rays it draws. A JSON host turns that `optical_scene` into its glTF binary with
 `json_api.optical_scene_glb(scene)` (`files["optical_scene.glb"]`: the bytes a run directory holds for that scene).
 
+For a beam preview, `outputs=("primary_view",)` draws the retained primary trace, including split beam branches,
+and builds footprints from its arrivals. It skips the secondary trace unless another requested output needs it.
+The [evaluation](../../src/os_optics/local/evaluate.py) returns `ev.primary_view` (JSON `primary_optical_scene`).
+Its `beam_scope` is `PRIMARY_ONLY`. An extended emitter alone therefore gives an empty beam list.
+Requesting both scenes keeps them separate. Scene file options then write the full view. Run files always use
+the full view and the 0.002 mm optical mesh tolerance. For screen display,
+`scene_glb_bytes(scene, display=True)` uses 0.02 mm and writes `mesh_chord_tolerance_mm` in the root extras.
+See the [preview tests](../../tests/test_primary_view.py).
+
+The [view benchmark](../../benchmarks/bench_primary_view.py) measures three fresh sessions per row.
+These medians on Linux with CPython 3.14 show the cost of each view and the cost of meshing the same full scene.
+
+| Design | Full view (ms) | Primary (ms) | Paths full / primary | Export (ms) | Display (ms) | Export / display bytes |
+| --- | ---: | ---: | --- | ---: | ---: | --- |
+| Emitter with 8192 samples | 4687 | 10.1 | 32 / 0 | 19.2 | 9.0 | 356204 / 144212 |
+| Double Gauss with two fields | 275 | 298 | 2 / 2 | 122 | 35.5 | 2045624 / 511200 |
+
+The Double Gauss has no sampled emitter to skip. A primary preview need not be faster on a beam-only design.
+
 A JSON host's candidate loop keeps its session between calls through a prepared handle:
 `json_api.prepare_evaluation(document)` lowers the Project in a session this runtime keeps and returns `handle`;
 `json_api.evaluate_prepared(handle, outputs, exclude, targets, view_settings, document)` evaluates the candidate `document` (default: the
