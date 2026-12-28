@@ -291,7 +291,7 @@ def _problem_codes(reply) -> set[str]:
 
 
 def test_commercial_submission_is_the_client_submission_of_the_run(tmp_path):
-    """The browser's Order button submits exactly what ``OpenSciClient.submit`` / ``os-optics resolve submit``
+    """The local submission document matches what ``OpenSciClient.submit`` / ``os-optics resolve submit``
     would for the same run directory: the same canonical body and the same idempotency key."""
 
     from os_optics.client import canonical_json_bytes as client_canonical

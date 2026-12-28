@@ -619,7 +619,7 @@ def test_a_stated_box_body_is_drawn_as_a_plate_and_no_body_as_a_plane():
         assert ("faraday_body" in materials) is has_body and "faraday_plane" in materials and "thin_lens" not in materials
 
 
-# --------------------------------------------------------------------------------------- native, saved, and browser paths
+# --------------------------------------------------------------------------------------- native, saved and JSON API paths
 
 
 def _native_parameters(**extra) -> dict:

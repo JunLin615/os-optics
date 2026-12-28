@@ -137,7 +137,7 @@ MONITOR_PROVIDERS_IMPORTS = {"os", "time", "contextlib", "contextvars"}
 CLI_EXIT_MODULE = "cli_exit.py"
 CLI_EXIT_STDLIB = {"traceback"}
 # ``local/prepared.py`` keeps the prepared evaluation handles of the JSON API: a lock (``threading``) orders the calls a
-# threaded host makes on them (no thread is started; the browser worker runs one call at a time), and a handle id is random
+# threaded host makes on them, and a handle id is random
 # (``secrets``) so a handle issued before the runtime started again is never taken for a new one. Neither enters a number.
 PREPARED_MODULE = "local/prepared.py"
 PREPARED_IMPORTS = {"threading", "secrets"}
