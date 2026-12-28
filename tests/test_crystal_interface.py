@@ -644,3 +644,43 @@ def test_a_wollastons_two_beams_cross_a_polarizer_each_with_its_own_power() -> N
     psi = math.radians(35.0)
     assert mixed["eo"].beam.power_W == pytest.approx(math.cos(psi) ** 2 * along_e["eo"].beam.power_W, rel=1e-12)
     assert mixed["oe"].beam.power_W == pytest.approx(math.sin(psi) ** 2 * along_o["oe"].beam.power_W, rel=1e-12)
+
+
+def test_reversed_displacer_recombines_two_paths_of_one_source() -> None:
+    """Equal and opposite walk-off brings the beams together. The analyzer projects them onto the same polarization."""
+    plates = [body(f"X{k}", plane("front", (20.0 * k - 5.0, 0, 0), (-1, 0, 0), "air", f"c{k}"),
+                   plane("back", (20.0 * k + 5.0, 0, 0), (1, 0, 0), "air", f"c{k}")) for k in range(2)]
+    media = [crystal((1, 1, 0), "c0"), crystal((1, -1, 0), "c1")]
+    laser = source(polarization_deg=45.0, waist=0.16)
+    analyzer = B.polarizer("P", position=(35.0, 0, 0), axis=X, angle_deg=45.0, t_par=1.0, t_perp=0.0)
+    out = B.observation_plane("OUT", position=(60.0, 0, 0), normal=X, radius_mm=100.0)
+    result = run(project(media, [laser, *plates, analyzer], out))
+    found = by_mode(result)
+    assert set(found) == {"oo", "ee"}
+    assert len({a.beam.source_id for a in found.values()}) == 1
+    for a in found.values():
+        assert not a.power_out_of_scope_at
+        np.testing.assert_allclose(a.uv_mm, (0, 0), atol=1e-12)
+    (pair,) = result.interference
+    (total,) = result.observations[0].superpositions
+    assert {pair.path_id_a, pair.path_id_b} == set(total.path_ids) == {a.beam.path_id for a in found.values()}
+    assert pair.coherence_factor == 1.0
+    assert abs(total.interference_power_W) > 0.3 * POWER
+    assert total.total_power_W == pytest.approx(total.incoherent_power_W + total.interference_power_W)
+
+
+def test_a_hard_stop_precludes_separation_by_gaussian_spectra() -> None:
+    """At a tilted exit the chiefs coincide. A stop cuts 3.4% of the incident power, leaving a valid q but a non-Gaussian spectrum."""
+    theta, x = 0.022, 0.3001932084
+    block = body("X", plane("front", (0, 0, 0), (-1, 0, 0), "air", "calcite", radius=3.0),
+                 plane("back", (x, 0, 0), (math.cos(theta), math.sin(theta), 0), "air", "calcite", radius=3.0))
+    laser = source(polarization_deg=45.0, waist=0.5, waist_position_z_mm=30.0)
+    analyzer = B.polarizer("P", position=(x + 0.2, 0, 0), axis=X, angle_deg=45.0, t_par=1.0, t_perp=0.0)
+    out = B.observation_plane("OUT", position=(x + 0.4, 0, 0), normal=X, radius_mm=100.0)
+    stop = B.aperture_stop("stop", position=(-0.001, 0, 0), axis=X, radius_mm=0.65)
+    clear = run(project([crystal((0, 0, 1))], [laser, block, analyzer], out))
+    clipped = run(project([crystal((0, 0, 1))], [laser, stop, block, analyzer], out))
+    assert len(arrivals(clear, "OUT")) == len(arrivals(clipped, "OUT")) == 2
+    assert not any(a.power_out_of_scope_at for a in arrivals(clear, "OUT"))
+    assert ErrorCode.GAUSSIAN_TRUNCATION in issue_codes(clipped)
+    assert all(a.power_out_of_scope_at == ("P/plate",) for a in arrivals(clipped, "OUT"))
