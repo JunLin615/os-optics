@@ -214,6 +214,11 @@ os-optics view run --write-html view.html
 os-optics view run --snapshot shots
 ```
 
+运行 `os-optics project evaluate --describe` 可比较各项输出的计算开销，运行
+`os-optics project evaluate --describe untraced_light` 可查询单项说明。
+`description` 提供英文和简体中文说明，`cost` 列出实测耗时区间、参考毫秒数、监测阶段和基准测试命令。
+所选计算的参考耗时包含其依赖项，实际耗时会随设计和机器而变化。
+
 若只需显示光束路径及其在观测面上的光斑，可运行
 `os-optics project evaluate project.json --outputs primary_view --scene-out preview.json`。
 场景标有 `beam_scope: PRIMARY_ONLY`，不追迹扩展光源或散射光。若设计中只有扩展光源，预览中就没有光束。

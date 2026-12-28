@@ -432,7 +432,7 @@ from .project_ops import update_project as _update_project
 from .declared import declared_copy, declared_model_summary
 from .lowering import COHERENCE_METRICS, lower_project, target_metrics
 from .evaluate import EvaluationSession, capability_descriptor, capability_index, preset_descriptor
-from .prepared import DEFAULT_MAX_HANDLES, MAX_HANDLES_LIMIT, PREPARED_EVALUATIONS
+from .prepared import DEFAULT_MAX_HANDLES, EVALUATION_CACHE_EVICTED, MAX_HANDLES_LIMIT, PREPARED_EVALUATIONS
 from .prepared import ERROR_CODES as PREPARED_ERROR_CODES
 from .prepared import NOTICE_CODES as PREPARED_NOTICE_CODES
 from .record import detect_runtime_kind, scientific_projection, target_row_bases
@@ -1941,7 +1941,7 @@ def _evaluate_prepared(handle: Any, outputs: Any, exclude: Any, targets: Any, vi
         notices = PREPARED_EVALUATIONS.finish(entry, evaluated=evaluated)
     for cache, count in after.items():
         if count > before[cache]:
-            notices.append({"code": "EVALUATION_CACHE_EVICTED", "handle": entry.handle,
+            notices.append({"code": EVALUATION_CACHE_EVICTED, "handle": entry.handle,
                             "cache": cache, "count": count - before[cache]})
     if evaluated:
         reply = {**reply, "reuse": {"executed": list(evaluation.executed), "reused": list(evaluation.reused)},
