@@ -172,7 +172,7 @@ _CAUSE_TEXT = {
     PROBE_BUDGET: "{w} W of untraced light was not followed: the trace budget for following it was reached (MAX_PATHS)",
     PROBE_INTERACTION_LIMIT: "{w} W of untraced light stopped at the per-path interaction limit (MAX_INTERACTIONS)",
     PROBE_POWER_FLOOR: "{w} W of untraced light stopped at the power floor (ZERO_POWER)",
-    SAMPLED_BRANCH: "{w} W that sampled rays leave behind at surfaces (reflections the trace does not follow) may reach it",
+    SAMPLED_BRANCH: "{w} W that sampled rays leave behind at surfaces (reflections or transmissions) may reach it",
     PROBE_SCATTERED: "{w} W of untraced light was scattered by a surface or a medium and is not followed",
 }
 _ORDER = UNKNOWN_FATE_SINKS + REACH_KINDS
