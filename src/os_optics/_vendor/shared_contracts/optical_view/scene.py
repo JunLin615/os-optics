@@ -225,7 +225,7 @@ _POLARIZATION_ELEMENT_BY_CATEGORY = {OpticalCategory.WAVEPLATE: PolarizationElem
                                      OpticalCategory.POLARIZER: PolarizationElementKind.LINEAR_POLARIZER}
 
 
-class OpticSurfaceV1(StrictContractModel):
+class OpticSurfaceV1(OmitAbsentFields, StrictContractModel):
     """One optical surface of an ``OPTIC_BODY``, in the element frame (from the simulation model the run used).
 
     Placement: a coaxial surface (surface sequence, polarization element) has its vertex at ``vertex_z_mm`` on local Z;
@@ -257,6 +257,7 @@ class OpticSurfaceV1(StrictContractModel):
     radius_mm: float | None = None
     conic: float | None = None
     aspheric_coefficients: tuple[float, ...] | None = Field(None, min_length=1, max_length=8)
+    _omit_when_none = ("odd_aspheric_coefficients",)
     odd_aspheric_coefficients: tuple[float, ...] | None = Field(None, min_length=1, max_length=8)
     linear_sag_coefficient: float | None = None
     cylinder_axis: Literal["X", "Y"] | None = None

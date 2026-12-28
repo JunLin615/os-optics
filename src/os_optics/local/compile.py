@@ -1400,7 +1400,9 @@ def _profile_edge(model: SurfaceSequenceModelV1, index: int) -> ProfileEdge | No
             other = model.surface_edge_mm(j)
             if model.gap_outline_mm(min(index, j)) != edge or (opaque and edge == other and j < index):
                 walls.append(model.surfaces[j].surface_id)
-    return ProfileEdge(edge=boundary, walls_to=tuple(walls)) if boundary is not None or walls else None
+    if boundary is None and not walls:
+        return None
+    return ProfileEdge(edge=boundary, walls_to=tuple(walls), explicit_flat=model.surfaces[index].rim_finish == "FLAT")
 
 
 def _float3(values) -> tuple[float, float, float]:
