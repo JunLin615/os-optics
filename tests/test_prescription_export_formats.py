@@ -416,7 +416,7 @@ def test_the_csv_text_states_the_subset(projects):
 
 
 def test_write_formats_and_aliases():
-    assert list(WRITE_FORMATS) == ["zemax-zmx/1", "surface-table-json/1", "codev-seq/1", "csv-surface-table/1"]
+    assert list(WRITE_FORMATS) == ["zemax-zmx/1", "surface-table-json/1", "codev-seq/1", "csv-surface-table/1", "zemax-agf/1"]
 
 
 # --- refusals and degradations: named, and no text for a refusal

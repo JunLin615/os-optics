@@ -406,3 +406,27 @@ def test_nearby_angle_is_only_used_if_it_rebuilds_the_exact_rotation(angle):
     assert values is not None and values[0] == 0 and rotation(values[1]) == target
     # A probe with roll cannot be reproduced by the two field angles alone.
     assert _Extraction.field_angles([0.0, estimate], (*target[:3], 1e-10), _slope) is None
+
+
+@pytest.mark.parametrize("formula", [1, 2, 3])
+def test_export_agf_retains_law_and_reference_lines(tmp_path, formula):
+    source = _catalog(_text(formula))
+    project = _project(tmp_path, LENS, source)
+    result = export_prescription(project, format="agf")
+    assert result.ok, result.report
+    assert result.report["read_back"]["max_index_difference"] <= 1e-9
+    restored = _catalog(result.text)
+    waves = (Decimal("587.5618"), *LINES)
+    for wave, actual in zip(waves, restored.indices("TEST-A", waves)):
+        assert float(actual) == pytest.approx(_index(formula, float(wave)), abs=1e-9)
+    assert restored.material("TEST-A").bulk_loss == source.material("TEST-A").bulk_loss
+    assert restored.material("TEST-A").thermo_optic == source.material("TEST-A").thermo_optic
+
+
+def test_export_agf_refuses_nonstandard_reference_temperature(tmp_path):
+    catalog = _catalog(_text().replace("0 20\nLD", "0 25\nLD"))
+    project = _project(tmp_path, LENS, catalog)
+    result = export_prescription(project, format="agf")
+    assert result.text is None
+    entry, = [e for e in result.report["entries"] if e["status"] == "REFUSED"]
+    assert entry["where"] == "TEST-A" and "20 C" in entry["detail"]
