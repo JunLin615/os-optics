@@ -123,8 +123,9 @@ EXPOSURE_NOT_COUNTED = ("the internal folds of a plane-faced solid (a cube's dia
                         "sum of them is a closed return, as is a plane-faced solid the fold analysis does not take (two or more media, a crystal, faces that "
                         "bound no one convex body) whose faces may close a fold; no bound on the faces of a curved lens body in which left-out light, followed as "
                         "sampled rays through at most two reflections at lens faces, meets a face beyond its critical angle or passes a face "
-                        "twice before its next reflection (EXPOSURE_BOUND_WITHHELD); not counted: such light reflected more often, the parts "
-                        "below 1 % of a branch's power that mirrors, splitters and plane faces turn. A wedge that may return"
+                        "twice before its next reflection (EXPOSURE_BOUND_WITHHELD); further lens reflections are outside the screen. "
+                        "Weak turns at mirrors, splitters and plane faces are followed. An unfinished walk withholds lens bounds. "
+                        "A wedge that may return"
                         " light by total internal reflection or a tilted stack without a certified sum is a closed return")
 
 DESCRIPTORS: tuple[MetricDescriptor, ...] = (
