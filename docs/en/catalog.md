@@ -201,3 +201,20 @@ For a catalog prism with joined bodies, `os-optics project model-from-catalog SK
 `optical_models`. Insert the entire list, the returned materials and any coatings into your
 Project. Place its first model on the component. The remaining models describe the individual
 bodies with their optic axes. The Python equivalent is `os_optics.local.declared_models`.
+
+### Comparing absorption at a supplier wavelength
+
+With catalog `2026-12-03.1`, try `os-optics catalog material GE_FREY2006 --at-nm 3000 --thickness-mm 6.29`.
+The separate `other_grade_absorption_references` list compares supplier data at their published conditions.
+These points never fill gaps in the selected material, change dispersion or set a Project budget.
+The [source list](../../src/os_optics/absorption_references.py) gives each supplier URL.
+An unspecified temperature remains unknown. Only the requested point is matched, with no interpolation or band estimate.
+
+* For Umicore Standard Optical Grade Ge at 25 °C, typical absorption yields 99.705% at 3 µm,
+  3.205 percentage points above the historical 96.5%. Maximum absorption gives a lower bound of 99.373%.
+* For `SI_FREY2006` at 22.45 mm, the separate Crystran 3000 nm and CRYSTAL GmbH 5000 nm examples
+  each give 97.780%, close to the historical 97.8%. Neither describes the Frey sample.
+* For `ZNSE` at 3800 nm the comparison is MolTech CVD ZnSe only.
+
+Each internal fraction uses `exp(-alpha_cm_inverse * thickness_mm / 10)` for absorption alone. Surface,
+coating and scattering losses are separate.

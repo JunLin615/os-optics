@@ -156,3 +156,42 @@ def test_the_library_functions():
     assert resolve_name(CATALOG.materials, "S-FPL53")["resolved"] == "OHARA_S-FPL53"
     summary = material_summary(CATALOG.material("CDGM_D-K9-25"))
     assert summary["thermo_optic"]["kind"] == "SCHOTT_DN_DT" and summary["dispersion"] == {"kind": "SELLMEIER", "terms": 3}
+
+
+def test_source_absorption_references_are_discrete_and_separate_from_the_selected_material(tmp_path, capsys):
+    library = Path(__file__).parent / "fixtures/materials/redistributable_materials.json"
+    data = M.catalog_document()
+    data["materials"] = [*data["materials"], *(r["public"] for r in json.loads(library.read_text(encoding="utf-8"))["records"]
+                                              if r["material_id"] in {"SI_FREY2006", "GE_FREY2006"})]
+    path = tmp_path / "catalog.json"
+    path.write_text(json.dumps(data), encoding="utf-8")
+
+    def lookup(material, *args):
+        code, result = run(capsys, str(path), "material", material, *args)
+        assert code == 0
+        return result
+
+    key = "other_grade_absorption_references"
+    for wave, supplier in [(3000, "Crystran"), (5000, "CRYSTAL")]:
+        result = lookup("SI_FREY2006", "--at-nm", str(wave), "--thickness-mm", "22.45")
+        row, = result[key]
+        assert row["grade"].startswith(supplier) and row["source_temperature_c"] is None
+        assert row["absorption_only_transmittance"] == pytest.approx(math.exp(-0.02245))
+        assert result["material"].get("bulk_loss") is None
+    assert key not in lookup("SI_FREY2006", "--at-nm", "4000")
+    assert key not in lookup("SI_FREY2006", "--band-nm", "3000", "5000")
+    for wave, alpha in [(3000, 0.0047), (4000, 0.0047), (5000, 0.0051)]:
+        typical, maximum = lookup("GE_FREY2006", "--at-nm", str(wave), "--thickness-mm", "6.29")[key]
+        assert typical["source_temperature_c"] == 25
+        assert typical["absorption_only_transmittance"] == pytest.approx(math.exp(-alpha * 0.629))
+        assert maximum["transmittance_statistic"] == "lower_bound"
+        assert maximum["absorption_only_transmittance"] == pytest.approx(math.exp(-0.00629))
+
+
+def test_cvd_znse_point_does_not_extend_across_the_band():
+    from os_optics.absorption_references import absorption_references
+
+    row, = absorption_references("ZnSe", 3800, None)
+    assert row["grade"] == "MolTech CVD ZnSe" and row["absorption_per_cm"] == 0.0004
+    assert row["source_temperature_c"] is None and "absorption_only_transmittance" not in row
+    assert not absorption_references("ZnSe", 3801, None)

@@ -185,3 +185,15 @@ Si 估算与报告精度相符。Ge 预算需要远高于参考样品的衰减�
 对于由多个实体组成的目录棱镜，`os-optics project model-from-catalog SKU` 返回 `optical_models`。
 将完整列表、所用材料和镀膜加入项目，在组件中指定第一个模型。其余模型分别描述各实体及其光轴。
 Python 接口为 `os_optics.local.declared_models`。
+
+### 比较供应商在指定波长下的吸收
+
+使用目录 `2026-12-03.1`，运行 `os-optics catalog material GE_FREY2006 --at-nm 3000 --thickness-mm 6.29`。
+独立字段 `other_grade_absorption_references` 按[供应商原始资料](../../src/os_optics/absorption_references.py)
+给出的条件列出对照值，不填补所选材料的数据，不修改色散或项目预算。未给出的温度保持未知。只匹配指定点，不插值或推断整个波段。
+
+* Umicore 标准光学级锗在 25 °C、3 µm 的典型吸收对应 99.705%，比历史值 96.5% 高 3.205 个百分点。最大吸收对应下限 99.373%。
+* 查询 `SI_FREY2006`，厚度取 22.45 mm，Crystran 的 3000 nm 与 CRYSTAL GmbH 的 5000 nm 两个独立数据点均给出 97.780%，接近历史值 97.8%。两者均不代表 Frey 样品。
+* 查询 `ZNSE` 在 3800 nm 的数据时，对照值仅适用于 MolTech CVD ZnSe。
+
+单程内透过率用 `exp(-alpha_cm_inverse * thickness_mm / 10)` 计算，仅考虑吸收。表面、镀膜及散射损耗另计。
