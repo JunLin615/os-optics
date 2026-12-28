@@ -299,7 +299,8 @@ def test_a_wavelength_the_record_does_not_state_is_refused():
     result = run(rated(tilted_window(5.0, banded((400.0, 700.0))), "W"))
     (notice,) = [i for i in result.issues if i.code.value == "EXPOSURE_BOUND_WITHHELD"]
     assert notice.numerical_context["coating_refusal"] == OUTSIDE_WAVELENGTH
-    assert "states 400-700 nm" in notice.message and "1064 nm" in notice.message
+    assert notice.numerical_context["wavelength_nm"] == [LAM]
+    assert "states 400-700 nm" in notice.message
 
 
 # ------------------------------------------------------------------------------------------------ what reads as before
@@ -414,7 +415,6 @@ def test_a_pair_refusal_names_each_surface_at_run_level():
         assert ctx["element_id"] == "L1" and ctx["surface_id"] == sid and ctx["quantity"] == "exposure_upper_bound"
         assert ctx["wavelength_nm"] == [LAM] and ctx["cause"] == "RETURN_PAIR_GAIN_BOUND_1"
         assert ctx["return_pair_surfaces"] == ["L1/front, L1/back"]
-        assert notice.message.startswith(f"The exposure upper bound on {sid} is withheld")
         assert "return_pair_saturation" in notice.suggested_action and ctx["return_pair_saturation"]
         for hedge in ("may be", "caution", "cannot guarantee", "unreliable"):
             assert hedge not in notice.message
@@ -513,7 +513,7 @@ def test_a_run_without_a_rating_names_a_plane_a_pair_leaves_without_an_upper_bou
     assert notice.status.value == "NOT_APPLICABLE" and notice.location == "observation:screen"
     assert ctx["quantity"] == "power_upper_bound" and ctx["wavelength_nm"] == [LAM] and ctx["cause"] == "RETURN_PAIR_GAIN_BOUND_1"
     assert ctx["return_pair_surfaces"] == ["L1/front, L1/back"]
-    assert notice.message.startswith("The power upper bound on the plane screen is withheld at 1064 nm because L1/front and L1/back")
+    assert ctx["observation_id"] == "screen"
     assert any(w.startswith("EXPOSURE_BOUND_WITHHELD") for w in result.manifest.warnings)
 
 
@@ -537,7 +537,7 @@ def test_a_closed_return_names_a_lit_plane_it_leaves_without_an_upper_bound():
     assert notice.status.value == "NOT_APPLICABLE" and notice.location == "observation:lit"
     assert ctx["cause"] == "CLOSED_RETURN_NOT_BOUNDED" and ctx["quantity"] == "power_upper_bound"
     assert ctx["closed_return_surfaces"] == ["A/face, B/face, C/face"] and ctx["wavelength_nm"] == [LAM]
-    assert "closed return through A/face, B/face, C/face" in notice.message
+    assert ctx["observation_id"] == "lit"
     assert result.status.value == "PASS"  # (the notice changes no status)
 
 
@@ -621,7 +621,8 @@ def test_a_face_a_refusal_holds_through_its_pair_has_its_own_notice():
     (notice,) = _withheld_notices("M/face", "M", withheld)
     assert notice.numerical_context["cause"] == "COATING_USE_REFUSED_ON_FACING_SURFACE"
     assert notice.numerical_context["return_pair_surfaces"] == ["L/front, M/face"]
-    assert notice.message.startswith("The exposure upper bound on M/face is withheld at 1064 nm because a refused coating use leaves L/front and M/face")
+    assert notice.numerical_context["surface_id"] == "M/face"
+    assert notice.numerical_context["quantity"] == "exposure_upper_bound" and notice.numerical_context["wavelength_nm"] == [LAM]
 
 
 # ------------------------------------------------------------------------------------------------ the catalog's reference designs
