@@ -555,7 +555,9 @@ maps a name as written to a selected id. It remains effective under `unknown_gla
 `GLASS_SUBSTITUTED` and `report.glasses[].substituted_for`. Explicit `ID:` references cannot be remapped.
 
 For selected records, NM and CD formulas 1, 2 and 3 become the existing power series, Sellmeier and Herzberger
-laws. LD limits are in air micrometres. The standard reference is air at 20 °C and 101325 Pa. When the respective
+laws. LD limits are in air micrometres. The [reader](../../src/os_optics/prescription/agf.py) uses air at 101325 Pa
+and the record’s TD reference temperature for both wavelengths and relative indices.
+[Without TD](../../tests/test_prescription_agf.py), the reference temperature defaults to 20 °C. When the respective
 lines lie in the LD interval, the calculated d-line index and Abbe number must agree with NM within 0.00005
 and 0.01. The d, F and C air lines are 587.5618, 486.1327 and 656.2725 nm. A saved surface index, when present,
 is checked against the selected d-line index to the same tolerance unless the user requested a substitution.

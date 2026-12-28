@@ -25,6 +25,7 @@ from .._vendor.shared_contracts.design_catalog.material_physics import (
     InternalTransmittanceLossV1,
     MaterialIdentityV1,
     PowerSeriesDispersionV1,
+    ReferenceAirV1,
     SchottThermoOpticV1,
 )
 from .._vendor.shared_contracts.design_catalog.optical_catalog import (
@@ -204,10 +205,6 @@ def _record(source: AgfSource, tag: str, material_id: str, row: int, lines: list
         raise ValueError("expected an LD wavelength interval in um")
     law = _law(formula, fields.get("CD", []))
     band = tuple(decimal_to_string(x * NM_PER_UM) for x in fields["LD"])
-    reference = IndexReferenceV1(
-        wavelength="AIR", index="RELATIVE_TO_AIR", reference_air=STANDARD_REFERENCE_AIR,
-        source_band_nm=band, stated_by="CATALOGUE_FORMAT", basis="AGF CD and LD use air wavelengths and relative indices.")
-    low, high = private_vacuum_band(reference)
     thermo = None
     if "TD" in fields:
         if len(fields["TD"]) != 7:
@@ -215,6 +212,12 @@ def _record(source: AgfSource, tag: str, material_id: str, row: int, lines: list
         keys = ("d0", "d1", "d2", "e0", "e1", "lambda_tk_um", "reference_temperature_c")
         thermo = SchottThermoOpticV1(**dict(zip(keys, map(decimal_to_string, fields["TD"]), strict=True)),
                                      basis="AGF TD. No temperature interval stated.")
+    air = STANDARD_REFERENCE_AIR if thermo is None else ReferenceAirV1(
+        temperature_c=thermo.reference_temperature_c, pressure_pa=STANDARD_REFERENCE_AIR.pressure_pa)
+    reference = IndexReferenceV1(
+        wavelength="AIR", index="RELATIVE_TO_AIR", reference_air=air,
+        source_band_nm=band, stated_by="CATALOGUE_FORMAT", basis="AGF CD and LD use air wavelengths and relative indices.")
+    low, high = private_vacuum_band(reference)
     loss = None
     if transmission:
         waves, fractions, depths = zip(*sorted(transmission), strict=True)
