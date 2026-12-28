@@ -79,7 +79,9 @@ def register_export(project_commands: argparse._SubParsersAction) -> None:
     command.add_argument("project", help="the Project JSON file")
     command.add_argument("--format", default="zmx", choices=list(dict.fromkeys([*FORMAT_ALIASES, *FORMAT_ALIASES.values()])), help="the file format")
     command.add_argument("--out", required=True, help="the prescription file to write (e.g. lens.zmx, lens.seq, lens.csv)")
-    command.add_argument("--configuration", help="the configuration to export (required when the Project declares configurations)")
+    command.add_argument("--configuration", help="the single configuration to export")
+    command.add_argument("--all-configurations", action="store_true",
+                         help="write every zoom state in one .zmx and require matching optics on read-back")
     command.add_argument("--glass", default="name", choices=list(GLASS_MODES),
                          help="name: a public catalog glass is written as its catalogue name (default); model: every glass as the "
                               "format's own glass form (.zmx: a model glass n_d, V_d; .seq: a private index table; .csv: a "
@@ -215,7 +217,7 @@ def _export(args: argparse.Namespace) -> int:
         return named if named is not None else load_public_catalog()
 
     options = {"format": args.format, "glass": args.glass, "read_back": not args.no_read_back,
-               "require_optical_match": args.require_optical_match}
+               "require_optical_match": args.require_optical_match, "all_configurations": args.all_configurations}
     if args.configuration:
         options["configuration_id"] = args.configuration
     result = export_prescription_json(document, options, catalog=catalog)

@@ -122,6 +122,15 @@ os-optics surface sag project.json --surface S1 --at 0,3,6,9,12,13.8,14.2
 编辑各探测光源 `selected_parameters` 中无单位的非负 `DECIMAL` 参数 `field_merit_weight` 可调整导出文件的
 `FWGN` 或 `WTF` 视场权重，不改变探测光源功率。未明确记录权重的旧项目仍可在普通模式下导出并收到警告。
 
+变焦系统可运行 `os-optics project export-prescription zoom.json --all-configurations --out zoom.zmx`。
+至少有一个配置须采用项目的标称光学参数。引擎在同一文件中写入各配置的间距、视场坐标和孔径，然后回读整个文件。
+任一配置不匹配时都不写出文件。`read_back.configurations` 列出配置对应关系，`read_back.active_configuration` 标明标称配置。
+
+空气中由单面二次曲面反射镜组成的共轴系统可运行
+`os-optics project export-prescription mirrors.json --require-optical-match --out mirrors.zmx`。
+支持 Keck 示例的中心孔和折返光路。请一并交付报告。`source_losses` 列出导入时已知的变化，包括丢弃的注释、
+省略的虚拟面、固定的求解值和替换的玻璃。回读时以编辑后的项目为准。旧项目可能没有导入记录。
+
 ## 导出含位姿的面表或玻璃目录
 
 运行 `os-optics project export-prescription design.json --format surface-table-json --out table.json`

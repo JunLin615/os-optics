@@ -36,7 +36,7 @@ table, entries = extract_surface_table(project)  # the ordered surface table alo
 ```
 
 The JSON API has the same call: `export_prescription(document, options)` returns `{"ok", "format", "text", "report"}`
-(`options`: `format`, `configuration_id`, `glass`, `read_back`, `require_optical_match`). `capabilities()["prescription_write_formats"]` lists
+(`options` include `format`, `configuration_id`, `glass`, `read_back`, `require_optical_match` and `all_configurations`). `capabilities()["prescription_write_formats"]` lists
 the formats.
 
 | Format | Writes |
@@ -54,8 +54,21 @@ surface order, the stop and the fields) hold for every format; the mapping, glas
 
 ## What is exported
 
-The export unit is a whole Project in one configuration. A Project that declares configurations needs
-`--configuration`; the file holds that state only.
+Use `--configuration ID` to export one state. For a zoom with at least two configurations, use
+`--all-configurations` (`all_configurations=True`) to write one ZMX with mandatory optical read-back.
+The first state without optical overrides supplies the nominal prescription and the active `MNUM` index.
+Each changed air gap, image distance, field coordinate and aperture has a fixed value for each state
+(`THIC`, `XFIE`, `YFIE`, `APER`). The engine reopens the combined text through the same configuration
+reader as an input file. It withholds the entire file for a mismatch, unrepresentable configuration
+or per-state numerical or budget override. The report has no single surface table.
+`read_back.configurations` pairs each original ID with its reopened ID and gives its optical checks.
+`read_back.active_configuration` names the active original ID. The reader generates labels from state numbers
+and apertures. The report identifies any renaming.
+
+When present, `source_losses` records import limitations from `prescription_import_losses` with source
+locations and status `DEGRADED`. Those historical entries are separate from the export status. A match means
+that the recipient can reopen the **edited Project's** prescription. It does not certify the original vendor
+file, recover omitted comments, rerun frozen solves, or restore glasses substituted before editing.
 
 **Placed surfaces.** [Surface table JSON](../../src/os_optics/prescription/placed.py) and
 `extract_surface_table` can also represent decentred or folded trains. Each placed row gives its vertex
@@ -68,6 +81,12 @@ checks the first spectral line of each probe. This establishes encounter order f
 missing or inconsistent path gives `ORDER_UNPROVEN`. The folded stop may be an explicitly named floating
 stop, a single aperture plate without system data or a first axial surface at the entrance pupil.
 The [Keck test](../../tests/test_prescription_export.py) exercises the annular primary and return leg.
+
+With `--require-optical-match`, single-state ZMX additionally supports an axial train of single-face
+conic mirrors in air with an object at infinity. The writer converts the local radii to signed design-axis
+curvatures, uses `GLAS MIRROR`, keeps a centred circular hole with `CLAP` and inserts an unpowered datum
+surface if needed for the incoming probes. Coordinate breaks and mixed refractive and reflecting trains
+remain outside this text subset.
 
 **AGF.** [The writer](../../src/os_optics/prescription/agf_writer.py) uses Project material IDs as unique
 case-insensitive designations. It writes formulas 1 (Schott), 2 (three-term Sellmeier) and 3 (Herzberger)
@@ -375,9 +394,9 @@ These are refused with the code shown, and no file is written. Each text format 
 
 | Code | Feature |
 | --- | --- |
-| `CONFIGURATION_REQUIRED`, `CONFIGURATION_UNKNOWN` | A Project with configurations and no valid selection. A multi-configuration file is not written. |
+| `CONFIGURATION_REQUIRED`, `CONFIGURATION_UNKNOWN` | Missing or unknown selection, or a request for a zoom table without multiple states and a nominal state. |
 | `NON_COAXIAL_POSE` | A decentred or tilted optic or image plane, and a reversed element on a reflected leg |
-| `REFLECTION_UNSUPPORTED` | A reflected surface in a coaxial text file, or reflection within a multi-face sequence. |
+| `REFLECTION_UNSUPPORTED` | A reflected surface outside the checked axial mirror subset, or reflection within a multi-face sequence. |
 | `COMPOUND_UNSUPPORTED` | A `COMPOUND` unit. Place its members as components, as opening a prescription file does. |
 | `MODEL_KIND_UNSUPPORTED`, `PRODUCT_UNSUPPORTED` | Any other model kind, a catalog product without a declared model, a modulator pattern |
 | `SURFACE_TYPE_UNREPRESENTABLE` | Zernike, XY-polynomial, biconic and toroidal sag; cylinders; axicons; non-circular or decentred apertures; holes, scatter, powers beyond the selected format's limit |
@@ -413,7 +432,8 @@ These are written with a `DEGRADED` entry:
 | `READBACK_DIFFERS` | The reopened Project differs; the entry lists each difference. |
 
 `FIELD_WEIGHTS_UNKNOWN` applies to Projects without explicit field parameters, including older imports. Descriptions do not supply missing weights. Simulation settings
-(compute budget, numerical settings) are not prescription data and are not reported.
+(compute budget, numerical settings) are outside single-state prescription data. The combined zoom
+writer refuses configuration-specific overrides that cannot travel with the states.
 
 ## Verification
 
@@ -435,7 +455,7 @@ aperture):
 - its surface table, with decimal strings compared exactly;
 - every material's index at every table wavelength;
 - every field source's pose, which must agree within 1e-12, and the source model;
-- the system aperture, with the entrance pupil within 1e-9;
+- the system aperture, with the entrance pupil within 1e-9 in ordinary mode or 1e-10 relative in matching mode;
 - the environment.
 
 Each difference is a `READBACK_DIFFERS` entry. This checks the file against the engine's reading of the format; it is
@@ -454,7 +474,13 @@ and imports Z as P1. The test requires the following:
 - traced image intercepts agree to 1e-9 mm;
 - export(P1) is Z byte for byte.
 
-ZMX export of `Keck_f13.zmx` (two mirrors) is refused (`REFLECTION_UNSUPPORTED`, `NON_COAXIAL_POSE`). The same file has a negative
+The [edited hand-off tests](../../tests/test_prescription_handoff.py) include the Keck mirrors and all three zoom
+states in one ZMX. After a 0.25 mm image shift they compare the centre, half-radius and rim rays in both
+meridians for every field and emitted wavelength. Image intercepts and equal-sample centroid RMS spot
+radii must agree within 1e-9 mm. Misses and blocked paths are compared separately, including the Keck centre.
+
+Ordinary ZMX export without the matching check refuses `Keck_f13.zmx` (`REFLECTION_UNSUPPORTED`, `NON_COAXIAL_POSE`).
+The single-state export test file has a negative
 case, each checking the code and where it points, for these codes: the configuration codes, `NON_COAXIAL_POSE`,
 `ORDER_UNPROVEN`, `COMPOUND_UNSUPPORTED`, `SURFACE_TYPE_UNREPRESENTABLE`, `APERTURE_UNREPRESENTABLE`,
 `VACUUM_GAP_UNSUPPORTED`, `GRIN_UNSUPPORTED`, `MODEL_GLASS_CONSTANT`, `STOP_UNDETERMINED`, `APERTURE_UNDEFINED`,

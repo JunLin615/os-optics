@@ -258,7 +258,16 @@ class _Writer:
         emit('  CURV 0.0 0 0 0 0 ""')
         emit(f"  DISZ {'INFINITY' if t.object_at_infinity or t.object_distance_mm is None else _w(t.object_distance_mm)}")
         emit('  DIAM 0 0 0 0 1 ""')
-        for number, s in enumerate(t.surfaces, 1):
+        # A placed mirror train can start downstream of the design datum. Preserve the
+        # datum so the reader reconstructs the incoming probes in the same frame.
+        datum = bool(t.source_poses and t.origin_z_mm)
+        if datum:
+            emit("SURF 1")
+            emit("  TYPE STANDARD")
+            emit("  CURV 0")
+            emit(f"  DISZ {_w(t.origin_z_mm)}")
+            emit(f"  DIAM {_w(t.surfaces[0].clear_semi_diameter_mm)} 0")
+        for number, s in enumerate(t.surfaces, 1 + datum):
             emit(f"SURF {number}")
             emit(f"  COMM {s.element}/{s.element_surface}")
             if s.stop:
@@ -268,7 +277,10 @@ class _Writer:
             phase = s.diffractive
             kind = "XOSPHERE" if s.odd_aspheric_mm else "XASPHERE" if extended else "EVENASPH" if asphere else "STANDARD"
             emit(f"  TYPE {BINARY_2 if phase is not None else kind}")
-            emit(f"  CURV {curvature_text(s.radius_mm) if s.radius_mm is not None else '0.0'} 0 0 0 0 \"\"")
+            radius = s.radius_mm
+            if s.pose and s.pose["quaternion_wxyz"][2] and radius is not None:
+                radius = radius.copy_negate()
+            emit(f"  CURV {curvature_text(radius) if radius is not None else '0.0'} 0 0 0 0 \"\"")
             if phase is not None:
                 emit(f"  PARM 0 {phase.order}")
             if asphere or s.odd_aspheric_mm:
@@ -292,7 +304,9 @@ class _Writer:
             if s.conic is not None:
                 emit(f"  CONI {_w(s.conic)}")
             emit(f"  DISZ {'INFINITY' if s.thickness_mm is None else _w(s.thickness_mm)}")
-            if s.material is not None:
+            if s.kind == "REFLECTIVE":
+                emit("  GLAS MIRROR")
+            elif s.material is not None:
                 emit(f"  GLAS {self.glasses[s.material]}")
             emit(f'  DIAM {_w(s.clear_semi_diameter_mm)} 1 0 0 1 ""')
             if s.kind == "REFRACTIVE" and s.mechanical_semi_diameter_mm > s.clear_semi_diameter_mm:
@@ -300,18 +314,22 @@ class _Writer:
                 zone = s.profile_radius_mm - s.clear_semi_diameter_mm
                 emit(f'  OEMA {_w(zone)} 0 0 0 1 ""')
             emit(f"  MEMA {_w(s.mechanical_semi_diameter_mm)} 1")
-            emit(f"  CLAP 0 {_w(s.clear_semi_diameter_mm)} 0")
-        emit(f"SURF {len(t.surfaces) + 1}")
+            inner = s.holes[0]["radius_mm"] if s.holes else "0"
+            emit(f"  CLAP {inner} {_w(s.clear_semi_diameter_mm)} 0")
+        emit(f"SURF {len(t.surfaces) + 1 + datum}")
         emit("  TYPE STANDARD")
         emit('  CURV 0.0 0 0 0 0 ""')
         emit("  DISZ 0")
-        if t.image_semi_diameter_mm is not None:
-            emit(f'  DIAM {_w(t.image_semi_diameter_mm)} 1 0 0 1 ""')
+        semi = Decimal(str(t.image_aperture["radius_mm"])) if t.image_aperture else t.image_semi_diameter_mm
+        if semi is not None:
+            emit(f'  DIAM {_w(semi)} 1 0 0 1 ""')
         else:
             emit('  DIAM 0 0 0 0 1 ""')
 
     def check(self) -> None:
         t = self.table
+        if t.source_poses:
+            self.check_train()
         if t.aperture_kind is None:
             self.add(C.APERTURE_UNDEFINED, REFUSED, "a .zmx file states its system aperture (ENPD, FNUM, OBNA or FLOA); declare the "
                      "Project's system_aperture", "system_aperture")
@@ -348,6 +366,25 @@ class _Writer:
                      "outline. The file states the clear aperture (DIAM and CLAP), profile extension (OEMA) and Project "
                      "outline (MEMA). It cannot recover source lands omitted during import or specify the rim's physical "
                      "interaction outside the clear aperture.", "surfaces", "clear_radius_mm")
+
+    def check_train(self) -> None:
+        """A centred, axial mirror train in air, without coordinate breaks."""
+        t = self.table
+        if not t.object_at_infinity:
+            self.add(C.REFLECTION_UNSUPPORTED, REFUSED, "the mirror writer needs an object at infinity",
+                     "object", "distance_mm")
+        for i, s in enumerate(t.surfaces):
+            q = [0, 0, 1, 0] if i % 2 == 0 else [1, 0, 0, 0]
+            if s.kind != "REFLECTIVE" or s.material or s.diffractive or s.r2 or s.aspheric_mm or s.odd_aspheric_mm:
+                self.add(C.REFLECTION_UNSUPPORTED, REFUSED, "only single-face conic mirrors in air can be reversed",
+                         s.where, "kind")
+            if not s.pose or s.pose["quaternion_wxyz"] != q or any(map(Decimal, s.pose["position_mm"][:2])):
+                self.add(C.NON_COAXIAL_POSE, REFUSED, "this reflection requires a coordinate break", s.where, "pose")
+            if s.holes and (len(s.holes) != 1 or not s.holes[0].get("radius_mm")
+                            or any(map(Decimal, s.holes[0]["center_mm"]))):
+                self.add(C.APERTURE_UNREPRESENTABLE, REFUSED, "CLAP requires a single centred circular hole", s.where, "holes")
+        if t.image_aperture and t.image_aperture.get("shape") != "circle":
+            self.add(C.APERTURE_UNREPRESENTABLE, REFUSED, "the image aperture must be circular", t.image_observation, "aperture")
 
     def phase(self, s: TableSurface) -> None:
         """What a ``BINARY_2`` surface does not hold of a diffractive one."""
