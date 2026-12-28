@@ -1292,8 +1292,8 @@ class Tracer:
             left = int((pk.alive & pk.pupil_mask()).sum())
             if left < annulus_before:  # the interaction retired rays of the annulus (other side, TIR, grazing, coating range)
                 return self.clipping.annulus_not_followed(
-                    pk, surf, f"{annulus_before - left} of its {annulus_before} pupil rays do not take the interaction its reference "
-                    f"axis takes at {surf.surface_id}", pupil_rays_cut=annulus_before - left)
+                    pk, surf, f"{annulus_before - left} of {annulus_before} pupil rays diverge from the reference interaction",
+                    pupil_rays_cut=annulus_before - left, pupil_rays_live=annulus_before)
         return termination
 
     def _geometry_orders(self) -> bool:

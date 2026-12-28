@@ -401,8 +401,8 @@ class LightBeside:
             child.power_scope = (*child.power_scope, *open_at)
             self.accounting.issue(make_issue(
                 ErrorCode.OUT_OF_MODEL_SCOPE, Status.OUT_OF_MODEL_SCOPE,
-                f"the chief ray of beam {pk.path_id} meets {surf.owner_id} at an angle to its axis, and the rim of {', '.join(open_at)} "
-                "is not flat: the lens's outline along the beam is not computed, so the power passing beside the lens is not",
+                "An oblique beam meets a lens with an uneven rim, so its projected outline and the power passing beside it are unknown.",
+                parent_path_id=pk.path_id, owner_id=surf.owner_id,
                 location=f"surface:{surf.surface_id}", path_id=child.path_id, surface_ids=open_at, obstructed_fraction=1.0 - share,
                 suggested_action="Read the incident power at a monitor before the element."))
         elif not self.accounting.negligible(pk, p_in * shadow.edge):
@@ -410,16 +410,15 @@ class LightBeside:
             self.accounting.issue(make_issue(
                 ErrorCode.POWER_TAKEN_BEFORE_PLANE, Status.WARNING,
                 f"Up to {p_in * shadow.edge:.4g} W of the beam can reach the lens edge beyond this face.",
-                location=f"surface:{shadow.edge_at}", path_id=child.path_id, surface_ids=[shadow.edge_at], next_surface_id=surf.surface_id,
+                owner_id=surf.owner_id, location=f"surface:{shadow.edge_at}", path_id=child.path_id, surface_ids=[shadow.edge_at], next_surface_id=surf.surface_id,
                 tail_fraction_upper=shadow.edge, tail_power_upper_W=p_in * shadow.edge,
                 suggested_action="read the power at a plane behind the lens as the stated interval"))
         self.accounting.gaussian_reported.add((child.path_id, ErrorCode.GAUSSIAN_CENTRAL_OBSTRUCTION.value))
         self.accounting.issue(make_issue(
             ErrorCode.GAUSSIAN_CENTRAL_OBSTRUCTION, Status.OUT_OF_MODEL_SCOPE,
-            f"{surf.owner_id} lies inside beam {pk.path_id}: the light passing beside it ({p_in * share:.4g} W, {share:.4g} of the beam) "
-            f"goes on as the annular beam {child.path_id}, next to the light through it; the annulus's power and geometric rays are "
-            "traced while it provably passes the apertures and holes whole, its Gaussian beam metrics are not available and "
-            "diffraction by the lens's edge is not modelled",
+            f"The light passing beside the lens forms a separate annulus ({p_in * share:.4g} W) traced geometrically "
+            "without Gaussian beam metrics or edge diffraction.",
+            owner_id=surf.owner_id, parent_path_id=pk.path_id, diffraction_modelled=False,
             location=f"surface:{surf.surface_id}", path_id=child.path_id, transmitted_fraction=share, obstructed_fraction=1.0 - share,
             transmitted_power_W=p_in * share, pupil_rays_continuing=int(child.alive[child.pupil_slice()].sum()),
             pupil_ray_count=pk.pupil_total,
