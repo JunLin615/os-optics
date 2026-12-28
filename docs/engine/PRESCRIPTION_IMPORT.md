@@ -481,10 +481,12 @@ there. Its row in `members` lists that face as `(object space)` or `(image space
 - **Elements.** A run of surfaces from one with air before it to the next one with air after it is one element: a
   singlet, a cemented doublet, a cemented triplet. Each element is a `SURFACE_SEQUENCE` model with surfaces `S1`, `S2`,
   ... and the glasses between them, its first surface at its own origin.
-- **Aperture stop.** A stop row with air on both sides becomes an `APERTURE_STOP` model: an opaque plate in that plane
+- **Aperture stop.** An uncoated plane stop with air on both sides becomes an `APERTURE_STOP` model: an opaque plate in that plane
   with a circular opening of the stop's semi-diameter. A stop on a refracting surface is that surface's clear aperture.
-- **Freestanding coated plane.** A plane with a coating and air on both sides becomes a one-face
-  `SURFACE_SEQUENCE` with no substrate. Its coating acts on the transmitted branch, including any
+- **Curved stops and freestanding coatings.** A curved stop, curved explicit aperture or coated surface
+  with air on both sides becomes a one-face `SURFACE_SEQUENCE` with `substrate_free: true`. The clear
+  opening and opaque rim follow the stated sag. A ray in the opening sees air on both sides, so it
+  continues straight. If present, a coating acts on the transmitted branch, including any
   specified transmission phase. Reflection is not followed. A marked stop uses this same face for
   the pupil and the coating. A stated mechanical radius sets its opaque outline. For a stop or an
   explicit aperture without a wider outline, the importer adds a 2% rim and reports `STOP_PLATE_SIZED`.
@@ -653,7 +655,7 @@ These are refused with an `UNSUPPORTED_FEATURE` error naming the row:
 - profiles other than plane, sphere, conic, radial asphere, axicon, cylinder, Zernike, XY polynomial, biconic and toroid
   (extended polynomial, Chebyshev, Q-type, ...).
 - a tilted image inside a medium other than air, and an evacuated object or image space;
-- a freestanding coating inside a vacuum gap or on a curved face;
+- a freestanding coating inside a vacuum gap;
 - more than 16 surfaces in one element or more than 64 elements and stops in one lens.
 
 ## Errors

@@ -2346,7 +2346,8 @@ class PrescriptionSurfaceV1(_SurfaceProfile, OmitAbsentFields, StrictContractMod
     linear_sag_coefficient: OpticalDecimal | None = None
     cylinder_axis: CylinderAxis | None = None
     sag: SagShapeV1 | None = None
-    _omit_when_none = ("surface_quality", "odd_aspheric_coefficients", "rim_finish")
+    _omit_when_none = ("surface_quality", "odd_aspheric_coefficients", "rim_finish", "substrate_free")
+    substrate_free: Literal[True] | None = Field(None, description="Single transmitting sheet with no material behind its surface.")
     surface_quality: SurfaceQualityV1 | None = None
     clear_radius_mm: OpticalDecimal | None = None
     clear_half_widths_mm: DecimalPair | None = None
@@ -2524,9 +2525,12 @@ class SurfaceSequenceModelV1(StrictContractModel):
                 for x, y in points:
                     if back_z + back.sag_at(x, y) - front_z - front.sag_at(x, y) <= 0:
                         raise ValueError(f"surfaces {front.surface_id} and {back.surface_id} intersect inside the clear aperture")
-        if len(self.surfaces) == 1 and not self.surfaces[0].is_plane and self.surfaces[0].traced is not TracedBranches.REFLECTED:
+        if any(s.substrate_free for s in self.surfaces):
+            if len(self.surfaces) != 1 or self.surfaces[0].traced is not TracedBranches.TRANSMITTED:
+                raise ValueError("substrate_free requires one transmitting surface")
+        elif len(self.surfaces) == 1 and not self.surfaces[0].is_plane and self.surfaces[0].traced is not TracedBranches.REFLECTED:
             raise ValueError(f"surface {self.surfaces[0].surface_id}: a single curved surface has no glass behind it: trace it REFLECTED "
-                             "(a mirror), or add the second surface of the lens; a single transmitting surface is a coated plane")
+                             "(a mirror), declare a substrate_free sheet, or add the second surface of the lens")
         cylinder_axes = {s.cylinder_axis for s in self.surfaces if s.cylinder_axis is not None}
         if len(cylinder_axes) > 1:
             raise ValueError("the cylindrical surfaces of one element share one cylinder_axis")

@@ -497,16 +497,18 @@ class _Lowering:
                     self.problems.add(E.UNSUPPORTED_FEATURE, "a stop or reference plane cannot carry a separate profile end",
                                       surface.profile_location or surface.location)
                 elif surface.coating is not None:
-                    if before == AIR and surface.is_plane:
+                    if before == AIR:
                         groups.append(self.sheet(surface, position, frame))
                     else:
-                        self.problems.add(E.UNSUPPORTED_FEATURE, "a freestanding coating needs a plane in Project air",
+                        self.problems.add(E.UNSUPPORTED_FEATURE, "a freestanding coating needs Project air on both sides",
                                           surface.location.at("coating"))
                 elif surface.is_stop or surface.has_clear_aperture:
                     if before == VACUUM and current is not None:
                         self.problems.add(E.UNSUPPORTED_FEATURE, f"aperture stop {surface.label} inside an evacuated gap cannot be a "
                                           "separate member: the inter-member medium is Project air; place the stop outside the "
                                           "vacuum cell", surface.location.at("stop"))
+                    elif before == AIR and not surface.is_plane:
+                        groups.append(self.sheet(surface, position, frame))
                     else:
                         groups.append(_Group("STOP", [surface], [position], axis_sign=direction, frame=frame))
                 elif surface.is_section:
@@ -684,6 +686,8 @@ class _Lowering:
                     self.problems.add(E.SURFACE_INVALID, _contract_message(exc), surface.location)
             if self.problems:
                 return
+            if group.kind == "SHEET":
+                profiles[0] = profiles[0].model_copy(update={"substrate_free": True})
             group.profiles = profiles
             approximations = set(BASE_APPROXIMATIONS)
             if any(m in self.resolved.from_catalog for m in group.media):
@@ -904,9 +908,10 @@ class _Lowering:
         try:
             SurfaceSequenceModelV1(
                 fidelity=ModelFidelity.SURFACE_PRESCRIPTION,
-                surfaces=(pa.model_copy(update={"surface_id": "S1", "vertex_z_mm": "0", "coating_id": None, "edge_radius_mm": None}),
+                surfaces=(pa.model_copy(update={"surface_id": "S1", "vertex_z_mm": "0", "coating_id": None,
+                                                "substrate_free": None, "edge_radius_mm": None}),
                           pb.model_copy(update={"surface_id": "S2", "vertex_z_mm": _s(EXACT.subtract(zb, za)), "coating_id": None,
-                                                "edge_radius_mm": None})),
+                                                "substrate_free": None, "edge_radius_mm": None})),
                 media=(AIR,), edge_radius_mm=_s(max(a.clear_reach_mm, b.clear_reach_mm)),
                 valid_band_nm=self.resolved.band, approximations=BASE_APPROXIMATIONS,
                 status=FactStatus.SPECIFIED,
@@ -1148,7 +1153,7 @@ class _Lowering:
                                   "Check the signed spacings of the intervening reference planes.", groups[0].surfaces[0].location)
         if not self.rx.leaves_axis:  # (off the axis the light passes beside earlier elements; ``project.py`` follows it instead)
             self.check_folded_path(groups, at[-1].z_mm)
-        lone = next((g for g in groups if g.kind == "MIRROR"), None)
+        lone = next((g for g in groups if g.kind in {"MIRROR", "SHEET"}), None)
         if lone is not None and self.resolved.band is None:
             self.problems.add(E.FIELD_MISSING, "no glass and no coating gives this design a wavelength band: state one (in a CSV table "
                               "wavelength_min_nm and wavelength_max_nm, or the wavelength_band_nm option)", lone.surfaces[0].location)

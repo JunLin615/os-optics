@@ -46,7 +46,8 @@ mechanical outline or chip zone uses the two stated annular radii and reports an
 
 ## Check the stop and side walls
 
-An air plane with a resolved coating keeps its coating and adds no substrate. Only the transmitted
+A curved stop in air keeps its sag. The rim clips rays where they meet that surface. A resolved
+coating on a plane or curved face in air adds no substrate. Only the transmitted
 branch is traced. If it is the stop, the opening also sets the pupil. Check the reported outline
 for `STOP_PLATE_SIZED` when the file gives no wider plate.
 
