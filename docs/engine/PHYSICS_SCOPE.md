@@ -370,6 +370,11 @@ Ray `r(t) = o + t d̂`, `|d̂| = 1`, `t > t_min`.
   probe trace ends there instead (path termination `ANNULAR_BEAM_NOT_FOLLOWED`), as does an obstruction
   that no pupil ray passes beside. The bounds are paraxial and geometric: diffraction by the obstruction (annular
   PSF, Poisson spot in the shadow, spreading beyond the bounds) is not modelled.
+  The obstruction finding records `diffraction_modelled` as false. When rays split from the annulus,
+  `ANNULAR_BEAM_NOT_FOLLOWED` gives `reference_surface_id` (null if the axis leaves the scene),
+  `surface_ids` for the other surfaces and `pupil_rays_escaping` for departing samples that leave the scene.
+  A detector that cannot count the annulus whole reports `pupil_rays_on_area` and `pupil_rays_live`
+  as geometric counts. They do not determine the annular power fraction.
 * Geometric pupil-sample basis. A beam without a valid Gaussian state (`GAUSSIAN_SEVERE_TRUNCATION` upstream,
   `GAUSSIAN_SURFACE_TOO_STRONG`, or another reason) whose chief ray passes a clear aperture that cuts some of
   its pupil rays: the pupil samples carry equal shares of the line's power (equal-power rings and azimuths,
@@ -1400,7 +1405,10 @@ wave-vector spread `κ ⊥ S` adds `−κᵀ M κ / (2 |M K|)` to its longitudin
 isotropic media of indices `1/D₁`, `1/D₂` (`D₁ = B/|MK|`, `D₂ = (B + (A − B)|c⊥|²)/|MK|`). The state is carried with
 `2/(D₁ + D₂)`; the footprint maps across each face as for a grating order (`apply_grating`, twisted astigmatism refused);
 the accumulated `|D₁ − D₂|/2 × L` (reduced mm) beyond `birefringent_gaussian_rel_tol` (1 %) of the reduced Rayleigh range
-puts the Gaussian state out of model scope (`GAUSSIAN_ANISOTROPIC_MEDIUM`; rays and powers stay traced).
+puts the Gaussian state out of model scope (`GAUSSIAN_ANISOTROPIC_MEDIUM`). The rays and powers remain traced.
+The notice reports `reduced_path_error_mm`, `reduced_rayleigh_range_mm` and `birefringent_gaussian_rel_tol`.
+For a point pupil, `GAUSSIAN_POINT_PUPIL` reports the specified `point_pupil_sine`.
+[Beam notice tests](../../tests/test_issue_facts_beams.py) check the context fields against independent calculations.
 The issue reports `reduced_path_error_mm`, `reduced_rayleigh_range_mm` and the active `birefringent_gaussian_rel_tol`.
 
 Refused before tracing (`BIREFRINGENT_MEDIUM_UNSUPPORTED`): a curved surface bounding a crystal, a crystal face that does
@@ -3880,7 +3888,10 @@ G   = exp(-sum_j p_j^2 z^2 / (2 w0_j^2 (1 + i tau_j)))   (type II: the two funda
   names those surfaces), with no harmonic power or efficiency. Example: a dump taking 30 % of a 1 W beam beside its chief ray
   before a 2 mm PPLN -- the harmonic of the light that enters is at most 0.49 of the chief ray's conversion (`P2 ~ P1^2`).
 * Walk-off spreads the harmonic over a strip: past `nonlinear_harmonic_gaussian_rel_tol` of growth of its width the harmonic is
-  traced without a Gaussian state (`HARMONIC_BEAM_NOT_GAUSSIAN`); its power is known.
+  traced without a Gaussian state (`HARMONIC_BEAM_NOT_GAUSSIAN`). Its power is known.
+  The notice gives the relative widening estimate `walkoff_widening` and the active tolerance.
+  For each harmonic axis, square the ratio of the walk-off displacement to the waist radius and divide by three.
+  The reported estimate is the larger of the two values.
 * Where a pass is out of model scope the harmonic is still traced with the undepleted value, and the powers behind the
   crystal (harmonic and fundamental) are out of model scope (`ArrivalResult.power_out_of_scope_at`): a power target there is
   `OUT_OF_MODEL_SCOPE`, and so are the exposure of every surface that light reaches (`ExposureHit` `OUT_OF_MODEL_SCOPE`,

@@ -112,7 +112,7 @@ def test_the_annulus_is_transmitted_with_its_exact_power(a):
     assert issue.status is Status.OUT_OF_MODEL_SCOPE and issue.location == "surface:STOP/stop"
     assert issue.numerical_context["transmitted_fraction"] == pytest.approx(transmitted, rel=1e-9)
     assert issue.numerical_context["pupil_rays_continuing"] == len(radii) * PER_RING
-    assert "diffraction by the obstruction is not modelled" in issue.message
+    assert issue.numerical_context["diffraction_modelled"] is False
     assert "CLIPPED" not in issue_codes(result)  # no "beam blocked" failure
 
 
@@ -206,4 +206,5 @@ def test_an_annulus_that_splits_between_surfaces_goes_on_with_the_rays_that_stay
     assert path.geometric_path_length_mm == pytest.approx(OUT_X, abs=1e-9)  # (it goes on to the plane and beyond the scene)
     assert result.targets[0].status is Status.UNKNOWN
     (issue,) = [i for i in result.issues if i.code.value == "ANNULAR_BEAM_NOT_FOLLOWED"]
-    assert issue.location == "path:SRC#0" and "RING/stop" in issue.message
+    assert issue.location == "path:SRC#0" and issue.numerical_context["reference_surface_id"] == "RING/stop"
+    assert issue.numerical_context["pupil_rays_cut"] == sum(r > 0.6 for r in _ring_radii()) * PER_RING

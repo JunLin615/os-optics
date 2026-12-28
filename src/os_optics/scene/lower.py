@@ -177,10 +177,17 @@ def _phases(inter: co.RefractInteraction | co.MirrorInteraction | co.BeamSplitte
     return PhaseEvaluator(inter.phases, cfg) if inter.phases is not None else None
 
 
-def _scatter(inter: co.RefractInteraction | co.MirrorInteraction | co.AbsorberInteraction) -> ScatterG | None:
+def _scatter(inter: co.RefractInteraction | co.MirrorInteraction | co.AbsorberInteraction,
+             cfg: NumericalConfig, location: str) -> ScatterG | None:
     spec = inter.scatter
     if spec is None:
         return None
+    if spec.sample_count > cfg.max_scatter_samples:
+        raise EngineInputError(
+            ErrorCode.INVALID_INPUT, "Surface scatter sampling exceeds the configured limit.", location=location,
+            reason="SCATTER_BUDGET", setting="max_scatter_samples", sample_count=spec.sample_count, limit=cfg.max_scatter_samples,
+            suggested_action=f"Raise compute_budget.max_scatter_samples to at least {spec.sample_count} with set_compute_budget.",
+        )
     return ScatterG(fraction=spec.fraction, side=spec.side, law=spec.bsdf, exponent=1.0 if spec.exponent is None else spec.exponent,
                     sample_count=spec.sample_count, seed=spec.seed)
 
@@ -203,12 +210,12 @@ def _check_diffractive(surf: SurfaceG, library: MaterialLibrary) -> None:
 def _lower_interaction(inter: co.Interaction, pose: Pose, cfg: NumericalConfig, location: str) -> InteractionG:
     if isinstance(inter, co.RefractInteraction):
         return InteractionG("refract", coating=CoatingEvaluator(inter.coating, cfg) if inter.coating else None,
-                            trace_reflection=inter.trace_fresnel_reflection, phases=_phases(inter, cfg), scatter=_scatter(inter),
+                            trace_reflection=inter.trace_fresnel_reflection, phases=_phases(inter, cfg), scatter=_scatter(inter, cfg, location),
                             diffractive=lower_diffractive(inter.diffractive))
     if isinstance(inter, co.MirrorInteraction):
         return InteractionG("mirror", coating=CoatingEvaluator(inter.coating, cfg) if inter.coating else None,
                             reflective_side=inter.reflective_side, phase_s=inter.phase_s_rad, phase_p=inter.phase_p_rad,
-                            phases=_phases(inter, cfg), scatter=_scatter(inter))
+                            phases=_phases(inter, cfg), scatter=_scatter(inter, cfg, location))
     if isinstance(inter, co.ThinLensInteraction):
         return InteractionG("thin_lens", focal_length=inter.focal_length_mm, transmittance=inter.transmittance)
     if isinstance(inter, co.TabulatedThinLensInteraction):
@@ -249,7 +256,7 @@ def _lower_interaction(inter: co.Interaction, pose: Pose, cfg: NumericalConfig, 
             inter.mode == "reflection", inter.period_nm, _global_unit(pose, inter.grating_vector_local, cfg, "grating vector", location),
             np.zeros(3), inter.orders, inter.all_propagating, response))
     if isinstance(inter, co.AbsorberInteraction):
-        return InteractionG("absorber", scatter=_scatter(inter))
+        return InteractionG("absorber", scatter=_scatter(inter, cfg, location))
     if isinstance(inter, co.ApertureStopInteraction):
         return InteractionG("aperture_stop", transmittance=inter.transmittance)
     if isinstance(inter, co.NeutralDensityInteraction):

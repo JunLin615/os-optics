@@ -239,6 +239,6 @@ def test_a_mirror_beside_the_chief_ray_is_no_share_taken_on_the_way(edge: float)
         assert arrival.power_taken_before_at == () and arrival.power_out_of_scope_at == ("D/face",), plane.observation_id
         assert plane.quantity_state.value == "OUT_OF_MODEL_SCOPE"
     (issue,) = [i for i in result.issues if i.location == "surface:D/face" and i.code.value == "OUT_OF_MODEL_SCOPE"]
-    assert "may reach a plane behind" in issue.message
+    assert issue.numerical_context["interception"] == "REDIRECTED"
     assert not [i for i in result.issues if i.code.value == "POWER_TAKEN_BEFORE_PLANE"]
     assert all(t.assessment.value == "INDETERMINATE" for t in result.targets)

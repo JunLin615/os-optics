@@ -130,6 +130,7 @@ def test_untraced_light_whose_fate_is_not_known_is_named_by_why():
     (issue,) = [i for i in result.issues if i.code.value == "OBSERVATION_NOT_REACHED"]
     assert issue.numerical_context["untraced_light"] == ["UNTRACED_LIGHT_OUT_OF_MODEL"]
     assert issue.numerical_context["untraced_causes"] == ["OUT_OF_MODEL_SCOPE"]
+    assert issue.numerical_context["untraced_power_W"] > 0.0
 
 
 def test_a_narrow_interval_is_printed_with_ends_that_differ():

@@ -321,21 +321,21 @@ class Observations:
             # active area counts it whole or not at all; one that takes part of it has no computable share (diffraction
             # fills the geometric shadow, so a detector there is not dark either): the path is not followed
             whole, area_fraction, why, beside = obstruction.annulus_on_area(self.cfg, self.quad_rule, pk, surf, h, cos_i)
-            if whole is None and self.passes_area(pk, surf):
-                # (what reaches the area is not computed -- diffraction fills the shadow --: at most the annulus)
-                live = int((pk.alive & pk.pupil_mask()).sum())
-                on_area = int(aperture_inside(inter.active_aperture, h.u, h.v, self.cfg.aperture_edge_tol_mm)[pk.alive & pk.pupil_mask()].sum())
-                self.out.partial_crossings.append(PartialCrossing(
-                    oid, surf.surface_id, pk.src.source_id, pk.spectral_index, pk.wavelength_nm, pk.path_id, pk.chief_power(), on_area,
-                    live, None, inter.absorbing))
-                return None
             if whole is None:
+                live = pk.alive & pk.pupil_mask()
+                on_area = int(aperture_inside(inter.active_aperture, h.u, h.v, self.cfg.aperture_edge_tol_mm)[live].sum())
+                if self.passes_area(pk, surf):
+                    # Diffraction fills the shadow, so at most the annulus reaches the active area.
+                    self.out.partial_crossings.append(PartialCrossing(
+                        oid, surf.surface_id, pk.src.source_id, pk.spectral_index, pk.wavelength_nm, pk.path_id, pk.chief_power(), on_area,
+                        int(live.sum()), None, inter.absorbing))
+                    return None
                 # (where only the capture level decided, the issue names it: it decides what the plane's power leaves out)
                 level = ({"setting": "capture_min_power_fraction", "capture_min_power_fraction": self.cfg.capture_min_power_fraction,
                           "annulus_power_beside_bound": beside} if beside > 0.0 else {})
                 term = self.clipping.annulus_not_followed(
-                    pk, surf, f"observation {oid!r} has an active area that takes part of the annulus ({why})",
-                    envelope_on_area_fraction=area_fraction, **level)
+                    pk, surf, why, observation_id=oid, envelope_on_area_fraction=area_fraction,
+                    pupil_rays_live=int(live.sum()), pupil_rays_on_area=on_area, **level)
                 if term is not None:
                     return term
                 whole, beside = True, 0.0  # (the plane takes part of it: the arrival is recorded, its power not known)
