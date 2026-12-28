@@ -284,6 +284,11 @@ emitter named in `fields` gets a `NOT_APPLICABLE` quantity with reason `FIELD_NO
 `opensci.analysis_result` JSON document with each quantity's state, interval and convergence
 evidence, model validity checks and a completeness statement.
 
+The ghost power bound covers only the selected beam source lines. It excludes extended emitters,
+including sample emission. With no beam source, the default request returns `GHOSTS_INVALID` (exit 1).
+If explicit field or wavelength selections match no beam line, the document keeps any field diagnostics
+and reports `completeness.proven` as `false` and `unenumerated_power_upper_W` as `null`.
+
 To read the MTF at 50 or 100 cycles/mm, use `results imaging` with `--format text`.
 Each quantity with a `values_ref` gets one line with its state and point count. MTF and OTF
 lines show the frequency range and `@50` and `@100` values where available. Each polychromatic

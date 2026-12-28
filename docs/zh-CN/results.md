@@ -245,6 +245,10 @@ os-optics results ghosts run-focus --monitor focal_plane
 得到一个原因为 `FIELD_NOT_A_BEAM_SOURCE` 的 `NOT_APPLICABLE` 物理量。两条命令默认都输出 `opensci.analysis_result`
 JSON 文档，包含各物理量的状态、区间和收敛依据、模型有效性检查及完整性说明。
 
+鬼像功率上界仅涵盖所选光束光源的谱线，不包括样品发射等扩展发光体的光。若运行中没有光束光源，
+默认请求返回 `GHOSTS_INVALID`（退出码 1）。若显式指定的视场或波长没有匹配任何光束谱线，
+文档会保留相应的视场诊断，并将 `completeness.proven` 设为 `false`，将 `unenumerated_power_upper_W` 设为 `null`。
+
 要查看 50 或 100 线对/毫米处的 MTF，可在 `results imaging` 后加 `--format text`。
 每个通过 `values_ref` 引用数组的物理量占一行，显示状态和采样点数。MTF 和 OTF 曲线还显示频率范围，
 以及可读取的 `@50` 和 `@100` 数值。多色 OTF 在每个频率处算一个点，按 `(实部,虚部)` 显示。

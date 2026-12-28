@@ -1760,6 +1760,13 @@ and named it is a `<source>.field` quantity `NOT_APPLICABLE` with reason `FIELD_
 and the ghost trace's own `max_paths` / `max_trace_steps`, and `convergence` (default `true`: the trace is done again with twice the pupil rings and points per ring, and
 the values are the finer trace's; `false`: one trace with the sources' own pupil sampling, each value's `convergence.method` `NONE` with its sampling resolution kept).
 
+The [beam analysis](../../src/os_optics/results/ghosts.py) scopes its enumeration and total power bound to the selected
+beam lines. Extended emitters and sample emission are outside that scope even in mixed runs. Without a beam source,
+the default request raises `GhostError` with code `GHOSTS_INVALID`. An explicit selection that matches no beam line
+keeps the field diagnostics with `completeness.proven` false and `unenumerated_power_upper_W` null.
+A selected line with zero ghost paths can still have a proven bound.
+See the [completeness regressions](../../tests/test_ghost_completeness.py).
+
 The reply is an analysis document (analysis `GHOST_PATHS`) bound to the run. Per line, `arrays["<source>#<spectral index>.ghosts"]` lists the ghost paths, strongest on the image
 plane first: `path_id`, `bounce_order`, `bounce_surfaces`, `direction` (`FORWARD` for an even order, `BACKWARD` for an odd one), `termination`, `reaches_image_plane`,
 `crossing_indices`, `focus_point_mm` and the ids of its quantities. Quantities (ids `<source>#<spectral index>.<path id>.<quantity>`, with `c<k>.` before the quantity when a path
