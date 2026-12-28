@@ -3820,7 +3820,17 @@ G   = exp(-sum_j p_j^2 z^2 / (2 w0_j^2 (1 + i tau_j)))   (type II: the two funda
   axes. `focusing` `near_field` freezes `tau` at the crystal's middle (the thin crystal: the beam radius is constant along
   it; then `H = (w0x w0y / (wx wy)) sinc^2(dk L / 2)` without walk-off); `boyd_kleinman` follows the beam's focusing through the
   crystal (Boyd and Kleinman, J. Appl. Phys. 39, 3597 (1968), with one beam axis per transverse direction). The integral is a
-  composite Gauss-Legendre rule refined until two node counts agree to `nonlinear_quadrature_rel_tol`.
+  composite Gauss-Legendre rule. Each panel uses eight nodes. Without harmonic walk-off,
+  `max_shg_panels_1d` caps the panels for the separated integral. With walk-off, `max_shg_panels_2d` caps
+  the panels on each axis. At a cap of `p`, a refinement level evaluates at most `8p` axial samples
+  and, for walk-off, `(8p)^2` pairs. The pair sum processes blocks of whole rows without dropping terms.
+  The initial count accounts for phase, focusing, walk-off and loss, leaving room for a comparison.
+  Counts double up to the cap until successive values agree to `nonlinear_quadrature_rel_tol`.
+  Including the last, possibly clipped doubling, one integral uses fewer than `24p` axial samples and
+  `7(8p)^2/3` pairs at most. A pass may require four integrals including the focused, phase-matched
+  and lossless comparisons. If the reported integral's relative error exceeds `nonlinear_focusing_rel_tol`,
+  the conversion stays out of scope. Its issue names the active `setting`, `panel_limit`, `nodes_per_axis`,
+  `quadrature_error` and tolerance.
   The harmonic diffracts with the fundamental's confocal parameter (the same reduced q-parameter, per transverse axis the
   extraordinary wave's own index model of the fundamental): exact for birefringent phase matching (`n_2 = n_1`). Under
   quasi-phase matching the harmonic's own index differs by `eps = (n_2 - n_1) / n_1` (0.036 for LiNbO3 at 1064 nm): a full
