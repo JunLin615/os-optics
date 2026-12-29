@@ -218,8 +218,9 @@ def test_unknown_harmonic_does_not_hide_an_independent_green_crossing():
     observation = result.observations[0]
     harmonic = next(line for line in observation.power_by_wavelength if line.wavelength_nm == 532.0)
     assert harmonic.power_W == pytest.approx(0.01) and not harmonic.complete and harmonic.untraced_power_W is None
-    # (no excitation with two ends: the reason alone, as ``excitation_at`` gives it since an excitation may lie between two ends)
-    assert excitation_at(observation, 532.0) == "the power of 532.0 nm arriving at the plane is not established"
+    excitation = excitation_at(observation, 532.0)
+    assert excitation.least_W == 0 and excitation.most_W is None and excitation.by_source == {}
+    assert excitation.unbounded_reason == "the power of 532.0 nm arriving at the plane is not established"
     whole = irradiance_map(result, "OUT", wavelength_nm=532.0, samples=9)
     assert whole["status"] == "OK" and not whole["map_complete"] and whole["untraced_power_W"] is None
     separate = irradiance_map(result, "OUT", wavelength_nm=532.0, source_id="green", samples=9)

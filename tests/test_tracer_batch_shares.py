@@ -26,6 +26,7 @@ import numpy as np
 
 import os_optics.optics.rays.lower_share as lower_share
 from os_optics.optics.rays.footprint import bounds
+from os_optics.optics.rays.operations import BoxBudget
 from helpers import run
 from os_optics.scene.model import ApertureG
 
@@ -115,14 +116,14 @@ def share_values() -> dict[str, str | None]:
         if kind == "sphere":
             leg_args = meeting_args[0]
     assert leg_args is not None
-    surf, leg, k_sigma, _side, cfg, _possible = leg_args
+    surf, leg, k_sigma, _side, cfg, _budget, _possible = leg_args
     calls: dict[str, Callable[[], float | None]] = {}
     for label, s in _surfaces(surf, leg).items():
         for side in (1, -1, lower_share.EITHER_SIDE):
-            calls[f"{label} certain side {side}"] = lambda s=s, side=side: lower_share._meeting_share(s, leg, k_sigma, side, cfg, False)
-        calls[f"{label} possible"] = lambda s=s: lower_share._meeting_share(s, leg, k_sigma, lower_share.EITHER_SIDE, cfg, True)
+            calls[f"{label} certain side {side}"] = lambda s=s, side=side: lower_share._meeting_share(s, leg, k_sigma, side, cfg, BoxBudget(cfg.max_path_boxes), False)
+        calls[f"{label} possible"] = lambda s=s: lower_share._meeting_share(s, leg, k_sigma, lower_share.EITHER_SIDE, cfg, BoxBudget(cfg.max_path_boxes), True)
         if s.geometry == "sag":
-            calls[f"{label} sag region"] = lambda s=s: bounds._sag_region_share(s, leg, k_sigma, cfg)
+            calls[f"{label} sag region"] = lambda s=s: bounds._sag_region_share(s, leg, k_sigma, cfg, BoxBudget(cfg.max_path_boxes))
     for label, call in calls.items():
         values[label] = _hex(call())
     return values
@@ -198,9 +199,9 @@ def test_a_share_needed_only_below_a_limit_is_the_smaller_of_the_two() -> None:
     surf, leg, k_sigma, _side, cfg, *_ = meeting_args[0]
     ended = 0
     for label, s in _surfaces(surf, leg).items():
-        whole = lower_share.possible_meeting_share(s, leg, k_sigma, cfg)
+        whole = lower_share.possible_meeting_share(s, leg, k_sigma, cfg, BoxBudget(cfg.max_path_boxes))
         assert whole is not None
         for limit in (1e-7, 0.1 * whole, 0.5 * whole, math.nextafter(whole, 0.0), math.nextafter(whole, 2.0), 1.5 * whole):
-            assert lower_share.possible_meeting_share(s, leg, k_sigma, cfg, limit) == min(whole, limit), (label, limit)
-            ended += lower_share._meeting_share(s, leg, k_sigma, lower_share.EITHER_SIDE, cfg, True, limit) == limit < whole
+            assert lower_share.possible_meeting_share(s, leg, k_sigma, cfg, BoxBudget(cfg.max_path_boxes), limit) == min(whole, limit), (label, limit)
+            ended += lower_share._meeting_share(s, leg, k_sigma, lower_share.EITHER_SIDE, cfg, BoxBudget(cfg.max_path_boxes), True, limit) == limit < whole
     assert ended >= 8  # (the early end is reached, not only the full count)

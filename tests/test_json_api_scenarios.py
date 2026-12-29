@@ -223,7 +223,12 @@ def test_faraday_isolator_against_hand_derivation(run, projects):
     outside = run("faraday_outside_table")
     assert outside["status"] == "OUT_OF_MODEL_SCOPE"
     (target,) = outside["summary"]["targets"]
-    assert target["value"] is None and target["assessment"] == "INDETERMINATE"
+    assert target["value"] == pytest.approx(0.00094) and target["assessment"] == "INDETERMINATE", target
+    assert "MODEL_WAVELENGTH_OUTSIDE_BAND" in target["applicability_issue_codes"]
+    basis = target["value_basis"]["value"]
+    assert basis["kind"] == "ESTIMATE" and target["status"] == "OUT_OF_MODEL_SCOPE"
+    (held,) = basis["assumed"]
+    assert (held["input"], held["value"], held["unit"]) == ("HELD_AT_NEAREST_STATED_POINT", 1090.0, "nm")
 
 
 def test_grating_against_hand_derivation(run, projects):
