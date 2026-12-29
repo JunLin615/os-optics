@@ -128,7 +128,7 @@ catalog corrections arrive without a new engine release:
   stale answer), `catalog sync` (download the current release and make it active), `catalog verify` (re-check the
   stored files). From Python: `from os_optics import catalog; catalog.status(); catalog.check(); catalog.sync();
   catalog.verify()`.
-* **Read-only stores.** When lock creation is denied, [catalog checks](../../src/os_optics/catalog/service.py) apply the manifest response to an in-memory snapshot and report the restriction in `notes`. Stored releases still undergo integrity checks. Writes require the lock and report `CATALOG_STORE_READ_ONLY`. Lock contention retains its bounded wait and `CATALOG_STORE_BUSY` ([tests](../../tests/test_catalog_sync.py)).
+* **Read-only stores.** When lock creation is denied, [catalog checks](https://github.com/JunLin615/os-optics/blob/main/src/os_optics/catalog/service.py) apply the manifest response to an in-memory snapshot and report the restriction in `notes`. Stored releases still undergo integrity checks. Writes require the lock and report `CATALOG_STORE_READ_ONLY`. Lock contention retains its bounded wait and `CATALOG_STORE_BUSY` ([tests](https://github.com/JunLin615/os-optics/blob/main/tests/test_catalog_sync.py)).
 * **Which recovery command.** `catalog sync` downloads the service's current release and makes it active (the usual
   fix); `catalog sync --release V` fetches one release the service still distributes (it becomes active only when no
   release is active); `catalog use V` selects a release already stored on this computer; `catalog import FILE` adds a
@@ -194,11 +194,11 @@ os-optics view run --snapshot shots                          # or PNG views + sc
 os-optics project verify run                                 # re-check the run directory's hashes and bindings
 ```
 
-[`json_api.run_project`](../../src/os_optics/local/json_api.py) writes the serialized files once.
+[`json_api.run_project`](https://github.com/JunLin615/os-optics/blob/main/src/os_optics/local/json_api.py) writes the serialized files once.
 Its `verify` field is an empty list after a successful write and null without an output directory.
 Check stored bytes separately with `project verify` or `verify_run_artifacts`. The scene and record share
 the evaluation result and compiled elements. A plan projection checks the supplied record once for both
-the beam reference and the package binding. See the [boundary tests](../../tests/test_plan_run_axes.py).
+the beam reference and the package binding. See the [boundary tests](https://github.com/JunLin615/os-optics/blob/main/tests/test_plan_run_axes.py).
 
 Reference designs (`project example --kind ...`): `focus` (a single lens), `folded` (a fold mirror and a lens),
 `beam_expander` (two-lens telescope), `relay_4f`, `folded_expander`, `dichroic_routing` (two wavelengths split by a
@@ -309,43 +309,43 @@ The same block controls source sampling and refinement. `capabilities` gives the
 `preflight_cost` of each field under `compute_budget.fields` and `numerical_settings.fields`.
 These describe work counts and scaling. The actual cost depends on the design and machine.
 
-* [Source checks](../../src/os_optics/source_limits.py) apply before generating a grid or expanding a density.
+* [Source checks](https://github.com/JunLin615/os-optics/blob/main/src/os_optics/source_limits.py) apply before generating a grid or expanding a density.
   The defaults are `max_emitter_samples` 65536 rays per line, `max_density_lines` 256 bins, `max_density_rows` 4096
   input rows, `max_source_grid_samples` 256 points per axis for supplied arrays, `max_speckle_grid_samples` 1024
   points per axis for generated screens and `max_speckle_realizations` 256 screens. Exceeding one refuses that
-  source. The [spectrum](../../tests/test_continuous_spectrum.py) and [sampling](../../tests/test_sampled_sources.py)
+  source. The [spectrum](https://github.com/JunLin615/os-optics/blob/main/tests/test_continuous_spectrum.py) and [sampling](https://github.com/JunLin615/os-optics/blob/main/tests/test_sampled_sources.py)
   tests raise each limit independently.
 * Surface scatter checks `max_scatter_samples` before generating rays for each event. The five Sobol coordinates
   alone occupy 40,960 bytes for 1,024 samples and 2,621,480 bytes for 65,537. A count beyond the 32-bit sequence
   is unrepresentable even with a larger budget.
-* [Solid folds](../../src/os_optics/validation/solid_folds.py) share the run's return-analysis work budget.
+* [Solid folds](https://github.com/JunLin615/os-optics/blob/main/src/os_optics/validation/solid_folds.py) share the run's return-analysis work budget.
   Per solid, `max_fold_cones` and `max_fold_widenings` bound direction closure. `max_fold_rounds` bounds each
   closure and certificate iteration. `max_fold_levels` and `max_fold_child_pairs` stop aperture subdivision
   at a conservative enclosure. Refinement also stops when binary64 cells cannot reliably separate both
-  outward-rounded endpoints. In the [cube test](../../tests/test_solid_folds.py), the default screen certified
+  outward-rounded endpoints. In the [cube test](https://github.com/JunLin615/os-optics/blob/main/tests/test_solid_folds.py), the default screen certified
   four directions in 157,401 fold work units. A one-cone limit used 88 units and left the return uncertified.
   A one-level limit spent 86,037 units without a certified sum. These limits leave affected upper bounds open.
-* The [lens return screen](../../src/os_optics/validation/lens_bodies.py) withholds bounds if one step produces
+* The [lens return screen](https://github.com/JunLin615/os-optics/blob/main/src/os_optics/validation/lens_bodies.py) withholds bounds if one step produces
   more than `max_lens_live_rays` rays in a batch. Each ray holds its position, direction, index, reflection
   count and a flag per surface before the next step.
-* A box pairs a beam profile cell with an interval along the ray. [Crossing bounds](../../src/os_optics/optics/rays/lower_share.py)
+* A box pairs a beam profile cell with an interval along the ray. [Crossing bounds](https://github.com/JunLin615/os-optics/blob/main/src/os_optics/optics/rays/lower_share.py)
   refine possible crossings while the next level over the whole leg fits `max_lower_boxes` (1500000).
-  A [sag region](../../src/os_optics/optics/rays/footprint/bounds.py) examines up to `max_region_boxes` (600000).
+  A [sag region](https://github.com/JunLin615/os-optics/blob/main/src/os_optics/optics/rays/footprint/bounds.py) examines up to `max_region_boxes` (600000).
   Both draw from `max_path_boxes` for each path (96000000, one default refinement allowance per default physical
   interaction). When a batch cannot fit, only previously proved minima count and an unresolved crossing can take
-  the whole beam. This can [leave a target indeterminate](../../tests/test_start_and_certain_shares.py).
-* The [exposure calculation](../../src/os_optics/validation/pipeline.py) runs up to `max_deeper_passes` (4)
+  the whole beam. This can [leave a target indeterminate](https://github.com/JunLin615/os-optics/blob/main/tests/test_start_and_certain_shares.py).
+* The [exposure calculation](https://github.com/JunLin615/os-optics/blob/main/src/os_optics/validation/pipeline.py) runs up to `max_deeper_passes` (4)
   extra traces when faint light alone leaves a power rating undecided. The last supported bound stands.
-  In the [window test](../../tests/test_coherent_exposure.py), a pick-off transmitting 1e-7 of the incident power
+  In the [window test](https://github.com/JunLin615/os-optics/blob/main/tests/test_coherent_exposure.py), a pick-off transmitting 1e-7 of the incident power
   required 4 probe paths and 5 steps for the initial pass. A limit of 1.04 times the traced rear-face peak
-  triggered a further 10 paths and 15 steps. On the [four-window stack](../../tests/test_probe_budget.py)
+  triggered a further 10 paths and 15 steps. On the [four-window stack](https://github.com/JunLin615/os-optics/blob/main/tests/test_probe_budget.py)
   with a spot-size target, 256 primary paths and 400 steps, a probe allowance of 8 paths and 40 steps admitted
   8 paths taking 36 steps. Raising the allowance to 16 paths and 80 steps admitted 15 paths taking 80 steps.
 
 For a finite point object, set `source_model.point_pupil_sine` on a `GAUSSIAN_BEAM` source (or
 `builders.laser(point_pupil_sine=...)`). This is the sine of the forward cone half-angle, strictly between 0 and 1.
-At wavelength λ the object NA is n(λ) times this sine. The [tracer](../../src/os_optics/optics/rays/tracer.py)
-starts every pupil ray at the source origin about local +Z. The [rings](../../src/os_optics/optics/rays/pupil.py)
+At wavelength λ the object NA is n(λ) times this sine. The [tracer](https://github.com/JunLin615/os-optics/blob/main/src/os_optics/optics/rays/tracer.py)
+starts every pupil ray at the source origin about local +Z. The [rings](https://github.com/JunLin615/os-optics/blob/main/src/os_optics/optics/rays/pupil.py)
 sample uniform projected solid angle, one equal-weight sample per azimuth sector of each equal-area annulus in
 transverse direction cosines. Ring k (1 through K) samples its outer radius sqrt(k/K) times the declared sine,
 including the rim. This one-sided quadrature can overestimate clipping at a stop. Increase both sampling counts
@@ -358,7 +358,7 @@ check remains `GAUSSIAN_HIGH_NA`. Clipping uses geometric sample shares. The gho
 source cells whole. Imaging uses the declared direction-cosine disc, or a fraction of its radius selected with
 `launch_radius_beam_radii` (capped at one), without a beam-radius search. The effective sine is in the field's
 `rays` record. A point has no spatial launch area for `TRANSMITTED_FLUX` normalization. See the
-[point pupil tests](../../tests/test_point_pupil.py).
+[point pupil tests](https://github.com/JunLin615/os-optics/blob/main/tests/test_point_pupil.py).
 
 Use the same edit operation in Python, the CLI or a workspace:
 
@@ -403,7 +403,7 @@ the run's record -- execution `CANCELLED`, the phase it stopped in, every observ
 130. With `--out-dir`, look for `run_stopped.json`. A completed run replaces the previous run in that
 directory. To keep both, choose a different directory. After an interruption use `project verify RUN`
 to check the saved files and `results freshness RUN --project P` to compare them with the Project.
-See [run directory replacement and recovery](RESULTS_AND_EXPORT.md#run-directory-replacement-and-recovery).
+See [run directory replacement and recovery](https://github.com/JunLin615/os-optics/blob/main/docs/engine/RESULTS_AND_EXPORT.md#run-directory-replacement-and-recovery).
 
 `--max-memory-mib N` stops a
 run when the process's memory is found at or above N MiB (read at the run's checkpoints, at most every 0.1 s, so a short
@@ -538,10 +538,10 @@ trace, and the run reports them per element and surface. An input the simulation
 position, an entry of the Project's `materials` list -- is listed as `INPUT_NOT_SIMULATED` (`details.field`,
 `details.key`): the run's results are those of the Project without it, and its summary and manifest carry the same list
 (`inputs_not_simulated`). The component’s `optical_role` is a compatibility constraint.
-[Lowering](../../src/os_optics/local/lowering.py) checks the declared model kind
+[Lowering](https://github.com/JunLin615/os-optics/blob/main/src/os_optics/local/lowering.py) checks the declared model kind
 (`OPTICAL_MODEL_ROLE_MISMATCH`) or product category and form (`PRODUCT_ROLE_MISMATCH`).
-The role selects no optical law. [Declared model tests](../../tests/test_declared_models.py) also check
-that the [catalog validators](../../src/os_optics/_vendor/shared_contracts/design_catalog/optical_catalog.py)
+The role selects no optical law. [Declared model tests](https://github.com/JunLin615/os-optics/blob/main/tests/test_declared_models.py) also check
+that the [catalog validators](https://github.com/JunLin615/os-optics/blob/main/src/os_optics/_vendor/shared_contracts/design_catalog/optical_catalog.py)
 use `DECIMAL_CONTEXT` even under a caller’s low-precision decimal context.
 
 A declared `system_aperture` (of the Project or of the configuration checked) that a Gaussian-beam
@@ -561,13 +561,13 @@ installation and commands.
 **From an edit to a run.** The next `json_api.run_project` in the same execution context consumes the
 latest `update_project` check. Python callers can instead pass the same `session=EvaluationSession()`
 object to both calls or to `json_api.check_project` and the run. The session counts completed lowerings
-under `statistics()["prepared"]`. The [handoff](../../src/os_optics/local/checked.py) compares the full
+under `statistics()["prepared"]`. The [handoff](https://github.com/JunLin615/os-optics/blob/main/src/os_optics/local/checked.py) compares the full
 normalized Project, resolves the catalog again and checks the model selection and external pattern bytes.
 Configurations share that binding and reuse their own lowerings. A matching refusal returns the same problems.
 The run reply's `lowering` reports `reused`, `reason` (null on reuse, otherwise `PROJECT_CHANGED`,
 `CATALOG_CHANGED`, `MODEL_KIND_CHANGED`, `PATTERN_CHANGED`, `PATTERN_RECHECK` or `NO_CHECK`)
 and the completed run's `engine_input_hash`. These cache facts stay outside scientific hashes and saved files.
-See the [edit and run tests](../../tests/test_project_update.py). Separate CLI processes share no session.
+See the [edit and run tests](https://github.com/JunLin615/os-optics/blob/main/tests/test_project_update.py). Separate CLI processes share no session.
 
 **Any value by its stable-id address.** An address is a `/`-separated path into the Project whose list segments are
 the items' ids, never their positions, so inserting a surface, a member or a component leaves every other address as
@@ -604,7 +604,7 @@ writing.
 
 ### Surface figure and inspection specifications
 
-[Prescription and posed surfaces](../../src/os_optics/_vendor/shared_contracts/design_catalog/optical_catalog.py)
+[Prescription and posed surfaces](https://github.com/JunLin615/os-optics/blob/main/src/os_optics/_vendor/shared_contracts/design_catalog/optical_catalog.py)
 accept optional `surface_quality` in declared models and optical catalog schema 3.8.
 At least one of `scratch_dig`, `iso_10110_5` (printable drawing callouts),
 `roughness_ra_nm` or `roughness_rq_nm` (nonnegative decimal strings) is required when present.
@@ -612,9 +612,9 @@ An optional `basis` records conditions. The full product document retains these 
 Absence preserves existing payloads. No optical calculations derive from these declarations.
 
 For a figure trial, set the surface's `sag` in the model. `IDEAL_SURFACE_FIGURE` assumes that
-explicit trial profile exactly. [The tolerance regression](../../tests/test_tolerance_perturbations.py)
+explicit trial profile exactly. [The tolerance regression](https://github.com/JunLin615/os-optics/blob/main/tests/test_tolerance_perturbations.py)
 adds a calibrated Fringe Z4 to a sphere, checks the center-to-edge sag change and traces
-the result. See the [trial recipe](../en/tolerances.md).
+the result. See the [trial recipe](https://github.com/JunLin615/os-optics/blob/main/docs/en/tolerances.md).
 
 ### Numerical settings
 
@@ -694,14 +694,14 @@ run = full.run()                       # the complete LocalOpticalRun (record, 3
 print(session.statistics()["executions"]["beam_trace"])        # 1
 ```
 
-A candidate loop keeps one session. [EvaluationState](../../src/os_optics/evaluation/state.py) and
+A candidate loop keeps one session. [EvaluationState](https://github.com/JunLin615/os-optics/blob/main/src/os_optics/evaluation/state.py) and
 `EvaluationSession` keep two physical identities by default, including each trace recorder. Set
 `identity_cache_size` to a positive count including the active identity. The session's `catalog_cache_size`
 also defaults to two and accepts zero to disable retention. Each cache evicts its least recently used entry.
 `statistics()` reports `held_identities`, `catalogs`, both bounds, `evicted_identities` and `evicted_catalogs`.
 Prepared evaluations report `EVALUATION_CACHE_EVICTED` notices with the cache and eviction count for that call.
-[Alternating candidates](../../tests/test_local_evaluation_session.py) reuse retained products even after
-evaluating a different design. The [benchmark](../../benchmarks/bench_evaluation.py) compares one entry
+[Alternating candidates](https://github.com/JunLin615/os-optics/blob/main/tests/test_local_evaluation_session.py) reuse retained products even after
+evaluating a different design. The [benchmark](https://github.com/JunLin615/os-optics/blob/main/benchmarks/bench_evaluation.py) compares one entry
 and the default on two alternating poses, checking each result against fresh JSON.
 
 A moved element selects a different set of Engine products and reuses the compiled elements. A
@@ -756,18 +756,18 @@ read it, its numerical controls and phases (for a preset: the capabilities it ru
 `json_api.evaluate_project(document, outputs, exclude, targets, view_settings)`, `json_api.evaluation_capabilities(capability_id)` (a
 capability, analysis, export or preset id) and `capabilities()["evaluation"]`.
 
-The [capability index](../../src/os_optics/local/evaluate.py) and each descriptor retain the English
-`summary` and give `description` in `en` and `zh-CN`. Their [reference costs](../../src/os_optics/evaluation/reference_costs.py)
+The [capability index](https://github.com/JunLin615/os-optics/blob/main/src/os_optics/local/evaluate.py) and each descriptor retain the English
+`summary` and give `description` in `en` and `zh-CN`. Their [reference costs](https://github.com/JunLin615/os-optics/blob/main/src/os_optics/evaluation/reference_costs.py)
 report `reference_ms`, `class` (decade bands with inclusive lower bounds), `scope`, `phases` and `benchmark`.
 An empty phase list means no dedicated monitored phase. Selection timing includes dependencies and lowering
-in a fresh session with the build already identified. The [benchmark](../../benchmarks/bench_evaluation.py)
+in a fresh session with the build already identified. The [benchmark](https://github.com/JunLin615/os-optics/blob/main/benchmarks/bench_evaluation.py)
 uses the double Gauss Project except for `secondary_rays`, which uses an extended emitter. Analysis rows
 time individual queries on prepared inputs. The write row times writing a complete run. These Linux medians
 over three samples describe the fixtures and machine used. They are unsuitable for estimating a time limit.
 Run `uv run --no-sync python benchmarks/bench_evaluation.py --costs --repeats 3` with the test extra
 to measure locally. The compact `capabilities()` reply still lists ids only for this index and measured
 35,876 bytes with the fixture catalog and Python's default JSON encoding, below
-the 39,000-byte bound. [Discovery tests](../../tests/test_local_evaluation_discovery.py) cover every descriptor.
+the 39,000-byte bound. [Discovery tests](https://github.com/JunLin615/os-optics/blob/main/tests/test_local_evaluation_discovery.py) cover every descriptor.
 
 Parametric candidates: an optimizer's candidates differ from one Project in a few numbers. `ParametricSession(project,
 variables, outputs, targets, catalog)` resolves each variable once -- an address of a number the Project holds
@@ -823,14 +823,14 @@ as `optical_scene`; `os-optics project evaluate project.json --outputs view` pri
 
 For a beam preview, `outputs=("primary_view",)` draws the retained primary trace, including split beam branches,
 and builds footprints from its arrivals. It skips the secondary trace unless another requested output needs it.
-The [evaluation](../../src/os_optics/local/evaluate.py) returns `ev.primary_view` (JSON `primary_optical_scene`).
+The [evaluation](https://github.com/JunLin615/os-optics/blob/main/src/os_optics/local/evaluate.py) returns `ev.primary_view` (JSON `primary_optical_scene`).
 Its `beam_scope` is `PRIMARY_ONLY`. An extended emitter alone therefore gives an empty beam list.
 Requesting both scenes keeps them separate. Scene file options then write the full view. Run files always use
 the full view and the 0.002 mm optical mesh tolerance. For screen display,
 `scene_glb_bytes(scene, display=True)` uses 0.02 mm and writes `mesh_chord_tolerance_mm` in the root extras.
-See the [preview tests](../../tests/test_primary_view.py).
+See the [preview tests](https://github.com/JunLin615/os-optics/blob/main/tests/test_primary_view.py).
 
-The [view benchmark](../../benchmarks/bench_primary_view.py) measures three fresh sessions per row.
+The [view benchmark](https://github.com/JunLin615/os-optics/blob/main/benchmarks/bench_primary_view.py) measures three fresh sessions per row.
 These medians on Linux with CPython 3.14 show the cost of each view and the cost of meshing the same full scene.
 
 | Design | Full view (ms) | Primary (ms) | Paths full / primary | Export (ms) | Display (ms) | Export / display bytes |
@@ -1641,7 +1641,7 @@ claim) at a wavelength, `--band-nm LO HI` the index at both ends and the middle 
 coatings are separate).
 
 For a single material query at a listed Si, Ge or ZnSe wavelength, `other_grade_absorption_references`
-reports [supplier comparisons](../en/catalog.md#comparing-absorption-at-a-supplier-wavelength)
+reports [supplier comparisons](https://github.com/JunLin615/os-optics/blob/main/docs/en/catalog.md#comparing-absorption-at-a-supplier-wavelength)
 separately from `ir`. The reference uses its source temperature (null when unspecified), regardless of the
 temperature selected for the material. A maximum absorption gives a lower bound on transmission from absorption alone.
 These discrete points supply neither a dispersion law nor a correction to the selected material.
@@ -1984,7 +1984,7 @@ the 3D view as its real body. A Project made only of declared models needs no ca
   an aperture stop is an `aperture`, a thin lens a `lens`, a retarder a `waveplate`, a polarizer a `polarizer`, an attenuator a `filter`, a Faraday rotator or a diffraction grating
   `other_optical`; surface
   models and compound units may play any optical role; `other_optical` fits every model.
-* A component pose places the origin of its supplied coordinates. The [compiler](../../src/os_optics/local/compile.py)
+* A component pose places the origin of its supplied coordinates. The [compiler](https://github.com/JunLin615/os-optics/blob/main/src/os_optics/local/compile.py)
   infers `frame.origin` from a first vertex or coated face at zero. Offset surfaces and nonzero `plane_z_mm` use
   `MODEL_ORIGIN`. A named ports frame can use that origin even on a round lens. Its symmetry is `NONE` because
   the port locations and directions also rotate with the frame. Catalog products keep their mounting conventions.
@@ -1993,7 +1993,7 @@ the 3D view as its real body. A Project made only of declared models needs no ca
   of its vertices and the model body vertices. Round and curved bodies use their axial bounding prism so a chord
   cannot cut inside the rim. The new body is `NOMINAL`. A hull exceeding 64 corners or unresolved at the contract’s
   decimal tolerance uses the outer box corners. `DESIGN_GEOMETRY_EXTENDED` shows the supplied and used vertices.
-  See the [placement and hull tests](../../tests/test_declared_models.py).
+  See the [placement and hull tests](https://github.com/JunLin615/os-optics/blob/main/tests/test_declared_models.py).
 * `design_intent`: `LAB_ASSEMBLY` (the meaning when absent: a layout built from individually mounted components) or
   `OPTICAL_SYSTEM` (an optical design simulated, inspected and exported without laboratory mechanics). The run summary
   records it; physics does not depend on it.
@@ -2248,12 +2248,12 @@ section) without a token: each part on the board with the beam through it, colou
 parts of a finding highlighted (`--finding ID` frames them, `--revision N` shows an earlier revision); `--snapshot` works
 as for a run. From Python: `view_plan(revision, context)`, `view_assembly(preview)`.
 
-The [viewer page](../../src/os_optics/viewer/assets/viewer.js) and [snapshot renderer](../../src/os_optics/viewer/raster.py)
+The [viewer page](https://github.com/JunLin615/os-optics/blob/main/src/os_optics/viewer/assets/viewer.js) and [snapshot renderer](https://github.com/JunLin615/os-optics/blob/main/src/os_optics/viewer/raster.py)
 outline the highlighted parts using mesh creases and view-dependent silhouettes over occluding geometry.
-The [browser test](../../tests/test_viewer_browser_pose.py) checks visibility with ordinary outlines disabled.
+The [browser test](https://github.com/JunLin615/os-optics/blob/main/tests/test_viewer_browser_pose.py) checks visibility with ordinary outlines disabled.
 The preview manifest’s `LOCAL_PLAN` terms are advisory. The package content hash does not establish provenance.
-The [CLI](../../src/os_optics/cli.py) verifies the four drawing outputs and recognizes the
-[plan's two input files](../../tests/test_plan_detail_drawing.py) alongside them without verifying those inputs.
+The [CLI](https://github.com/JunLin615/os-optics/blob/main/src/os_optics/cli.py) verifies the four drawing outputs and recognizes the
+[plan's two input files](https://github.com/JunLin615/os-optics/blob/main/tests/test_plan_detail_drawing.py) alongside them without verifying those inputs.
 
 ## From design to hardware: local assembly plan, purchase BOM, Order
 
@@ -2483,16 +2483,16 @@ See `cli_plan_recovery.py`, `tests/test_plan_configurations.py` and `tests/test_
 
 Each finding names its part or pair of parts, the interface when it is about one, the check that found it and its
 basis (`CONSERVATIVE_PROFILE` when the hardware rests on a conservative profile of the mechanical catalog). For plan status and failures see
-[exit codes and exceptions](RESULTS_AND_EXPORT.md#exit-codes-and-exceptions). `preview --out preview.zip` writes the plan's Assembly
+[exit codes and exceptions](https://github.com/JunLin615/os-optics/blob/main/docs/engine/RESULTS_AND_EXPORT.md#exit-codes-and-exceptions). `preview --out preview.zip` writes the plan's Assembly
 Preview Package (manifest 3.1, bound to the revision and its design BOM), `draw` the Detailed drawing 4.3 (title
 "Assembly drawing of your design", its parts legend from the design BOM with who supplies each row); neither is ever
 uploaded. `bom --design` lists every item of the plan; `bom --purchase` writes one `PLAN` line per part number you buy
 and one `SPARE` line per part number with spare units, and leaves out what you own or did not select (listed in its
-report). The [local projector](../../src/os_optics/assembly_plan/projection.py) writes scene 3.2 with `USER_MECH`
-identities, mate diameters and depths, and declared boxes in the anchor frame. The [layout check](../../src/os_optics/assembly/checks.py)
+report). The [local projector](https://github.com/JunLin615/os-optics/blob/main/src/os_optics/assembly_plan/projection.py) writes scene 3.2 with `USER_MECH`
+identities, mate diameters and depths, and declared boxes in the anchor frame. The [layout check](https://github.com/JunLin615/os-optics/blob/main/src/os_optics/assembly/checks.py)
 tests mesh vertices and the axial line through the box centre with overlap tolerance. This sampling can miss edge-only
-intersections. The [CLI tests](../../tests/test_plan_cli.py) exercise customer hardware and invalid fixation.
-The [local detail supplement](../../src/os_optics/assembly_plan/detail.py) binds plan findings into its content hash
+intersections. The [CLI tests](https://github.com/JunLin615/os-optics/blob/main/tests/test_plan_cli.py) exercise customer hardware and invalid fixation.
+The [local detail supplement](https://github.com/JunLin615/os-optics/blob/main/src/os_optics/assembly_plan/detail.py) binds plan findings into its content hash
 so redrawing from files retains their severity and scope. Earlier supplements omit this field.
 Drawing 4.3 keeps layout status independent of `validation.plan_findings`. An error in either makes the diagnostic
 sheet failed, while an unknown without an error makes it incomplete. Neither sheet is delivery-ready.
@@ -2528,8 +2528,8 @@ cover all four values. The printed commands can mount the optics by editing the 
 table, recorded settings and bound run. Historical revisions get read-only commands and a draw of the head.
 Preview, view and the design BOM still work for these plans.
 
-The [mechanical reader](../../src/os_optics/assembly_plan/mechanical/model.py) accepts USER schema 1.4 for
-inventory-only `ADAPTER` and `OTHER` rows. The [mixed catalog test](../../tests/test_cli_catalog_mechanical.py)
+The [mechanical reader](https://github.com/JunLin615/os-optics/blob/main/src/os_optics/assembly_plan/mechanical/model.py) accepts USER schema 1.4 for
+inventory-only `ADAPTER` and `OTHER` rows. The [mixed catalog test](https://github.com/JunLin615/os-optics/blob/main/tests/test_cli_catalog_mechanical.py)
 checks that they appear in discovery while leaving the placement candidate pool unchanged.
 
 The mechanical catalog in effect is the active release `catalog sync` or `catalog import` stored, or the documents you
@@ -2663,7 +2663,7 @@ looked up or anything is sent:
   does not resolve a line that cannot be supplied, and a `QUANTITY_CHANGED` or `SUBSTITUTED` quantity on an
   `ABOVE_LIMIT` line is at most the line's `limit` in the review (`DOES_NOT_RESOLVE` with that `limit` otherwise);
 - the review output must be writable and separate from the BOM and confirmation. See
-  [review output checks](RESULTS_AND_EXPORT.md#review-output-checks) for refusal codes and file handling.
+  [review output checks](https://github.com/JunLin615/os-optics/blob/main/docs/engine/RESULTS_AND_EXPORT.md#review-output-checks) for refusal codes and file handling.
 
 The default review location beside the BOM must also be writable, even when the quote is `ORDERABLE` and no review
 file is needed. Use `--review-out FILE` to choose another location in an existing directory.
@@ -2791,7 +2791,7 @@ a repeat returns the first result (`replayed: true`). Every failure is an `OpenS
 files; if it leaks, `os-optics account logout` revokes it. The engine writes only what you ask for: the plan directory,
 run directories, drawings, BOM and review files, snapshot images and your token file (`--save`, readable only by you).
 
-For commercial command failures see [exit codes and exceptions](RESULTS_AND_EXPORT.md#exit-codes-and-exceptions).
+For commercial command failures see [exit codes and exceptions](https://github.com/JunLin615/os-optics/blob/main/docs/engine/RESULTS_AND_EXPORT.md#exit-codes-and-exceptions).
 
 ### Send feedback to OpenSci
 
@@ -2878,7 +2878,7 @@ print(result.status.value, result.targets[0].value)    # the focused 1/e² beam 
 Status vocabulary: `PASS`, `WARNING`, `FAIL`, `UNKNOWN`, `NOT_APPLICABLE`, `OUT_OF_MODEL_SCOPE`.
 
 For automation, choose the exit contract with `--status-contract`. Read
-[exit codes and exceptions](RESULTS_AND_EXPORT.md#exit-codes-and-exceptions) for the command defaults,
+[exit codes and exceptions](https://github.com/JunLin615/os-optics/blob/main/docs/engine/RESULTS_AND_EXPORT.md#exit-codes-and-exceptions) for the command defaults,
 target selection, error replies and Python validation behavior.
 
 ## Conventions
