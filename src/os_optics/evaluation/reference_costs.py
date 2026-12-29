@@ -8,6 +8,8 @@ from __future__ import annotations
 
 from .capabilities import ANALYSIS, EXPORT, capability
 
+_COST_BANDS_MS = ((1, "under_1_ms"), (10, "1_to_10_ms"), (100, "10_to_100_ms"), (1000, "100_to_1000_ms"))
+
 BENCHMARK = "uv run --no-sync python benchmarks/bench_evaluation.py --costs --repeats 3"
 
 REFERENCE_MS = {
@@ -84,7 +86,7 @@ ZH_CN = {
 
 
 def cost_class(ms: float) -> str:
-    for cutoff, name in ((1, "under_1_ms"), (10, "1_to_10_ms"), (100, "10_to_100_ms"), (1000, "100_to_1000_ms")):
+    for cutoff, name in _COST_BANDS_MS:
         if ms < cutoff:
             return name
     return "at_least_1_s"

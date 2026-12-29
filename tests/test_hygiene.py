@@ -86,7 +86,7 @@ CATALOG_REMOTE_IMPORTS = {"urllib", "ipaddress", "logging"}
 # ``catalog/locking.py`` only: the store's inter-process lock (``msvcrt.locking`` / ``fcntl.flock`` on a lock file) and
 # its in-process re-entrant lock (``threading``), so concurrent processes and threads never lose store state.
 CATALOG_LOCKING = "catalog/locking.py"
-CATALOG_LOCKING_IMPORTS = {"threading", "msvcrt", "fcntl"}
+CATALOG_LOCKING_IMPORTS = {"threading", "msvcrt", "fcntl", "errno"}
 IO_ALLOWED |= {"cli_catalog.py"}
 # ``os-optics results`` / ``export`` (cli_results.py) print a run directory's results and write an export file a caller
 # names. ``results/export.py`` builds the dense-grid ``.npz`` export in memory (``io.BytesIO`` + ``zipfile`` with fixed
@@ -233,6 +233,9 @@ def test_only_declared_third_party_dependencies_are_imported():
         permitted |= MODULATOR_FIELD_IMPORTS if rel == MODULATOR_FIELD_MODULE else set()
         permitted |= MECHANICAL_STDLIB.get(rel, set())
         permitted |= _catalog_allowance(rel)
+        # Pending edits are context-local. Evaluation sessions track object lifetimes.
+        permitted |= {"contextvars"} if rel == "local/checked.py" else set()
+        permitted |= {"weakref"} if rel == "local/evaluate.py" else set()
         extra = _imports(ast.parse(path.read_text(encoding="utf-8"))) - permitted
         assert not extra, f"{path.relative_to(SRC)} imports undeclared modules {sorted(extra)}"
 
@@ -288,6 +291,8 @@ def test_vendored_contracts_import_only_pydantic_and_the_standard_library():
         permitted |= {"cryptography"} if rel in CRYPTOGRAPHY_ALLOWED else set()
         if rel == "_vendor/shared_contracts/display_geometry/catalog_v2.py":
             permitted |= {"itertools"}  # pairwise validation of display entries
+        if rel == "_vendor/shared_contracts/design_catalog/optical_catalog.py":
+            permitted |= {"functools"}  # wraps preserves validator metadata
         extra = _imports(tree) - permitted
         assert not extra, f"{path.relative_to(SRC)} imports undeclared modules {sorted(extra)}"
         absolute = [n.module for n in ast.walk(tree) if isinstance(n, ast.ImportFrom) and n.level == 0 and n.module and n.module.startswith("opensci")]
@@ -506,6 +511,8 @@ def test_the_result_path_adds_floats_with_correctly_rounded_sum():
                     generator = isinstance(argument, ast.GeneratorExp)
                     element = ast.get_source_segment(text, argument.elt) if generator else None
                     counts = element in integer_elements or (generator and isinstance(argument.elt, ast.Call) and getattr(argument.elt.func, "id", "") == "len")
+                    if path == SRC / "optics/interference/spectrum.py" and ast.unparse(argument) == "(count for _, _, count in pieces)":
+                        continue  # Integer Simpson interval counts from _pieces.
                     if not counts and element not in array_elements and ast.get_source_segment(text, argument) not in array_arguments:
                         offenders.append(f"{path.relative_to(SRC).as_posix()}:{node.lineno}")
     assert offenders == []

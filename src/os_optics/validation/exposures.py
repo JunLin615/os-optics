@@ -392,6 +392,8 @@ from .lens_bodies import LensHold, LensHolds
 from .untraced import STORED_KINDS, TURNED_LIGHT_RETURNING, SurfaceReach, TurnedArrival
 from .window_bound import Anchor, WindowBeam, linear_lower, window_lower
 
+_MAX_PREFIXED_LENGTH = 220
+
 #: The most surface pairs or closed returns a withheld-bound notice names; where there are more (the facing facets of a
 #: solid of many faces), it names the first ones, in order, and counts them all (``return_pair_count``,
 #: ``closed_return_count``), so a notice stays the same size whatever the number of pairs.
@@ -431,7 +433,7 @@ def closed_return_facts(gains, wavelengths) -> dict:
 def exposure_notice(identifier: str, finding: str) -> str:
     """Name the affected surface or plane in manifest warnings and keep the full ID in the issue location."""
     prefix = f"At {identifier}, "
-    return prefix + finding if len(prefix) + len(finding) <= 220 else finding[0].upper() + finding[1:]
+    return prefix + finding if len(prefix) + len(finding) <= _MAX_PREFIXED_LENGTH else finding[0].upper() + finding[1:]
 
 
 def named_returns(items, *, pairs: bool = False) -> tuple[list, dict]:

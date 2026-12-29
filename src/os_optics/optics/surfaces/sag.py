@@ -51,6 +51,8 @@ from ...scene.model import SurfaceG
 from . import freeform
 from .conic import sqrt_term
 
+_FIRST_ODD_EXPONENT = 1.5  # r³ is (r²)^(3/2).
+
 Array = NDArray[np.float64]
 
 
@@ -86,7 +88,7 @@ def _poly(surf: SurfaceG, s: Array, order: int) -> Array:
         elif order == 0:
             radius = radius * s
         for j, coefficient in enumerate(surf.odd_coefficients):
-            exponent = j + 1.5
+            exponent = j + _FIRST_ODD_EXPONENT
             scale = 1.0 if order == 0 else exponent if order == 1 else exponent * (exponent - 1)
             total = total + (coefficient * scale) * radius
             radius = radius * s

@@ -23,6 +23,9 @@ from .model import ViewerScene, ViewMesh, camera_angles, camera_presets, fit_dis
 from .palette import AXIS_RGB, BACKGROUND_RGB, BEAM_STYLES, EDGE_DARKEN, FINDING_OUTLINE_RGB, HALO_RGB, MECHANICAL_STYLES, TEXT_RGB, class_table
 from .shading import BEAM_CASING_ALPHA, BEAM_CASING_EXTRA_PX, BEAM_CASING_RGB, FAINT_EDGE_SHARE, OPTICAL_VIEW, backdrop, beam_needs_casing, glass_edge, luminance, mesh_normals, shade
 
+_DEFAULT_CLIP_RGB = (0.91, 0.04, 0.28)
+_NO_CROSSING_RGB = (0.45, 0.47, 0.52)
+
 SUPERSAMPLE = 2
 MARGIN_PX = 36
 TOP_RESERVED_PX = 50  # title lines
@@ -578,7 +581,7 @@ def render_view(scene: ViewerScene, view, width: int, height: int, *, labels: bo
                        alpha=(edge_alpha * (FAINT_EDGE_SHARE if group.faint else 1.0)) if clear else 1.0, depth_bias=bias,
                        hidden_alpha=(HIDDEN_OPTIC_ALPHA * (FAINT_EDGE_SHARE if group.faint else 1.0)) if clear else 0.0)
     # Small entry dots leave the crossing spans visible even in a dense pupil sample.
-    clip_rgb = next((b.rgb for b in scene.beams if any(role == "MECH_CLIP" for role, _ in b.runs)), (0.91, 0.04, 0.28))
+    clip_rgb = next((b.rgb for b in scene.beams if any(role == "MECH_CLIP" for role, _ in b.runs)), _DEFAULT_CLIP_RGB)
     for marker in scene.markers:
         cls = classes[marker.marker_class]
         x, y, _ = cam.project(marker.position.reshape(1, 3))[0]
@@ -849,7 +852,7 @@ def _legend_rows(scene: ViewerScene) -> list[tuple[str, tuple, str]]:
         else:
             if wanted == "MECH_CLIP" and any(kind == "MECH_PATH" for _, _, kind in rows):
                 # Same label width as "Material crossing" so before/after images keep their scale.
-                rows.append(("No crossing shown", (0.45, 0.47, 0.52), wanted))
+                rows.append(("No crossing shown", _NO_CROSSING_RGB, wanted))
     return rows
 
 

@@ -7,6 +7,8 @@ from .csv_table import NUMBER_MAX, NUMBER_MIN
 from .errors import PrescriptionErrorCode as E, SourceLocation, refuse
 from .ir import CONVERSION_DIGITS, IrDiffractive
 
+_NM_PER_MM = 1_000_000  # Exact integer for Decimal arithmetic.
+
 _TWO_PI = Decimal("6.283185307179586476925286766559005768394")
 
 
@@ -22,7 +24,7 @@ def radial_phase(location: SourceLocation, unit: str, refracting: bool,
     if wavelength <= 0:
         raise refuse(E.VALUE_INVALID, "expected positive construction wavelength", wavelength_location)
     with localcontext(Context(prec=CONVERSION_DIGITS, rounding=ROUND_HALF_EVEN)):
-        scale = _TWO_PI * 1_000_000 / (wavelength * nm_per_unit)
+        scale = _TWO_PI * _NM_PER_MM / (wavelength * nm_per_unit)
         coefficients = tuple(scale * value for value in terms)
     if any(a and not NUMBER_MIN <= a.copy_abs() <= NUMBER_MAX for a in coefficients):
         raise refuse(E.VALUE_INVALID, "phase coefficient outside supported numeric range", location)

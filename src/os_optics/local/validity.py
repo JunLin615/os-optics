@@ -227,6 +227,8 @@ from .design_point import (ANGLE_SETTINGS, DEFAULT_DESIGN_POINT, INTERFERENCE_AN
                            RETARDER_WAVELENGTH_SETTING, WAVELENGTH_SETTING, DesignPointTolerances)
 from .lowering import LoweredProject
 
+_FIRST_ODD_EXPONENT = 1.5  # r³ is (r²)^(3/2).
+
 # Float allowance on a published angle-of-incidence range: the Engine's recorded AOI of an exact 45 deg fold is 45 deg up
 # to rounding of the unit quaternion and the arccos, far below any optical significance.
 AOI_TOLERANCE_DEG = 1e-6
@@ -1151,7 +1153,7 @@ class _Profile:
             sag += coefficient * power
             power *= rho2
         for j, coefficient in enumerate(self.odd_coefficients):
-            sag += coefficient * rho2 ** (j + 1.5)
+            sag += coefficient * rho2 ** (j + _FIRST_ODD_EXPONENT)
         if self.linear != 0.0:
             sag += self.linear * math.sqrt(rho2)
         return self.vertex + sag

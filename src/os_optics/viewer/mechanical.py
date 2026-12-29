@@ -13,6 +13,8 @@ import numpy as np
 from .model import OPTICAL_VIEW, ViewBeam, ViewerScene, ViewMarker, ViewMesh, ViewPart
 from .palette import MECHANICAL_STYLES
 
+_UINT32_LIMIT = 2**32
+
 
 def _record(value: dict) -> dict:
     """Take a finite JSON snapshot, separate from the caller's mutable evidence."""
@@ -49,7 +51,7 @@ def _mesh(mesh: ViewMesh) -> ViewMesh:
     points = _points(mesh.positions, 3)
     indices = np.asarray(mesh.triangles)
     if (indices.dtype.kind not in "iu" or indices.ndim != 2 or indices.shape[1] != 3 or not len(indices)
-            or indices.min() < 0 or int(indices.max()) >= min(len(points), 2**32)):
+            or indices.min() < 0 or int(indices.max()) >= min(len(points), _UINT32_LIMIT)):
         raise ValueError("invalid mechanical triangle indices")
     triangles = np.array(indices, dtype=np.int64, copy=True)
     a, b, c = points[triangles.T]

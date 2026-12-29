@@ -15,6 +15,8 @@ from .ir import (
     air_to_vacuum_nm, power_to_mm, reciprocal, to_mm,
 )
 
+_DEFAULT_MODEL_ABBE = 40
+
 FORMAT_ID = ".zmx"
 # EVENASPH has eight PARM slots (A2 .. A16). The IR holds A4 .. A20 and an optional XY quadratic.
 MAX_EVENASPH_TERMS = 7
@@ -566,7 +568,7 @@ def _glass(block: _Block, warnings: list[ImportWarning]) -> tuple[str, MaterialR
                 raise glass.unsupported("states a model glass without a usable index")
             stem = "MODEL" if name.startswith("___") else name
             name = f"{stem}-{glass.word(3)}-{glass.word(4)}"
-        elif source_index == Decimal("1.5") and glass.number(4) == 40:
+        elif source_index == Decimal("1.5") and glass.number(4) == _DEFAULT_MODEL_ABBE:
             # Kind 0 stores these model defaults even for named glasses with very different dispersion.
             source_index = None
             catalog_required = True
