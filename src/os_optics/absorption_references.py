@@ -1,4 +1,4 @@
-"""Family comparisons only. These supplier points never populate a material or a Project budget."""
+"""Family comparisons only. These published reference points never populate a material or a Project budget."""
 
 from __future__ import annotations
 

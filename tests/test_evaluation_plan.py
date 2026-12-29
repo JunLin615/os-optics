@@ -360,14 +360,14 @@ def test_a_target_on_a_capability_the_request_does_not_enable_is_planned_as_miss
 
 def test_no_exported_name_of_the_package_is_also_one_of_its_submodules():
     """A package attribute that is a function for one import order and a submodule for another breaks its callers: the
-    table's accessors do not share a name with ``capabilities.py``, ``plan.py`` or ``state.py``."""
+    table's accessors do not share a name with ``capabilities.py``, ``plan.py``, ``reference_costs.py`` or ``state.py``."""
     import importlib
     import pkgutil
 
     import os_optics.evaluation as package
 
     submodules = {module.name for module in pkgutil.iter_modules(package.__path__)}
-    assert submodules == {"capabilities", "plan", "state"} and not submodules & set(package.__all__)
+    assert submodules == {"capabilities", "plan", "reference_costs", "state"} and not submodules & set(package.__all__)
     for name in submodules:
         importlib.import_module(f"os_optics.evaluation.{name}")
     assert callable(package.capability_table) and callable(package.evaluate) and callable(package.plan_evaluation)
