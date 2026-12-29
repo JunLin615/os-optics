@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import math
 
+from .units import MM_PER_CM
+
 _UMICORE = (
     "https://web.archive.org/web/20161130171542id_/http://eom.umicore.com:80/en/materials/library/"
     "brochuresAndMarketingMaterial/show_GermaniumOpticsBrochure.pdf#page=5"
@@ -35,7 +37,7 @@ def absorption_references(family: str, wavelength_nm: float, thickness_mm: float
                "absorption_per_cm": alpha, "statistic": statistic}
         if thickness_mm is not None:
             row["thickness_mm"] = thickness_mm
-            row["absorption_only_transmittance"] = math.exp(-alpha * thickness_mm / 10)
+            row["absorption_only_transmittance"] = math.exp(-alpha * thickness_mm / MM_PER_CM)
             row["transmittance_statistic"] = "lower_bound" if statistic == "maximum" else statistic
         rows.append(row)
     return rows

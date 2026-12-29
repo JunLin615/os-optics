@@ -10,6 +10,9 @@ from .._vendor.shared_contracts.design_catalog.optical_catalog import DECIMAL_CO
 from ..composition.rotation import conjugate, norm, rotate, sub
 from .profile_bounds import ENVELOPE_QUANTUM
 
+_VERTEX_TOLERANCE_MM = 1e-9
+_AXIS_TOLERANCE = 1e-12
+
 
 def _vector(v):
     return tuple(decimal_to_string(Decimal(repr(x))) for x in v)
@@ -21,7 +24,7 @@ def same_plane(first, last, a, b):
             and first.clear_semi_diameter_mm == last.clear_semi_diameter_mm
             and first.mechanical_semi_diameter_mm == last.mechanical_semi_diameter_mm
             and (first.coating.coating_id if first.coating else None) == (last.coating.coating_id if last.coating else None)
-            and norm(sub(a.vertex_mm, b.vertex_mm)) <= 1e-9 and norm(sub(a.frame.axis, b.frame.axis)) <= 1e-12)
+            and norm(sub(a.vertex_mm, b.vertex_mm)) <= _VERTEX_TOLERANCE_MM and norm(sub(a.frame.axis, b.frame.axis)) <= _AXIS_TOLERANCE)
 
 
 def make_body(group, rear, band, approximations):

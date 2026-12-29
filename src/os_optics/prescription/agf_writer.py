@@ -8,10 +8,13 @@ from decimal import Context, Decimal, localcontext
 from .._vendor.shared_contracts.common.decimal_string import MAX_DECIMAL_INPUT_LENGTH, decimal_to_string
 from .._vendor.shared_contracts.design_catalog.material_physics import STANDARD_REFERENCE_AIR
 from ..native_library.materials import design_index, dispersion_index
+from ..units import NM_PER_UM
 from .agf import AgfSource, read_agf_catalog
 from .errors import PrescriptionImportError
 from .export_report import EXACT, REFUSED, ExportCode as C, ExportEntry
 from .surface_table import C_LINE_AIR_NM, D_LINE_AIR_NM, F_LINE_AIR_NM
+
+_DEFAULT_TEMPERATURE_C = 20
 
 _TOLERANCE = Decimal("1e-9")
 
@@ -30,7 +33,7 @@ def _cd(law):
 
 
 def _um(nm):
-    return decimal_to_string(Decimal(nm) / 1000)
+    return decimal_to_string(Decimal(nm) / NM_PER_UM)
 
 
 def _lines(material, losses):
@@ -49,7 +52,7 @@ def _lines(material, losses):
     lines = [f"NM {material.material_id} {formula} 0 {d:.18g} {(d - 1) / (f - c):.18g}", "CD " + " ".join(cd), f"LD {_um(low)} {_um(high)}"]
     td = material.thermo_optic
     if td:
-        if Decimal(td.reference_temperature_c) != 20 or td.valid_temperature_c:
+        if Decimal(td.reference_temperature_c) != _DEFAULT_TEMPERATURE_C or td.valid_temperature_c:
             raise ValueError("This writer supports TD at 20 C without a stated temperature interval")
         lines.append(f"TD {td.d0} {td.d1} {td.d2} {td.e0} {td.e1} {td.lambda_tk_um} {td.reference_temperature_c}")
     loss = material.bulk_loss

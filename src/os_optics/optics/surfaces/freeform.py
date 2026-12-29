@@ -36,6 +36,8 @@ from ...scene.model import SurfaceG
 from ..radial import radial_a2
 from .conic import bounded_root, sqrt_term
 
+_FIRST_ODD_EXPONENT = 1.5  # r³ is (r²)^(3/2).
+
 Array = NDArray[np.float64]
 
 
@@ -76,7 +78,7 @@ def _rotational(surf: SurfaceG, a: Array, b: Array) -> tuple[Array, Array, Array
         power = np.sqrt(s)
         for j, coefficient in enumerate(surf.odd_coefficients):
             z = z + coefficient * (power * s)
-            first = first + (coefficient * (j + 1.5)) * power
+            first = first + (coefficient * (j + _FIRST_ODD_EXPONENT)) * power
             power = power * s
     return z, big_s, surf.curvature + 2.0 * big_s * first, ok
 
@@ -180,7 +182,7 @@ def _rotational_hessian(surf: SurfaceG, a: float, b: float) -> tuple[float, floa
     if surf.odd_coefficients and s > 0.0:
         power = math.sqrt(s)
         for j, coefficient in enumerate(surf.odd_coefficients):
-            order = j + 1.5
+            order = j + _FIRST_ODD_EXPONENT
             g += coefficient * order * power
             dg += coefficient * order * (order - 1) * (power / s)
             power *= s

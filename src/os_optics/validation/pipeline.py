@@ -125,6 +125,8 @@ from .window_bound import surface_room
 from .polarization_mixture import with_polarization_mixtures
 from ..optics.polarization.partial import GROUP_MARK, component_pair
 
+_MAX_FAILURE_LOCATION_LENGTH = 140
+
 #: Notices (status NOT_APPLICABLE: no effect on the run's status) the manifest's ``warnings`` list too.
 MANIFEST_NOTICE_CODES = frozenset({ErrorCode.POWER_RATING_EXCEEDED, ErrorCode.EXPOSURE_BOUND_WITHHELD})
 MAX_REPORTED_CONTRACT_ERRORS = 20  # first N pydantic errors are echoed in the INVALID_INPUT issue
@@ -1684,7 +1686,7 @@ def validate_json(text: str | bytes) -> str:
         fields = exc.errors()[:MAX_REPORTED_CONTRACT_ERRORS]
         errors = [f"{'.'.join(str(p) for p in e['loc'])}: {e['msg']}" for e in fields]
         first = ".".join(str(p) for p in fields[0]["loc"]) if fields else None
-        message = (f"The request failed validation at {first}." if first and len(first) <= 140
+        message = (f"The request failed validation at {first}." if first and len(first) <= _MAX_FAILURE_LOCATION_LENGTH
                    and all(part.isidentifier() for part in first.split(".")) else "The request failed validation.")
         issue = make_issue(
             ErrorCode.INVALID_INPUT, Status.FAIL,

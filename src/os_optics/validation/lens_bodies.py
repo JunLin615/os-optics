@@ -63,6 +63,9 @@ from .lens_enclosure import enclosure
 from .observations import gaussian_ray_spread
 from .resonance import _DEGREES, _HALF_PI, _coefficients, EITHER, INDEX_TOL, NEGATIVE, POSITIVE, RETURN_ANGLE_SIGMAS, _asin, _dot, _index
 
+_ROUNDING_GUARD = 1e-6
+_ERROR_ULPS = 4096.0
+
 #: Rays of a beam's ellipsoid: the steps of ``t``, the shares ``phi`` between the two axes, and the parts of ``K``.
 ELLIPSE_STEPS = 12
 AXIS_SHARES = 4
@@ -184,7 +187,7 @@ class _Walk:
             return {}
         axis = self.surfaces[first].cap_axis
         # Leave room for roundoff at the angular and axial comparisons. Extreme scales use the full walk.
-        guard = 1e-6
+        guard = _ROUNDING_GUARD
         advance = self.cfg.ray_min_advance_mm
         spans = []
         width = b = scale = 0.0
@@ -221,7 +224,7 @@ class _Walk:
         # Large coordinates relative to the sphere radii magnify the roundoff of the
         # quadratic (squared distances divided by a radius). Fall back if that scale
         # competes with the minimum advance or the gap and normal angle margins.
-        error = 4096.0 * np.finfo(float).eps * scale * (scale / smallest)
+        error = _ERROR_ULPS * np.finfo(float).eps * scale * (scale / smallest)
         if not error < min(advance, guard * gap, guard * smallest):
             return {}
         r = outer / glass

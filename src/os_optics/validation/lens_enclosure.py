@@ -44,6 +44,13 @@ import numpy as np
 from .coating_use import left_out
 from .resonance import EITHER, INDEX_TOL, NEGATIVE, POSITIVE, SQRT_TWO, _HALF_PI, _aperture_radius, _coefficients, _dot, _unit
 
+# Direction split and progress bounds from the proof above.
+_TRANSVERSE_SPLIT = 0.8
+_AXIAL_AT_SPLIT = 0.6
+_PROGRESS_FACTOR = 1.5
+_KICK_LIMIT = 0.75
+_PROJECTION_ROUNDOFF = 1e-13
+
 # Leave a margin at the strict inequalities, relative to the aperture for lengths.
 _PAD = 1e-7
 
@@ -60,21 +67,21 @@ def _visits(a: float, gap: float, radii: list[float], ratio: float, angular: flo
         return None
     c = math.sqrt(1.0 - b * b)
     critical_cos = math.sqrt(1.0 - ratio * ratio)
-    if min(critical_cos, 0.6 * c - 0.8 * b) <= b + _PAD:
+    if min(critical_cos, _AXIAL_AT_SPLIT * c - _TRANSVERSE_SPLIT * b) <= b + _PAD:
         return None
     for r in radii:
-        if 0.8 * (2.0 * math.sqrt(c * gap / r) - a / r) <= a / r + _PAD:
+        if _TRANSVERSE_SPLIT * (2.0 * math.sqrt(c * gap / r) - a / r) <= a / r + _PAD:
             return None
     w = ratio * c - critical_cos * b - _PAD
     if w <= 0.0:
         return None
     d = gap * w * w
-    h = 1.5 * d
+    h = _PROGRESS_FACTOR * d
 
     def kick(v):
         return 2.0 * critical_cos * (v * v + angular * angular) / (radius * w * w)
 
-    if kick(h + d) + a * _PAD >= 0.75 * d or (h + d <= a and a - kick(a) <= h + a * _PAD):
+    if kick(h + d) + a * _PAD >= _KICK_LIMIT * d or (h + d <= a and a - kick(a) <= h + a * _PAD):
         return None
     return 3 + math.ceil(a * a / (gap * h)) + math.ceil(8 * h / d) + math.ceil(a * a / (2 * gap * h))
 
@@ -196,7 +203,7 @@ def enclosure(walk, hits, inputs, open_lines, indices, levels) -> tuple[float | 
                 return None, "the lens faces do not share an axis"
             if s.geometry == "sphere":
                 raw = float(s.aperture_radius)
-                if not math.isfinite(s.radius) or (abs(_dot(s.center, axis)) + s.radius) * 1e-13 >= _PAD * raw:
+                if not math.isfinite(s.radius) or (abs(_dot(s.center, axis)) + s.radius) * _PROJECTION_ROUNDOFF >= _PAD * raw:
                     return None, "the surface coordinates are too large to establish an axial gap"
                 vertex = s.center + sign * axis * s.radius
                 radii.append(s.radius)
@@ -217,9 +224,9 @@ def enclosure(walk, hits, inputs, open_lines, indices, levels) -> tuple[float | 
             reflectance = max(reflectance, r)
         if limits[0][0] == limits[1][0] or width >= min(radii):
             return None, "the caps do not face opposite ways"
-        length = sum(sign * z for sign, z, _ in limits)
+        length = math.fsum(sign * z for sign, z, _ in limits)
         depth = max(depth, length)
-        gap = min(gap, length - sum(r - math.sqrt((r - width) * (r + width)) for _, _, r in limits if r))
+        gap = min(gap, length - math.fsum(r - math.sqrt((r - width) * (r + width)) for _, _, r in limits if r))
     if gap <= _PAD * width:
         return None, "the caps have no positive axial separation"
     if not _isolated(walk, axis, first.center + axis * first.radius, depth, width):

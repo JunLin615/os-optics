@@ -253,7 +253,7 @@ def _plan(*words: str) -> list[str]:
 
 
 def _path(plan_dir: Any, *parts: str) -> str:
-    """The JSON API has no directory. Use a placeholder without exposing the process working directory."""
+    """The JSON API has no directory. Use the symbolic PLAN root without exposing the process working directory."""
 
     if plan_dir is None:
         return "/".join(("PLAN", *parts))

@@ -47,6 +47,8 @@ from .surface_table import SurfaceTable, TableMaterial, extract_surface_table, l
 from .zmx import RESERVED_GLASS_NAMES, RESERVED_GLASS_PREFIXES, read_zmx
 from .zmx_writer import FORMAT_ID as ZEMAX_ZMX, GLASS_MODES, GlassName, write_zmx
 
+_STRICT_PUPIL_RTOL = 1e-10
+
 SURFACE_TABLE_JSON = "surface-table-json/1"
 CODEV_SEQ = "codev-seq/1"
 AGF = "zemax-agf/1"
@@ -286,7 +288,7 @@ class _ReadBack:
             listed += _differences(da, db, "system_aperture")
             if za is not None and not self.table.source_poses:
                 za -= float(self.table.origin_z_mm)
-            relative, absolute = (1e-10, 0.0) if self.strict else (PUPIL_TOLERANCE, PUPIL_TOLERANCE)
+            relative, absolute = (_STRICT_PUPIL_RTOL, 0.0) if self.strict else (PUPIL_TOLERANCE, PUPIL_TOLERANCE)
             if (za is None) != (zb is None) or za is not None and not math.isclose(za, zb, rel_tol=relative, abs_tol=absolute):
                 listed.append(f"system_aperture.entrance_pupil_z_mm: {za} -> {zb}")
         if self.table.source_poses:

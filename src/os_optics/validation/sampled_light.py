@@ -14,6 +14,7 @@ with ``power_sampling_resolution_W`` beside it (never ``KNOWN_ZERO``: a finite n
 
 from __future__ import annotations
 
+import math
 from dataclasses import replace
 
 import numpy as np
@@ -209,7 +210,7 @@ def sampled_reach(reach: PlaneReach, lines: list[SampledLine], observation_ids: 
     for line in lines:
         key = (line.source_id, line.spectral_index)
         levels[key] = min(levels.get(key, line.emitted_W), line.emitted_W)
-        totals[key] = totals.get(key, 0.0) + sum(b.power_W for b in line.branches.values())
+        totals[key] = totals.get(key, 0.0) + math.fsum(b.power_W for b in line.branches.values())
     scatters = scattering_possible(turned.scene, turned.library, {medium for line in lines for _, _, medium in line.branches})
     for line in lines:
         key = (line.source_id, line.spectral_index)
