@@ -41,6 +41,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from .assembly import AssemblyViewError, assembly_view_scene, part_check_status
+from .mechanical import with_mechanics
 from .model import (
     ASSEMBLY_VIEW,
     OPTICAL_VIEW,
@@ -231,5 +232,6 @@ __all__ = [
     "view_document",
     "view_plan",
     "view_run",
+    "with_mechanics",
     "write_view_html",
 ]

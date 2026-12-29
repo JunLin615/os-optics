@@ -286,6 +286,22 @@ For a lighter on-screen copy, pass `display=True` to `json_api.optical_scene_glb
 
 The browser viewer includes camera presets, selectable components, beam visibility controls, and English/Chinese labels. It follows the system's light or dark appearance, 3D scene included; add `?theme=light` or `?theme=dark` to the page address to choose one. On the light scene each beam keeps its wavelength's colour, darkened only as far as it needs to stay readable. **Save PNG** and `--snapshot` always draw the run's own figure colours, whichever theme the page shows. Snapshots include orthographic PNG views, `scene_summary.json`, and a legend.
 
+### Inspect a mechanical obstruction
+
+Use [OS Optics Kit's mechanical check](https://github.com/JunLin615/os-optics-kit/blob/main/docs/en/mechanical.md)
+with OS Mech and an explicit assembly. Add `--view --allow-export` only when you have permission to export
+the geometry and evidence. The ordinary optical run and viewer work independently of both tools.
+
+Open the generated `view.html`. Under **Mechanical check**, select a part or material crossing and choose
+**Frame part**. A crossing identifies the obstructing instance and sampled path. Inspect the segment, entry and
+exit points in design coordinates and the length inside material, all distances in mm. Toggle **Sampled paths**
+and **Material crossings** separately. The crossing highlight stays visible through opaque parts. For a direct,
+unambiguous click inside a mesh triangle, **Display mesh pick** provides its index and barycentric weights.
+Recheck against the original OS Mech observation and pose for CAD measurements.
+
+The mesh serves only for display. A clear sample applies to the finite paths and designated obstacles at the
+tested pose. Unknown results remain unresolved. The overlay leaves optical results and assembly decisions unchanged.
+
 ### Save and restore a camera view
 
 Once the page has loaded, run this JavaScript in the viewer to save the current view, switch to the top view and

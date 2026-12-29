@@ -8,6 +8,14 @@
 
   var I18N = {
     en: {
+      MECH_PATH: "Sampled paths", MECH_CLIP: "Material crossings",
+      mechClear: "Clear", mechBlocked: "Blocked", mechUnknown: "Unknown", mechFit: "Fit", meshPick: "Display mesh pick",
+      entry_mm: "Entry (mm)", exit_mm: "Exit (mm)", occurrence_id: "Occurrence", checks: "Fit checks", path_counts: "Segment counts",
+      part: "Part", status: "Status", check_count: "Checks", mechOther: "Other part",
+      gap_mm: "Gap (mm)", interference_mm3: "Overlap (mm³)", minimum_mm: "Minimum (mm)",
+      mechanical: "Mechanical check", mechScope: "Display mesh only · finite samples at one pose",
+      inspectMech: "Inspect part or crossing", focusPart: "Frame part",
+      instance: "Instance", path_id: "Path", segment: "Segment", thickness_mm: "Material (mm)",
       engineering: "Engineering", realistic: "Realistic", renderStyle: "Rendering",
       previewNote: "Estimated finishes · display only", axisContrast: "Highlight design axis",
       detailedModels: "Detailed models loaded · {n}", simplifiedModels: "Using simplified geometry",
@@ -102,6 +110,14 @@
       part_SOURCE: "Source", part_OBSERVATION_PLANE: "Observation plane", part_TARGET_PLANE: "Target plane"
     },
     "zh-CN": {
+      MECH_PATH: "采样光路", MECH_CLIP: "穿过实体的区间",
+      mechClear: "通过", mechBlocked: "受阻", mechUnknown: "未知", mechFit: "装配", meshPick: "显示网格拾取",
+      entry_mm: "进入点（mm）", exit_mm: "离开点（mm）", occurrence_id: "出现项", checks: "装配检查", path_counts: "线段统计",
+      part: "部件", status: "状态", check_count: "检查项数", mechOther: "配对部件",
+      gap_mm: "间隙（mm）", interference_mm3: "重叠体积（mm³）", minimum_mm: "最小值（mm）",
+      mechanical: "机械检查", mechScope: "网格仅供显示 · 单个位姿的有限采样",
+      inspectMech: "查看部件或遮挡区间", focusPart: "聚焦部件",
+      instance: "实例", path_id: "光路", segment: "线段", thickness_mm: "材料厚度（mm）",
       engineering: "工程", realistic: "写实", renderStyle: "渲染",
       previewNote: "外观为预览估计", axisContrast: "高亮设计光轴",
       detailedModels: "已加载 {n} 款零件的精细模型", simplifiedModels: "当前使用简化模型",
@@ -985,10 +1001,19 @@
     return line;
   };
 
+  function mechanical(doc) {
+    return doc && doc.facts && doc.facts.mechanical;
+  }
+
+  function measuredRole(role) {
+    return role === "MECH_PATH" || role === "MECH_CLIP";
+  }
+
   Viewer.prototype.buildBeams = function () {
     var self = this, R = this.radius;
     var colours = [];
     this.doc.beams.forEach(function (beam) {
+      if (beam.runs.every(function (r) { return measuredRole(r.role); })) return;
       var key = beam.rgb.join(",");
       if (colours.indexOf(key) < 0) colours.push(key);
     });
@@ -1011,6 +1036,18 @@
         beam.runs.forEach(function (run) {
           var pts = run.points.map(function (p) { return new T.Vector3().fromArray(p); });
           var role = run.role;
+          if (measuredRole(role)) {
+            if (pass === "PRIMARY") return;
+            var style = self.doc.beam_styles[role];
+            var sample = self.fatLine(pts, color, style.width_px, { opacity: style.alpha, under: true });
+            if (!sample) return;
+            // A material crossing is inside the part by definition. Draw it over the solid.
+            sample.material.depthTest = role !== "MECH_CLIP";
+            sample.renderOrder = role === "MECH_CLIP" ? 8 : 0.5;
+            sample.userData.mechanical = mechanical(beam);
+            add(sample, role, true);
+            return;
+          }
           if (pass === "SECONDARY") {
             if (role === "PUPIL" || role === "SECONDARY_PUPIL") {
               var pupil = new T.Line(new T.BufferGeometry().setFromPoints(pts), new T.LineBasicMaterial({
@@ -1058,8 +1095,15 @@
     this.doc.classes.forEach(function (c) { classes[c.key] = c; });
     this.doc.markers.forEach(function (m) {
       var c = classes[m["class"]];
-      var geometry = m["class"] === "CUSTOMER_SUPPLIED" ? new T.SphereGeometry(R * 0.025, 20, 14) : new T.CylinderGeometry(R * 0.02, R * 0.02, R * 0.004, 4);
+      var crossing = m["class"] === "MECHANICAL";
+      var geometry = crossing ? new T.SphereGeometry(R * 0.007, 10, 8) : m["class"] === "CUSTOMER_SUPPLIED" ? new T.SphereGeometry(R * 0.025, 20, 14) : new T.CylinderGeometry(R * 0.02, R * 0.02, R * 0.004, 4);
       var mesh = new T.Mesh(geometry, new T.MeshBasicMaterial({ color: srgb(c ? c.rgb : [0.5, 0.5, 0.5]) }));
+      if (crossing) {
+        mesh.material.color.setHex(0xf97316);
+        mesh.material.transparent = true;
+        mesh.material.depthTest = mesh.material.depthWrite = false;
+        mesh.renderOrder = 9;
+      }
       mesh.position.fromArray(m.position_mm);
       if (m["class"] !== "CUSTOMER_SUPPLIED") mesh.rotation.x = Math.PI / 2;
       mesh.userData.markerId = m.id;
@@ -1466,7 +1510,10 @@
       p.edges.forEach(function (e) { e.visible = (self.showEdges || e.userData.finding === true) && !(e.userData.surfaceId && off[e.userData.surfaceId]); });
       p.ghosts.forEach(function (e) { e.visible = self.showEdges; });
     });
-    this.markerObjects.forEach(function (m) { m.mesh.visible = self.mode !== "spaced" && !self.hiddenClasses[m.doc["class"]]; });
+    this.markerObjects.forEach(function (m) {
+      m.mesh.visible = self.mode !== "spaced" && !self.hiddenClasses[m.doc["class"]] &&
+        !(m.doc["class"] === "MECHANICAL" && self.hiddenRoles.MECH_CLIP);
+    });
     this.showBeams();
     this.requestRender();
   };
@@ -1519,7 +1566,7 @@
       var b = el("button", mode === "exact" ? "active" : "", "");
       b.dataset.mode = mode;
       b.dataset.i18n = mode === "exact" && self.doc.parts.some(function (p) {
-        return p.facts && p.facts.display_marker_source === "preview_estimate";
+        return mechanical(p) || (p.facts && p.facts.display_marker_source === "preview_estimate");
       }) ? "asPlaced" : mode;
       b.addEventListener("click", function () { self.setMode(mode); });
       modes.appendChild(b);
@@ -1627,7 +1674,62 @@
       var v = self.doc.identity[k];
       if (typeof v === "string" && /hash/.test(k)) footer.appendChild(el("span", "", k + ": " + v.slice(0, 12)));
     });
+    if (this.doc.identity && this.doc.identity.mechanical) this.buildMechanics(this.doc.identity.mechanical);
     if (this.selected) this.select(this.selected);
+  };
+
+  // Navigate by occurrence, including hardware hidden behind other solids. The table stays by
+  // the controls even when there are enough optical parts to push the legend below the fold.
+  Viewer.prototype.buildMechanics = function (evidence) {
+    var self = this, panel = $("mechanics"), summary = $("mech-summary"), select = $("mech-select");
+    panel.hidden = false;
+    panel.after($("selection-title"), $("details"));
+    summary.textContent = "";
+    if (evidence.state) summary.appendChild(el("div", "", evidence.state));
+    var counts = evidence.by_path;
+    if (counts) {
+      summary.append(el(counts.blocked ? "strong" : "span", "", t("mechBlocked") + " " + counts.blocked),
+        el("span", "", " · " + t("mechClear") + " " + counts.clear + " · " + t("mechUnknown") + " " + counts.unknown));
+    }
+    if (evidence.fit_status) summary.appendChild(el("div", "", t("mechFit") + " · " + evidence.fit_status));
+    select.textContent = "";
+    select.setAttribute("aria-label", t("inspectMech"));
+    select.appendChild(el("option", "", t("inspectMech")));
+    this.mechanicalItems = [null];
+    function choice(kind, entry) {
+      var fact = mechanical(entry.doc);
+      if (!fact) return;
+      var text = fact.instance || entry.doc.id;
+      if (kind === "marker") text += " · " + (Number.isFinite(fact.thickness_mm) ? Number(fact.thickness_mm.toPrecision(6)) + " mm · " : "") +
+        (fact.path_id || entry.doc.id) + (fact.segment == null ? "" : " [" + fact.segment + "]");
+      else if (fact.status) text += " · " + fact.status;
+      select.appendChild(el("option", "", text));
+      self.mechanicalItems.push({ kind: kind, entry: entry });
+    }
+    this.parts.forEach(function (p) { choice("part", p); });
+    this.markerObjects.forEach(function (m) { choice("marker", m); });
+    select.onchange = function () {
+      var hit = self.mechanicalItems[select.selectedIndex];
+      if (hit) {
+        var part = self.mechanicalPart(hit);
+        self.hiddenClasses.MECHANICAL = false;
+        if (part) self.hiddenParts[part.doc.id] = false;
+        if (hit.kind === "marker") self.hiddenRoles.MECH_PATH = self.hiddenRoles.MECH_CLIP = false;
+        self.buildLegend();
+        self.applyVisibility();
+      }
+      self.select(hit);
+    };
+    $("mech-focus").onclick = function () {
+      var part = self.mechanicalPart(self.selected);
+      if (part) self.frame(self.currentDirection(), self.camera.up.clone(), self.partsBox([part.doc.id]));
+    };
+  };
+
+  Viewer.prototype.mechanicalPart = function (hit) {
+    var fact = hit && mechanical(hit.entry.doc);
+    if (!fact || !fact.instance) return null;
+    return this.parts.find(function (p) { return mechanical(p.doc) && mechanical(p.doc).instance === fact.instance; });
   };
 
   Viewer.prototype.buildLegend = function () {
@@ -1689,15 +1791,17 @@
       return sw;
     }
     var roles = [];
-    var colours = [];
+    var colours = [], measurements = { MECH_PATH: [], MECH_CLIP: [] };
     this.doc.beams.forEach(function (b) {
       b.runs.forEach(function (r) {
         var role = r.role === "SECONDARY_PUPIL" ? "PUPIL" : r.role;
         if (roles.indexOf(role) < 0) roles.push(role);
+        if (measuredRole(role) && !measurements[role].some(function (c) { return c.rgb.join() === b.rgb.join(); })) measurements[role].push(b);
       });
-      if (!colours.some(function (c) { return c.rgb.join() === b.rgb.join(); })) colours.push(b);
+      if (!b.runs.every(function (r) { return measuredRole(r.role); }) &&
+          !colours.some(function (c) { return c.rgb.join() === b.rgb.join(); })) colours.push(b);
     });
-    ["PRIMARY", "DESIGN_AXIS", "SECONDARY", "PUPIL", "REFERENCE"].filter(function (r) { return roles.indexOf(r) >= 0; }).forEach(function (role) {
+    ["PRIMARY", "DESIGN_AXIS", "SECONDARY", "PUPIL", "REFERENCE", "MECH_PATH", "MECH_CLIP"].filter(function (r) { return roles.indexOf(r) >= 0; }).forEach(function (role) {
       var row = el("div", "legend-row"), label = el("label"), box = el("input");
       box.type = "checkbox";
       box.checked = !self.hiddenRoles[role === "DESIGN_AXIS" ? "PRIMARY" : role];
@@ -1713,7 +1817,7 @@
         ref.style.borderTopColor = css((styles.REFERENCE && styles.REFERENCE.rgb) || [0.45, 0.47, 0.52]);
         label.appendChild(ref);
       } else {
-        colours.forEach(function (b) {
+        (measurements[role] || colours).forEach(function (b) {
           var sw = lineSwatch(b, role === "SECONDARY", role === "DESIGN_AXIS" && self.axisAccent);
           sw.title = b.wavelength_nm ? b.wavelength_nm + " nm" : "";
           label.appendChild(sw);
@@ -1763,10 +1867,10 @@
     }
     this.parts.forEach(function (p) {
       if (p.doc["class"] === "BREADBOARD") return;
-      p.labelEl = make(p.doc.id, { kind: "part", entry: p });
+      p.labelEl = make(mechanical(p.doc) ? p.doc.label : p.doc.id, { kind: "part", entry: p });
     });
     this.markerObjects.forEach(function (m) {
-      m.labelEl = make(m.doc.id, { kind: "marker", entry: m });
+      m.labelEl = make(mechanical(m.doc) ? m.doc.label : m.doc.id, { kind: "marker", entry: m });
     });
   };
 
@@ -1779,7 +1883,7 @@
     var sel = this.selected && this.selected.entry;
     function wanted(entry, cls) {
       if (entry === sel) return true;
-      if (self.labelMode === "off") return false;
+      if (self.labelMode === "off" || (entry.mesh && cls === "MECHANICAL" && self.labelMode !== "all")) return false;
       return self.labelMode === "all" || !assembly || !!key[cls];
     }
     this.parts.forEach(function (p) {
@@ -1882,13 +1986,25 @@
     this.markerObjects.forEach(function (m) { if (m.mesh.visible) targets.push(m.mesh); });
     var hits = ray.intersectObjects(targets, false);
     if (!hits.length) return null;
-    var o = hits[0].object;
+    var mark = hits.find(function (h) { return h.object.userData.markerId && !h.object.material.depthTest; });
+    var o = (mark || hits[0]).object;
     if (o.userData.markerId) {
       var m = this.markerObjects.filter(function (x) { return x.mesh === o; })[0];
       return { kind: "marker", entry: m };
     }
     var p = this.parts.filter(function (x) { return x.doc.id === o.userData.partId; })[0];
-    return p ? { kind: "part", entry: p, surface: o.userData.surfaceId || null } : null;
+    if (!p) return null;
+    var pick = { kind: "part", entry: p, surface: o.userData.surfaceId || null };
+    var fact = mechanical(p.doc), first = hits[0], evidence = this.doc.identity && this.doc.identity.mechanical;
+    // Display triangle only. Keep correspondence for a separate CAD query on the same
+    // observation. Withhold edge and coincident hits instead of guessing a unique face.
+    if (fact && evidence && fact.observation_id && fact.observation_id === evidence.observation_id &&
+        p.meshes.length === 1 && first.barycoord && first.barycoord.toArray().every(function (w) { return w > 1e-6; }) &&
+        (!hits[1] || hits[1].distance - first.distance > 1e-6)) {
+      pick.meshPick = { instance: fact.instance, observation_id: fact.observation_id,
+        triangle: first.faceIndex, weights: first.barycoord.toArray() };
+    }
+    return pick;
   };
 
   Viewer.prototype.classLabel = function (key) {
@@ -1923,9 +2039,25 @@
   };
 
   Viewer.prototype.select = function (hit) {
-    var self = this;
+    var self = this, linked = this.mechanicalPart(hit), fact = hit && mechanical(hit.entry.doc);
+    if (this.mechanicalItems) {
+      $("mech-select").selectedIndex = hit && fact ? this.mechanicalItems.findIndex(function (i) { return i && i.entry === hit.entry; }) : 0;
+      $("mech-focus").hidden = !linked;
+      this.beamObjects.forEach(function (g) {
+        g.children.forEach(function (o) {
+          var data = o.userData.mechanical, role = o.userData.role;
+          if (!data || !measuredRole(role)) return;
+          var match = fact && fact.path_id && fact.path_id === data.path_id;
+          var style = self.doc.beam_styles[role];
+          o.material.linewidth = style.width_px + (match ? 2 : 0);
+          o.material.opacity = match ? 1 : (fact && fact.path_id ? style.alpha * 0.25 : style.alpha);
+          o.material.depthTest = !match && role !== "MECH_CLIP";
+          o.renderOrder = role === "MECH_CLIP" ? 8 : (match ? 7 : 0.5);
+        });
+      });
+    }
     this.parts.forEach(function (p) {
-      var on = hit && hit.kind === "part" && hit.entry === p;
+      var on = p === linked || (hit && hit.kind === "part" && hit.entry === p);
       p.meshes.forEach(function (m) {
         var picked = on && hit.surface && m.userData.surfaceId === hit.surface;
         var tint = picked ? 0x2f6fff : (on ? (hit.surface ? 0x0d2350 : 0x1f4fb8) : 0x000000);
@@ -1934,7 +2066,14 @@
       });
       if (p.labelEl) p.labelEl.classList.toggle("selected", !!on);
     });
-    this.markerObjects.forEach(function (m) { if (m.labelEl) m.labelEl.classList.toggle("selected", !!(hit && hit.entry === m)); });
+    this.markerObjects.forEach(function (m) {
+      var active = !!(hit && hit.entry === m);
+      if (m.labelEl) m.labelEl.classList.toggle("selected", active);
+      if (mechanical(m.doc)) {
+        m.mesh.material.opacity = !active && fact && fact.path_id ? 0.2 : 1;
+        m.mesh.renderOrder = active ? 10 : 9;
+      }
+    });
     this.selected = hit;
     var details = $("details");
     details.textContent = "";
@@ -1961,11 +2100,28 @@
       var s = d.bounds.size_mm, mn = d.bounds.min_mm, mx = d.bounds.max_mm;
       row("size", fmt(s[0]) + " × " + fmt(s[1]) + " × " + fmt(s[2]) + " " + t("mm"));
       row("center", [0, 1, 2].map(function (i) { return fmt((mn[i] + mx[i]) / 2); }).join(", ") + " " + t("mm"));
-    } else {
+    } else if (!fact || !fact.entry_mm) {
       row("position_mm", d.position_mm);
     }
     var facts = d.facts || {};
+    if (fact) {
+      // Keep long content identifiers and complete check records in the document.
+      ["instance", "part", "occurrence_id", "role", "path_id", "status", "segment", "thickness_mm", "entry_mm", "exit_mm"].forEach(function (key) {
+        var value = fact[key];
+        row(key, Array.isArray(value) ? value.map(function (x) { return Number.isFinite(x) ? Number(x.toPrecision(8)) : x; }).join(", ") : value);
+      });
+      var counts = fact.path_counts;
+      if (counts && counts.blocked != null) row("path_counts", t("mechBlocked") + " " + counts.blocked +
+        " · " + t("mechClear") + " " + counts.clear + " · " + t("mechUnknown") + " " + counts.unknown);
+      if (fact.check_count) row("check_count", fact.check_count);
+      if (Array.isArray(fact.checks)) fact.checks.forEach(function (check) {
+        row("checks", [check.id, check.kind, check.status].filter(Boolean).join(" · "));
+        row("mechOther", check.other);
+        ["minimum_mm", "gap_mm", "interference_mm3"].forEach(function (key) { row(key, check[key]); });
+      });
+    }
     Object.keys(facts).forEach(function (k) {
+      if (k === "mechanical" || (fact && k === "highlighted")) return;
       if (k === "display_finishes" || k === "board_top_z_mm") return;
       if (k === "body_key" && facts.body_key === facts.display_body_key) return;
       if ((k === "mounting_holes" || k === "taps_mm") && Array.isArray(facts[k]) && facts[k].every(Array.isArray)) {
@@ -1975,6 +2131,14 @@
       row(k, pickedFactText(k, facts[k]));
     });
     details.appendChild(table);
+    if (hit.meshPick) {
+      var copy = el("textarea");
+      copy.readOnly = true;
+      copy.value = JSON.stringify(hit.meshPick);
+      copy.setAttribute("aria-label", t("meshPick"));
+      copy.onclick = function () { copy.select(); };
+      details.append(el("h2", "", t("meshPick")), copy);
+    }
     if (hit.kind === "part" && d.surfaces && d.surfaces.length) this.surfacePanel(details, hit);
     this.requestRender();
   };

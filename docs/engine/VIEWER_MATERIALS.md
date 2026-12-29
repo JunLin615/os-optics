@@ -192,3 +192,27 @@ little-endian) to `ranges`. Each range is an exclusive triangle end, sRGB hex co
 in that order. Ranges start at triangle zero, partition the whole mesh and number at most 4096 per mesh.
 The interactive page receives ranges only for matching assets. Missing or stale hints keep the neutral CAD
 appearance. The default view document and standalone exports omit private ranges. All finishes are previews.
+
+## Registered mechanical overlays
+
+`os_optics.viewer.with_mechanics(scene, *, parts=(), beams=(), markers=(), evidence)` returns a new
+`ViewerScene` from one optical view. The caller supplies exportable display data already registered in
+`PROJECT_DESIGN_FRAME` (mm, +Z up). Use `scene_content_hash` from the optical scene the measurements
+were prepared for and `export_authorized: true` in the evidence object. The caller verifies the CAD source,
+pose, registration and rights. This interface accepts no assembly previews, preview finish ranges or
+optical media. It never reads CAD files or modifies the optical scene or run.
+
+Use `ViewPart` and `ViewMarker` of class `MECHANICAL` and `ViewBeam` runs of role `MECH_PATH` (finite
+samples) or `MECH_CLIP` (measured material crossings). Only the original optical beams determine the
+camera axis. Give each added object a unique ID and put its display facts in `facts["mechanical"]`.
+Set `facts["highlighted"]` for a finding outline. The view document and summary retain the supplied
+evidence in `identity["mechanical"]`. The page uses `state`, `by_path` (blocked, clear, unknown counts)
+and `fit_status` when available. Use `instance` in the part and marker facts and `path_id` in the
+beam and marker facts to link selections.
+
+Preserve one mesh per picked occurrence and keep its triangle and vertex order. With matching
+`observation_id` in part facts and evidence, a direct, unambiguous interior triangle pick can expose
+`window.__opensciViewer.selected.meshPick` containing `instance`, `observation_id`, zero-based
+`triangle` and barycentric `weights`. Display positions use float32 buffers. Recheck the pick with the
+original observation and the same CAD pose. A triangle alone cannot establish the corresponding CAD face,
+point, normal, interference or clearance.

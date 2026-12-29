@@ -21,7 +21,7 @@ from typing import Any
 import numpy as np
 
 from .outline import outline_groups
-from .palette import BEAM_STYLES, FINDING_OUTLINE_RGB, IDENTITY_MATERIALS, class_table
+from .palette import BEAM_STYLES, FINDING_OUTLINE_RGB, IDENTITY_MATERIALS, MECHANICAL_STYLES, class_table
 from .shading import OPTICAL_VIEW, beam_needs_casing, shading_document
 
 ASSEMBLY_VIEW = "EXPERIMENTAL_LAB_ASSEMBLY"
@@ -148,6 +148,10 @@ class ViewerScene:
         """The colours a class is drawn in: its palette colour, except a compound unit, drawn by its members -- the
         distinct identity materials of its meshes (lens glass, stop plate, mirror face, ...), in drawing order."""
 
+        if key == "MECHANICAL":
+            colours = dict.fromkeys(tuple(m.rgb) for p in self.parts if p.part_class == key for m in p.meshes)
+            if colours:
+                return list(colours)
         if key != "OPTICAL_UNIT":
             return [class_table(self.view_kind)[key].rgb]
         out: list[tuple[float, float, float]] = []
@@ -487,9 +491,9 @@ def view_document(scene: ViewerScene, *, include_preview: bool = False) -> dict[
         "up_axis": UP_AXIS,
         "identity": scene.identity,
         "classes": [{"key": k, "rgb": list(classes[k].rgb), "alpha": classes[k].alpha, "en": classes[k].en, "zh": classes[k].zh,
-                     **({"swatches": [list(c) for c in scene.class_swatches(k)]} if k == "OPTICAL_UNIT" else {})}
+                     **({"swatches": [list(c) for c in scene.class_swatches(k)]} if k in ("OPTICAL_UNIT", "MECHANICAL") else {})}
                     for k in scene.classes],
-        "beam_styles": BEAM_STYLES,
+        "beam_styles": BEAM_STYLES | MECHANICAL_STYLES if "mechanical" in scene.identity else BEAM_STYLES,
         "parts": [{
             "id": p.part_id, "class": p.part_class, "label": p.label, "sku": p.sku, "facts": p.facts,
             "bounds": _bounds_doc(*p.bounds),

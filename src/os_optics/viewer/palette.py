@@ -57,6 +57,7 @@ ASSEMBLY_CLASS_BY_CATEGORY = {
 # Optical Simulation View: element classes (``optical_view.glb.element_part_class``) and planes. The browser and the
 # snapshots draw each element with the Engine GLB's own surface materials; these colours are the legend swatches.
 OPTICAL_CLASSES = (
+    DisplayClass("MECHANICAL", (0.32, 0.43, 0.55), 1.0, "Mechanical overlay", "机械叠加层"),
     DisplayClass("SOURCE", (0.9, 0.36, 0.1), 1.0, "Light sources", "光源"),
     DisplayClass("LENS", (0.62, 0.8, 0.95), GLASS_ALPHA, "Lenses", "透镜"),
     DisplayClass("MIRROR", (0.74, 0.79, 0.88), 1.0, "Mirrors", "反射镜"),
@@ -77,6 +78,12 @@ OPTICAL_CLASSES = (
 
 # Beams: PRIMARY stretches thick and opaque, SECONDARY stretches (weak branches) thin, dashed and faint; the assembly's
 # beam reference is the design's nominal axis. Widths are screen pixels (snapshots) / millimetres (browser tubes).
+MECHANICAL_STYLES = {
+    "MECH_PATH": {"width_px": 1.0, "alpha": 0.75, "dash": False, "tube_radius_mm": 0.08,
+                  "en": "Probed path", "zh": "检测光路"},
+    "MECH_CLIP": {"width_px": 3.0, "alpha": 1.0, "dash": False, "tube_radius_mm": 0.18,
+                  "en": "Material crossing", "zh": "穿过实体的区段"},
+}
 BEAM_STYLES = {
     "PRIMARY": {"width_px": 3.0, "alpha": 1.0, "dash": False, "tube_radius_mm": 0.45, "en": "Main beam", "zh": "主光束"},
     "SECONDARY": {"width_px": 1.5, "alpha": 0.55, "dash": True, "tube_radius_mm": 0.15,

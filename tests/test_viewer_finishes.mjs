@@ -15,11 +15,11 @@ const body = {
 };
 const part = (id, kind, facts, ...meshes) => ({ id, class: kind, sku: id, bounds, facts, meshes: meshes.length ? meshes : [body] });
 
-function setup(parts, wavelength_nm = null, view_kind = "EXPERIMENTAL_LAB_ASSEMBLY") {
+function setup(parts, wavelength_nm = null, view_kind = "EXPERIMENTAL_LAB_ASSEMBLY", supplement = {}) {
   const elements = {};
   function element() {
     return {
-      style: {}, classList: { toggle() {}, add() {} }, children: [], getAttribute() {},
+      style: {}, classList: { toggle() {}, add() {} }, children: [], getAttribute() {}, setAttribute() {}, after() {},
       append(...children) { this.children.push(...children); }, appendChild(child) { this.children.push(child); },
       addEventListener(event, fn) { this[event] = fn; }
     };
@@ -37,7 +37,8 @@ function setup(parts, wavelength_nm = null, view_kind = "EXPERIMENTAL_LAB_ASSEMB
     bounds, focus_bounds: bounds, view_kind, parts, classes: [{ key: "MOUNT", rgb: body.rgb, alpha: 1 }], markers: [],
     shading: { glass_edge: [0.1, 0.2, 0.3], glass_edge_alpha: 0.5, beam_casing: { rgb: [1, 1, 1], extra_px: 1, alpha: 0.45 } },
     beams: [{ id: "b", rgb: [0.5, 0.5, 0.5], wavelength_nm,
-      runs: ["DESIGN_AXIS", "SECONDARY"].map(role => ({ role, points: [[0, 0, 0], [1, 1, 0]] })) }]
+      runs: ["DESIGN_AXIS", "SECONDARY"].map(role => ({ role, points: [[0, 0, 0], [1, 1, 0]] })) }],
+    ...supplement
   });
   v.scene = new T.Scene();
   v.head = {}; v.hemi = {};
@@ -46,9 +47,10 @@ function setup(parts, wavelength_nm = null, view_kind = "EXPERIMENTAL_LAB_ASSEMB
   v.requestRender = () => {};
   v.buildParts();
   v.buildBeams();
+  v.buildMarkers();
   v.applyLook(v.lookOf("light"));
   v.translate();
-  return { v, elements };
+  return { v, elements, T };
 }
 
 test("the model count separates parametric estimates from detailed CAD and counts each SKU once", () => {
@@ -124,4 +126,56 @@ test("overlays are independent per look and only an uncoloured design axis is ac
   const simulation = setup([], null, "OPTICAL_SIMULATION_VIEW").v;
   simulation.setRealistic(true);
   assert.equal(simulation.realistic, false);
+});
+
+test("a material crossing reveals its instance and ray, retaining independent visibility controls", () => {
+  const crossing = { path_id: "r1", segment: 0, instance: "A", thickness_mm: 0.000321 };
+  const { v, elements } = setup(["A", "B"].map(instance =>
+    part(instance, "MECHANICAL", { mechanical: { instance, part: "same" } })), null, "OPTICAL_SIMULATION_VIEW", {
+    identity: { mechanical: { by_path: { clear: 1, blocked: 1, unknown: 0 } } },
+    markers: [{ id: "m", class: "MECHANICAL", position_mm: [0, 0, 0], facts: { mechanical: crossing } }],
+    beam_styles: { MECH_PATH: { width_px: 1, alpha: 0.75 }, MECH_CLIP: { width_px: 3, alpha: 1 } },
+    beams: ["r1", "r2", "clip"].map(id => ({
+      id, rgb: [1, 0.2, 0], facts: { mechanical: id === "clip" ? crossing : { path_id: id } },
+      runs: [{ role: id === "clip" ? "MECH_CLIP" : "MECH_PATH", points: [[0, 0, 0], [1, 0, 0]] }]
+    }))
+  });
+  const [ray, clear, clip] = v.beamObjects.flatMap(g => g.children);
+  assert.equal(clip.material.depthTest, false);
+  v.hiddenRoles.MECH_CLIP = true;
+  v.applyVisibility();
+  assert.equal(clip.visible, false);
+  assert.equal(v.markerObjects[0].mesh.visible, false);
+  const menu = elements["mech-select"];
+  menu.selectedIndex = 3;
+  menu.onchange();
+  assert.equal(v.selected.entry.doc.id, "m");
+  assert.equal(clip.visible, true);
+  assert.equal(v.markerObjects[0].mesh.visible, true);
+  assert.ok(ray.material.linewidth > clear.material.linewidth);
+  assert.equal(ray.material.depthTest, false);
+  assert.notEqual(v.parts[0].meshes[0].material.emissive.getHex(), 0);
+  assert.equal(v.parts[1].meshes[0].material.emissive.getHex(), 0);
+  assert.ok(elements.details.children[0].children.some(tr => tr.children[1].textContent === "0.000321"));
+  v.select(null);
+  assert.equal(ray.material.depthTest, true);
+  assert.equal(ray.material.linewidth, clear.material.linewidth);
+});
+
+test("display picks retain triangle and barycentric correspondence only for a unique interior hit", () => {
+  const fact = { instance: "A", observation_id: "obs" };
+  const { v, T } = setup([part("body", "MECHANICAL", { mechanical: fact })], null, "OPTICAL_SIMULATION_VIEW",
+    { identity: { mechanical: { observation_id: "obs" } } });
+  v.camera = new T.OrthographicCamera(0, 1, 1, 0, 0.1, 10);
+  v.camera.position.set(0, 0, 1);
+  v.camera.updateMatrixWorld();
+  v.renderer.domElement = { getBoundingClientRect: () => ({ left: 0, top: 0, width: 1, height: 1 }) };
+  const pick = x => v.pick({ clientX: x, clientY: 0.75 }).meshPick;
+  const mesh = pick(0.25);
+  assert.equal(mesh.instance, "A");
+  assert.equal(mesh.triangle, 1);
+  assert.deepEqual(Array.from(mesh.weights), [0.5, 0.25, 0.25]);
+  assert.equal(pick(0.75), undefined);
+  fact.observation_id = "other";
+  assert.equal(pick(0.25), undefined);
 });
