@@ -391,7 +391,7 @@ def test_the_update_help_says_where_each_numerical_setting_s_default_and_range_a
     its range: the ranges are the Project schema's."""
     fields = json_api.capabilities()["numerical_settings"]["fields"]
     keys = {key for entry in fields.values() for key in entry}
-    assert keys <= {"default", "unit", "direction", "path"} and {"default", "direction"} <= keys  # (path: a design-point field's)
+    assert keys <= {"default", "unit", "direction", "path", "meaning", "preflight_cost"} and {"default", "direction", "meaning", "preflight_cost"} <= keys  # (path: a design-point field's)
     assert not keys & {"minimum", "maximum", "range", "ge", "gt", "le", "lt"}
 
 

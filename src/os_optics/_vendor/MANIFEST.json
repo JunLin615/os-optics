@@ -106,7 +106,7 @@
       "sha256": "f15fe8d06a16eb19eec517ccb61037c2da13fe506f1e1679fce4ded624bc4179"
     },
     "shared_contracts/design_catalog/optical_catalog.py": {
-      "sha256": "8b49adf9e65d017b99f18bb8fe15bd24cd04150620d0c533156e6df7d330f7af"
+      "sha256": "312542118417c1eba82915835423bb42cbf27df48b8ca2d283c8c9a2278c92c1"
     },
     "shared_contracts/display_geometry/__init__.py": {
       "sha256": "538b6ccbb9cf46ee51f08ddb806bce0ad8081a3460fa8b4ab78a4878f376dd09"
@@ -154,7 +154,7 @@
       "sha256": "276a453f8628acd4ba661d1ae5b46f3b9ddf17763adb8dc3906d8895c580ac34"
     },
     "shared_contracts/optical_design/project.py": {
-      "sha256": "d2f09a50a5988ed3c1fe527e7833fe0e5fa4fe4008fe94deee3115cb50dcd779"
+      "sha256": "4456f947f1848fd05a34c2d282e7fb5f3b93018a96c63c652ec405270513c5f5"
     },
     "shared_contracts/optical_design/pupil_field.py": {
       "sha256": "8b2abe6be6e5c4e2f5a33ba4435edeb994317e6cc756774cbf386bfdfffe4987"
@@ -184,7 +184,7 @@
       "sha256": "54beb12ef930466d7de4a57f43986d36fd260e98c31f101e198f7bce7ad51114"
     },
     "shared_contracts/optical_view/scene.py": {
-      "sha256": "af764f435fa254d12a77e2c096229e950af415103ed5a25b00500767b4f6e3a8"
+      "sha256": "33b9463dee5e4102b071495919d9978125a457346f9aa395101d24f794cf9119"
     },
     "shared_contracts/protected_assembly_delivery/__init__.py": {
       "sha256": "c51696f2936339942dce4cde33914626f91a88c6abe556203b01dac76bae6f98"

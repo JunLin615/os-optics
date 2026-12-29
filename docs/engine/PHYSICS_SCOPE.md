@@ -2061,7 +2061,7 @@ graded `UNKNOWN` (`UNSUPPORTED_METRIC`). The table is generated from `src/os_opt
 | `pinhole_far_field` | exact far-field propagation behind a pinhole is not modelled by this Engine |
 | `far_field_pattern` | diffraction far-field patterns are not a target of a run; 'os-optics results pupil-field' computes the scalar low-NA focal field of a pupil |
 | `psf` | point spread functions are not a target of a run; 'os-optics results imaging' computes them for a run's image plane, 'os-optics results pupil-field' the scalar low-NA focal field of a pupil |
-| `mtf` | MTF is not a target of a run; 'os-optics results imaging' computes the diffraction and geometric MTF of a run's image plane |
+| `mtf` | use mtf_tangential or mtf_sagittal with frequency_lp_per_mm for Project targets; 'os-optics results imaging' computes the diffraction and geometric MTF of a run's image plane |
 | `partial_polarization` | depolarization (an element whose Mueller matrix is not a Jones matrix) is not modelled by this Engine; a partially polarized source is (source polarization PARTIAL or UNPOLARIZED, metric degree_of_polarization) |
 | `birefringent_double_refraction` | double refraction is traced in uniaxial crystals with plane faces (material kind uniaxial): each beam leaving the crystal is an arrival of its own, read with the usual metrics; this name is not a target metric. Biaxial crystals, optical activity and curved crystal faces are outside the model |
 | `spectral_resolution_nm` | a spectrometer's instrument function (slit, dispersion onto the detector, pixel sampling) is not modelled; 'os-optics results grating-orders' gives the direction of every diffraction order of a grating, and a sample's emission lines are discrete lines of stated wavelengths |
