@@ -20,7 +20,7 @@ from .font import GLYPH_HEIGHT, text_mask
 from .outline import face_normals as _face_normals
 from .outline import outline_groups
 from .model import ViewerScene, ViewMesh, camera_angles, camera_presets, fit_distance, frame_points, scene_points
-from .palette import AXIS_RGB, BACKGROUND_RGB, BEAM_STYLES, EDGE_DARKEN, FINDING_OUTLINE_RGB, HALO_RGB, TEXT_RGB, class_table
+from .palette import AXIS_RGB, BACKGROUND_RGB, BEAM_STYLES, EDGE_DARKEN, FINDING_OUTLINE_RGB, HALO_RGB, MECHANICAL_STYLES, TEXT_RGB, class_table
 from .shading import BEAM_CASING_ALPHA, BEAM_CASING_EXTRA_PX, BEAM_CASING_RGB, FAINT_EDGE_SHARE, OPTICAL_VIEW, backdrop, beam_needs_casing, glass_edge, luminance, mesh_normals, shade
 
 SUPERSAMPLE = 2
@@ -577,10 +577,15 @@ def render_view(scene: ViewerScene, view, width: int, height: int, *, labels: bo
             draw_lines(canvas, cam, group.points[keep, 0], group.points[keep, 1], colour, width_px=EDGE_WIDTH_PX,
                        alpha=(edge_alpha * (FAINT_EDGE_SHARE if group.faint else 1.0)) if clear else 1.0, depth_bias=bias,
                        hidden_alpha=(HIDDEN_OPTIC_ALPHA * (FAINT_EDGE_SHARE if group.faint else 1.0)) if clear else 0.0)
+    # Small entry dots leave the crossing spans visible even in a dense pupil sample.
+    clip_rgb = next((b.rgb for b in scene.beams if any(role == "MECH_CLIP" for role, _ in b.runs)), (0.91, 0.04, 0.28))
     for marker in scene.markers:
         cls = classes[marker.marker_class]
         x, y, _ = cam.project(marker.position.reshape(1, 3))[0]
-        _marker(canvas, x / SUPERSAMPLE, y / SUPERSAMPLE, cls.rgb, square=marker.marker_class != "CUSTOMER_SUPPLIED")
+        if marker.marker_class == "MECHANICAL":
+            _marker(canvas, x / SUPERSAMPLE, y / SUPERSAMPLE, clip_rgb, square=False, radius=2.0)
+        else:
+            _marker(canvas, x / SUPERSAMPLE, y / SUPERSAMPLE, cls.rgb, square=marker.marker_class != "CUSTOMER_SUPPLIED")
     if labels:
         _labels(canvas, cam, scene, height - band, width, skip_outside=frame is not None)
     _title(canvas, scene, view)
@@ -640,19 +645,20 @@ def _beams(canvas: Canvas, cam: Camera, scene: ViewerScene, bias: float) -> None
     """Weak stretches first, main stretches over them. Main beams of different colours that run on the same line nest
     (each earlier colour a little wider), so every colour stays visible; display extensions are dashed and faint."""
 
+    optical = [beam for beam in scene.beams if "mechanical" not in beam.facts]
     colours: list = []
-    for beam in scene.beams:
+    for beam in optical:
         if beam.rgb not in colours:
             colours.append(beam.rgb)
     nested = min(len(colours), MAX_NESTED_BEAMS)
-    for beam in scene.beams:  # under every main beam, so that it never covers another colour nested on the same line
+    for beam in optical:  # under every main beam, so that it never covers another colour nested on the same line
         if beam_needs_casing(beam.rgb, scene.view_kind):
             for role, pts in beam.runs:
                 if role in ("PRIMARY", "DESIGN_AXIS") and len(pts) >= 2:
                     width = BEAM_STYLES[role]["width_px"] + BEAM_CASING_EXTRA_PX + NESTED_BEAM_EXTRA_PX * (nested - 1 - min(colours.index(beam.rgb), nested - 1))
                     draw_lines(canvas, cam, pts[:-1], pts[1:], BEAM_CASING_RGB, width_px=width, alpha=BEAM_CASING_ALPHA, depth_bias=bias, beam=True)
     for wanted in (("SECONDARY_PUPIL", "PUPIL"), ("SECONDARY", "REFERENCE"), ("PRIMARY", "DESIGN_AXIS")):
-        for beam in sorted(scene.beams, key=lambda b: colours.index(b.rgb)):
+        for beam in sorted(optical, key=lambda b: colours.index(b.rgb)):
             rank = min(colours.index(beam.rgb), nested - 1)
             for extension, (role, pts) in [(False, run) for run in beam.runs] + [(True, run) for run in beam.extensions]:
                 if role not in wanted or len(pts) < 2:
@@ -664,6 +670,14 @@ def _beams(canvas: Canvas, cam: Camera, scene: ViewerScene, bias: float) -> None
                 draw_lines(canvas, cam, pts[:-1], pts[1:], style.get("rgb", beam.rgb), width_px=width, alpha=alpha,
                            dash=style["dash"] or extension, depth_bias=bias, hidden_alpha=HIDDEN_BEAM_ALPHA * 2.0 * alpha if main else 0.0,
                            beam=True)
+
+    # Draw clips over the obstructing material, just like finding outlines and markers.
+    for wanted, style in MECHANICAL_STYLES.items():
+        for beam in scene.beams:
+            for role, pts in beam.runs:
+                if role == wanted:
+                    draw_lines(canvas, cam, pts[:-1], pts[1:], beam.rgb, width_px=style["width_px"], alpha=style["alpha"],
+                               depth_bias=bias, depth_test=role != "MECH_CLIP", beam=True)
 
 
 def _marker(canvas: Canvas, x: float, y: float, rgb, *, square: bool, radius: float = MARKER_RADIUS_PX) -> None:
@@ -702,6 +716,8 @@ def _anchors(canvas: Canvas, cam: Camera, scene: ViewerScene) -> list[tuple]:
             ax, ay = (box[0] + box[2]) / 2, (box[1] + box[3]) / 2
         items.append((part.part_id, ax, ay, *box))
     for marker in scene.markers:
+        if marker.marker_class == "MECHANICAL":
+            continue  # Identify each crossing in the interactive view and scene summary.
         x, y, _ = cam.project(marker.position.reshape(1, 3))[0] / SUPERSAMPLE
         items.append((marker.marker_id, float(x), float(y), x - MARKER_RADIUS_PX, y - MARKER_RADIUS_PX, x + MARKER_RADIUS_PX,
                       y + MARKER_RADIUS_PX))
@@ -799,6 +815,8 @@ def _title(canvas: Canvas, scene: ViewerScene, view) -> None:
         subtitle = _fit_line((f"{notice}   units: mm   design up: +Z", notice), room * TEXT_SCALE / scale)
     else:
         geometry = "trial geometry" if scene.frame == "TUBE_LOCAL" or scene.identity.get("trial_geometry") else "exact geometry"
+        if "mechanical" in scene.identity:
+            geometry = "CAD display mesh"
         subtitle = f"units: mm   design up: +Z   frame: {FRAME_WORDS.get(scene.frame, scene.frame.lower())}   {geometry}"
         subtitle = _fit_line((subtitle,), room)
     draw_text(canvas, subtitle, MARGIN_PX / 3, 5 + GLYPH_HEIGHT * TEXT_SCALE + 4, halo=False, rgb=SUBTITLE_RGB, scale=scale)
@@ -812,8 +830,9 @@ def _legend_rows(scene: ViewerScene) -> list[tuple[str, tuple, str]]:
         for role, _ in beam.runs:
             if role in ("PRIMARY", "SECONDARY", "DESIGN_AXIS", "REFERENCE") and role not in roles:
                 roles.append(role)
+    optical = [beam for beam in scene.beams if "mechanical" not in beam.facts]
     colours: list = []
-    for beam in scene.beams:
+    for beam in optical:
         if (beam.rgb, beam.wavelength_nm) not in colours:
             colours.append((beam.rgb, beam.wavelength_nm))
     for role in roles:
@@ -822,6 +841,15 @@ def _legend_rows(scene: ViewerScene) -> list[tuple[str, tuple, str]]:
             rows.append((BEAM_STYLES[role]["en"] + band, BEAM_STYLES[role].get("rgb", rgb), role))
             if role in ("SECONDARY", "REFERENCE"):
                 break  # one row names the weak-branch / reference-axis style
+    for wanted, style in MECHANICAL_STYLES.items():
+        for beam in scene.beams:
+            if any(role == wanted for role, _ in beam.runs):
+                rows.append((style["en"], beam.rgb, wanted))
+                break
+        else:
+            if wanted == "MECH_CLIP" and any(kind == "MECH_PATH" for _, _, kind in rows):
+                # Same label width as "Material crossing" so before/after images keep their scale.
+                rows.append(("No crossing shown", (0.45, 0.47, 0.52), wanted))
     return rows
 
 
@@ -859,7 +887,7 @@ def _legend(canvas: Canvas, layout, band_top: int) -> list[dict]:
             for k, colour in enumerate(colours):
                 fill_rect(canvas, sx + 1 + k * step, y + 2, sx + 1 + (k + 1) * step, y + LEGEND_SWATCH_PX, colour)
         else:
-            style = BEAM_STYLES[kind]
+            style = MECHANICAL_STYLES[kind] if kind in MECHANICAL_STYLES else BEAM_STYLES[kind]
             mid = y + 1 + LEGEND_SWATCH_PX / 2
             if style["dash"]:
                 for d in range(0, LEGEND_SWATCH_PX * 2, int(DASH_PX / 2 + GAP_PX / 2) + 1):

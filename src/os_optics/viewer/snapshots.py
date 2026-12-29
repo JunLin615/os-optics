@@ -108,6 +108,8 @@ def frame_name(frame) -> str | list[float]:
 def _legend_markdown(scene: ViewerScene, summary: dict[str, Any], files: dict[str, dict[str, Any]]) -> str:
     geometry = ("Orthographic images with preview estimate screw head markers." if scene.has_estimated_screw_head
                 else "Orthographic images of the exact geometry (nothing moved or spaced).")
+    if "mechanical" in scene.identity:
+        geometry = "Orthographic images with a tessellated mechanical overlay for display only."
     lines = [f"# {scene.title}: snapshots", "",
              f"Frame `{scene.frame}`, units mm, +Z up, right-handed. {geometry} "
              "Part ids are drawn next to each part. The legend box in each image names the colour classes.", ""]
@@ -143,7 +145,7 @@ def _legend_markdown(scene: ViewerScene, summary: dict[str, Any], files: dict[st
             # an Engine beam path states its display role (where it ends: its footprints and display extension); a
             # design axis of the assembly view has none, so its drawn runs name it
             role = b.get("display_role")
-            roles = [role] if role else sorted({r["role"] for r in b["runs"] if r["role"] in ("PRIMARY", "SECONDARY", "DESIGN_AXIS")})
+            roles = [role] if role else sorted({r["role"] for r in b["runs"] if r["role"] in ("PRIMARY", "SECONDARY", "DESIGN_AXIS", "MECH_PATH", "MECH_CLIP")})
             wl = f"{b['wavelength_nm']:g} nm" if b.get("wavelength_nm") else "-"
             lines.append(f"- `{b['id']}` {wl}: {', '.join(roles)}")
     if scene.notes:
