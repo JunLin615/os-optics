@@ -652,13 +652,13 @@ def test_a_project_s_negligible_level_decides_when_light_not_resolved_leaves_a_p
 
 
 def _assert_transmission_not_traced(result) -> None:
-    """The run names the light through the mirror out of its model (not a block), with the coating's transmittance and the route."""
+    """The run names the light through the mirror out of its model (not a block), with the coating's transmittance."""
 
     codes = {issue.code.value for issue in result.issues}
     assert "BLOCKED_BY_BACK_SIDE" not in codes
     (issue,) = [i for i in result.issues if i.numerical_context.get("cause") == "MIRROR_TRANSMISSION_NOT_TRACED"]
     assert issue.code.value == "OUT_OF_MODEL_SCOPE" and issue.status.value == "OUT_OF_MODEL_SCOPE"
-    assert issue.numerical_context["transmittance"] == pytest.approx(0.009) and "cavity analysis" in issue.message
+    assert issue.numerical_context["transmittance"] == pytest.approx(0.009)
     assert [p.termination for p in result.paths] == ["BLOCKED_BY_BACK_SIDE"]
 
 

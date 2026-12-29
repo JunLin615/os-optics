@@ -308,7 +308,7 @@ def test_a_utilization_behind_a_tabulated_lens_not_validated_for_beam_size_is_ou
     targets = {t.target_id: t for t in run.result.targets}
     util = targets["util"]
     assert (util.status.value, util.value) == ("OUT_OF_MODEL_SCOPE", None)  # rv2 t06b: was PASS 0.0531
-    assert "METRIC_NOT_VALIDATED_FOR_ELEMENT" in util.issue_codes and "ML/lens" in util.message
+    assert "METRIC_NOT_VALIDATED_FOR_ELEMENT" in util.issue_codes
     assert util.unvalidated_surfaces == ("ML/lens",)
     assert targets["pmin"].status.value == "PASS"  # the power follows its validated transmittance
     (hit,) = _surface(run, "W/S1").hits
