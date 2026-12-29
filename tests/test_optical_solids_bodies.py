@@ -256,6 +256,7 @@ def _rect_stop(hx: float, hy: float) -> SimpleNamespace:
 
 def _flat_window(radius: float, thickness: float) -> SimpleNamespace:
     s1 = SimpleNamespace(surface_id="S1", vertex_z_mm=str(-thickness / 2), radius_mm=None, conic=None, aspheric_coefficients=None,
+                         odd_aspheric_coefficients=None, rim_finish=None,
                          cylinder_axis=None, clear_radius_mm=str(radius * 0.9), clear_half_widths_mm=None, aperture_center_mm=None)
     s2 = SimpleNamespace(**{**s1.__dict__, "surface_id": "S2", "vertex_z_mm": str(thickness / 2)})
     model = SimpleNamespace(model_kind="SURFACE_SEQUENCE", edge_radius_mm=str(radius), edge_half_widths_mm=None, surfaces=(s1, s2), media=("N-BK7",))

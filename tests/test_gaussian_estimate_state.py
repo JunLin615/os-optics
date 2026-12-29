@@ -295,7 +295,7 @@ def test_each_accuracy_limit_states_its_check_and_a_raised_limit_gives_a_model_e
 GAUSSIAN_BLOCK_READERS = {
     "analysis/configurations.py", "local/json_api.py", "optical_view/builder.py", "results/handoff.py", "results/irradiance.py",
     "results/basis.py", "results/rays.py", "results/tables.py", "validation/alignment.py", "validation/descriptors.py", "validation/metrics.py",
-    "validation/superposition.py",
+    "validation/held.py", "validation/superposition.py",
 }
 
 

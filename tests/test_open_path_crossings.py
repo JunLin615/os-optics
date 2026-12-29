@@ -205,8 +205,8 @@ def test_left_out_light_a_prism_turns_back_across_a_plane_counts_every_straight_
     PASSed power maxima of 1.2 - 1.9 x the ghost (with two prisms, three crossings, 2.985 x: up to 2.9 x). Between two
     reflections the ghost now travels in at most L = T + 1 straight legs -- T the window's two faces and the prisms' faces,
     the surfaces that may turn it --, each crossing the plane at most once: its crossings carry at most L sum_{j=0}^{N}
-    R^j times its power (N the window's front face and the prisms' faces, R their reflectance bounds: 5e-10 + 0.25 % per
-    face, each met at most once between two reflections), times the square of the factor of the prisms' returns."""
+    min(1, R^j) times its power on open paths. A prism can reflect totally from inside, so each face contributes
+    one to R. Internal folds with no certified sum prevent using the open-path estimate as an upper bound."""
     elements, crossings = _prisms(count)
     assert len(crossings) == count + 1
     control = run(_prism_project(count, 1e-2, 1.0, traced=True))
@@ -217,22 +217,20 @@ def test_left_out_light_a_prism_turns_back_across_a_plane_counts_every_straight_
     gains = _gains(_prism_project(count, LEAK, 1.0))
     faces = 2 * count
     assert (gains.reflectors, gains.legs) == (1 + faces, 3 + faces) and OBS not in gains.once
-    reflectance = LEAK + faces * 0.0025
+    reflectance = LEAK + faces
     assert gains.reflectance == pytest.approx(reflectance, rel=1e-12)
-    power = (3 + faces) * sum(reflectance ** j for j in range(2 + faces))
-    assert gains.crossings(OBS) == pytest.approx(power, rel=1e-12)
-    assert gains.crossings(OBS) == pytest.approx(open_power(LEAK, *[0.0025] * faces, turning=2 + faces, plane=True), rel=1e-12)
-    assert gains.crossings("P1/front") == pytest.approx(2.0, rel=1e-15)  # (met at most once: the least count)
-    factor = gains.factor(OBS)
+    power = (3 + faces) * (2 + faces)
+    open_only = replace(gains, closed_cycles=(), closed_series=None, loops=())
+    assert open_only.crossings(OBS) == pytest.approx(power, rel=1e-12)
+    assert power == pytest.approx(open_power(LEAK, *[1.0] * faces, turning=2 + faces, plane=True), rel=1e-12)
+    assert open_only.crossings("P1/front") == pytest.approx(2 + faces)
+    assert power >= carried
+    assert gains.loops and math.isinf(gains.crossings(OBS))
     assert len(gains.pairs) == (1, 6)[count - 1] and all(p.gain == pytest.approx(0.0025, rel=1e-9) for p in gains.pairs)
+    factor = gains.factor(OBS)
     assert factor == pytest.approx(1.0 + sum(p.returns for p in gains.pairs), rel=1e-12)
-    outcome = run_physics(_prism_project(count, LEAK, 1.0), EngineConfiguration().numerical)
-    bound = outcome.reach["OBS"][("S", 0)][FAINT_POWER]
-    assert bound == pytest.approx(power * factor * factor * LEAK, rel=1e-6)
-    assert bound >= carried * LEAK
-    for k in (1.2, 1.9, 2.9, 0.99 * bound / LEAK):  # (formerly PASS up to 1.9 x, two prisms up to 2.9 x)
+    for k in (1.2, 1.9, 2.9, 1.01 * power * factor * factor):
         assert _status(_prism_project(count, LEAK, k * LEAK)) == ["UNKNOWN"]
-    assert _status(_prism_project(count, LEAK, 1.01 * bound)) == ["PASS"]
 
 
 def _lens_project(r0: float, maximum: float, traced: bool = False) -> ProjectSnapshot:
@@ -562,7 +560,7 @@ def test_left_out_light_prisms_turn_back_across_a_surface_that_does_not_turn_it_
     control: three hits), had c = 2 and was WITHIN_RATING at ratings below the three meetings in phase (9 x the
     diffraction limit, times the square of the prisms' return factor). Neither turns the light: CS is met as often per leg
     as a straight line meets it, 2 on the splitter (a sphere of R 10 km), 1 on the plane, times L = 8 (the lens TL, the
-    window's and the prisms' faces); R = 5e-10 + 4 x 0.25 % + m 1e-3; the field over the ordered sequences of distinct
+    window's and the prisms' faces); R = 5e-10 + 4 x 1 (total internal reflection) + m 1e-3; the field over the ordered sequences of distinct
     reflecting surfaces (``open_paths``, each met once: CS's m meetings are its weights). This remains the open-path
     contribution, but the physical scene can also return between CS and the nonparallel prism/window faces. The closed
     return screen cannot establish an all-orders upper bound there; a rating above the old open-path bound stays unknown
@@ -575,11 +573,11 @@ def test_left_out_light_prisms_turn_back_across_a_surface_that_does_not_turn_it_
     assert (gains.reflectors, gains.legs) == (6, 8) and "CS/face" not in gains.once and "P1/front" in gains.once
     m = 8 * most
     assert gains.meetings("CS/face") == m and gains.per_leg == ({"CS/face": 2} if most == 2 else {})
-    reflectance = LEAK + 4 * 0.0025 + m * 1e-3
+    reflectance = LEAK + 4 + m * 1e-3
     assert gains.reflectance == pytest.approx(reflectance, rel=1e-12)
-    field = m * _fields_once([(LEAK, 1), (0.0025, 1), (0.0025, 1), (0.0025, 1), (0.0025, 1), (1e-3, m)])
+    field = m * _fields_once([(LEAK, 1), (1.0, 1), (1.0, 1), (1.0, 1), (1.0, 1), (1e-3, m)])
     # Isolate the open-path contribution to retain the independent per-leg/count proof.
-    open_only = replace(gains, closed_cycles=(), closed_series=None)
+    open_only = replace(gains, closed_cycles=(), closed_series=None, loops=())
     assert open_only.crossing_field("CS/face") == pytest.approx(field, rel=1e-12)
     assert gains.closed_cycles and any("CS/face" in cycle for cycle in gains.closed_cycles)
     assert gains.closed_series is None and math.isinf(gains.crossing_field("CS/face"))
