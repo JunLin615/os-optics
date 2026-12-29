@@ -6,7 +6,8 @@ amplitude in antiphase: in a multi-element system almost any ghost cancels the b
 below the traced exposure was UNKNOWN (the review's AR two-singlet expander, 100 x over its rating). The light of unknown
 place has a small power, though: averaged against a window over the beam's area it takes away at most ``H sqrt(P)``,
 whatever its directions. Checked here against explicit fields on a plane (the largest exposure on a fine grid is never
-below the bound), with another coherent beam of known profile, at oblique incidence, and in the expander.
+below the bound), with another coherent beam of known profile, at oblique incidence, and in a train with a certified return count.
+The original expander has no such certificate.
 """
 
 from __future__ import annotations
@@ -124,10 +125,12 @@ def test_the_room_to_the_clear_aperture_bounds_the_window():
     assert curved < window_lower(anchor, [], 0.0, 1e-3, 1.5, 50.0, 9.7, spread) < centre
 
 
-def _expander(rating: float, unit: str = "W/cm2", test_beam_mm: float | None = None) -> ProjectSnapshot:
-    """The review's case (``review_physics/p8_old_vs_new.py``): a 1064 nm, 1 W beam expanded by two AR-coated (0.25 %)
+def _train(rating: float, unit: str = "W/cm2", test_beam_mm: float | None = None, *, expander: bool = False) -> ProjectSnapshot:
+    """With expander=True, the review's case (``review_physics/p8_old_vs_new.py``): a 1064 nm, 1 W beam expanded by two AR-coated (0.25 %)
     N-BK7 plano-convex singlets, the second one rated (a W/cm2 value stated as a peak irradiance, ``value_definition``
     PEAK: its threshold is the value). ``test_beam_mm``: the rating's test beam (1/e^2), for linear light (the source's)."""
+    # Parallel plates admit a convergent stack series for the irradiance test. For P / d use
+    # the biconvex geometry from test_exposure_bound_references._train to also exercise curved faces.
     ar = ConstantCoating(reflectance_s=0.0025, reflectance_p=0.0025, transmittance_s=0.9975, transmittance_p=0.9975)
 
     def coat(c):
@@ -135,10 +138,17 @@ def _expander(rating: float, unit: str = "W/cm2", test_beam_mm: float | None = N
                                                       for s in c.surfaces)})
 
     src = B.laser("S", wavelength_nm=LAM_NM, power_W=1.0, waist_radius_mm=0.5, position=(-100.0, 0.0, 0.0), direction=(1.0, 0.0, 0.0))
-    l1 = coat(B.singlet_lens("L1", r1_mm=25.8, r2_mm=float("inf"), thickness_mm=4.0, clear_radius_mm=11.0, material="N-BK7",
-                             position=(0.0, 0.0, 0.0)))
-    l2 = coat(B.singlet_lens("L2", r1_mm=51.5, r2_mm=float("inf"), thickness_mm=4.0, clear_radius_mm=11.0, material="N-BK7",
-                             position=(150.0, 0.0, 0.0)))
+    if expander:
+        l1 = coat(B.singlet_lens("L1", r1_mm=25.8, r2_mm=float("inf"), thickness_mm=4.0, clear_radius_mm=11.0, material="N-BK7",
+                                 position=(0.0, 0.0, 0.0)))
+        l2 = coat(B.singlet_lens("L2", r1_mm=51.5, r2_mm=float("inf"), thickness_mm=4.0, clear_radius_mm=11.0, material="N-BK7",
+                                 position=(150.0, 0.0, 0.0)))
+    elif unit == "W/cm2":
+        l1, l2 = (coat(B.window(name, thickness_mm=4.0, clear_radius_mm=12.7, material="N-BK7", position=(x, 0.0, 0.0)))
+                  for name, x in (("L1", 0.0), ("L2", 40.0)))
+    else:
+        l1, l2 = (coat(B.singlet_lens(name, r1_mm=101.32, r2_mm=-101.32, thickness_mm=4.0, clear_radius_mm=12.7,
+                                      material="N-BK7", position=(x, 0.0, 0.0))) for name, x in (("L1", 0.0), ("L2", 40.0)))
     extra = {"value_definition": "PEAK"} if unit != "W/cm" else {"beam_diameter_definition": "1/E2"}
     if test_beam_mm is not None:
         extra.update(beam_diameter_mm=test_beam_mm, beam_diameter_definition="1/E2", polarization="LINEAR",
@@ -146,25 +156,35 @@ def _expander(rating: float, unit: str = "W/cm2", test_beam_mm: float | None = N
     l2 = l2.model_copy(update={"power_ratings": (PowerRating(regime="CW", value=rating, unit=unit, wavelength_nm=LAM_NM,
                                                                status="DECLARED", basis=FIXTURE, **extra),)})
     dump = B.beam_dump("D", position=(400.0, 0.0, 0.0), axis=(1.0, 0.0, 0.0), radius_mm=20.0)
-    return ProjectSnapshot(components=(src, l1, l2, dump),
+    return ProjectSnapshot(components=(src, l1, l2, dump) if expander else (src, l1, l2),
                            targets=(Target(target_id="u", device_id="L2", metric="power_rating_utilization", maximum=1.0),))
 
 
-def test_an_ar_coated_expander_far_over_its_rating_exceeds_it():
-    """The review's reproducer: the second singlet rated at 1 % and at 50 % of its traced peak. Its faces meet ghosts of
-    unknown size (aberration-dominated, at their diffraction limit, thousands of W/cm2 each) and the light left out as
-    negligible: at a beam's centre they could cancel it, so the bound there is 0 -- but over the beam's area they can take
-    away little: both faces EXCEED (the plane back face and the curved front face), the notice is raised and the target
-    FAILs at 1 / 0.01 and 1 / 0.5 of the traced utilization's lower end. The rating states a test beam a quarter of the
-    traced beam's 1/e^2 diameter -- smaller than every beam on the faces, the ghosts included, so its damage threshold is
-    at most the rated value whatever light of unknown size adds -- and linear polarization."""
-    probe = run(_expander(1e12))
+@pytest.mark.parametrize("unit", ["W/cm2", "W/cm"])
+def test_the_original_expander_has_no_certified_all_orders_bound(unit):
+    probe = run(_train(1e12, unit, expander=True))
+    faces = [s for s in probe.exposures.surfaces if s.element_id == "L2"]
+    assert len(faces) == 2 and any(h.peak_irradiance_W_per_cm2 is None for s in faces for h in s.untraced_hits)
+    peak = max(s.hits[0].peak_irradiance_W_per_cm2 if unit == "W/cm2" else s.hits[0].linear_power_density_W_per_cm for s in faces)
+    smaller = 0.25 * min(2.0 * s.hits[0].beam_radius_x_mm for s in faces) if unit == "W/cm2" else None
+    for fraction in (0.01, 0.5):
+        result = run(_train(fraction * peak, unit, smaller, expander=True))
+        assert result.targets[0].status.value == "UNKNOWN"
+        assert {i.location for i in result.issues if i.code.value == "EXPOSURE_BOUND_WITHHELD"} >= {"surface:L2/front", "surface:L2/back"}
+        for surface in (s for s in result.exposures.surfaces if s.element_id == "L2"):
+            (comparison,) = surface.ratings
+            assert (comparison.applicability, comparison.status) == ("NOT_VERIFIED", "CONDITIONS_NOT_VERIFIED")
+            assert comparison.exposure_lower_bound is None and comparison.exposure_upper_bound is None
+
+
+def test_a_certified_train_far_over_its_rating_exceeds_it():
+    """With the all-orders count, both faces exceed the rating even after subtracting the window loss."""
+    probe = run(_train(1e12))
     traced = {s.surface_id: s.hits[0].peak_irradiance_W_per_cm2 for s in probe.exposures.surfaces if s.element_id == "L2"}
     largest = max(traced.values())
     smaller = 0.25 * min(2.0 * s.hits[0].beam_radius_x_mm for s in probe.exposures.surfaces if s.element_id == "L2")
-    assert any(h.peak_irradiance_W_per_cm2 is None for s in probe.exposures.surfaces if s.element_id == "L2" for h in s.untraced_hits)
     for k in (0.01, 0.5):
-        result = run(_expander(k * largest, test_beam_mm=smaller))
+        result = run(_train(k * largest, test_beam_mm=smaller))
         for surface in (s for s in result.exposures.surfaces if s.element_id == "L2"):
             (comparison,) = surface.ratings
             assert (comparison.applicability, comparison.status) == ("THRESHOLD_AT_MOST_RATED", "EXCEEDS_RATING"), (k, surface.surface_id)
@@ -175,21 +195,21 @@ def test_an_ar_coated_expander_far_over_its_rating_exceeds_it():
         assert sum(1 for i in result.issues if i.code.value == "POWER_RATING_EXCEEDED") == 2
 
 
-def test_the_p_over_d_window_lifts_the_expanders_w_per_cm_bounds(monkeypatch):
+def test_the_p_over_d_window_lifts_the_certified_trains_w_per_cm_bounds(monkeypatch):
     """``P / d`` (W/cm) has a window bound of its own (``linear_lower``): light of unknown place counts as Gaussian beams of
     its power crossing the surface from one side, and such a beam's ``P / d`` covers at most a strip of the window. On the
-    expander's second singlet rated in W/cm at 1 % and 50 % of its traced ``P / d`` the lower bounds lie above 0.6 of the
+    train's second singlet rated in W/cm at 1 % and 50 % of its traced ``P / d`` the lower bounds lie above 0.6 of the
     traced values -- above those at the beams' centres alone (``linear_lower`` switched off) -- and the irradiance bounds
     still come from the field window. The rating states no test beam or polarization: a W/cm rating has no established
     relationship for a beam larger than its test beam, and no one test beam is within 5 % of every beam on these faces
     (their ghosts), so none would let it decide an exceedance; it is not verified, the target not decided."""
     import os_optics.validation.exposures as exposures
 
-    probe = run(_expander(1e12, "W/cm"))
+    probe = run(_train(1e12, "W/cm"))
     traced = {s.surface_id: s.hits[0].linear_power_density_W_per_cm for s in probe.exposures.surfaces if s.element_id == "L2"}
 
-    def bounds(value: float) -> dict[str, float | None]:
-        result = run(_expander(value, "W/cm"))
+    def bounds(value: float) -> dict[str, tuple[str, float | None]]:
+        result = run(_train(value, "W/cm"))
         assert result.targets[0].status.value == "UNKNOWN"
         return {s.surface_id: (s.ratings[0].status, s.ratings[0].exposure_lower_bound) for s in result.exposures.surfaces
                 if s.element_id == "L2"}
