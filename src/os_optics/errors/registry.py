@@ -238,7 +238,7 @@ ALIASES: dict[str, tuple[str, ...]] = {
 #: (class ``WHOLE_OPERATION``). Any other code raised that way is in ``PENDING``.
 INPUT_CONTRACT_CODES: tuple[str, ...] = (
     "INVALID_INPUT", "ZERO_LENGTH_VECTOR", "NON_UNIT_VECTOR", "NON_UNIT_QUATERNION", "DEGENERATE_SURFACE", "DUPLICATE_ID",
-    "UNKNOWN_REFERENCE", "UNKNOWN_MATERIAL",
+    "UNKNOWN_REFERENCE", "UNKNOWN_MATERIAL", "SAG_OUTSIDE_DOMAIN", "SAG_SHAPE_COMBINATION_NOT_SUPPORTED",
 )
 
 #: Refusals of class ``PER_ITEM`` that still end their whole operation.
