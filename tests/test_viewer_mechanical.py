@@ -89,7 +89,7 @@ def test_refuse_stale_or_unauthorized_evidence(scene, evidence, change):
 @pytest.mark.parametrize("change", [
     {"positions": np.full((3, 3), np.inf)}, {"positions": np.full((3, 3), 1e50)}, {"triangles": np.array([[0, 1, 2.5]])},
     {"triangles": np.array([[0, 1, -1]])}, {"triangles": np.array([[0, 1, 3]])}, {"triangles": np.array([[0, 1, 0]])},
-    {"preview_ranges": ((1, "#123456", 0., 0.),)}, {"transmission": 1.}, {"surface_id": "L1/s1"},
+    {"preview_ranges": ((1, "#123456", 0., 0.),)}, {"transmission": 1.}, {"surface_id": "L1/s1"}, {"member_id": "L1"},
 ])
 def test_display_mesh_validation(scene, evidence, part, change):
     with pytest.raises(ValueError):

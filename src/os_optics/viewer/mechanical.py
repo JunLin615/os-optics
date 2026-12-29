@@ -41,9 +41,9 @@ def _colour(rgb: tuple[float, float, float]) -> tuple[float, float, float]:
 
 
 def _mesh(mesh: ViewMesh) -> ViewMesh:
-    if (mesh.preview_ranges or mesh.surface_id is not None or mesh.transmission or mesh.ior is not None
-            or mesh.thickness_mm is not None or mesh.tint):
-        raise ValueError("mechanical geometry cannot carry preview ranges or optical surfaces and media")
+    if (mesh.preview_ranges or mesh.surface_id is not None or mesh.member_id is not None
+            or mesh.transmission or mesh.ior is not None or mesh.thickness_mm is not None or mesh.tint):
+        raise ValueError("mechanical geometry cannot carry preview ranges or optical member, surface or medium data")
     if not all(0 <= value <= 1 for value in (mesh.alpha, mesh.metallic, mesh.roughness)):
         raise ValueError("mechanical finish values must be in [0, 1]")
     points = _points(mesh.positions, 3)

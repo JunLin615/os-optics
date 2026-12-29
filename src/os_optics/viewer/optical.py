@@ -77,7 +77,7 @@ def _node_meshes(gltf: dict[str, Any], binary: bytes, node: dict[str, Any]) -> l
         normals = np.asarray(read_accessor(gltf, binary, prim["attributes"]["NORMAL"]), dtype=float)
         meshes.append(ViewMesh(positions=place(local, position, (w, x, y, z)), triangles=indices, rgb=rgb, alpha=float(factor[3]),
                                material=material["name"], surface_id=surface_id, normals=place(normals, NO_TRANSLATION, (w, x, y, z)),
-                               **_finish(material)))
+                               member_id=extras.get("member_id"), **_finish(material)))
     return meshes
 
 
