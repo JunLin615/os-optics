@@ -272,5 +272,14 @@ def test_a_len_row_that_is_not_read_names_its_record(rows, code, column):
 
 def test_a_face_tilted_inside_one_element_is_refused_at_its_row(tmp_path):
     with pytest.raises(PrescriptionImportError) as err:
-        opened(tmp_path, f"{SEQ_GLASS}{SEQ_HEAD}\nS 0 4 G; STO; CIR 10\nS 0 60; CIR 10\nADE 5\nSI 0 0", ".seq")
+        opened(tmp_path, f"{SEQ_GLASS}{SEQ_HEAD}\nS 0 4 G; STO; CIR 10\nS 100 60; CIR 10\nADE 5\nSI 0 0", ".seq")
     assert [(p.code, p.location.row) for p in err.value.problems] == [(E.UNSUPPORTED_FEATURE, 4)]
+
+
+def test_two_plane_tilt_is_a_wedge(tmp_path):
+    project, _ = opened(tmp_path, f"{SEQ_GLASS}{SEQ_HEAD}\nS 0 4 G; STO; CIR 10\nS 0 60; CIR 10\nADE 5\nSI 0 0", ".seq")
+    model = next(m["model"] for m in project.payload()["optical_models"] if m["model"]["model_kind"] == "SURFACE_SET")
+    rear = next(s for s in model["surfaces"] if s["surface_id"] == "S2")
+    np.testing.assert_allclose(np.array(rear["origin_mm"], float), [0, 0, 4], atol=1e-12)
+    tilt = math.radians(5)
+    np.testing.assert_allclose(np.array(rear["normal"], float), [0, math.sin(tilt), math.cos(tilt)], atol=1e-12)

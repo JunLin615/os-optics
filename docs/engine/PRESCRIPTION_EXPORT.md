@@ -425,7 +425,7 @@ These are written with a `DEGRADED` entry:
 | `MATERIAL_DETAIL_NOT_EXPORTED` | Absorption, spectral loss or thermo-optic data under a model glass, or scattering under any glass, which the glass record does not hold |
 | `MODEL_GLASS` | See [glass](#glass). |
 | `FIELD_ANGLE_ROUNDED`, `WAVELENGTH_AIR_ROUNDED`, `ENVIRONMENT_ROUNDED` | The value is written at binary64 or 28-digit precision. |
-| `IMAGE_NOT_STATED`, `IMAGE_DETAIL_NOT_EXPORTED` | There is no image plane, and the image is written at infinity as for an afocal system. Or the observation's detector, acceptance or non-circular aperture is not written. |
+| `IMAGE_NOT_STATED`, `IMAGE_DETAIL_NOT_EXPORTED` | There is no image plane, and the image is written at infinity as for an afocal system. Or the observation's detector, acceptance, non-air medium or non-circular aperture is not written. |
 | `FRAME_ORIGIN` | The first surface is not at the Project origin. A Project reopened from the file has its origin at the first surface: every position shifts, and the optics are unchanged. |
 | `COMPONENT_NOT_OPTICAL`, `TARGETS_NOT_EXPORTED` | A component without optics, or evaluation targets. Neither is prescription data. |
 | `DESCRIPTION_CHANGED` | After the stated surface data agree, read-back reports replaced model display names and custom part descriptions per element as degraded. `read_back.element_correspondence` maps Project IDs to reopened IDs by surface order. This excludes source-file comments discarded before the Project was built. |

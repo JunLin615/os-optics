@@ -939,3 +939,17 @@ def test_optical_match_requires_system_readback():
     for options in ({"read_back": False}, {"format": "surface-table-json"}, {"format": "csv"}, {"format": "agf"}):
         result = json_api.export_prescription({}, {**options, "require_optical_match": True})
         assert result["text"] is None and result["report"]["refused"] == ["OPTIONS_INVALID"]
+
+
+@pytest.mark.parametrize("fmt", ["zmx", "seq"])
+def test_non_air_observation_discloses_the_medium_loss_and_blocks_strict_export(projects, fmt):
+    air, catalog = projects["5000548a"]
+    options = dict(format=fmt, catalog=catalog)
+    assert export_prescription(air, require_optical_match=True, **options).ok
+    edited = _edited(air, lambda d: d["observations"][0].update(medium=air.model_materials[0].material_id))
+    for strict, status in ((False, "DEGRADED"), (True, "REFUSED")):
+        result = export_prescription(edited, require_optical_match=strict, **options)
+        assert result.ok == (not strict) and bool(result.text) == (not strict)
+        assert any(e["code"] == "IMAGE_DETAIL_NOT_EXPORTED" and e["status"] == status
+                   and e["where"] == air.observations[0].observation_id and e["field"] == "medium"
+                   for e in result.report["entries"])

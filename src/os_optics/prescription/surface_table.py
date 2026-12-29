@@ -1021,6 +1021,9 @@ class _Extraction:
                 self.add(C.IMAGE_DETAIL_NOT_EXPORTED, DEGRADED, "the observation aperture is not a centred circle: the image surface "
                          "is written without an aperture", oid, "aperture")
         extras = [name for name in ("device_instance_id", "acceptance_half_angle_deg", "detection") if getattr(observation, name, None) is not None]
+        if observation.medium != "air":
+            self.add(C.IMAGE_DETAIL_NOT_EXPORTED, DEGRADED, "the image plane reopens in air instead of the declared "
+                     f"observation medium {observation.medium}", oid, "medium")
         if observation.absorbing:
             extras.append("absorbing")
         if extras:
