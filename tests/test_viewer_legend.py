@@ -38,6 +38,18 @@ def scene():
     return optical_scene_from(run.optical_view, gltf, binary)
 
 
+def test_compound_meshes_keep_member_identity_on_bodies_and_surfaces(scene):
+    unit = next(p for p in scene.parts if p.part_id == "OBJ")
+    assert {m.member_id for m in unit.meshes if m.material == "stop_plate"} == {"STOP"}
+    for material in ("optic_edge", "optic_rim", "optic_glass"):
+        assert {m.member_id for m in unit.meshes if m.material == material} == {"L1", "L2"}
+    owners = {s["surface_id"]: s["member_id"] for s in unit.surfaces}
+    for mesh in unit.meshes:
+        if mesh.surface_id is not None:
+            assert mesh.member_id == owners[mesh.surface_id]
+    assert all(m.member_id is None for p in scene.parts if p is not unit for m in p.meshes)
+
+
 def _colour(material: str) -> list[float]:
     return [round(c, 4) for c in STATIC_MATERIALS[material][0]]
 

@@ -70,6 +70,7 @@ class ViewMesh:
 
     # End triangle (exclusive), sRGB, metalness, roughness. The interactive assembly page only.
     preview_ranges: tuple[tuple[int, str, float, float], ...] = ()
+    member_id: str | None = None  # compound optical unit member, including its body meshes without a surface_id
 
     @property
     def studio_lit(self) -> bool:

@@ -193,6 +193,14 @@ in that order. Ranges start at triangle zero, partition the whole mesh and numbe
 The interactive page receives ranges only for matching assets. Missing or stale hints keep the neutral CAD
 appearance. The default view document and standalone exports omit private ranges. All finishes are previews.
 
+## Identifying compound optics in Python
+
+In `os_optics.viewer.load_view(run)`, each mesh of a compound optical unit carries the GLB node's
+`member_id`. Pair it with the containing `ViewPart.part_id` to identify the lens or stop. A surface patch
+also has a `surface_id` matching a record in `ViewPart.surfaces`. A side wall can have a member but no
+surface. Meshes outside a compound unit have `member_id=None`. Mesh positions already include both
+the member and unit poses in design-frame millimetres.
+
 ## Registered mechanical overlays
 
 `os_optics.viewer.with_mechanics(scene, *, parts=(), beams=(), markers=(), evidence)` returns a new
