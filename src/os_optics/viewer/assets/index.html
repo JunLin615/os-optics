@@ -49,13 +49,20 @@
       <div id="tooltip"></div>
     </div>
     <aside>
+      <section id="mechanics" hidden>
+        <h2 data-i18n="mechanical">Mechanical check</h2>
+        <div id="mech-summary"></div>
+        <div class="count" data-i18n="mechScope"></div>
+        <select id="mech-select"></select>
+        <button id="mech-focus" data-i18n="focusPart" hidden>Frame part</button>
+      </section>
       <h2 data-i18n="legend">Legend</h2>
       <div id="legend"></div>
       <h2 data-i18n="parts">Parts</h2>
       <div id="part-legend"></div>
       <h2 data-i18n="beams">Beams</h2>
       <div id="beam-legend"></div>
-      <h2 data-i18n="selection">Selection</h2>
+      <h2 id="selection-title" data-i18n="selection">Selection</h2>
       <div id="details"><span class="count" data-i18n="clickHint">Click a part to see its id, name and size.</span></div>
       <h2 data-i18n="notes">Notes</h2>
       <div id="preview-note" hidden data-i18n="previewNote">Estimated finishes · display only</div>
