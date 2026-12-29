@@ -132,6 +132,11 @@ glass or an unnamed `___BLANK` retains the same pair as its own model data.
 
 Files written by Zemax 6 (`VERS 6133`) and the 2003 release (`VERS 7203`) state the same records under earlier names, and the reader accepts them. `MODE` may be absent, since sequential is the only mode such a file states. `PUPD` carries the entrance pupil position and diameter, and `ENPD` repeats the diameter. `XFLD`, `YFLD` and `FWGT` are the field records `XFLN`, `YFLN` and `FWGN`. `FTYP` may state its type alone, `POLS` may state five of its seven settings, and an empty `COAT` row states no coating. A model glass (`GLAS MOD` or `XXX`, kind flag `1`) states an index and an Abbe number instead of a catalog name: when no catalog record answers to that name, the index becomes a constant-index material and the import reports `MATERIAL_DISPERSION_NOT_MODELLED`, because a constant index loses the dispersion. A clear semi-diameter a rounding step inside the entrance pupil radius is fitted to that radius (`APERTURE_FITTED`), so a file that saved the marginal-ray height as its aperture still traces. `ZVDX`, `ZVDY`, `ZVCX` and `ZVCY` are the earlier vignetting factors: they sample the pupil and do not set the prescription, so the import reports `VIGNETTING_NOT_MODELLED` and traces the full pupil. A central obscuration (`OBSC`) remains unsupported: no sequential surface blocks the centre of the pupil.
 
+Project 2.0 readers predating import notes may reject a new Project containing this optional field.
+Use a reader supporting the field. Reimporting the same prescription can change the Project hash and
+derived plan ID because the notes participate in identity. Reuse the saved native Project to reproduce
+an earlier plan (see the Kingslake baseline in `tests/test_plan_configurations.py`).
+
 The optional Project field `prescription_import_losses` keeps located records of known losses during conversion.
 These include the source-to-native surface ID mapping (`LABEL_RENUMBERED`), surface comments and ZMX
 `NOTE` and `COMM` records (`COMMENT_LOST`, without their text), dummy surfaces, frozen solves,

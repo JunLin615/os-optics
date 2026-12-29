@@ -59,6 +59,7 @@ def test_a_user_object_is_refused_where_the_plan_binds_its_file_bytes_and_its_te
     cat = h.optical_catalog()
     project = h.project("focus", cat)
     user = _pretty_user(tmp_path)
+    user.write_bytes(user.read_text(encoding="utf-8").replace("\n", "\r\n").encode())
     opensci = fixture_path(OPENSCI_FIXTURE)
     plan = ap.derive_plan(project, out_dir=tmp_path / "plan", mechanical=[str(opensci), str(user)], catalog=cat)
     head = plan.revision.payload()
@@ -81,9 +82,12 @@ def test_a_user_object_is_refused_where_the_plan_binds_its_file_bytes_and_its_te
         assert refused["error"]["details"]["reason"] == json_api.USER_DOCUMENT_BYTES_REQUIRED
 
     # the same document as its text (or bytes) keeps the bound identity: no binding change, no rebinding
-    as_text = [opensci.read_text(encoding="utf-8"), user.read_text(encoding="utf-8")]
+    as_text = [p.read_bytes().decode("utf-8") for p in (opensci, user)]
     checked = json_api.check_assembly_plan(head, project_doc, as_text, catalog=cat)
     assert checked["ok"] and "CATALOG_BINDING_CHANGED" not in {f["code"] for f in checked["findings"]}, checked
+    normalized = [as_text[0], user.read_text(encoding="utf-8")]
+    changed = json_api.check_assembly_plan(head, project_doc, normalized, catalog=cat)
+    assert changed["ok"] and "CATALOG_BINDING_CHANGED" in {f["code"] for f in changed["findings"]}
     edited = json_api.apply_assembly_plan_ops(head, project_doc, op, [opensci.read_bytes(), user.read_bytes()], catalog=cat)
     assert edited["ok"] and edited["plan"]["bindings"]["mechanical"] == head["bindings"]["mechanical"]
 
