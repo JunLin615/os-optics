@@ -381,7 +381,18 @@ def test_projects_without_configurations_keep_their_identities_except_for_source
     original.write_bytes(canonical_mechanical_bytes(solid_xy_document()))
     for name, expected in BASELINE.items():
         case = getattr(ordinary, name)
-        code, derived = run("assembly", "plan", "derive", case.project, "--out", (tmp_path / name).as_posix(),
+        project = case.project
+        if name == "kingslake":
+            # Current imports bind the located notes as well. Reconstruct the earlier native input for BASELINE.
+            code, current = run("assembly", "plan", "derive", project, "--out", (tmp_path / "current").as_posix(),
+                                "--mechanical", original.as_posix(), mechanical=False, catalog=case.catalog)
+            assert code == 0 and current["plan_id"] == "ap-e8be7d6f4dd24aae", current
+            native = json.loads(Path(project).read_bytes())
+            assert len(native.pop("prescription_import_losses")) == 8
+            legacy = tmp_path / "legacy.json"
+            legacy.write_text(json.dumps(native), encoding="utf-8")
+            project = legacy.as_posix()
+        code, derived = run("assembly", "plan", "derive", project, "--out", (tmp_path / name).as_posix(),
                             "--mechanical", original.as_posix(), mechanical=False, catalog=case.catalog)
         assert code == 0, derived
         assert derived["plan_id"] == expected[0]

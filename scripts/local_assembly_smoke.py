@@ -12,7 +12,7 @@ variable from the environment and points the commercial service at an unroutable
 catalog files (``os-optics catalog import``), writes the example Project, then runs ``assembly plan`` derive, show,
 edit (a spare post and a declared envelope), check, preview, ``view PLAN --snapshot``, draw, bom ``--design`` and
 ``--purchase`` and history, and checks each exit code and document: the plan reopens, every revision verifies, the
-preview is a LOCAL_PLAN package (manifest 3.1), the drawing is the Detailed drawing (4.2), the purchase BOM is the
+preview is a LOCAL_PLAN package (manifest 3.1), the drawing is the Detailed drawing (4.3), the purchase BOM is the
 version 2 request body with a SPARE line and without the customer's parts. It prints one JSON evidence summary and
 exits 0 only if every check passed.
 """
@@ -98,7 +98,10 @@ def journey(smoke: Smoke, catalog: Path, mechanical: Path) -> dict:
     smoke.run("view", str(plan), "--snapshot", str(work / "snapshot"))
     smoke.check("view snapshot written", (work / "snapshot" / "iso.png").is_file())
     drawn = smoke.run("assembly", "plan", "draw", str(plan), "--out", str(work / "drawing"))
-    smoke.check("the Detailed drawing", drawn.get("delivery_ready") is True and drawn.get("schema_version") == "4.2"
+    for name in ("assembly_drawing.pdf", "assembly_drawing.svg", "assembly-detail.json", "drawing_manifest.json", "drawing_result.json"):
+        artifact = work / "drawing" / name
+        smoke.check(name, artifact.is_file() and artifact.stat().st_size > 0)
+    smoke.check("the Detailed drawing", drawn.get("delivery_ready") is True and drawn.get("schema_version") == "4.3"
                 and drawn.get("drawing_status") == "DETAILED_ASSEMBLY_DRAWING" and drawn.get("validation_status") == "PASS", drawn)
     design = smoke.run("assembly", "plan", "bom", str(plan), "--design")
     roles = {line.get("role") for line in design.get("lines", [])}

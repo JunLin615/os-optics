@@ -1,5 +1,4 @@
-"""Drawings are never uploaded (#557 Q2): ``assembly drawing ID`` writes the drawing on this device and posts no
-artifact set; ``--no-upload`` is accepted (deprecated, hidden, no effect) and ``--upload`` does not exist."""
+"""Local drawing makes no upload. The retired route makes no request, even with --no-upload."""
 
 from __future__ import annotations
 
@@ -7,6 +6,8 @@ import json
 
 import pytest
 
+from derive_helpers import OPTICAL_FIXTURE
+from plan_helpers import MECHANICAL, derive
 from commerce_stub import StubServer
 from delivery_helpers import sealed_reference_deliveries
 from os_optics.cli import main
@@ -33,16 +34,24 @@ def env(stub, tmp_path, monkeypatch):
 
 
 def test_the_drawing_is_written_and_nothing_is_uploaded(env, stub, capsys, tmp_path):
-    assert main(["order", "create", RESOLUTION_ID]) == 0
-    stub.state.confirm_payment()
-    capsys.readouterr()
+    derive(tmp_path)
+    out = tmp_path / "drawing"
+    code = main(["assembly", "plan", "draw", str(tmp_path / "plan"), "--out", str(out),
+                 "--mechanical", *MECHANICAL, "--catalog", str(OPTICAL_FIXTURE)])
+    doc = json.loads(capsys.readouterr().out)
+    assert code == 0 and doc["delivery_ready"] is True and "upload" not in doc, doc
+    assert {p.name for p in out.iterdir()} == DRAWING_FILES | {"preview.zip", "assembly-detail.json"}
+    assert not stub.state.requests and not stub.state.artifact_sets
+
+
+def test_retired_drawing_makes_no_request(env, stub, capsys, tmp_path):
     for extra in ([], ["--no-upload"]):
         out = tmp_path / ("drawing" + "".join(extra))
         code = main(["assembly", "drawing", RESOLUTION_ID, "--out", str(out), *extra])
         doc = json.loads(capsys.readouterr().out)
-        assert code == 0 and doc["delivery_ready"] is True and "upload" not in doc
-        assert sorted(p.name for p in out.iterdir()) == sorted(DRAWING_FILES)
-    assert not [r for r in stub.state.requests if "artifact-sets" in r["path"]] and stub.state.artifact_sets == {}
+        assert code == 67 and doc["error"]["code"] == "ROUTE_RETIRED"
+        assert not out.exists()
+    assert not stub.state.requests and not stub.state.artifact_sets
 
 
 def test_no_upload_is_hidden_and_upload_does_not_exist(capsys):
