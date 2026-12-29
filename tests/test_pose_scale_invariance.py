@@ -908,7 +908,7 @@ def test_a_zero_quaternion_is_refused_by_the_request_contract_and_any_other_leng
     refused = json.loads(validate_json(json.dumps(_first_pose_scaled(None))))
     assert refused["status"] == "FAIL"
     assert [i["code"] for i in refused["issues"]] == ["INVALID_INPUT"]
-    assert "project.components.0.pose.quaternion_wxyz" in refused["issues"][0]["message"]
+    assert refused["issues"][0]["numerical_context"]["first_field"] == "project.components.0.pose.quaternion_wxyz"
     unit = json.loads(validate_json(json.dumps(_first_pose_scaled(1.0))))
     for scale in (1e308, 1e-170):
         scaled = json.loads(validate_json(json.dumps(_first_pose_scaled(scale))))
