@@ -370,7 +370,21 @@ def test_a_coating_whose_data_ran_out_leaves_every_chief_ray_point_and_direction
     assert _geometry(found) == _geometry(held)
 
 
+def test_the_thin_sample_limit_changes_the_power_qualification_without_moving_the_rays():
+    from os_optics.local import run_optical_project
+    from test_weak_signal_chain import chain_project, fluorescence
+
+    def sample(absorbance):
+        return run_optical_project(chain_project(fluorescence(sampling={"sample_count": 64, "seed": 1}, absorbance=absorbance)))
+
+    inside, outside = sample(0.1), sample(0.2)
+    assert not inside.model_scope_issues
+    assert {i.code for i in outside.model_scope_issues} == {"SAMPLE_OUTSIDE_THIN_LIMIT"}
+    assert inside.result.paths and _geometry(inside.result) == _geometry(outside.result)
+
+
 def test_the_table_names_exactly_the_codes_the_scenes_cover():
-    # (COATING_DATA_OUTSIDE_RANGE: the Engine-coating scene above)
-    assert {case.split("/")[0] for case in _coefficient_scenes()} | {"COATING_DATA_OUTSIDE_RANGE"} == set(COEFFICIENT_CODES)
+    # Engine coating and fluorescence use dedicated scenes above.
+    assert {case.split("/")[0] for case in _coefficient_scenes()} | {
+        "COATING_DATA_OUTSIDE_RANGE", "SAMPLE_OUTSIDE_THIN_LIMIT"} == set(COEFFICIENT_CODES)
     assert validity.MODEL_SCOPE_AFFECTS is MODEL_SCOPE_AFFECTS
