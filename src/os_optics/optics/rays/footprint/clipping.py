@@ -14,7 +14,7 @@ from ....errors import ErrorCode, Status, make_issue
 from ....math.exact_linalg import Array, power2
 from ....math.exact_trig import incidence_deg
 from ....math.vectors import correctly_rounded_sum, dot, matmul, normalize, parallel_transport_basis
-from ....scene.model import ApertureG, Scene, SurfaceG
+from ....scene.model import ApertureG, Scene, SurfaceG, line_coherence_length_mm
 from ... import apertures
 from ...gaussian import GState, mark_truncation, transmission_fraction
 from ...gaussian.spread import RaySpread, gaussian_ray_spread
@@ -36,6 +36,8 @@ from ..records import (
     SQRT_TWO,
     TRUNCATED_NOT_FOLLOWED,
     ZERO_POWER,
+    TraceOutput,
+    TurnedShare,
 )
 from . import bounds, obstruction, pupil_cells
 
@@ -318,6 +320,7 @@ class ApertureClipping:
     """Clip the beam at a clear aperture or facet and account for the light that leaves it."""
 
     scene: Scene
+    out: TraceOutput
     cfg: NumericalConfig
     bounding: bool
     quad_rule: tuple[Array, Array]
@@ -359,6 +362,8 @@ class ApertureClipping:
         facts = spread.facts(self.cfg) if spread else {}
         why = spread.message(self.cfg) if spread else "An upstream rim has changed the incident profile."
         text = why + " The power within the finite opening is unknown, at most the incident power."
+        if not self.bounding and pk.gstate.truncated:
+            self.out.unresolved_repeated_cut = True
         pk.gstate = pk.gstate.invalidated(code, text, **facts)
         if not self.bounding:
             oid = surf.interaction.observation_id
@@ -375,13 +380,33 @@ class ApertureClipping:
         reduction of that ceiling leaves the ledger. Bound the remaining shortfall
         on this path, including on its subsequent forks.
         """
-        support = support_of(surf)
-        centre = (float(h.u[0]), float(h.v[0]))
-        if (surf.facet is not None or (fraction < 1.0 and pk.medium not in self.interior.get(surf.owner_id, ()) and apertures.bounded(support)
-                and beyond_share(self.cfg, self.quad_rule, pk.gstate, support, centre, *aperture_frame(self.cfg, surf, h, chief_cos)) > 0.0)):
-            # Dividing power between different paths needs the actual profile.
+        if surf.facet is not None:
             self.withhold_capture(pk, surf, None)
             return 1.0
+        support = support_of(surf)
+        if pk.medium not in self.interior.get(surf.owner_id, ()) and apertures.bounded(support):
+            centre = (float(h.u[0]), float(h.v[0]))
+            outside = beyond_share(self.cfg, self.quad_rule, pk.gstate, support, centre, *aperture_frame(self.cfg, surf, h, chief_cos))
+            if (surf.interaction.kind == "aperture_stop" and surf.interaction.transmittance == 1.0
+                    and surf.interaction.scatter is None and surf.geometry == "plane"):
+                # A lossless plate passes the opening and the exterior unchanged. Their
+                # union is one projection, so their shared ceiling is charged only once.
+                # The exterior is a subset of the rejected region, integrated separately.
+                fraction += min(outside, 1.0 - fraction)
+            else:
+                # Restrict the *incident* field to the exterior. Even a zero reference
+                # tail permits e² there. The bypass has neither the surface's response
+                # nor a Gaussian profile. Its upper bound is not a second ledger flow.
+                # A tilted curved support has no established planar shadow, so
+                # allow the whole rejected part to bypass it.
+                if bounds.off_axis_curved(surf, pk.d[0]):
+                    outside = 1.0 - fraction
+                bypass = p_in * pk.gstate.capture_bounds(outside)[0]
+                if bypass > 0.0 and pk.power_bound_W is None:
+                    self.out.turned_shares.append(TurnedShare(
+                        pk.src.source_id, pk.spectral_index, pk.wavelength_nm, pk.path_id, surf.surface_id, bypass, p_in,
+                        pk.medium, h.point[0].copy(), pk.d[0].copy(), math.inf, 0.5 * math.pi, pk.src.coherence_group,
+                        line_coherence_length_mm(pk.src, pk.spectral_index), tuple(pk.lineage), pk.scope_behind(), bypass=True))
         high, extra, _ = pk.gstate.capture_bounds(fraction)
         pk.gstate = pk.gstate.after_aperture(fraction, high, extra)
         if 1.0 - high > self.cfg.gaussian_clip_scope_fraction:

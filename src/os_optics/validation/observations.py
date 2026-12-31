@@ -65,7 +65,7 @@ from .sampled_light import sampled_at_plane
 from .scattered_light import scattered_at_plane
 from .superposition import superpositions
 from .untraced import (DIFFRACTED_BEAM, PAST_ACTIVE_AREA, PROBE_BUDGET, TURNED_LIGHT, TURNED_LIGHT_RETURNING, TURNED_PUMP, PlaneReach, faint_once_sum,
-                       faint_power_sum, hazards, probe_budget_capped_action, probe_budget_raisable, return_causes, stop_charges,
+                       faint_power_sum, hazards, probe_budget_capped_action, probe_budget_raisable, return_causes, single_pass, stop_charges,
                        withheld_by_work)
 
 Array = NDArray[np.float64]
@@ -669,15 +669,16 @@ def complete_power_by_wavelength(observations: list[ObservationResult], budget: 
         total = obs.total_power_W if obs.power_lit or (overall.complete and math.isfinite(overall.faint_W)) else None
         upper = None
         absorbing = obs.plane is not None and obs.plane.absorbing
-        # An absorbing plane receives the remaining energy at most once. On a transparent
-        # plane only followed crossings support a bound; unknown returns remain unbounded.
+        # Each watt can reach an absorber or an exterior monitor only once.
+        # Elsewhere a transparent plane can count repeated crossings.
         # A sampled traced value (the geometric pupil-sample basis) supports no bound of its own.
         sampled = obs.power_sampling_resolution_W is not None
         if not sampled and math.isfinite(overall.faint_W) and (not overall.unbounded or absorbing):
             upper = (total or 0.0) + overall.untraced_W + overall.faint_W
+        exit_plane = single_pass(reach, obs.observation_id)
         if overall.unbounded_sources:
             upper = None
-        elif absorbing:
+        elif absorbing or (exit_plane and not sampled):
             upper = capped_by_launch(upper, max(overall.input_W, total or 0.0))
         faint_once = faint_once_sum(reach, obs.observation_id, [(line.source_id, line.spectral_index) for line in budget.lines])
         # (light of unknown fate may go on crossing a plane that does not absorb, as in a cavity: nothing bounds that, whatever one crossing brings)
@@ -686,9 +687,8 @@ def complete_power_by_wavelength(observations: list[ObservationResult], budget: 
         once = None if once is None else capped_by_launch(once, max(overall.input_W, total or 0.0))
         message = obs.message
         lower = obs.power_lower_bound_W if total is not None else None
-        if not obs.lit and not overall.complete and not overall.unbounded and upper is not None:
-            # (no traced beam, and every watt that may arrive is light the probes followed to the plane under a supported
-            # bound: its power lies between 0 and that bound -- no value is claimed for it)
+        if upper is not None and ((exit_plane and total is None) or (not obs.lit and not overall.complete and not overall.unbounded)):
+            # Only an interval is supported, from zero to the crossing bound.
             lower = 0.0
         scope = plane_power_scope(obs)
         if scope:
