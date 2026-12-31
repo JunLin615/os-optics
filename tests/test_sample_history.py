@@ -140,6 +140,7 @@ def test_representative_finds_a_counted_ray_beyond_the_preview():
     assert summary["power_W"] == pytest.approx(1 / 64)
     row, = data["representatives"]
     assert row["sample_index"] == 47 and row["counted"] and row["is_last"]
+    assert "preceding_observation_id" not in row and "preceding_row_index" not in row
     assert row["path_id"] not in {p.path_id for p in ev.result.paths}
     assert not data["truncated"] and not data["crossings"] and not data["paths"]
 
@@ -168,6 +169,10 @@ def test_split_prefix_is_shared_and_repeated_crossings_change_the_all_crossings_
     for a, b, forward in zip(p[::2], p[1::2], q, strict=True):
         assert a["path_id"] == b["parent_path_id"] == forward["path_id"]
         assert a["previous_row_index"] is None and b["previous_row_index"] == a["row_index"]
+        assert a["preceding_observation_id"] is None and a["preceding_row_index"] is None
+        for r in (b, forward):
+            assert (r["preceding_observation_id"], r["preceding_row_index"]) == ("P", a["row_index"])
+        assert forward["previous_row_index"] is None
         assert not a["is_last"] and b["is_last"] and forward["is_last"]
         assert a["events"] == [] and b["history_complete"] and forward["history_complete"]
         er, = b["events"]
@@ -207,6 +212,7 @@ def test_selection_and_record_caps_preserve_statistics_and_last_crossing():
     assert limited["observation_ids"] == ["P"] and limited["unmatched_observation_ids"] == ["missing"]
     assert limited["unmatched_surface_ids"] == ["nowhere"]
     assert len(limited["paths"]) == 2 and len(limited["crossings"]) == 1
+    assert "preceding_row_index" not in limited["crossings"][0]
     assert not limited["crossings"][0]["is_last"]  # the omitted child returns through this plane
     coverage, = limited["coverage"]
     assert coverage["crossing_count"] == 32 and coverage["retained_crossings"] == 1
@@ -223,12 +229,54 @@ def test_cavity_keeps_distinct_children_and_marks_remaining_ledger_power():
     assert all(r["crossing_index"] == 1 and r["previous_row_index"] == 0 and r["is_last"] for r in p[1:])
     assert [e["event"] for e in p[1]["events"]] == ["split_transmit", "reflect", "split_transmit"]
     assert [e["event"] for e in p[2]["events"]] == ["split_reflect"]
+    assert (p[1]["preceding_observation_id"], p[1]["preceding_row_index"]) == ("Q", 1)
+    assert (p[2]["preceding_observation_id"], p[2]["preceding_row_index"]) == ("P", 0)
     assert any(path["inherited_event_count"] > 0 for path in data["paths"])
     assert all(e["path_id"] == path["path_id"] for path in data["paths"] for e in path["events"])
     assert data["trace_budget_reached"] and data["truncated"]
     assert data["lines"][0]["launched"] < data["lines"][0]["sample_count"]
     assert any(f["kind"] == "PATH_LIMIT" and f["power_W"] > 0.0 for f in data["sinks"])
     assert math.fsum(f["power_W"] for f in data["sinks"]) == pytest.approx(1.0)
+
+
+def test_cross_plane_link_skips_unselected_monitors_and_follows_the_prefix_at_each_split():
+    doc, catalog = _split()
+    doc["components"].append(element("B", "splitter", PLATE_BS, (4.0, 0.0, 0.0), AGAINST_X, catalog_version=None))
+    doc["observations"][1]["pose"]["position_mm"] = [5.0, 0.0, 0.0]
+    doc["observations"].append(plane("other", (3.0, 0.0, 0.0)))
+    _, data = _evidence(doc, catalog=catalog, observation_ids=["P", "Q"], max_crossings=16)
+    rows = data["crossings"]
+    entry = rows[0]
+    assert entry["observation_id"] == "P"
+    assert not any(r["observation_id"] == "other" for r in rows)
+    # The grandchild turns at B, turns again at BS, then passes through B. The parent's own return
+    # to P was recorded earlier by the scheduler, but happened after the split into this branch.
+    exit_row = next(r for r in rows if r["observation_id"] == "Q" and len(r["events"]) == 4)
+    assert [e["event"] for e in exit_row["events"]] == [
+        "split_transmit", "split_reflect", "split_reflect", "split_transmit"]
+    assert exit_row["parent_path_id"] not in (None, entry["path_id"])
+    assert any(r["path_id"] == exit_row["parent_path_id"] and r["observation_id"] == "P" for r in rows)
+    assert exit_row["preceding_observation_id"] == "P" and exit_row["preceding_row_index"] == entry["row_index"]
+    assert exit_row["previous_row_index"] is None and exit_row["crossing_index"] == 0
+
+
+def test_cross_plane_links_are_local_to_a_source_and_spectral_line_even_for_rejected_crossings():
+    lines = [{"wavelength_nm": 450.0, "power_w": 0.4}, {"wavelength_nm": 540.0, "power_w": 0.6}]
+    lights = [emitter(rays=16, instance_id=name, lines=lines) for name in ("A", "B")]
+    doc = project(lights, [plane("P", (1.0, 12.5, 0.0), radius_mm=0.01), plane("Q", (2.0, 0.0, 0.0))])
+    _, data = _evidence(doc)
+    previous = {}
+    for row in data["crossings"]:
+        key = (row["source_id"], row["spectral_index"])
+        if row["observation_id"] == "P":
+            assert row["preceding_observation_id"] is None and not row["counted"]
+            previous[key, "P", row["row_index"]] = row
+        else:
+            prior = previous[key, row["preceding_observation_id"], row["preceding_row_index"]]
+            assert prior["sample_index"] == row["sample_index"]
+    assert len(previous) == 64
+    _, summary = _evidence(doc, detail="summary", representatives=2)
+    assert summary["representatives"] and all("preceding_row_index" not in r for r in summary["representatives"])
 
 
 def test_unknown_bulk_power_has_no_known_crossing_and_no_invented_zero():
@@ -307,6 +355,29 @@ def test_a_budget_can_drop_a_queued_branch_without_leaving_an_open_path(monkeypa
     assert {p["termination"] for p in data["paths"]} == {"TRACE_BUDGET", "NOT_TRACED"}
     assert data["lines"][0]["launched"] == 1
     assert math.fsum(flow["power_W"] for flow in data["sinks"] if flow["kind"] == "PATH_LIMIT") == pytest.approx(1.0)
+
+
+@pytest.mark.parametrize("detail", ["summary", "crossings", "events"])
+def test_faint_split_children_that_end_before_the_queue_stay_in_the_power_account(detail):
+    from test_branch_below_power_floor import SPLITTER_COATING
+
+    doc, catalog = _split()
+    band = next(c for c in catalog["coatings"] if c["coating_id"] == SPLITTER_COATING)["bands"][0]
+    band["reflectance"], band["transmittance"] = "0.01", "0.99"
+    doc["components"][0]["source_model"]["power_w"] = 16 * 5e-14  # 5e-16 W per reflected child.
+    ev, data = _evidence(doc, catalog=catalog, detail=detail)
+    assert ev.result == evaluate_project(doc, catalog=catalog).result
+    ends = {t["termination"]: t["path_count"] for t in data["terminations"]}
+    assert ends == {"ZERO_POWER": 16, "ESCAPED": 16}
+    floor = math.fsum(s["power_W"] for s in data["sinks"] if s["kind"] == "BELOW_POWER_FLOOR")
+    assert floor == pytest.approx(16 * 5e-16, abs=1e-27)
+    if detail == "events":
+        stopped = [p for p in data["paths"] if p["termination"] == "ZERO_POWER"]
+        assert len(stopped) == 16
+        for path in stopped:
+            event, = path["events"]
+            assert event["event"] == "split_reflect" and event["kind"] == "reflection"
+            assert path["termination_surface_id"] == event["surface_id"] == "BS/S1"
 
 
 def test_grating_order_and_unmodelled_response_are_separate():

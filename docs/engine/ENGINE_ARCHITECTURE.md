@@ -251,7 +251,10 @@ is sparse by monitor, source and spectral line. `unknown_power_crossings` counts
 omitted from the native row table because their power is unknown. The per-line `summaries` count
 distinct samples and paths within each bin. Only `counted` rows contribute to `power_W`.
 Missing entries of `group_counts` have zero interactions. Branches inherit a cursor per monitor at
-the split so preceding rows remain unique. A crossing includes the physical events of its ancestors.
+the split so preceding rows remain unique. For multi-plane details, the cursor order gives the most
+recent selected crossing. `preceding_observation_id` and `preceding_row_index` identify that row
+within the same source and spectral line. `previous_row_index` links only within the current plane.
+Coincident crossings follow the trace's native order. A crossing includes the physical events of its ancestors.
 In `events` mode each entry of `paths` keeps only its own events and declares how many events of
 the parent's full history it inherits. `representatives` retains the first counted example of each
 distinct monitor, source and interaction-count signature up to the chosen limit, across wavelengths.

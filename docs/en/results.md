@@ -301,9 +301,16 @@ read-only. Extensions can share the rows. A display preview cannot recover unrec
 Within a source and spectral line, `row_index` locates the monitor's original crossing row.
 `crossing_index` starts at zero and includes earlier crossings before a branch split. `previous_row_index`
 links to the preceding crossing of this plane. `is_last` means the trace recorded no later crossing of this
-plane along the packet or its descendants. These labels include crossings outside the active area. Count
-`(source_id, sample_index)` pairs when several wavelengths share launches. Adding all crossings of a returning
-ray or summing multiple transparent monitors can exceed the emitted power. Read `sinks` for the sampled
+plane along the packet or its descendants. These labels include crossings outside the active area.
+
+When at least two selected monitors exist, `crossings` and `events` also link each row to the immediately
+preceding crossing on any selected monitor. Look up `preceding_observation_id` and `preceding_row_index`
+within the same `source_id` and `spectral_index`. Both values are null on the first crossing. A split
+inherits the prefix up to the split point, independently of which branch finishes first. Unselected
+monitors are skipped. Check `counted` separately when searching for an accepted entrance crossing.
+
+Count `(source_id, sample_index)` pairs when several wavelengths share launches. Adding all crossings of
+a returning ray or summing multiple transparent monitors can exceed the emitted power. Read `sinks` for the sampled
 power account. Check `trace_budget_reached`, `lines`, `coverage` and the evaluation's model scope before
 drawing conclusions about paths the trace did not follow.
 

@@ -260,7 +260,14 @@ if data is not None:
 
 对同一光源、谱线和观测面，`row_index` 对应原生交点行号。`crossing_index` 从零起，包含分支产生前的同面穿越。
 `previous_row_index` 指向上一次同面穿越。`is_last` 表示本路径及其后继分支均无更晚的同面穿越记录。
-这些标记也考虑有效区外的交点。多条谱线共用发射样本时，按 `(source_id, sample_index)` 去重。
+这些标记也考虑有效区外的交点。
+
+实际选中两个及以上的观测面时，`crossings` 和 `events` 明细还会指向沿途上一次穿越任一所选面的交点。
+在同一 `source_id` 和 `spectral_index` 下，按 `preceding_observation_id` 和 `preceding_row_index` 回查。
+首次穿越的这两个字段均为 null。分支只继承分光前的历史，不受各分支结束顺序影响。未选择的观测面会跳过。
+若要查找接纳了光线的入口，还需检查前驱交点的 `counted`。
+
+多条谱线共用发射样本时，按 `(source_id, sample_index)` 去重。
 往返光线多次穿越同一面或通过多个透明面时，交点功率之和可以超过发射功率。采样光的功率收支见 `sinks`。
 判断未跟踪光路的影响前请核对 `trace_budget_reached`、`lines`、`coverage` 和评估结果的模型适用范围。
 

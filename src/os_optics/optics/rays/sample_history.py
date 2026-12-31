@@ -121,6 +121,8 @@ class _Cursor:
 
 @dataclass(slots=True)
 class _Branch:
+    # For a multi-plane crossing table the insertion order is the order of each plane's latest crossing.
+    # A copy on split preserves that order as well as the cursors. The next packet the scheduler chooses is irrelevant.
     previous: dict[str, _Cursor] = field(default_factory=dict)
     awaiting_end: list[dict[str, Any]] = field(default_factory=list)
     events: list[dict[str, Any]] | None = None
@@ -188,6 +190,7 @@ class HistoryTracer(SampleTracer):
             "unmatched_observation_ids": sorted(self._selected - planes),
             "unmatched_surface_ids": sorted(self._groups.keys() - self._surface_by_id.keys()),
         }
+        self._link_planes = history.detail != "summary" and len(self._metadata["observation_ids"]) > 1
 
     def _event(self, token: str) -> dict[str, Any]:
         event = self._catalog.get(token)
@@ -205,7 +208,7 @@ class HistoryTracer(SampleTracer):
         n = self._options.max_crossings
         return n is None or len(self._crossings) < n
 
-    def _enqueue(self, pk: _Packet) -> None:
+    def _begin(self, pk: _Packet) -> None:
         """A child inherits its parent's cursors and physical states *before* the parent's outgoing event."""
         opts = self._options
         branch = self._branches[pk.path_id] = _Branch()
@@ -234,6 +237,9 @@ class HistoryTracer(SampleTracer):
             self._paths.append(branch.path)
         elif opts.detail == "events":
             self._paths_truncated = True
+
+    def _enqueue(self, pk: _Packet) -> None:
+        self._begin(pk)
         super()._enqueue(pk)
 
     def _outgoing(self, pk: _Packet, events: list, surface_id: str | None, termination: str | None) -> None:
@@ -302,7 +308,14 @@ class HistoryTracer(SampleTracer):
         if opts.detail == "summary" and not opts.representatives:
             return
         # Advance even past the retention cap. This can disqualify a kept row as a last crossing.
-        previous = branch.previous.get(oid)
+        if self._link_planes:
+            # Read the preceding crossing across selected planes. Re-insert this plane last below, including on
+            # repeated visits. A new branch can thus link back through any number of ancestors with no crossings.
+            preceding = next(reversed(branch.previous), None)
+            preceding_index = branch.previous[preceding].index if preceding is not None else None
+            previous = branch.previous.pop(oid, None)
+        else:
+            previous = branch.previous.get(oid)
         if previous is not None:
             for row in previous.rows:
                 row["is_last"] = False
@@ -323,6 +336,9 @@ class HistoryTracer(SampleTracer):
             "power_W": power, "counted": counted, "on_area": bool(on_area),
             "accepted": None if accepted is None else bool(accepted), "history_complete": complete,
         }
+        if self._link_planes:
+            values["preceding_observation_id"] = preceding
+            values["preceding_row_index"] = preceding_index
         if keep:
             if opts.detail == "events":
                 assert branch.events is not None
@@ -354,6 +370,9 @@ class HistoryTracer(SampleTracer):
             self._interaction_limit_reached = True
 
     def _finish(self, pk: _Packet, termination: str, surface_id: str | None) -> None:
+        # A child below the power floor finishes in the interaction handler, before it ever enters the queue.
+        if pk.path_id not in self._branches:
+            self._begin(pk)
         self._ended(pk, termination, surface_id)
         super()._finish(pk, termination, surface_id)
 
