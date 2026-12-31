@@ -252,10 +252,22 @@ Ray `r(t) = o + t d̂`, `|d̂| = 1`, `t > t_min`.
   Every aperture question (membership, distance to the edge, extents along a direction, bounds)
   is answered by `optics/apertures.py`; where a shape's exact answer is not closed form a
   sound bound is used (an ellipse's distance `b (|A d| − 1)`, `b` the smaller semi-axis).
-* Holes through an element (`holes`, plane and sag surfaces): openings inside the clear
-  aperture, each a circle, rectangle, ellipse, D shape or polygon, apart from each other
-  (their enclosing circles about their centres do not overlap). There is no surface in a
-  hole: a ray through it passes straight on, a ray on the element around it interacts. The
+* Holes through an element (`holes`, plane and sag surfaces) lie inside the clear aperture.
+  Each hole is a circle, rectangle, ellipse, D shape or polygon. The Project contract
+  and scene lowering use `common/aperture_contours.py` for containment and overlap.
+  The fit includes the edge band (`aperture_edge_tol_mm`, 1e−9 mm in a Project).
+  A tangent or shared edge has zero area. Intersecting interiors are refused because the
+  power integral subtracts each opening separately. A box can exclude an intersection.
+  An intersection of enclosing boxes or circles alone cannot establish one.
+  The predicates use support extrema at straight constraints, edge intervals and
+  even-odd membership for simple polygons, and rational semicircles for curved
+  boundaries. In the other conic's unit-disc frame the implicit arc test is quartic.
+  Endpoints, flat cuts and derivative roots on the interval determine the sign.
+  The predicates use a 40-digit decimal context and a dimensionless 1e−34 guard
+  for root isolation and conic roundoff. The same tests cover decentring and the
+  native Engine's rotated axes (see `tests/test_aperture_contours.py`).
+  A ray in a hole continues in its incident medium. A ray on the rim, including
+  the edge band, meets the surface. A hole alone specifies no side wall. The
   Gaussian power on the surface is the clear aperture's less every hole's (exact for the
   incident Gaussian); the share through the holes goes on beside the element like the light
   beyond the support (an `UntracedBranch` inside `APERTURE_TRUNCATION`). A beam whose chief

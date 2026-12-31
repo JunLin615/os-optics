@@ -42,6 +42,9 @@
     "shared_contracts/common/_osc1_numbers.py": {
       "sha256": "6f1d260101f53286fed7e22c0202fd37145284c487811acabc4229522db43ce1"
     },
+    "shared_contracts/common/aperture_contours.py": {
+      "sha256": "f8119430badb23e86cb8a8311bfb2eb65031578b66074fba676d15ea7b826068"
+    },
     "shared_contracts/common/decimal_string.py": {
       "sha256": "4765fa025584b0f9b6673bb07266a4849ace32aff0ef5cfacadc740d872ba825"
     },
@@ -103,7 +106,7 @@
       "sha256": "dda8f59e304a3d04dea3c76a38bb6461433517f7af2a0056a22d4bb8452c2787"
     },
     "shared_contracts/design_catalog/optical_catalog.py": {
-      "sha256": "353daf672c325f944c16faac67336fb6879d4bd2f138bba67cfc2d56edb32c54"
+      "sha256": "28e093f028d25f8db9eea74478f5ba7ba573b4baa5c46fc6d770a527b6ce826e"
     },
     "shared_contracts/optical_design/__init__.py": {
       "sha256": "d955a3350f217e15174cdd2a315d9aac529967aa6e539d7fe3b4a4626a9f4134"

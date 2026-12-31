@@ -108,7 +108,7 @@ Aperture = Annotated[CircularAperture | RectangularAperture | EllipticalAperture
 HOLES_DESCRIPTION = (
     "Openings through the element inside its clear aperture (holed mirrors, perforated plates), in the same in-surface "
     "(u, v) coordinates: there is no surface there and light passes straight through. Each hole lies inside the clear "
-    "aperture and the holes lie apart (their enclosing circles about their centres do not overlap); a circular hole has no "
+    "aperture and the holes' interiors do not overlap. A circular hole has no "
     "obstruction. Omitted: no hole."
 )
 

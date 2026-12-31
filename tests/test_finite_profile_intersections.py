@@ -11,6 +11,7 @@ from os_optics import ValidationRequest, builders as B
 from os_optics.config import DEFAULT_NUMERICAL_CONFIG as CFG
 from os_optics.contracts import (
     CircularAperture,
+    EllipticalAperture,
     PlaneSurface,
     ProfileEdge,
     ProjectSnapshot,
@@ -21,6 +22,7 @@ from os_optics.contracts import (
 from os_optics.errors import EngineInputError
 from os_optics.contracts.optics import BiconicSag, ToroidalSag, XyPolynomialSag, XySagTerm
 from os_optics.local import lower_project
+from os_optics.local.compile import _contains
 from os_optics.optics.materials.library import MaterialLibrary
 from os_optics.optics.rays.footprint.bounds import cap_extent, inside_cap
 from os_optics.optics.rays.share_bounds import _sag_range_between, _sag_ranges_between, _wall_contact
@@ -196,6 +198,20 @@ def test_through_holes_stay_open_while_the_flange_still_blocks():
     hit = _hits(s, [(0.3, 0, 3), (0.6, 0, 3), (1.5, 0, 3)], [(0, 0, -1)] * 3)
     assert np.isinf(hit.t[0]) and hit.inside[1] and not hit.inside[2]
     assert hit.point[1:, 2] == pytest.approx([0.6**4, 1.0])
+
+
+def test_decentred_ellipse_fits_the_round_edge_even_when_its_bounding_box_does_not():
+    # The squared radius 0.81*(1-u²) + (0.25+0.3*u)² stays below 1.
+    # The bounding box reaches sqrt(0.9²+0.55²) > 1.
+    clear = EllipticalAperture(semi_axes_mm=(0.9, 0.3), center_offset_mm=(0.0, 0.25))
+    edge = CircularAperture(radius_mm=1.0)
+    assert _contains(edge, clear)
+    assert not _contains(CircularAperture(radius_mm=0.9), clear)
+    face = sag("s", coeffs=(0.1,), aperture=clear)
+    (s,) = _scene(face.model_copy(update={"profile_edge": ProfileEdge(edge=edge),
+                                         "mount_outline": CircularAperture(radius_mm=1.2)}))
+    hits = _hits(s, [(0.85, 0.25, 3), (1.1, 0, 3)], [(0, 0, -1)] * 2)
+    assert hits.inside.tolist() == [True, False]
 
 
 def test_rectangular_profile_holds_height_along_each_half_line():

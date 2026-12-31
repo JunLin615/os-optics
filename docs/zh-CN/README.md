@@ -15,6 +15,8 @@
 9. [分析测量数据](https://github.com/JunLin615/os-optics-kit/blob/main/docs/zh-CN/measurements.md)（os-optics-kit）：背景扣除、参考归一化、线性拟合及残差图。
 10. [联用外部科学工具](https://github.com/JunLin615/os-optics-kit/blob/main/docs/zh-CN/interop.md)（os-optics-kit）：用 SciPy、Optuna、SALib、LightPipes、prysm、POPPY、Perceval、Piquasso 和 grcwa 完成优化、衍射、量子光子学和超表面元件计算。
 
+如果要给平板或反射镜开孔，可[在有限表面上定义通孔](through-holes.md)。
+
 ## 相机镜头的计算与复查
 
 [读入顺序处方](zmx.md)后，先[核对有限轮廓与平台](finite-rims.md)，再追迹光线。

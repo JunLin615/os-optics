@@ -26,10 +26,12 @@ from __future__ import annotations
 
 import math
 from dataclasses import replace
+from decimal import Decimal
 
 import numpy as np
 from numpy.typing import NDArray
 
+from .._vendor.shared_contracts.common import aperture_contours
 from ..math.exact_trig import atan2, cos_sin
 from ..math.vectors import correctly_rounded_sum
 from ..scene.model import ApertureG
@@ -42,6 +44,10 @@ SHAPES = (NONE, CIRCLE, RECTANGLE, ELLIPSE, D_SHAPE, POLYGON)
 
 #: Points per full turn of a round boundary drawn as a closed ring (``boundary``); a ring holds every corner of a polygon.
 RING_POINTS = 64
+
+# A filter for subtraction and projection roundoff in the polygon test. Only
+# points near the edge-band threshold need the scalar decimal comparison.
+POLYGON_EDGE_ULPS = 8
 
 
 # --------------------------------------------------------------------------------------------- frame helpers
@@ -61,6 +67,25 @@ def _polygon_arrays(ap: ApertureG) -> tuple[Array, Array]:
 # --------------------------------------------------------------------------------------------- membership
 
 
+def _contour(ap: ApertureG) -> aperture_contours.Contour:
+    """A finite region's outer contour, in the same decimal convention as a Project's JSON numbers."""
+    def point(x: float, y: float) -> tuple[Decimal, Decimal]:
+        return Decimal(str(x)), Decimal(str(y))
+
+    return aperture_contours.Contour(ap.shape, point(ap.offset_u, ap.offset_v), Decimal(str(ap.p1)), Decimal(str(ap.p2)),
+                                     point(*ap.axis), tuple(point(x, y) for x, y in ap.vertices))
+
+
+def contains_contour(outer: ApertureG, inner: ApertureG, tol: float) -> bool:
+    """Does the outer boundary of one finite region enclose the other one?"""
+    return aperture_contours.contains(_contour(outer), _contour(inner), Decimal(str(tol)))
+
+
+def hole_problem(ap: ApertureG, holes: tuple[ApertureG, ...], tol: float) -> str | None:
+    """A containment or overlap problem on a surface, if any. Called only on surfaces with holes."""
+    return aperture_contours.hole_problem(_contour(ap), tuple(_contour(hole) for hole in holes), Decimal(str(tol)))
+
+
 def bounded(ap: ApertureG | None) -> bool:
     """Has the region a boundary (any shape but ``none``)?"""
     return ap is not None and ap.shape != NONE
@@ -74,31 +99,45 @@ def squared_radius(x: float) -> float:
     return square
 
 
-def _outer_inside(ap: ApertureG, u: Array, v: Array, tol: float) -> NDArray[np.bool_]:
+def _outer_inside(ap: ApertureG, u: Array, v: Array, tol: float, *, hole: bool = False) -> NDArray[np.bool_]:
     du, dv = u - ap.offset_u, v - ap.offset_v
+    # A through hole is open only in its strict interior. If the edge band
+    # consumes either radius, squaring a nonpositive radius would reopen it.
+    if hole and ap.shape != POLYGON and (ap.p1 + tol <= 0.0 or (ap.shape == ELLIPSE and ap.p2 + tol <= 0.0)):
+        return np.zeros_like(du, dtype=bool)
+    within = np.less if hole else np.less_equal
     if ap.shape == CIRCLE:
         r2 = du * du + dv * dv
-        inside = r2 <= squared_radius(ap.p1 + tol)
+        inside = within(r2, squared_radius(ap.p1 + tol))
         if ap.obstruction > 0.0:
             inside &= r2 >= squared_radius(ap.obstruction - tol)
         return inside
     if ap.shape == RECTANGLE:
-        return (np.abs(du) <= ap.p1 + tol) & (np.abs(dv) <= ap.p2 + tol)
+        return within(np.abs(du), ap.p1 + tol) & within(np.abs(dv), ap.p2 + tol)
     if ap.shape == ELLIPSE:
         x, y = _local(ap, du, dv)
         a, b = ap.p1 + tol, ap.p2 + tol
-        return (x * x) / (a * a) + (y * y) / (b * b) <= 1.0
+        return within((x * x) / (a * a) + (y * y) / (b * b), 1.0)
     if ap.shape == D_SHAPE:
         x, _y = _local(ap, du, dv)
-        return (du * du + dv * dv <= squared_radius(ap.p1 + tol)) & (x <= ap.p2 + tol)
-    return _polygon_inside(ap, np.asarray(du, dtype=np.float64), np.asarray(dv, dtype=np.float64), tol)
+        return within(du * du + dv * dv, squared_radius(ap.p1 + tol)) & within(x, ap.p2 + tol)
+    return _polygon_inside(ap, np.asarray(du, dtype=np.float64), np.asarray(dv, dtype=np.float64), tol,
+                           hole_points=(u, v) if hole else None)
 
 
-def _polygon_inside(ap: ApertureG, du: Array, dv: Array, tol: float) -> NDArray[np.bool_]:
+def _polygon_inside(ap: ApertureG, du: Array, dv: Array, tol: float, *,
+                    hole_points: tuple[Array, Array] | None = None) -> NDArray[np.bool_]:
     """Even-odd membership of a simple polygon, the boundary within ``tol`` included."""
     xs, ys = _polygon_arrays(ap)
     inside = np.zeros(np.shape(du), dtype=bool)
     near = np.zeros(np.shape(du), dtype=bool)
+    hole = hole_points is not None
+    disputed = None
+    if hole and tol <= 0.0:
+        scale = max(abs(ap.offset_u), abs(ap.offset_v), float(np.max(np.abs(xs))), float(np.max(np.abs(ys))))
+        rounding = POLYGON_EDGE_ULPS * math.ulp(scale)
+        width = rounding * (2.0 * abs(tol) + rounding)
+        disputed = np.zeros_like(near)
     n = xs.size
     for i in range(n):
         x1, y1, x2, y2 = float(xs[i]), float(ys[i]), float(xs[(i + 1) % n]), float(ys[(i + 1) % n])
@@ -106,9 +145,21 @@ def _polygon_inside(ap: ApertureG, du: Array, dv: Array, tol: float) -> NDArray[
         if y2 != y1:
             crossing = x1 + (x2 - x1) * (dv - y1) / (y2 - y1)
             inside ^= straddles & (du < crossing)
-        near |= _segment_distance_sq(du, dv, x1, y1, x2, y2) <= tol * tol
+        distance_sq = _segment_distance_sq(du, dv, x1, y1, x2, y2)
+        near |= distance_sq < tol * tol if hole and tol > 0.0 else distance_sq <= tol * tol
+        if disputed is not None:
+            disputed |= np.abs(distance_sq - tol * tol) <= width
     # a positive tolerance takes in the boundary band, a negative one leaves it out
-    return inside | near if tol >= 0.0 else inside & ~near
+    result = inside | near if tol > 0.0 or (tol == 0.0 and not hole) else inside & ~near
+    if hole_points is not None and disputed is not None and np.any(disputed):
+        # At a tolerance-sized offset, subtracting the vertex from the
+        # intersection can move an exact rim hit into the opening.
+        u, v = np.broadcast_arrays(*hole_points)
+        contour = _contour(ap)
+        result = np.asarray(result)
+        for i in np.flatnonzero(disputed):
+            result.flat[i] = contour.interior((Decimal(str(u.flat[i])), Decimal(str(v.flat[i]))), Decimal(str(-tol)))
+    return result
 
 
 def _segment_distance_sq(px: Array, py: Array, x1: float, y1: float, x2: float, y2: float) -> Array:
@@ -130,7 +181,7 @@ def inside(ap: ApertureG, u: Array, v: Array, tol: float) -> NDArray[np.bool_]:
         return np.ones_like(u, dtype=bool)
     result = _outer_inside(ap, u, v, tol)
     for hole in ap.holes:
-        result = result & ~_outer_inside(hole, u, v, -tol)
+        result = result & ~_outer_inside(hole, u, v, -tol, hole=True)
     return result
 
 

@@ -1365,8 +1365,10 @@ def _contains(outline: CircularAperture | RectangularAperture, aperture: EngineA
         return o0 - OUTLINE_TOLERANCE_MM <= u0 and u1 <= o1 + OUTLINE_TOLERANCE_MM and p0 - OUTLINE_TOLERANCE_MM <= v0 and v1 <= p1 + OUTLINE_TOLERANCE_MM
     cu, cv = outline.center_offset_mm
     reach = outline.radius_mm + OUTLINE_TOLERANCE_MM
-    if isinstance(aperture, CircularAperture):  # (any other shape: its bounding box)
+    if isinstance(aperture, CircularAperture):
         return math.hypot(aperture.center_offset_mm[0] - cu, aperture.center_offset_mm[1] - cv) + aperture.radius_mm <= reach
+    if not isinstance(aperture, RectangularAperture):
+        return aperture_regions.contains_contour(lower_aperture(outline), lower_aperture(aperture), OUTLINE_TOLERANCE_MM)
     return all(math.hypot(u - cu, v - cv) <= reach for u in (u0, u1) for v in (v0, v1))
 
 
@@ -1571,6 +1573,17 @@ def _envelope(surface, coating: PublicCoatingV1 | None) -> SurfaceEnvelope:
                            valid_aoi_deg=coating.valid_aoi_deg if coating is not None else None)
 
 
+def _check_compiled_holes(face: PlaneSurface | SphereSurface | SagSurface, where: str) -> None:
+    """A fit at the exact decimal limit may be lost on conversion to the trace's binary64 coordinates."""
+    if isinstance(face, SphereSurface) or not face.holes:
+        return
+    problem = aperture_regions.hole_problem(lower_aperture(face.aperture), tuple(lower_aperture(h) for h in face.holes),
+                                             DEFAULT_NUMERICAL_CONFIG.aperture_edge_tol_mm)
+    if problem is not None:
+        raise _problem(LocalRunErrorCode.OPTICAL_MODEL_INVALID,
+                       f"surface {face.surface_id}: {problem} after conversion to Engine precision", where)
+
+
 def _surface_sequence(instance_id: str, identity: ElementIdentity, model: SurfaceSequenceModelV1, resolver: ModelResolver,
                       where: str) -> CompiledElement:
     surfaces: list[PlaneSurface | SphereSurface | SagSurface] = []
@@ -1580,6 +1593,8 @@ def _surface_sequence(instance_id: str, identity: ElementIdentity, model: Surfac
         coating = _coating(resolver, identity.name, surface, where)
         interaction = _interaction(surface, coating, before, after, identity.name, where, design_point=resolver.design_point)
         surfaces.append(_sequence_surface(model, index, surface, interaction, before, after, resolver.engine_material_id))
+        if surface.holes:
+            _check_compiled_holes(surfaces[-1], where)
         envelopes.append(_envelope(surface, coating))
     return CompiledElement(instance_id=instance_id, identity=identity, model=model, surfaces=tuple(surfaces),
                            materials=_materials(resolver, identity.name, model, where), envelopes=tuple(envelopes),
@@ -1595,6 +1610,8 @@ def _surface_set(instance_id: str, identity: ElementIdentity, model: SurfaceSetM
         interaction = _interaction(surface, coating, surface.medium_back, surface.medium_front, identity.name, where,
                                    design_point=resolver.design_point)
         surfaces.append(_posed_surface(surface, solid, interaction, resolver.engine_material_id))
+        if surface.holes:
+            _check_compiled_holes(surfaces[-1], where)
         envelopes.append(_envelope(surface, coating))
     return CompiledElement(instance_id=instance_id, identity=identity, model=model, surfaces=tuple(surfaces),
                            materials=_materials(resolver, identity.name, model, where), envelopes=tuple(envelopes), solid=solid,

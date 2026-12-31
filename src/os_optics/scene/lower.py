@@ -153,18 +153,9 @@ def _with_holes(ap: ApertureG, outline: ApertureG | None, margin: float, holes: 
     if not holes:
         return ap, outline
     lowered = tuple(_lower_aperture(hole) for hole in holes)
-    for i, hole in enumerate(lowered):
-        room = apertures.room(ap, hole.offset_u, hole.offset_v)
-        if room + cfg.aperture_edge_tol_mm < apertures.reach(hole):
-            raise EngineInputError(ErrorCode.DEGENERATE_SURFACE, f"hole {i} does not lie inside the clear aperture (it reaches "
-                                   f"{apertures.reach(hole):.6g} mm from its centre, {max(room, 0.0):.6g} mm of the aperture lie around it)",
-                                   location=loc)
-        for j in range(i):
-            other = lowered[j]
-            du, dv = hole.offset_u - other.offset_u, hole.offset_v - other.offset_v
-            if math.sqrt(du * du + dv * dv) < apertures.reach(hole) + apertures.reach(other):
-                raise EngineInputError(ErrorCode.DEGENERATE_SURFACE, f"holes {j} and {i} are not apart (their enclosing circles "
-                                       "about their centres overlap)", location=loc)
+    problem = apertures.hole_problem(ap, lowered, cfg.aperture_edge_tol_mm)
+    if problem is not None:
+        raise EngineInputError(ErrorCode.DEGENERATE_SURFACE, problem, location=loc)
     return replace(ap, holes=lowered), (None if outline is None else replace(outline, holes=lowered))
 
 
@@ -481,7 +472,9 @@ def _profile_edge(s: SurfaceG, profile: co.ProfileEdge, cfg: NumericalConfig) ->
             or edge.p1 > outer.p1 + tol or edge.p2 > outer.p2 + tol):
         raise EngineInputError(ErrorCode.DEGENERATE_SURFACE, "profile edge needs a matching centred mount containing it",
                                location=s.surface_id)
-    if edge.shape == "circle":
+    if s.aperture.shape not in ("circle", "rectangle"):
+        fits = apertures.contains_contour(edge, s.aperture, tol)
+    elif edge.shape == "circle":
         fits = apertures.rho_range(s.aperture)[1] <= edge.p1 + tol
     else:
         x0, x1, y0, y1 = apertures.bounds(s.aperture)
