@@ -79,6 +79,7 @@ from ..math.vectors import correctly_rounded_sum
 from ..optics.rays.tracer import (
     ProbeOutcome,
     UntracedBranch,
+    SINK_APERTURE_TRUNCATION,
     SINK_BELOW_POWER_FLOOR,
     SINK_INTERACTION_LIMIT,
     SINK_PATH_LIMIT,
@@ -100,7 +101,7 @@ from ..optics.rays.records import TurnedShare
 from ..scene.model import Scene
 from .resonance import ReturnGains
 from .stopped_light import stop_charges as stop_charges_of
-from .turned_light import Arrival, TurnedLight
+from .turned_light import Arrival, Crossing, TurnedLight
 
 #: Hazard kind of a crossing beside the active area whose Gaussian tail on it is not negligible.
 ACTIVE_AREA_TAIL = "ACTIVE_AREA_TAIL"
@@ -175,13 +176,15 @@ STOP_CHARGED = "_stop_charged:"
 #: Pump power (W) of turned shares that may convert. Already charged at the pump, also relevant when
 #: selecting the harmonic wavelength alone. No generated power is booked in the ledger.
 TURNED_PUMP = "_turned_pump"
+#: The monitor lies beyond all launches and all possible returns of unresolved aperture light.
+SINGLE_PASS = "_single_pass"
 #: The ``PlaneReach`` entries that are no hazard kind (and every key that starts with ``RETURN_CAUSE`` or ``STOP_CHARGED``).
-_NOT_KINDS = frozenset({TURNED_PUMP, ROOT_SUM, FAINT_ROOT, FAINT_POWER, FAINT_ONCE, IRRADIANCE_ROOT, WITHHELD_BY_WORK})
+_NOT_KINDS = frozenset({SINGLE_PASS, TURNED_PUMP, ROOT_SUM, FAINT_ROOT, FAINT_POWER, FAINT_ONCE, IRRADIANCE_ROOT, WITHHELD_BY_WORK})
 
 #: Probe power that leaves the model's knowledge: it may reach any plane.
 _PROBE_UNFOLLOWED = frozenset(UNKNOWN_FATE_SINKS) | {SINK_BELOW_POWER_FLOOR}
-#: Probe light at the interaction limit may be light stored in a cavity (a resonator): it is never left out as negligible.
-STORED_KINDS = frozenset({PROBE_INTERACTION_LIMIT})
+#: Even a faint share may circulate without a bound on its total crossings.
+STORED_KINDS = frozenset({PROBE_INTERACTION_LIMIT, TURNED_LIGHT_RETURNING})
 #: The trace keeps light whose path a budget stopped and power whose bulk loss is uncharacterized in the unknown-fate
 #: ledger at any power. The other unknown-fate sinks of a line are left out together when their sum is at or below the
 #: line's negligible level (``left_out_ledger_W``).
@@ -419,9 +422,15 @@ def _peak_root(rec: ArrivalRecord, limit_root: float | None, cfg: NumericalConfi
         return 0.0
     (checked,), _ = check_gaussian_aberration([rec], cfg)
     g = checked.gstate
-    if g.valid:
+    if g.valid and not g.truncated:
         return math.sqrt(2.0 * rec.power_W / (math.pi * g.radius("x") * g.radius("y")))
     return math.inf if limit_root is None else limit_root * math.sqrt(rec.power_W)
+
+
+def _share_kind(share: TurnedShare, planes: set[str]) -> str:
+    if share.bypass:
+        return SINK_APERTURE_TRUNCATION
+    return PAST_ACTIVE_AREA if share.surface_id in planes else TURNED_LIGHT
 
 
 def plane_reach(trace: TraceOutput, scene: Scene, library: MaterialLibrary, counted: Iterable[ArrivalRecord],
@@ -522,8 +531,14 @@ def plane_reach(trace: TraceOutput, scene: Scene, library: MaterialLibrary, coun
     turned: list[tuple[TurnedShare, UntracedBranch | None]] = [
         (share, None) for share in trace.turned_shares if (share.source_id, share.spectral_index) in relevant]
     turned.extend((share, branch) for branch, outcome in probes.results if not outcome.held for share in outcome.turned_shares)  # (a probe's: its own light)
-    if turned and observation_ids:
+    # A secondary probe can use the crossing bound for its own bypass. Only a
+    # repeated cut on a traced path calls for bounding the whole plane this way.
+    unresolved = trace.unresolved_repeated_cut or any(share.bypass for share in trace.turned_shares)
+    exits: set[str] = set()
+    if (turned or unresolved) and observation_ids:
         turned_light = turned_light or TurnedLight(scene, library, cfg)
+        if unresolved or any(share.bypass for share, _ in turned):
+            exits = turned_light.exit_planes()
     else:
         turned_light = None
     stopping = {s.interaction.observation_id for s in scene.surfaces if s.interaction.kind == "observe" and s.interaction.absorbing}
@@ -540,12 +555,19 @@ def plane_reach(trace: TraceOutput, scene: Scene, library: MaterialLibrary, coun
     for share, branch in turned if turned_light is not None else ():  # what surfaces beside the chief rays turn out of the traced beams
         line = (share.source_id, share.spectral_index)
         negligible = cfg.negligible_power_fraction * inputs[line]
-        if share.power_W <= negligible:
+        if share.power_W <= negligible and not share.bypass:
             continue
-        kind = branch.kind if branch is not None else PAST_ACTIVE_AREA if share.surface_id in past else TURNED_LIGHT
+        kind = branch.kind if branch is not None else _share_kind(share, past)
         whole = frozenset(oid for oid, power in direct.get((share.path_id, line, share.surface_id), {}).items()
                           if kind == PAST_ACTIVE_AREA and power >= share.beam_power_W)
-        reached = turned_light.crossings(share, negligible / share.power_W, whole)  # type: ignore[union-attr]
+        assert turned_light is not None
+        if share.bypass:
+            # Even a closed internal path cannot send a watt twice across an exit.
+            # Power alone gives no bound on the sum of coherent field amplitudes.
+            reached = {} if exits.issuperset(observation_ids) else turned_light.crossings(share, 0.0)
+            reached.update(dict.fromkeys(exits, Crossing(1.0, math.inf, False)))
+        else:
+            reached = turned_light.crossings(share, negligible / share.power_W, whole)
         if any(crossing.may_convert for crossing in reached.values()):
             turned_pump[line] = turned_pump.get(line, 0.0) + share.power_W
         for oid, crossing in reached.items():
@@ -558,7 +580,7 @@ def plane_reach(trace: TraceOutput, scene: Scene, library: MaterialLibrary, coun
             partial.setdefault(key, []).append(root * root)
             end = (oid, share.path_id, line)
             received = ends.get(end) if branch is None else None
-            if received is not None:
+            if received is not None and not share.bypass:
                 # (an absorbing plane the beam itself ends on: with that light, at most the beam's power where the surface met it)
                 spare = max(share.beam_power_W - received - brought.get(end, 0.0), 0.0)
                 if power > spare:
@@ -639,6 +661,9 @@ def plane_reach(trace: TraceOutput, scene: Scene, library: MaterialLibrary, coun
                                   **{RETURN_CAUSE + cause: 1.0 for cause in causes}}
         for line, pump in turned_pump.items():
             per_line.setdefault(line, {})[TURNED_PUMP] = pump
+        if unresolved and oid in exits:
+            for line in inputs:
+                per_line.setdefault(line, {})[SINGLE_PASS] = 1.0
         if per_line:
             reach[oid] = per_line
     # (the light a budget stopped, charged only to the planes it may reach: validation/stopped_light.py)
@@ -657,6 +682,11 @@ def partial_surfaces(trace: TraceOutput) -> dict[str, tuple[str | None, ...]]:
         if part.ends_at not in seen:
             seen.append(part.ends_at)
     return {oid: tuple(surfaces) for oid, surfaces in found.items()}
+
+
+def single_pass(reach: PlaneReach | None, observation_id: str | None) -> bool:
+    """Whether even unresolved aperture light crosses this plane at most once."""
+    return bool(reach and observation_id is not None and any(SINGLE_PASS in row for row in reach.get(observation_id, {}).values()))
 
 
 def hazards(reach: PlaneReach | None, observation_id: str | None, lines: Iterable[LineKey]) -> dict[str, float]:
@@ -757,18 +787,18 @@ class TurnedArrival:
 
 
 def turned_arrivals(trace: TraceOutput, probes: Probes, turned_light: TurnedLight, cfg: NumericalConfig) -> tuple[TurnedArrival, ...]:
-    """The rated surfaces the turned light of the traced beams and of the probes may reach. Shares at or below their line's
-    negligible level are left out, as at the planes. A deeper pass adds none: its further branches lie below that level."""
+    """The rated surfaces the turned light of the traced beams and of the probes may reach. Keep even faint bypass bounds
+    because the clipped profile supplies no peak irradiance estimate."""
     inputs = {(i.source_id, i.spectral_index): i.power_W for i in trace.inputs}
     past = {s.surface_id for s in turned_light.scene.surfaces if s.interaction.kind == "observe"}
-    shares = [(PAST_ACTIVE_AREA if share.surface_id in past else TURNED_LIGHT, share) for share in trace.turned_shares]
+    shares = [(_share_kind(share, past), share) for share in trace.turned_shares]
     shares.extend((branch.kind, share) for branch, outcome in probes.results if not outcome.held for share in outcome.turned_shares)
     out: list[TurnedArrival] = []
     for kind, share in shares:
         negligible = cfg.negligible_power_fraction * inputs.get((share.source_id, share.spectral_index), 0.0)
-        if share.power_W > negligible:
+        if share.bypass or share.power_W > negligible:
             out.extend(TurnedArrival(surface_id, kind, share, arrival)
-                       for surface_id, arrival in turned_light.arrivals(share, negligible / share.power_W).items())
+                       for surface_id, arrival in turned_light.arrivals(share, 0.0 if share.bypass else negligible / share.power_W).items())
     return tuple(out)
 
 

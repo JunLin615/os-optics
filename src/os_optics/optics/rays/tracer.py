@@ -420,7 +420,7 @@ class Tracer:
             paths=self.paths, accounting=self.power, interior=interior, straight=self.straight,
         )
         self.clipping = ApertureClipping(
-            scene=self.scene, cfg=self.cfg, bounding=self.bounding, quad_rule=self.quad_rule,
+            scene=self.scene, out=self.out, cfg=self.cfg, bounding=self.bounding, quad_rule=self.quad_rule,
             paths=self.paths, accounting=self.power, axicon_ids=axicon_ids, interior=interior,
             tessellated_ids=tessellated_ids, keep_faint=self.keep_faint, pupil_cells=self.pupil_cells,
             straight=self.straight, light_beside=self.light_beside,
