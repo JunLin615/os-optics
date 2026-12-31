@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+import time
+from types import SimpleNamespace
 
 import pytest
 
@@ -10,6 +12,7 @@ from catalog_service_stub import CatalogServiceState
 from catalog_store_helpers import FIXTURE_CATALOG
 from test_composition_support import MOUNT, inputs as inputs, package as package, request, sha
 from test_mechanical_store_sync import _cli
+from test_plan_lens_seat import packed
 from os_optics.assembly_plan.component_trials import encode
 from os_optics.assembly_plan.composition import CompositionPlanner
 from os_optics.catalog import CatalogError, remote, service
@@ -106,16 +109,17 @@ def test_catalog_sync_loads_the_additional_choice_once_and_can_replay_offline(pu
 
 
 @pytest.mark.parametrize("withdraw", ["old-service", "not-offered"])
-def test_withdrawal_clears_the_active_link_but_leaves_immutable_bytes_and_base(publication, withdraw):
+def test_withdrawal_preserves_local_inputs_for_the_same_pair(publication, withdraw):
     p = publication
     p.install()
     p.manifest.pop("assembly_catalog")
     if withdraw == "not-offered":
         p.service.mechanical_status = 404
     else:
-        assert not service.check_mechanical()["up_to_date"]
+        assert service.check_mechanical()["up_to_date"]
     assert p.install()["outcome"] == "NOT_OFFERED"
-    assert load_assembly_catalog(p.mechanical) is None and p.store.active_version() == p.version
+    assert load_assembly_catalog(p.mechanical) == (p.data, sha(p.data))
+    assert p.store.active_version() == p.version
     p.publish(p.data)
     p.service.mechanical_status = 200
     assert p.install()["outcome"] == "ALREADY_STORED"
@@ -154,6 +158,7 @@ def test_invalid_manifest_never_requests_an_extension(publication, damage):
 def test_invalid_new_input_never_activates_even_with_fresh_outer_digest(publication, damage):
     p = publication
     p.install()
+    previous = p.data
     doc = json.loads(p.data)
     (sub,) = doc["libraries"].values()
     if damage == "outer":
@@ -177,7 +182,7 @@ def test_invalid_new_input_never_activates_even_with_fresh_outer_digest(publicat
     code, report = _cli("catalog", "sync")
     assert code == 1 and report["mechanical"]["error"]["code"] == "CATALOG_INTEGRITY_FAILED"
     assert report["mechanical"]["assembly_catalog"]["outcome"] == "FAILED"
-    assert load_assembly_catalog(p.mechanical) is None
+    assert load_assembly_catalog(p.mechanical) == (previous, sha(previous))
     assert p.store.active_version() == p.version
 
 
@@ -204,6 +209,46 @@ def test_same_mechanical_release_can_replace_only_the_assembly_inputs(publicatio
     assert len(p.downloads) == 2
     assert load_assembly_catalog(p.mechanical) == (p.data, sha(p.data))
     assert service.check_mechanical()["up_to_date"]
+
+
+def test_automatic_assembly_refresh_keeps_last_good_inputs_after_withdrawal(publication, monkeypatch, capsys):
+    p = publication
+    indexes = []
+
+    def missing(url, **kwargs):
+        assert url.endswith(f"/{p.version}.json?schema_version=2.0")
+        indexes.append(url)
+        return 404, {}, b""
+
+    monkeypatch.setattr(remote, "fetch_display", missing)
+    now = time.time()
+    monkeypatch.setattr(service, "time", SimpleNamespace(time=lambda: now))
+    monkeypatch.setenv("OPENSCI_CATALOG_CHECK_INTERVAL", "60")
+    listing = ("assembly", "plan", "compose", "list", "--sku", MOUNT)
+    code, result = _cli(*listing)
+    assert code == 0 and "seated" in result["recipes"]
+    assert load_assembly_catalog(p.mechanical) == (p.data, sha(p.data))
+    assert len(indexes) == 1
+    fresh = p.data + b"\n"
+    p.publish(fresh)
+    now += 61
+    assert _cli(*listing)[0] == 0
+    assert load_assembly_catalog(p.mechanical) == (fresh, sha(fresh))
+    assert len(indexes) == 2  # new assembly digest bypasses the display clock for this mechanical version
+    capsys.readouterr()
+    p.publish(fresh + b" ")
+    p.data = fresh + b"x"  # same length, wrong digest
+    now += 61
+    assert _cli(*listing)[0] == 0
+    assert "CATALOG_INTEGRITY_FAILED" in capsys.readouterr().err
+    assert load_assembly_catalog(p.mechanical) == (fresh, sha(fresh))
+    assert len(indexes) == 2
+    p.manifest.pop("assembly_catalog")
+    now += 61
+    assert _cli(*listing)[0] == 0
+    assert load_assembly_catalog(p.mechanical) == (fresh, sha(fresh))
+    assert p.store.active_version() == p.version
+    assert len(indexes) == 2
 
 
 def test_switching_optics_leaves_only_the_original_explicit_pair_usable(publication):
@@ -236,3 +281,43 @@ def test_assembly_download_never_follows_redirects(publication):
     getter = remote._opener(MANIFEST + "/assembly/" + p.entry["sha256"] + ".json")
     redirect, = [handler for handler in getter.handlers if isinstance(handler, remote._NoDisplayRedirect)]
     assert redirect.redirect_request(None, None, 302, None, None, "https://elsewhere.invalid/") is None
+
+
+@pytest.mark.parametrize("status", [401, 403, 404, 410])
+@pytest.mark.parametrize("automatic", [True, False])
+@pytest.mark.parametrize("target", ["manifest", "assembly"])
+def test_refused_update_keeps_verified_assembly(publication, monkeypatch, status, automatic, target):
+    p = publication
+    p.install()
+    previous = p.data
+    p.publish(previous + b" ")
+    denied = MANIFEST if target == "manifest" else MANIFEST + "/assembly/" + p.entry["sha256"] + ".json"
+
+    def get(url, *args):
+        if url == denied:
+            return status, {}, b""
+        return p.get(url, *args)
+
+    monkeypatch.setattr(remote, "_get", get)
+    result = service.sync_mechanical(automatic=automatic)
+    assert result["outcome"] in {"NOT_OFFERED", "UNAVAILABLE", "FAILED"}
+    assert load_assembly_catalog(p.mechanical) == (previous, sha(previous))
+    assert service.verify_mechanical()["ok"]
+
+
+def test_release_change_preserves_exact_local_assembly_pair(publication):
+    p = publication
+    p.install()
+    other = packed(dict(json.loads(p.mechanical), mechanical_version="m8.abcdef123456"))
+    service.import_mechanical(other)
+    assert load_assembly_catalog(other) is None
+    assert load_assembly_catalog(p.mechanical, OPTICAL) == (p.data, sha(p.data))
+    assert load_assembly_catalog(p.mechanical, OPTICAL + b" ") is None
+    assert "assembly_catalog" not in service.mechanical_status()
+    service.import_mechanical(p.mechanical)
+    assert load_assembly_catalog(p.mechanical) == (p.data, sha(p.data))
+    assert service.verify_mechanical()["ok"]
+    (p.store.root / "assembly" / (sha(p.data) + ".json")).write_bytes(b"damaged")
+    assert not service.verify_mechanical()["ok"]
+    with pytest.raises(CatalogError, match="CATALOG_INTEGRITY_FAILED"):
+        load_assembly_catalog(p.mechanical, OPTICAL)

@@ -9,7 +9,7 @@ OS Optics simulates optical designs locally: PyPI `os-optics`, command `os-optic
 ```bash
 python -m pip install os-optics
 os-optics doctor
-os-optics catalog sync
+os-optics catalog mechanical list
 ```
 
 Python 3.11+.
@@ -55,7 +55,8 @@ os-optics assembly plan bom plan --purchase --out bom.json
 os-optics order quote bom.json
 ```
 
-Run `os-optics catalog sync` and inspect `mechanical.outcome` and `mechanical.schema_version`.
+Catalog lookups check for updates on first use and when due. To force a refresh, run
+`os-optics catalog sync` and inspect `mechanical.outcome` and `mechanical.schema_version`.
 For schema `1.3`, derive uses the catalog's embedded geometry automatically. Only `solid`
 parts qualify for ordinary static support selection. Record the returned `collision_sha256`
 and keep that mechanical version for rechecks. If the task requires collision checking, verify
@@ -67,7 +68,7 @@ Check the overall status after every edit. A passing preview alone can miss a cl
 in a detailed support. Use `--require-check` on edits to refuse new errors or unknown results.
 See [static collision checks](docs/en/assembly-plan.md#static-collision-checks) for scope and recovery.
 
-After `os-optics catalog sync`, browse `os-optics catalog mechanical list` and inspect a part with
+Browse `os-optics catalog mechanical list` and inspect a part with
 `os-optics catalog mechanical show SKU`. An `assembly` entry offers optional preview paths. Discover
 their conditions with `os-optics assembly plan compose list --sku SKU`. The ordinary support solver
 uses the mechanical release alone. An empty mount says nothing about the fit of a given optic.
@@ -184,14 +185,16 @@ command; `order quote` gives `{shell: text}` for its one command. Details:
 
 ### Inspect mechanical appearance
 
-Use `os-optics view --part SKU --fetch-display` for the reference pose of one synchronized part.
-For an actual placement use `os-optics view PLAN --fetch-display` or add `--composition SNAPSHOT`
+Use `os-optics view --part SKU` for the reference pose of one synchronized part.
+For an actual placement use `os-optics view PLAN` or add `--composition SNAPSHOT`
 to replay a saved composition. Omit PLAN for a standalone composition. Select **Realistic** for
 component finishes and **Save PNG** for the current view. Check the reported sources and fallbacks.
-If the display index and the assembly catalog differ, run `os-optics catalog sync`. Parts added
+The Viewer downloads missing authorized GLBs on demand. Set `OPENSCI_CATALOG_CHECK_INTERVAL=0`
+for offline use. Use `--fetch-display` to revalidate immediately. Parts added
 by the assembly catalog use simplified geometry until the display index matches that exact document.
 Parametric models and estimated finishes are for preview only. Use the assembly checks for fit.
-Offline HTML requires separate export rights.
+A service refusal leaves verified local customer models usable. An old index cannot authorize
+new downloads after a refusal. Offline HTML requires separate export rights.
 
 ## Tools, cases and skills
 

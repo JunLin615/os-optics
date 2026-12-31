@@ -15,7 +15,7 @@
 ## 推导方案
 
 ```bash
-os-optics catalog sync                  # 或：os-optics catalog import FILE（光学与机械目录版本）
+os-optics catalog mechanical list       # 或：os-optics catalog import FILE（光学与机械目录版本）
 os-optics project example --kind focus > project.json
 os-optics assembly plan derive project.json --out plan
 ```
@@ -100,7 +100,6 @@ os-optics assembly plan derive project.json --configuration config-1 --run RUN_D
 同步并启用 `1.3` 版 OpenSci 机械目录后，求解器自动使用目录内的碰撞几何。
 
 ```bash
-os-optics catalog sync
 os-optics assembly plan derive project.json --out plan
 os-optics assembly plan check plan --json
 ```
@@ -259,14 +258,14 @@ os-optics assembly plan draw plan --out drawing             # 你的设计的装
 
 ### 可选显示几何
 
-正式查看和内部试用都请求 V2 展示索引。对组合目录新增的料号，Viewer 还会核对展示索引中的组合目录 SHA-256，离线查看时同样校验。摘要缺失或过期时，该件保留简模，不请求其模型。原机械目录的零件仍可正常加载。运行 `os-optics catalog sync` 可刷新目录。
+正式查看和内部试用都请求 V2 展示索引。对组合目录新增的料号，Viewer 还会核对展示索引中的组合目录 SHA-256，离线查看时同样校验。本地和服务端都没有匹配索引时，该件保留简模，不请求其模型。原机械目录的零件仍可正常加载。运行 `os-optics catalog sync` 可刷新目录。
 
-先用 `os-optics catalog mechanical list` 找到料号。运行 `os-optics view --part SKU --fetch-display` 可单独查看该件的参考位姿，普通件和同步的组合件共用这个入口。此时没有安装或配合结论。多刚体模型缺少任意必需刚体时，整件回退到目录简模。只有碰撞边界时，页面注明仅显示包围盒。写实模式按料号分别统计 CAD 模型和参数化预览，点选零件可查看来源和保真度。
+先用 `os-optics catalog mechanical list` 找到料号。运行 `os-optics view --part SKU` 可单独查看该件的参考位姿，普通件和同步的组合件共用这个入口。此时没有安装或配合结论。多刚体模型缺少任意必需刚体时，整件回退到目录简模。只有碰撞边界时，页面注明仅显示包围盒。写实模式按料号分别统计 CAD 模型和参数化预览，点选零件可查看来源和保真度。
 
 ```bash
 os-optics view preview.zip
-os-optics view plan --fetch-display
-os-optics view plan --composition support.json --fetch-display
+os-optics view plan
+os-optics view plan --composition support.json
 os-optics view stage-plan --mechanical mechanical.json --catalog optical.json --fetch-display
 os-optics view plan --fetch-display --write-html assembly.html
 ```
@@ -277,9 +276,11 @@ os-optics view plan --fetch-display --write-html assembly.html
 
 内部试验可用 `OPENSCI_CAD_APPEARANCE` 指定本机外观映射文件。仅在原件与网格摘要匹配时应用。缺少有效映射时，直接加载的 CAD 使用中性外观。默认导出不包含私有分段映射。
 
-装配预览包使用包内网格离线打开。Viewer 打开已校验的方案目录时，默认离线读取符合权限且与 OpenSci 机械版本及文档 SHA-256 精确匹配的缓存。传入 `--fetch-display` 后，Python 客户端可向配置的目录服务按需获取绑定的索引和资产。位移台方案还须显式传入本地 `--mechanical` 文件。
+装配预览包使用包内网格离线打开。普通查看时，Python 客户端会在到期时检查绑定的索引，按需下载已获授权且本地缺失的 GLB，并核对 OpenSci 机械版本和文档 SHA-256。设置 `OPENSCI_CATALOG_CHECK_INTERVAL=0` 可仅使用缓存，传入 `--fetch-display` 可立即重新校验。位移台方案还须显式传入本地 `--mechanical` 文件。
 
-普通查看使用客户缓存权限。只有符合缓存许可及服务缓存策略的 GLB 才可写盘。磁盘缓存按服务来源、用途、机械版本和文档摘要隔离。`--write-html` 会将网格嵌入 HTML，因此使用导出权限。获授权的内部试验需要 `OPENSCI_DISPLAY_TRIAL_TOKEN`、`--fetch-display` 和配置的回环服务。试验索引用于交互查看或 `--snapshot` 截图，客户端将试验索引、资产字节和 CAD 网格留在内存中。GLB 单文件上限为 32 MiB，内部试验的目录 CAD 单文件上限为 256 MiB，支持由可选 worker 读取的 STEP 或 IGS。
+索引移除零件或服务拒绝请求后，Viewer 仍可显示本机已保存、与该料号及目录绑定匹配的完整模型。重开方案时会重新校验文件。存在通过校验的新模型时优先使用新模型。收到 `no-store` 响应时，新数据不写盘，已保存的文件不受影响。
+
+普通查看使用客户缓存权限。只有符合缓存许可及服务缓存策略的 GLB 才可写盘。磁盘缓存按服务来源、用途、机械版本和文档摘要隔离。`--write-html` 会将网格嵌入 HTML，因此使用导出权限。此前按导出权限保存在本机的模型，在目录绑定一致时仍可用于导出。仅获准查看的模型不能用于导出。获授权的内部试验需要 `OPENSCI_DISPLAY_TRIAL_TOKEN`、`--fetch-display` 和配置的回环服务。试验索引用于交互查看或 `--snapshot` 截图，客户端将试验索引、资产字节和 CAD 网格留在内存中。GLB 单文件上限为 32 MiB，内部试验的目录 CAD 单文件上限为 256 MiB，支持由可选 worker 读取的 STEP 或 IGS。
 
 位移台需要覆盖完整的有序体链，即 `base` 加机械目录中的各轴键。Viewer 优先尝试获准且分组匹配的内部试验 CAD，再尝试同一 LOD、同一保真级别的整套 GLB。两种方式都无法通过授权、完整性或几何校验时，整台回退为原生简模并报告原因。各体网格共用台件参考系。Viewer 先应用保存的底座位姿，再对各体施加一次累计世界坐标偏移，其中已包含父层位移和底座转角的影响。虚拟载荷板和观察标记直接使用已解算的位置。场景注记和点选详情将随动标为预览估计。保持架、弹簧和测微头沿指定刚体移动，独立运动及变形未经实测。
 
@@ -361,7 +362,7 @@ os-optics assembly plan laser-clamp --mechanical mechanical.json --project proje
 
 ## 已复核的组件试装
 
-可以单独摆放专用镜架、换螺柱核算镜座，或试装光阑、激光夹和套筒。先运行 `os-optics catalog sync`。
+可以单独摆放专用镜架、换螺柱核算镜座，或试装光阑、激光夹和套筒。
 服务提供匹配的构型时，下面的命令会读取已校验的本地缓存。查看 `os-optics catalog mechanical show SKU`
 返回的 `assembly.component`，部分零件仅支持组合试装。独立复核时，可用 `--library FILE --library-sha256 DIGEST`
 或同时设置 `OS_OPTICS_COMPONENT_LIBRARY` 和 `OS_OPTICS_COMPONENT_SHA256`，并使用复核时的两份目录。
@@ -440,7 +441,7 @@ os-optics assembly plan component reopen trial.json
 ## 在同一块板上组合试装
 
 需要让专用组件与普通支撑共用板孔和空间时，使用 `os-optics assembly plan compose`。组合试装有独立的修订历史，
-原计划只读。完成 `os-optics catalog sync` 后，用 `list` 查询当前光学、机械目录提供的构型。
+原计划只读。用 `list` 查询当前光学、机械目录提供的构型。
 独立复核时可加 `--library FILE --library-sha256 DIGEST` 并使用对应的两份目录。各组件和接口库独立校验。
 
 ```bash
@@ -481,7 +482,7 @@ os-optics assembly plan compose reopen bound.json --plan PLAN
 新组合快照采用 1.1。重开 1.0 时沿用原搜索顺序和碰撞规则，编辑时保留历史修订。需要跨组合版本
 只读复核时，管理员可将 `OPENSCI_ASSEMBLY_ARCHIVE` 设为可信清单的绝对路径。文件为原始
 `assembly_catalog` 描述符组成的 JSON 数组，须同时保留与摘要匹配的缓存。只有 `compose reopen`
-和 `view --composition` 可按原摘要选择归档。当前光学与机械发布必须匹配。归档预览使用简模。
+和 `view --composition` 可按原摘要选择归档。光学与机械文件必须匹配。即使传入 `--fetch-display`，归档预览也保持离线，可使用本机匹配的客户模型。归档 HTML 使用简模。
 新求解使用当前组合目录。
 
 ```json
@@ -653,7 +654,7 @@ os-optics view NEW/plan --composition NEW/composition.json --fetch-display
 
 ## 手动位移台试摆
 
-执行 `os-optics catalog sync` 后，`translation-stage`、`iris`、`laser-clamp` 和 `tube` 可直接使用当前唯一的机械目录。配置了多个来源时，用 `--mechanical FILE` 指定其中一份。`tube` 还可按 Project 或当前版本查找光学目录。重开快照时需要同一份目录。
+`translation-stage`、`iris`、`laser-clamp` 和 `tube` 可直接使用当前唯一的机械目录。配置了多个来源时，用 `--mechanical FILE` 指定其中一份。`tube` 还可按 Project 或当前版本查找光学目录。重开快照时需要同一份目录。
 
 让规划器自动选择台型和四个板孔时，将 `BOARD_SKU` 替换为目录里的面包板料号，将请求保存为 `select.json`。
 

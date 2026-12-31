@@ -296,7 +296,7 @@ def _display_headers(headers: Any) -> dict[str, str]:
 
 
 def fetch_display(url: str, *, accept: str, limit: int, etag: str | None = None,
-                  trial_token: str | None = None) -> tuple[int, dict[str, str], bytes]:
+                  trial_token: str | None = None, timeout: float = DISPLAY_TIMEOUT_SECONDS) -> tuple[int, dict[str, str], bytes]:
     """One bounded request. Error bodies, URLs and HTTP exception details stay out of diagnostics."""
 
     loopback = is_loopback_url(url)
@@ -311,9 +311,9 @@ def fetch_display(url: str, *, accept: str, limit: int, etag: str | None = None,
     if loopback:
         handlers.append(urllib.request.ProxyHandler({}))
     request = urllib.request.Request(url, method="GET", headers=headers)
-    deadline = time.monotonic() + DISPLAY_TIMEOUT_SECONDS
+    deadline = time.monotonic() + timeout
     try:
-        with urllib.request.build_opener(*handlers).open(request, timeout=DISPLAY_TIMEOUT_SECONDS) as response:
+        with urllib.request.build_opener(*handlers).open(request, timeout=timeout) as response:
             received = _display_headers(response.headers)
             if received.get("content-encoding", "identity").lower() != "identity":
                 raise ValueError("unsupported display response encoding")

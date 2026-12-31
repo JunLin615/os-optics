@@ -1,5 +1,7 @@
 """Read-only replay of explicitly archived assemblies under the same published optical/mechanical pair."""
 
+import json
+
 import pytest
 
 from test_assembly_catalog_cli import ok
@@ -7,7 +9,9 @@ from test_assembly_catalog_sync import publication as publication
 from test_component_micro import inputs as inputs
 from test_composition_support import package as package, request
 from test_plan_cli import run
+from test_viewer_display_geometry import Assets, _entry, _glb
 
+from os_optics._vendor.shared_contracts.assembly_preview import AppearanceV1
 from os_optics.assembly_plan.component_trials import encode
 from os_optics.catalog import display_geometry, remote
 from os_optics.cli_composition import optical_bytes, planner_for
@@ -41,11 +45,14 @@ def test_historical_reopen_and_view_are_offline_and_only_for_replay(archive, pub
 
     monkeypatch.setattr(remote, "_get", forbidden)
     monkeypatch.setattr(display_geometry, "open_display_catalog", forbidden)
+    monkeypatch.delenv("OPENSCI_CATALOG_CHECK_INTERVAL", raising=False)
+    monkeypatch.setattr(remote, "fetch_display", forbidden)
     assert ok(*COMPOSE, "reopen", path) == saved
     html = tmp_path / "archived.html"
     code, _, err = run("view", "--composition", str(path), "--fetch-display", "--write-html", str(html), mechanical=())
     assert code == 0 and html.stat().st_size > 0 and "archived" in err.lower()
     assert (path.read_bytes(), publication.store.state()) == before
+    monkeypatch.setenv("OPENSCI_CATALOG_CHECK_INTERVAL", "0")
     # No implicit reuse of the archive when making new decisions.
     assert ok(*COMPOSE, "solve", "--request", req)["bindings"]["library_sha256"] == publication.entry["sha256"]
     assert run(*COMPOSE, "edit", str(path), "--expected-base", saved["digest"], "--request", str(req), mechanical=())[0]
@@ -55,12 +62,11 @@ def test_historical_reopen_and_view_are_offline_and_only_for_replay(archive, pub
                mechanical=())[0]
 
 
-def test_archival_permission_does_not_survive_withdrawal(archive, publication):
-    path, _, _, _, _ = archive
+def test_approved_archive_remains_usable_after_withdrawal(archive, publication):
+    path, saved, _, _, _ = archive
     publication.manifest.pop("assembly_catalog")
     assert publication.install()["outcome"] == "NOT_OFFERED"
-    code, msg, _ = run(*COMPOSE, "reopen", str(path), mechanical=())
-    assert code and msg["error"]["code"] == "ASSEMBLY_CATALOG_NOT_AVAILABLE"
+    assert ok(*COMPOSE, "reopen", path) == saved
 
 
 def test_archived_legacy_replay_and_explicit_reviewed_file_are_independent(archive, publication, monkeypatch):
@@ -113,3 +119,34 @@ def test_replay_refuses_untrusted_and_stale_archives(archive, publication, monke
     current = ok(*COMPOSE, "solve", "--request", req)
     path.write_bytes(encode(current))
     assert ok(*COMPOSE, "reopen", path) == current
+
+
+def test_archive_view_reads_delivered_geometry_offline(archive, publication, tmp_path, monkeypatch):
+    path, saved, _, old, _ = archive
+    sku = next(row["sku"] for row in saved["design_bom"]["parts"] if row["id"] == "focus.holder")
+    ref, data = _glb(sku, AppearanceV1(base_color_rgb=(.3, .2, .1), finish="METAL"))
+    binding = publication.version, old["mechanical_sha256"]
+    index = Assets(binding, [_entry(sku, ref)], {}, assembly_sha256=old["sha256"]).catalog
+
+    def serve(url, **kwargs):
+        if url.endswith(".glb"):
+            return 200, {"content-type": "model/gltf-binary"}, data
+        return 200, {"content-type": "application/json"}, index.model_dump_json(by_alias=True).encode()
+
+    monkeypatch.setattr(remote, "fetch_display", serve)
+    online = display_geometry.open_display_catalog(mechanical_version=binding[0], mechanical_sha256=binding[1], fetch=True)
+    online.read(online.catalog.parts[0].bodies[0].assets[0])
+    index = Assets(binding, [], {}, assembly_sha256=publication.entry["sha256"]).catalog
+    publication.install()
+
+    def forbidden(*args, **kwargs):
+        pytest.fail("offline composition replay attempted a download")
+
+    monkeypatch.setattr(remote, "_get", forbidden)
+    monkeypatch.setattr(remote, "fetch_display", forbidden)
+    monkeypatch.delenv("OPENSCI_CATALOG_CHECK_INTERVAL", raising=False)
+    out = tmp_path / "archived"
+    ok("view", "--composition", path, "--fetch-display", "--snapshot", out, "--views", "top", "--size", "380x300")
+    summary = json.loads((out / "scene_summary.json").read_bytes())
+    assert any(part.get("display_sha256") == ref["sha256"]
+               for parts in summary["parts_by_class"].values() for part in parts)

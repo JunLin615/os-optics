@@ -23,7 +23,7 @@ from os_optics.cli import main as cli_main
 from os_optics.deployment import default_service_origin
 from os_optics.local import LocalRunError, load_public_catalog, run_optical_project
 
-from catalog_service_stub import CatalogServiceStub
+from catalog_service_stub import MECHANICAL_MANIFEST, CatalogServiceStub
 from catalog_store_helpers import FIXTURE_CATALOG
 from local_helpers import TEST_CATALOG_VERSION
 
@@ -81,11 +81,11 @@ def test_first_use_syncs_once_and_later_uses_are_offline_within_the_interval(onl
     notice = captured.err
     assert notice.startswith(f"os-optics: downloaded public optical catalog {TEST_CATALOG_VERSION} (")
     assert f" MB) from {stub.url} into {online.root}" in notice and "active release now" in notice
-    assert stub.state.paths() == ["/api/v1/catalog", f"/api/v1/catalog/releases/{TEST_CATALOG_VERSION}"]
+    assert stub.state.paths() == ["/api/v1/catalog", f"/api/v1/catalog/releases/{TEST_CATALOG_VERSION}", MECHANICAL_MANIFEST]
     assert (online.root / "releases" / f"{TEST_CATALOG_VERSION}.json").read_bytes() == FIXTURE_BYTES
     for _ in range(3):
         assert load_public_catalog() is catalog
-    assert len(stub.state.requests) == 2  # throttled: no request within the interval
+    assert len(stub.state.requests) == 3  # throttled: no request within the interval
     assert capsys.readouterr().err == ""  # nothing downloaded, nothing announced
     status = catalog_api.status().as_dict()
     assert status["active"]["catalog_version"] == TEST_CATALOG_VERSION and status["active"]["source"] == "sync"
@@ -103,11 +103,11 @@ def test_a_due_check_is_conditional_and_downloads_only_a_new_release(online, stu
     _age_last_check(online)
     load_public_catalog()
     assert stub.state.requests[-1]["path"] == "/api/v1/catalog" and stub.state.requests[-1]["if_none_match"]
-    assert len(stub.state.requests) == 3  # 304: nothing downloaded
+    assert len(stub.state.requests) == 4  # optical 304, independent mechanical interval still fresh
     stub.state.publish(NEXT_BYTES, published_at="2026-10-02T00:00:00Z")
     _age_last_check(online)
     assert load_public_catalog().catalog_version == NEXT_VERSION
-    assert stub.state.paths()[-2:] == ["/api/v1/catalog", f"/api/v1/catalog/releases/{NEXT_VERSION}"]
+    assert stub.state.paths()[-3:] == ["/api/v1/catalog", f"/api/v1/catalog/releases/{NEXT_VERSION}", MECHANICAL_MANIFEST]
     assert sorted(online.read_state().releases) == [TEST_CATALOG_VERSION, NEXT_VERSION]
 
 

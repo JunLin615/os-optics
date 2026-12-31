@@ -15,7 +15,8 @@ release and local design keeps working offline.
 * Automatic: the first local use with an empty store synchronizes once; afterwards a catalog-consuming entry point
   checks the service at most every ``OPENSCI_CATALOG_CHECK_INTERVAL`` seconds (default 3600, ``0`` = never
   automatically) with a conditional request, and downloads only a release it does not hold (one line on stderr says
-  so). Offline, the stored release stays in use.
+  so). The mechanical manifest (including optional assembly inputs) and display index refresh independently on
+  the same schedule, even if optics are unchanged. Offline, verified copies remain in use.
 * Reproducibility: a Project's components pin a ``catalog_version``; running that Project uses exactly that release
   (fetched once when missing; into an empty store it becomes the active release, an active release is never changed).
   ``os_optics.local.update_project_catalog`` moves a Project to the active release.

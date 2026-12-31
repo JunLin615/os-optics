@@ -13,7 +13,8 @@ def _inventory(args, saved=None):
     library = args.library or os.environ.get("OS_OPTICS_COMPONENT_LIBRARY")
     pin = args.library_sha256 or os.environ.get("OS_OPTICS_COMPONENT_SHA256")
     if library is None and pin is None:
-        planner = planner_for(_component_document(args.mechanical), optical_bytes(args.catalog))
+        planner = planner_for(_component_document(args.mechanical, automatic=saved is None and not args.catalog),
+                              optical_bytes(args.catalog))
         if args.action == "list":
             return planner
         return planner.component(saved.get("sku") if saved is not None else args.sku)
@@ -22,7 +23,7 @@ def _inventory(args, saved=None):
             "COMPONENT_LIBRARY_REQUIRED",
             remedy="Provide the reviewed --library file and its independent --library-sha256.",
         )
-    mechanical = _component_document(args.mechanical)
+    mechanical = _component_document(args.mechanical, automatic=False)
     optical = optical_bytes(args.catalog)
     return ComponentTrials(mechanical, optical, Path(library).read_bytes(), trusted_sha256=pin)
 

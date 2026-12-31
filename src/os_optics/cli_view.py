@@ -86,8 +86,8 @@ def register(subparsers: argparse._SubParsersAction) -> argparse.ArgumentParser:
                              "subdirectory of DIR per run, named after the run directory), an Assembly Preview Package (.zip or "
                              "directory), a local assembly plan directory, or a STEP/STP/IGS/IGES file")
     parser.add_argument("--fetch-display", action="store_true",
-                        help="plan, composition or part: fetch the bound display index and needed assets from the configured "
-                             "catalog service (default: use eligible offline assets only)")
+                        help="plan, composition or part: immediately revalidate display assets (default: automatically "
+                             "fetch missing customer models unless OPENSCI_CATALOG_CHECK_INTERVAL=0)")
     parser.add_argument("--part", metavar="SKU", help="show one mechanical catalog part at its reference pose")
     parser.add_argument("--composition", metavar="SNAPSHOT",
                         help="replay a synchronized composition on its original plan (omit TARGET for a standalone trial)")
@@ -502,7 +502,7 @@ def _display_source(revision, context, args: argparse.Namespace):
     return _open_display(binding, args)
 
 
-def _open_display(binding, args: argparse.Namespace):
+def _open_display(binding, args: argparse.Namespace, *, offline: bool = False):
     from .catalog.display_geometry import ENV_DISPLAY_TRIAL_TOKEN, open_display_catalog
 
     if binding is None:
@@ -510,8 +510,11 @@ def _open_display(binding, args: argparse.Namespace):
     usage = "export" if args.write_html else (
         "internal_trial" if os.environ.get(ENV_DISPLAY_TRIAL_TOKEN) else "customer_cache"
     )
+    if offline and usage != "customer_cache":
+        return None
     return open_display_catalog(mechanical_version=binding[0], mechanical_sha256=binding[1],
-                                fetch=args.fetch_display, usage=usage)
+                                fetch=not offline and args.fetch_display, usage=usage,
+                                automatic=not offline and not args.fetch_display and usage == "customer_cache")
 
 
 def _part_view(targets, args: argparse.Namespace) -> int:
@@ -574,12 +577,12 @@ def _composition_view(targets, args: argparse.Namespace) -> int:
         return USAGE_ERROR
     try:
         saved = parse_object(Path(args.composition).read_bytes())
-        planner, archived = replay_planner(_component_document(mechanical[0] if mechanical else None),
+        planner, archived = replay_planner(_component_document(mechanical[0] if mechanical else None, automatic=False),
                                            optical_bytes(args.catalog), saved, plan=targets[0] if targets else None)
         verified = planner.reopen(saved)
         if archived and args.fetch_display:
             print("Archived composition: skipping --fetch-display for offline replay.", file=sys.stderr)
-        display = None if archived else _open_display(composition_binding(planner), args)
+        display = _open_display(composition_binding(planner), args, offline=archived)
         scene = composition_scene(planner, verified, display=display)
     except (AssemblyPlanError, CatalogError, OSError, ValueError, KeyError, TypeError, OverflowError, RecursionError) as exc:
         _json_out({"status": "ERROR", "error": {"code": "INVALID_COMPOSITION_INPUT", "message": str(exc)}})

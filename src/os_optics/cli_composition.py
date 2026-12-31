@@ -61,7 +61,9 @@ def command(args):
 
     planner = None
     try:
-        mechanical, optical = _component_document(args.mechanical), optical_bytes(args.catalog)
+        automatic = args.action not in ("edit", "reopen") and not (args.plan or args.library or args.catalog)
+        mechanical = _component_document(args.mechanical, automatic=automatic)
+        optical = optical_bytes(args.catalog)
         if args.action in ("edit", "reopen"):
             saved = parse_object(Path(args.snapshot).read_bytes())
         if args.action == "reopen" and args.library is None and args.library_sha256 is None:

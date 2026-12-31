@@ -28,12 +28,13 @@ Policy (offline-first):
   chooses. When this Engine reads none of the stored releases the run stops with ``CATALOG_ACTIVE_UNKNOWN`` naming them
   and ``os-optics catalog sync`` / ``catalog use <catalog_version>`` / ``catalog import <file>``.
 
-The public mechanical catalog (``opensci.public_mechanical_catalog``, ``catalog.mechanical``) is synchronized only
-by an explicit request. An ordinary ``catalog sync`` activates the current release. A named mechanical release is
+The public mechanical catalog (``opensci.public_mechanical_catalog``, ``catalog.mechanical``) and its optional assembly
+descriptor share a manifest with a check interval independent of the optical and display manifests. An unpinned
+catalog lookup checks each when due. An ordinary ``catalog sync`` activates the current release. A named release is
 stored for the plans that bind it, keeping any active release. A manifest 404 means ``NOT_OFFERED``. Other 4xx
 manifest answers, connection failures, timeouts and server errors give ``UNAVAILABLE`` with a notice on stderr.
 Neither outcome changes an ordinary optical sync's exit code. Downloads must pass SHA-256, size and content
-checks. Automatic checks never touch the mechanical catalog.
+checks. An invalid automatic update leaves the previous verified assembly selection intact.
 
 Concurrency: network requests run without the store lock; what they learned is then merged into the *current* index
 under the lock (``CatalogStore.update_state``). A check never overwrites what a newer check recorded, and a
@@ -668,6 +669,26 @@ def _heartbeat(store: CatalogStore, state: StoreState, environ: Any) -> StoreSta
 
     if not automatic_access(environ):
         return state
+    optical = _optical_heartbeat(store, state, environ)
+    _mechanical_heartbeat(environ, optical_changed=optical.active != state.active)
+    return optical
+
+
+def refresh_catalogs(*, environ: Any = None) -> None:
+    """Update unbound mechanical lookups, including the optical release needed to verify assembly inputs."""
+
+    if not automatic_access(environ):
+        return
+    store = CatalogStore.from_environment(environ)
+    try:
+        state, read_only = store.read_snapshot()
+    except CatalogError:
+        return  # A busy or unreadable optical index must not block use of a stored mechanical release.
+    if not read_only:
+        _heartbeat(store, state, environ)
+
+
+def _optical_heartbeat(store: CatalogStore, state: StoreState, environ: Any) -> StoreState:
     since = time.time() - state.checked_at if state.checked_at is not None else None
     if not state.usable_active:  # no (readable) active release: try on first use, and again a minute after a failed
         # attempt (at once when that attempt was to another service)
@@ -833,6 +854,43 @@ def _mechanical_store(environ: Any) -> MechanicalStore:
     return MechanicalStore.from_environment(_environ(environ))
 
 
+def _mechanical_heartbeat(environ: Any, *, optical_changed: bool) -> None:
+    """Refresh the mechanical pair even on optical 304. Display updates have their own per-binding clock."""
+
+    env = _environ(environ)
+    try:
+        url = remote.configured_mechanical_manifest_url(env)
+    except CatalogError as exc:
+        _announce_mechanical_unavailable({"error": exc.as_dict(), "active": _mechanical_store(env).active_version()})
+        return
+    if url is None:  # standalone optical mirror
+        return
+    store = _mechanical_store(env)
+    state = store.state()
+    last = state["last_check"] or {}
+    at = last.get("sync_at")
+    now = time.time()
+    interval = check_interval(env)
+    if not state["active"] and last.get("outcome") in (MECHANICAL_UNAVAILABLE, MECHANICAL_FAILED):
+        interval = min(interval, EMPTY_STORE_RETRY_SECONDS)
+    recent = isinstance(at, (int, float)) and 0 < at <= now and now - at < interval
+    assembly_changed = False
+    if optical_changed or last.get("manifest_url") != url or not recent:
+        sync_mechanical(environ=env, timeout=AUTOMATIC_TIMEOUT_SECONDS, automatic=True)
+        refreshed = store.state()
+        # Revalidate the same-version index right away when its assembly binding changes.
+        assembly_changed = (state["active"] == refreshed["active"]
+                            and state.get("assembly_catalog") != refreshed.get("assembly_catalog"))
+        state = refreshed
+    version = state["active"]
+    if version is not None:
+        from .display_geometry import ENV_DISPLAY_TRIAL_TOKEN, open_display_catalog
+
+        if not env.get(ENV_DISPLAY_TRIAL_TOKEN):
+            open_display_catalog(mechanical_version=version, mechanical_sha256=state["stored"][version]["sha256"],
+                                 automatic=True, fetch=assembly_changed, refresh_only=True, environ=env)
+
+
 def _mechanical_record(store: MechanicalStore, version: str | None) -> dict[str, Any] | None:
     record = store.state()["stored"].get(version) if version is not None else None
     return None if record is None else {"mechanical_version": version, **record}
@@ -880,10 +938,10 @@ def _mechanical_failure(block: dict[str, Any], error: CatalogError | Exception) 
 def _announce_mechanical_unavailable(block: dict[str, Any]) -> None:
     """One line on stderr when the mechanical catalog could not be checked (the optical result is unaffected)."""
 
-    active = block.get("active") or "none"
+    active = block.get("active")
     error = block.get("error") or {}
-    notice = (f"os-optics: the public mechanical catalog could not be checked ({error.get('code')}); the stored "
-              f"mechanical release ({active}) stays in use\n")
+    fallback = f"The stored mechanical release ({active}) stays in use" if active else "No mechanical release is active"
+    notice = f"os-optics: the public mechanical catalog could not be checked ({error.get('code')}). {fallback}.\n"
     try:
         sys.stderr.write(notice)
         sys.stderr.flush()
@@ -925,8 +983,6 @@ def check_mechanical(*, environ: Any = None, timeout: float = EXPLICIT_TIMEOUT_S
             if manifest.assembly_catalog is not None:
                 block["assembly_catalog"] = manifest.assembly_catalog.model_dump(mode="json")
                 block["up_to_date"] &= assembly_current(store, manifest.assembly_catalog)
-            elif "assembly_catalog" in store.state():
-                block["up_to_date"] = False
     except CatalogError as exc:
         block = _mechanical_failure(block, exc)
     store.record_check({"checked_at": utc_text(time.time()), "outcome": block["outcome"], "manifest_url": block["manifest_url"],
@@ -943,7 +999,7 @@ def _check_mechanical_schema(actual: Any, entry: Any) -> None:
 
 
 def sync_mechanical(mechanical_version: str | None = None, *, environ: Any = None,
-                    timeout: float = EXPLICIT_TIMEOUT_SECONDS) -> dict[str, Any]:
+                    timeout: float = EXPLICIT_TIMEOUT_SECONDS, automatic: bool = False) -> dict[str, Any]:
     """Store the current release or a specific retained release. A named release becomes active only on first use.
 
     ``outcome`` is ``DOWNLOADED``, ``ALREADY_STORED``, ``NOT_OFFERED``, ``UNAVAILABLE`` or ``FAILED``. A failed
@@ -954,7 +1010,8 @@ def sync_mechanical(mechanical_version: str | None = None, *, environ: Any = Non
     previous = store.state()
     block: dict[str, Any] = {"offered": None, "mechanical_version": mechanical_version, "sha256": None,
                              "active": previous["active"], "assembly_catalog": {"outcome": "SKIPPED"}}
-    old_assembly = previous.get("assembly_catalog") if mechanical_version is None else None
+    guard = previous if automatic else None
+    url = None
     try:
         if mechanical_version is not None:
             store.release_file(mechanical_version)  # validate the requested version before making a request
@@ -1015,38 +1072,31 @@ def sync_mechanical(mechanical_version: str | None = None, *, environ: Any = Non
                 block["assembly_catalog"] = prepare_assembly_catalog(store, url, assembly, data, timeout)
             if cached is not None:
                 store.update_state(lambda state: with_active_release(state, entry.mechanical_version,
-                                   activate=mechanical_version is None, assembly_catalog=assembly))
+                                   activate=mechanical_version is None, assembly_catalog=assembly, previous=guard))
                 block["outcome"] = MECHANICAL_ALREADY_STORED
             else:
                 _, cached = store.add_release(data, source=MECHANICAL_SOURCE_SYNC, expected_sha256=entry.sha256,
                                               expected_size=entry.size_bytes, expected_version=entry.mechanical_version,
-                                              activate=mechanical_version is None, assembly_catalog=assembly)
+                                              activate=mechanical_version is None, assembly_catalog=assembly, previous=guard)
                 block["outcome"] = MECHANICAL_DOWNLOADED
             block["schema_version"] = entry.schema_version
             if entry.schema_version == "1.3":
                 counts = Counter(i.collision.mode for i in cached.document.identities if i.collision is not None)
                 block["collision"] = {mode: counts[mode] for mode in ("solid", "screen", "unverified")}
     except CatalogError as exc:
+        if url is None:
+            url = exc.details.get("url")  # Also pace retries when the manifest request itself failed.
         block = _mechanical_failure(block, exc)
         if block["assembly_catalog"]["outcome"] == MECHANICAL_FAILED:
             block["assembly_catalog"]["outcome"] = block["outcome"]
     except ValueError as exc:  # MechanicalCatalogError: the downloaded document is not a valid mechanical catalog
         block = _mechanical_failure(block, exc)
-    if old_assembly is not None and block["outcome"] in (MECHANICAL_NOT_OFFERED, MECHANICAL_FAILED):
-        # Keep the installed base and immutable files, but do not offer a withdrawn or invalid extension.
-        def withdraw(state: dict[str, Any]) -> dict[str, Any]:
-            if state.get("assembly_catalog") != old_assembly:
-                return state
-            return {k: v for k, v in state.items() if k != "assembly_catalog"}
-
-        try:
-            store.update_state(withdraw)
-        except CatalogError as exc:
-            block = _mechanical_failure(block, exc)
     block["active"] = store.active_version()
-    store.record_check({"checked_at": utc_text(time.time()), "outcome": block["outcome"],
-                        "mechanical_version": block["mechanical_version"], "sha256": block["sha256"]})
-    if block["outcome"] == MECHANICAL_UNAVAILABLE:
+    at = time.time()
+    store.record_check({"checked_at": utc_text(at), "outcome": block["outcome"], "manifest_url": url,
+                        **({"sync_at": at} if mechanical_version is None else {}),
+                        "mechanical_version": block["mechanical_version"], "sha256": block["sha256"]}, previous=guard)
+    if block["outcome"] == MECHANICAL_UNAVAILABLE or (automatic and block["outcome"] == MECHANICAL_FAILED):
         _announce_mechanical_unavailable(block)
     return block
 
@@ -1064,6 +1114,7 @@ def sync_display_geometry(mechanical: dict[str, Any], *, environ: Any = None) ->
     display = open_display_catalog(mechanical_version=mechanical["mechanical_version"],
                                    mechanical_sha256=mechanical["sha256"], fetch=True, usage=usage, environ=env)
     return {"outcome": "AVAILABLE" if display.catalog is not None else "UNAVAILABLE",
+            **({"local_only": True} if display.catalog is not None and display.local_only else {}),
             "reason": display.reason, "mechanical_version": display.mechanical_version,
             "mechanical_sha256": display.mechanical_sha256, "index_sha256": display.index_sha256}
 

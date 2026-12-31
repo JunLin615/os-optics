@@ -83,7 +83,11 @@ and [identity reference](../engine/PRESCRIPTION_EXPORT.md#prescription-identity)
 
 ## Display geometry index
 
-After a successful mechanical sync, `catalog sync` refreshes the optional display index for that exact mechanical release. The `display_geometry` result is independent of the mechanical release outcome. Sync requests the index only. The Viewer reads assets from the exact bound cache by default. On-demand fetch requires `os-optics view PLAN --fetch-display` and also supports a translation-stage plan with its explicit local mechanical input. Automatic optical catalog checks do not fetch display geometry.
+On first use and when due, a lookup of the current catalog checks optical releases, the mechanical manifest (including optional assembly choices) and the bound V2 display index independently. The default interval is 3600 seconds. An unchanged optical manifest does not delay a mechanical update. Use `OPENSCI_CATALOG_CHECK_INTERVAL=0` to disable automatic requests. The local `status` and `verify` commands stay offline.
+
+Use `catalog sync` to refresh immediately. Check `mechanical.outcome` and `display_geometry` separately. Catalog checks fetch the optional index only. For a verified plan, composition or part, the Viewer downloads missing authorized GLBs when needed and reuses verified files. If a matching model is unavailable, it uses simplified geometry. Use `--fetch-display` to revalidate immediately.
+
+Stopping authorization affects future downloads and orders. You can still use verified customer data already saved on this device, including models for older plans. An automatic check or manual sync can report that a model is no longer offered. When `display_geometry.local_only` is true, sync found a local index and the Viewer can use matching files already stored. A saved index alone cannot authorize another download after a refusal.
 
 Sync requests the customer index by default and selects the internal trial index when `OPENSCI_DISPLAY_TRIAL_TOKEN` is set. That validation is restricted to a configured loopback service and keeps the trial index in memory. Ordinary optical and mechanical release storage follows the usual sync rules. Published customer-cache indexes require `DOWNLOADABLE` rights or higher. Export indexes require `EXPORTABLE` rights. Cache permission alone does not authorize HTML export.
 

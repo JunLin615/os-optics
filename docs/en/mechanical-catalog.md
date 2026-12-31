@@ -27,9 +27,13 @@ Display geometry has its own optional index, bound to the OpenSci mechanical ver
 
 ## Get the catalog
 
+Start with `os-optics catalog mechanical list`. By default, list and show obtain the active catalog on first use and check it periodically. Status, explicit files and plan bindings remain local. To refresh immediately, use the following command.
+
 `os-optics catalog sync` downloads the current optical release. When the service offers a mechanical catalog, the same command also downloads its current release, checks its SHA-256, size and content, and activates it. Check `mechanical.outcome` for the result.
 
 When offered, `mechanical.assembly_catalog` describes optional [assembly choices](assembly-plan.md#compose-a-shared-board) bound to the exact optical and mechanical files. Sync checks the download and the embedded component libraries. The same commands work offline after sync. A catalog pair without matching choices still supports ordinary plans.
+
+If the service omits the assembly choices or a refresh fails, you can still use the last verified choices for that exact optical and mechanical pair. `NOT_OFFERED` describes the service response. A verified update can supply new choices. For a saved composition that needs a superseded library, follow the [archive instructions](assembly-plan.md#compose-a-shared-board).
 
 `os-optics catalog mechanical list --json` joins the part numbers once and maps each optional path in `assembly_catalog.choices`. The compact list and `catalog mechanical show SKU` include an `assembly` field where applicable. `catalog=ASSEMBLY` means that a part is available through the preview commands only. A part from `MECHANICAL` can also have special preview choices. Always check the selected recipe's limits. A preview cannot grant ordinary support compatibility or purchasing rights.
 
