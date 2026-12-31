@@ -133,12 +133,17 @@ def _with_rims(surface: SurfaceG, o: Array, d: Array, cfg: NumericalConfig, hit:
 
 
 _SHAPE_CODE = {"none": 0, "circle": 1, "rectangle": 2}
-#: Any other bounded support (ellipse, d_shape, polygon, or a support with holes): tested by ``apertures.inside`` per plane.
+#: Other bounded supports use ``apertures.inside`` per plane except for rectangles with one rectangular hole.
 _OTHER_SHAPE = 3
+_RECTANGULAR_HOLE = 4
 
 
 def _support_code(ap: ApertureG) -> int:
-    return _SHAPE_CODE[ap.shape] if ap.shape in _SHAPE_CODE and not ap.holes else _OTHER_SHAPE
+    if not ap.holes:
+        return _SHAPE_CODE.get(ap.shape, _OTHER_SHAPE)
+    if ap.shape == apertures.RECTANGLE and len(ap.holes) == 1 and ap.holes[0].shape == apertures.RECTANGLE:
+        return _RECTANGULAR_HOLE
+    return _OTHER_SHAPE
 
 
 class RimBatch:
@@ -227,8 +232,8 @@ class PlaneBatch:
         self._origin_cols = _columns(self.origin)
         self._normal_cols = _columns(self.normal)
         # the bounded supports, by shape: their in-plane coordinates are needed (an unbounded plane's support is everything)
-        self._groups = [_SupportGroup(self, np.flatnonzero(self.shape == code), code) for code in (1, 2, _OTHER_SHAPE)]
-        self._groups = [g for g in self._groups if g.rows.size]
+        self._groups = [_SupportGroup(self, rows, code) for code in (1, 2, _OTHER_SHAPE, _RECTANGULAR_HOLE)
+                        if (rows := np.flatnonzero(self.shape == code)).size]
         self._direction_key: tuple | None = None
         self._direction_terms: tuple[Array, list[tuple[Array, Array]]] | None = None
 
@@ -270,10 +275,13 @@ class PlaneBatch:
             rows = group.rows
             whole = rows.size == t.shape[0]
             ts_g = ts if whole else ts[rows]
-            if group.code == _OTHER_SHAPE:  # (u, v) in each plane's frame: the regions answer about their own offsets
+            if group.code >= _OTHER_SHAPE:  # (u, v) in each plane's frame: the regions answer about their own offsets
                 u = (_column_dot(o_cols, group.u_cols) - group.origin_u) + ts_g * du
                 v = (_column_dot(o_cols, group.v_cols) - group.origin_v) + ts_g * dv
-                support = np.stack([apertures.inside(self._outer[int(row)], u[k], v[k], tol) for k, row in enumerate(rows)])
+                if group.code == _RECTANGULAR_HOLE:
+                    support = group.rectangles_with_holes(self._outer, u, v, tol)
+                else:
+                    support = np.stack([apertures.inside(self._outer[int(row)], u[k], v[k], tol) for k, row in enumerate(rows)])
                 if whole:
                     return np.where(valid & support, t, np.inf)
                 t[rows] = np.where(valid[rows] & support, t[rows], np.inf)
@@ -305,8 +313,7 @@ def _column_dot(ray_cols: list[Array], plane_cols: list[Array]) -> Array:
 
 
 class _SupportGroup:
-    """The planes of a ``PlaneBatch`` whose support has one bounded shape (1 circle, 2 rectangle, 3 any other region), as
-    ``(P', 1)`` columns."""
+    """The planes of a ``PlaneBatch`` that use one support test, as ``(P', 1)`` columns."""
 
     def __init__(self, batch: PlaneBatch, rows: NDArray[np.int64], code: int) -> None:
         self.rows, self.code = rows, code
@@ -318,6 +325,32 @@ class _SupportGroup:
         self.off_v = batch.off_v[rows][:, None]
         self.p1 = batch.p1[rows][:, None]
         self.p2 = batch.p2[rows][:, None]
+        self._rectangle_limits: tuple[float, Array] | None = None
+
+    def rectangles_with_holes(self, outer: list[ApertureG], u: Array, v: Array, tol: float) -> NDArray[np.bool_]:
+        """Test one rectangular opening per rectangular support. Consumes the two temporary projection arrays.
+
+        Holes are in the plane frame, independent of the outer rectangle's offset. Use the same strict
+        intervals as ``apertures.inside``, retaining only the last tolerance for this batch of fixed planes.
+        """
+        cached = self._rectangle_limits
+        if cached is None or cached[0] != tol:
+            bounds = np.empty((6, self.rows.size, 1), dtype=np.float64)
+            for k, row in enumerate(self.rows):
+                ap = outer[int(row)]
+                # Keep the per-plane scalar additions, including their behaviour on overflow.
+                bounds[0, k, 0], bounds[1, k, 0] = ap.p1 + tol, ap.p2 + tol
+                bounds[2:, k, 0] = apertures.rectangular_hole_bounds(ap.holes[0], tol)
+            self._rectangle_limits = cached = (tol, bounds)
+        half_width, half_height, x0, x1, y0, y1 = cached[1]
+        support = ~((u > x0) & (u < x1) & (v > y0) & (v < y1))
+        u -= self.off_u
+        v -= self.off_v
+        np.abs(u, out=u)
+        np.abs(v, out=v)
+        support &= u <= half_width
+        support &= v <= half_height
+        return support
 
 
 class SphereBatch:

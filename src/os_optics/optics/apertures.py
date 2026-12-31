@@ -119,6 +119,13 @@ def _open_interval(offset: float, half_width: float, inset: float) -> tuple[floa
         return left, right
 
 
+def rectangular_hole_bounds(hole: ApertureG, inset: float) -> tuple[float, float, float, float]:
+    """The two open intervals of a rectangular hole, in the surface frame, after the edge inset."""
+    x0, x1 = _open_interval(hole.offset_u, hole.p1, inset)
+    y0, y1 = _open_interval(hole.offset_v, hole.p2, inset)
+    return x0, x1, y0, y1
+
+
 def _resolve_rim(ap: ApertureG, u: Array, v: Array, tol: float, result: NDArray[np.bool_],
                  disputed: NDArray[np.bool_]) -> NDArray[np.bool_]:
     """Subtracting a hole centre can put an exact rim hit inside the opening.
@@ -136,8 +143,7 @@ def _resolve_rim(ap: ApertureG, u: Array, v: Array, tol: float, result: NDArray[
 
 def _outer_inside(ap: ApertureG, u: Array, v: Array, tol: float, *, hole: bool = False) -> NDArray[np.bool_]:
     if hole and ap.shape == RECTANGLE:
-        x0, x1 = _open_interval(ap.offset_u, ap.p1, -tol)
-        y0, y1 = _open_interval(ap.offset_v, ap.p2, -tol)
+        x0, x1, y0, y1 = rectangular_hole_bounds(ap, -tol)
         return (u > x0) & (u < x1) & (v > y0) & (v < y1)
     du, dv = u - ap.offset_u, v - ap.offset_v
     if ap.shape == RECTANGLE:
