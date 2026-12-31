@@ -267,8 +267,10 @@ Ray `r(t) = o + t d̂`, `|d̂| = 1`, `t > t_min`.
   for root isolation and conic roundoff. The same tests cover decentring and the
   native Engine's rotated axes (see `tests/test_aperture_contours.py`). Opposite
   angles share one reduced angle, so a pair of complementary D shapes has a
-  common chord even at oblique angles. A shared polygon edge is classified
-  directly without rounding interpolated points to either side.
+  common chord even at oblique angles. Testing the pair in a frame centred on
+  one hole preserves this coincidence for small holes far from the origin.
+  Shared polygon edges are classified directly without rounding interpolated
+  points to either side.
   A ray in a hole continues in its incident medium. A ray on the rim, including
   the edge band, meets the surface. A hole alone specifies no side wall. The
   Gaussian power on the surface is the clear aperture's less every hole's (exact for the

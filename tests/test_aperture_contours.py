@@ -30,11 +30,21 @@ from local_helpers import ALONG_X, POWER_W, arrivals, project, source
 
 def _mirror(holes, *, y=0.0, **outer):
     """A one-face reflector, local +X along design +Y, with a plane behind the mirror."""
-    surface = _posed(1, (0, 0, 0), (0, 0, -1), (1, 0, 0), back="AIR", traced="REFLECTED", holes=holes,
-                     **(outer or {"clear_half_widths_mm": ["0.775", "0.775"]}))
+    surface = _posed(
+        1,
+        (0, 0, 0),
+        (0, 0, -1),
+        (1, 0, 0),
+        back="AIR",
+        traced="REFLECTED",
+        holes=holes,
+        **(outer or {"clear_half_widths_mm": ["0.775", "0.775"]}),
+    )
     model = _set_model([surface], None, ["IDEAL_SURFACE_FIGURE", "TRANSMITTED_LIGHT_NOT_TRACED"])
-    document = project([source(position=(-2, y, 0), waist_mm=0.01), declared_component("M", "mirror", "mirror")],
-                       [{"observation_id": "behind", "pose": {"position_mm": [2, 0, 0], "quaternion_wxyz": list(ALONG_X)}}])
+    document = project(
+        [source(position=(-2, y, 0), waist_mm=0.01), declared_component("M", "mirror", "mirror")],
+        [{"observation_id": "behind", "pose": {"position_mm": [2, 0, 0], "quaternion_wxyz": list(ALONG_X)}}],
+    )
     body = {"kind": "BOX", "center_mm": ["0", "0", "0"], "half_extents_mm": ["1", "1", "0.1"], "status": "NOMINAL"}
     return with_models(document, [{"model_id": "mirror", "model": model, "design_geometry": body}])
 
@@ -57,13 +67,16 @@ def test_square_hole_keeps_its_stated_width_in_preflight_and_trace(half):
     assert not arrivals(run_optical_project(_mirror(holes, y=float(half) + 0.05)).result, "behind")
 
 
-@pytest.mark.parametrize(("holes", "reason"), [
-    ([_slot("0.155000001", "0.62")], None),  # at the Project's inclusive edge tolerance
-    ([_slot("0.155000002", "0.62")], "hole 0 does not lie inside"),
-    ([_slot("-0.38", "0.32", "0.61"), _slot("0.38", "0.32", "0.61")], None),  # intersecting bounding circles
-    ([_slot("-0.32", "0.32", "0.61"), _slot("0.32", "0.32", "0.61")], None),  # a shared edge
-    ([_slot("-0.31", "0.32", "0.61"), _slot("0.32", "0.32", "0.61")], "holes 0 and 1 are not apart"),
-])
+@pytest.mark.parametrize(
+    ("holes", "reason"),
+    [
+        ([_slot("0.155000001", "0.62")], None),  # at the Project's inclusive edge tolerance
+        ([_slot("0.155000002", "0.62")], "hole 0 does not lie inside"),
+        ([_slot("-0.38", "0.32", "0.61"), _slot("0.38", "0.32", "0.61")], None),  # intersecting bounding circles
+        ([_slot("-0.32", "0.32", "0.61"), _slot("0.32", "0.32", "0.61")], None),  # a shared edge
+        ([_slot("-0.31", "0.32", "0.61"), _slot("0.32", "0.32", "0.61")], "holes 0 and 1 are not apart"),
+    ],
+)
 def test_project_preflight_and_execution_agree(holes, reason):
     doc = _mirror(holes)
     for operation in (check_project, run_project):
@@ -83,8 +96,9 @@ def test_circular_hole_inside_a_round_aperture_with_its_bounding_square_outside(
 def test_preflight_includes_the_geometry_actually_representable_by_the_engine():
     # Decimal centre + half width is exactly the aperture half width plus 1e-9.
     # In the Engine the first half width rounds down and the hole's rounds up.
-    doc = _mirror([_slot("0.50000000100000002", "0.50000000000000008")],
-                  clear_half_widths_mm=["1.0000000000000001", "1"])
+    doc = _mirror(
+        [_slot("0.50000000100000002", "0.50000000000000008")], clear_half_widths_mm=["1.0000000000000001", "1"]
+    )
     for operation in (check_project, run_project):
         result = operation(doc)
         assert not result["ok"]
@@ -104,7 +118,9 @@ def _ellipse(x, y, a, b, angle=0.0):
 
 
 def _cap(x, y, r, flat, angle):
-    return lower_aperture(DShapedAperture(center_offset_mm=(x, y), radius_mm=r, flat_distance_mm=flat, flat_angle_deg=angle))
+    return lower_aperture(
+        DShapedAperture(center_offset_mm=(x, y), radius_mm=r, flat_distance_mm=flat, flat_angle_deg=angle)
+    )
 
 
 def _polygon(*vertices):
@@ -215,6 +231,18 @@ def test_opposite_rotated_flats_share_one_boundary(angle, opposite, flat):
     assert not _apart(first, _cap(0, 0, 1, -flat, opposite + 1e-6))
 
 
+@pytest.mark.parametrize("offset", [0.0, 1000.0, -1000.0])
+def test_micro_apertures_share_the_same_flat_under_translation(offset):
+    aperture = _rectangle(offset, offset, 1.0, 1.0)
+    first = _cap(offset, offset, 0.0001, 0.00003, 31)
+    second = _cap(offset, offset, 0.0001, -0.00003, -149)
+    moved = _cap(offset, offset, 0.0001, -0.000029, -149)
+    for a, b in ((first, second), (second, first)):
+        assert hole_problem(aperture, (a, b), 1e-9) is None
+    for a, b in ((first, moved), (moved, first)):
+        assert "not apart" in hole_problem(aperture, (a, b), 1e-9)
+
+
 def test_clipped_discs_can_miss_even_with_overlapping_boxes():
     disc = _circle(0, 0, 1)
     # x+y is at most sqrt(2) in the disc and at least 2.2 + 0.2*sqrt(2) in the cap.
@@ -225,14 +253,19 @@ def test_clipped_discs_can_miss_even_with_overlapping_boxes():
         assert not _apart(half, _rectangle(0, y, 0.1, 0.03))
 
 
-@pytest.mark.parametrize("opening", [
-    {"radius_mm": "0.5"},
-    {"half_widths_mm": ["0.5", "0.5"]},
-    {"half_widths_mm": ["0.5", "0.3"], "shape": {"kind": "ELLIPSE"}},
-    {"radius_mm": "0.7", "shape": {"kind": "D_SHAPE", "flat_side": "+X", "flat_mm": "0.5"}},
-    {"half_widths_mm": ["0.5", "0.5"],
-     "shape": {"kind": "POLYGON", "vertices_mm": [[-0.5, -0.5], [0.5, -0.5], [0.5, 0.5], [-0.5, 0.5]]}},
-])
+@pytest.mark.parametrize(
+    "opening",
+    [
+        {"radius_mm": "0.5"},
+        {"half_widths_mm": ["0.5", "0.5"]},
+        {"half_widths_mm": ["0.5", "0.3"], "shape": {"kind": "ELLIPSE"}},
+        {"radius_mm": "0.7", "shape": {"kind": "D_SHAPE", "flat_side": "+X", "flat_mm": "0.5"}},
+        {
+            "half_widths_mm": ["0.5", "0.5"],
+            "shape": {"kind": "POLYGON", "vertices_mm": [[-0.5, -0.5], [0.5, -0.5], [0.5, 0.5], [-0.5, 0.5]]},
+        },
+    ],
+)
 def test_hole_edge_belongs_to_the_surface_in_both_representations(opening):
     model = _mirror([{"center_mm": ["0", "0"], **opening}])["optical_models"][0]["model"]
     surface = PosedSurfaceV1.model_validate(model["surfaces"][0])

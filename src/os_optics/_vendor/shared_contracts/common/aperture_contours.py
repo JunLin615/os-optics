@@ -9,12 +9,13 @@ miss an overlap and spuriously reject a hole close to an edge.
 from __future__ import annotations
 
 from collections.abc import Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from decimal import Context, Decimal, localcontext
 
 Point = tuple[Decimal, Decimal]
 Ring = tuple[Point, ...]
 _ZERO, _ONE = Decimal(0), Decimal(1)
+_ORIGIN = (_ZERO, _ZERO)
 # Extra precision for roots and cancellation in the implicit conic test. The
 # physical edge tolerance is a separate argument, in mm.
 _GEOMETRY = Context(prec=40)
@@ -356,6 +357,15 @@ def _arc_matches(curve: Contour, region: Contour, tol: Decimal, *, overlap: bool
     return not overlap
 
 
+def _relative_pair(first: Contour, second: Contour) -> tuple[Contour, Contour]:
+    # Subtract the common offset before constructing corners, witnesses and
+    # chord endpoints. Otherwise translating two microscopic holes far from
+    # the origin can turn an exactly shared flat into a spurious overlap.
+    if first.center == _ORIGIN:
+        return first, second
+    return replace(first, center=_ORIGIN), replace(second, center=_delta(second.center, first.center))
+
+
 def _fits(outer: Contour, inner: Contour, tol: Decimal) -> bool:
     d = _delta(inner.center, outer.center)
     if outer.shape == "rectangle":
@@ -369,6 +379,8 @@ def _fits(outer: Contour, inner: Contour, tol: Decimal) -> bool:
             and d[1] + inner.support((_ZERO, _ONE)) <= outer.b + tol
             and inner.support((_ZERO, -_ONE)) - d[1] <= outer.b + tol
         )
+    if outer.shape == "polygon" or inner.shape in ("rectangle", "polygon"):
+        inner, outer = _relative_pair(inner, outer)
     corners = inner.corners()
     if outer.shape == "polygon":
         ring = outer.corners()
@@ -401,6 +413,7 @@ def _overlap(first: Contour, second: Contour) -> bool:
         return _dot(d, d) < (first.a + second.a) ** 2
     if first.shape == second.shape == "rectangle":
         return abs(d[0]) < first.a + second.a and abs(d[1]) < first.b + second.b
+    first, second = _relative_pair(first, second)
     left, right = first.corners(), second.corners()
     if left and right:
         return any(_segment_matches(p, q, right, _ZERO, overlap=True) for p, q in _edges(left)) or any(
