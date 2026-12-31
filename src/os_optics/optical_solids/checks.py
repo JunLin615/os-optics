@@ -40,6 +40,10 @@ COAXIAL_TOLERANCE_MM = 1e-9
 #: BOX_ALLOWANCE_MM) outside that box: it lies outside the other body, deeper candidates come from nearer points.
 BOX_MARGIN = 0.1
 BOX_ALLOWANCE_MM = 1e-3
+#: Above this scale fall back to the general intersection test. The outward rounding bound for two
+#: frame transforms is derived in _project_box and expressed in units of the last place of the scale.
+MAX_BOX_SCALE_MM = 1e300
+BOX_PROJECTION_ULPS = 4096
 #: The pattern search stops below this step (fraction of a patch).
 MIN_STEP = 1e-9
 #: A surface lies on a face this close to its plane (mm, and in the cosine of their normals); a point is on an outline or in
@@ -133,7 +137,7 @@ def _box(placed: PlacedBody) -> _Box | None:
     lo = tuple(math.nextafter(x - pad, -math.inf) for x in bounds[0])
     hi = tuple(math.nextafter(x + pad, math.inf) for x in bounds[1])
     scale = max(1.0, *map(abs, lo + hi), *map(abs, placed.position_mm))
-    if not scale <= 1e300 or not all(abs(c) <= 2 for row in placed.rotation for c in row):
+    if not scale <= MAX_BOX_SCALE_MM or not all(abs(c) <= 2 for row in placed.rotation for c in row):
         return None
     points = tuple(placed.to_world(vertex) for vertex in product(*zip(lo, hi)))
     return _Box(*bounds, points, scale)
@@ -150,10 +154,10 @@ def _project_box(source: _Box, dst: PlacedBody) -> Iterator[tuple[float, float]]
     """
 
     scale = max(source.scale, *map(abs, dst.position_mm))
-    if not scale <= 1e300 or not all(abs(c) <= 2 for row in dst.rotation for c in row):
+    if not scale <= MAX_BOX_SCALE_MM or not all(abs(c) <= 2 for row in dst.rotation for c in row):
         yield from ((-math.inf, math.inf),) * 3
         return
-    error = 4096 * math.ulp(scale)
+    error = BOX_PROJECTION_ULPS * math.ulp(scale)
     corners = [dst.to_local(w) for w in source.corners]
     for axis in zip(*corners):
         yield math.nextafter(min(axis) - error, -math.inf), math.nextafter(max(axis) + error, math.inf)
