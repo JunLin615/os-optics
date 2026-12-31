@@ -948,8 +948,9 @@ the beam's `value_basis` and `gaussian.value_basis`, and the export columns `mod
   that share, the level at which the trace itself reports `GAUSSIAN_TRUNCATION`), `UNAVAILABLE` (no Gaussian state, e.g.
   after `GAUSSIAN_SEVERE_TRUNCATION`) or `POWER_OUT_OF_MODEL_SCOPE` (the beam's power is out of model scope behind
   `validity.power_out_of_scope_at`: `power_W` null, no field), `tem00_field_applicable` and a statement of what the
-  numbers mean. Every cut is stated in numbers, whatever its size: `truncated_upstream` lists each aperture with the
-  power it removed (`power_W`), the share of the arriving power that is (`power_fraction`) and whether that share is above
+  numbers mean. For a bounded shortfall, `POWER_TAKEN_BEFORE_PLANE` lists the surfaces in
+  `power_taken_before_at` and withholds field construction. `truncated_upstream` lists the
+  cuts booked in the ledger (`power_W`), their share of the arriving power (`power_fraction`) and whether that share is above
   the warning share (`warned`), with the run issues there; `truncated_power_fraction` is their sum and
   `field_intensity_ripple` the sum of `2 sqrt(f) + f` over the shares `f`: the largest relative change of the on-axis
   intensity behind a centred round hard edge that cuts `f` of a Gaussian beam (1 % at `f = 2.5e-5`, an opening of 2.3 beam
@@ -974,9 +975,12 @@ with time dependence `exp(-i w t)`, `k = 2 pi n / lambda0`, x and y measured fro
 Gaussian axes in the plane perpendicular to the beam, |E|² in W/mm² integrating to `power_W`, the phase at the chief ray
 `phase_rad` (or 0) and the Gouy phase omitted. It holds for a TEM00 beam only. M² > 1 alone does not determine the modal
 content or the coherence of a beam, and intensity or power alone does not determine a complex field: OpenSci exports beam
-parameters, never a sampled field. After `GAUSSIAN_TRUNCATION` the power is exact (the Gaussian power the aperture passes)
-while q, spot size and irradiance remain those of the untruncated Gaussian: start a diffraction-accurate propagation at a
-plane before the aperture. The export kind `handoff` writes one row per beam (CSV / JSON Lines) or the whole document
+parameters, never a sampled field. The first cut integrates the incident Gaussian. Behind it q describes
+the reference envelope. [Further openings](PHYSICS_SCOPE.md#successive-openings) can leave a power interval.
+When a rim takes a bounded share, `total_power_W` carries the traced ceiling. Read `power_lower_bound_W`
+and `power_upper_bound_W` for the interval including other light. Even after a single resolved cut, a
+Gaussian peak or irradiance map is unavailable. Start diffraction propagation before the first aperture.
+The export kind `handoff` writes one row per beam (CSV / JSON Lines) or the whole document
 (JSON: rows plus the plane, the element and the conventions in `summary`).
 
 Verification (`tests/test_transverse_handoff.py`): a field built from the exported q by the stated convention and

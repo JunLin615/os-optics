@@ -355,7 +355,7 @@ def build_observation_results(
                         path_id=rec.path_id, detected_power_W=0.0, **({"incident_power_W": rec.power_W} if rec.power_bound_W is None else {"power_upper_bound_W": rec.power_bound_W})))
             frac, margin = None, None
             if inter.active_aperture is not None:
-                if rec.gstate.valid:
+                if rec.gstate.valid and not rec.gstate.truncated:
                     frac = transmission_fraction(rec.gstate, inter.active_aperture, rec.uv, rec.plane_u, rec.plane_v, cos_a, cfg, rule)
                 margin = _capture_margin(rec, inter.active_aperture, cfg)
                 if margin is not None and margin < 0.0:

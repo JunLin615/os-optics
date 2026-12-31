@@ -502,6 +502,12 @@ def _analyse_pair(a: ArrivalRecord, b: ArrivalRecord, cfg: NumericalConfig,
 
     # ----------------------------------------------------------------------- spatial envelopes / irradiance
     ga, gb = a.gstate, b.gstate
+    if ga.valid and gb.valid and (ga.truncated or gb.truncated):
+        issue(ErrorCode.OUT_OF_MODEL_SCOPE, Status.OUT_OF_MODEL_SCOPE,
+              "An aperture changed the field profile. Spatial overlap, visibility and irradiance are unavailable.",
+              reason=ErrorCode.GAUSSIAN_TRUNCATION.value)
+        status = worst([i.status for i in issues], empty=Status.PASS)
+        return InterferenceResult(status=status, issue_codes=tuple(sorted({i.code.value for i in issues})), **base, **fields, value_basis=carried(fields)), issues
     if not (ga.valid and gb.valid):
         why = ga if not ga.valid else gb
         issue(ErrorCode.OUT_OF_MODEL_SCOPE, Status.OUT_OF_MODEL_SCOPE,

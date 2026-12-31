@@ -184,9 +184,9 @@ ENTRIES: tuple[InteropEntryV1, ...] = (
             "Intensity or power alone does not determine a complex field; OpenSci exports beam parameters, not a sampled field.",
             "Sparse pupil rays are samples of the geometric wavefront, not a sampled pupil field; fit Zernike terms of a stated "
             "order, never interpolate them as a field.",
-            "After GAUSSIAN_TRUNCATION the transmitted Gaussian power is exact, while spot size and peak irradiance downstream are "
-            "not diffraction-accurate: the handoff states it in its validity block. GAUSSIAN_SEVERE_TRUNCATION withholds the "
-            "Gaussian state.",
+            "The first rim integrates the incident Gaussian. Later openings can leave only power bounds. "
+            "For downstream irradiance, propagate the field from before the first rim. "
+            "GAUSSIAN_SEVERE_TRUNCATION withholds the Gaussian state.",
             "Optical path through an ideal thin lens is not modelled (RAY_OPL_UNDEFINED for the wavefront).",
         ),
         conventions=(HANDOFF_CONVENTIONS, RESULTS_CONVENTIONS),

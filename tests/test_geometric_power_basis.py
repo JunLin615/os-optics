@@ -111,10 +111,11 @@ def test_a_stop_that_cuts_every_pupil_sample_leaves_the_power_not_computed():
     assert (issue.code.value, issue.location, issue.numerical_context["pupil_rays_cut"]) == ("GAUSSIAN_SEVERE_TRUNCATION", "surface:S2/stop", 84)
 
 
-def test_a_beam_with_a_valid_gaussian_state_keeps_the_gaussian_power():
-    """A mild first stop (2 %, Gaussian state valid) and a second one: the exact Gaussian fraction, no sampling."""
+def test_a_mild_first_cut_keeps_the_next_opening_off_the_geometric_basis():
+    """A mild first stop (2 %, Gaussian state valid) and a second one: a bounded power, no sampling."""
     result = _run(_two_stops(1.4, 1.2))
     arrival = one_arrival(result, "after")
+    assert result.observations[0].quantity_state.value == "BOUNDED"
     assert arrival.power_basis is None and arrival.power_sampling_resolution_W is None
     assert "power_basis" not in arrival.model_dump(mode="json")
 

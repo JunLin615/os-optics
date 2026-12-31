@@ -372,6 +372,8 @@ class Observations:
         reading = observation_reading(straight.view(self.accounting, pk), surf, h, cos_i, aoi, annulus, self.cfg, self.quad_rule,
                                       None if inter.active_aperture is None else lambda: self.straight.open_leg(pk, h), area_share=area_share)
         counted, outside, accepted = reading.counted, reading.outside, reading.accepted
+        if reading.capture_shortfall and accepted is not False and not self.bounding and pk.power_bound_W is None:
+            self.clipping.record_shortfall(pk, surf, pk.chief_power(), 1.0 - outside, reading.capture_shortfall)
         crossing = pk.crossings.get(oid, 0)
         pk.crossings[oid] = crossing + 1
         alive_pupil = np.zeros_like(pk.alive)
@@ -428,7 +430,7 @@ class Observations:
             return TRUNCATED_NOT_FOLLOWED
         if inter.absorbing and counted:
             # (light beside the active area goes on; an annulus is counted whole, with a bound of what lies beside)
-            beside = outside if annulus is None else annulus.beside
+            beside = reading.outside_upper if annulus is None else annulus.beside
             if self.bounding and annulus is None and not pk.gstate.valid and area is not None and rays.size:
                 # (a probe without a valid Gaussian state counts whole on the area: up to all of it passes where a pupil ray does)
                 beside = 0.0 if bool(np.all(aperture_inside(area, h.u[rays], h.v[rays], self.cfg.aperture_edge_tol_mm))) else 1.0
