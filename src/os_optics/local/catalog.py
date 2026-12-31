@@ -654,7 +654,7 @@ def mechanical_sources(cli_files: Any = (), plan_binding: MechanicalPlanBinding 
                        environ: Mapping[str, str] | None = None) -> MechanicalSources:
     """The public mechanical catalog documents a local assembly command uses: ``--mechanical`` files, else
     ``OS_OPTICS_MECHANICAL_CATALOG``, then what ``plan_binding`` binds, else the store's active OpenSci release
-    (``os_optics.catalog.mechanical.resolve_sources``; no token, no network). ``environ`` defaults to the process
+    after a due automatic check (``os_optics.catalog.mechanical.resolve_sources``). ``environ`` defaults to the process
     environment. Failures raise ``MechanicalCatalogError`` with a ``MECHANICAL_*`` code."""
 
     return resolve_sources(tuple(cli_files), environ, plan_binding)

@@ -632,14 +632,14 @@ def _write_iris_files(files: dict[Path, bytes]) -> None:
             raise
 
 
-def _component_document(path: str | None) -> bytes:
+def _component_document(path: str | None, *, automatic: bool = True) -> bytes:
     """A component snapshot binds exactly one catalog, never a partial merge."""
     if path is not None:
         return Path(path).read_bytes()
     from .assembly_plan.mechanical import canonical_mechanical_bytes
     from .catalog.mechanical import resolve_sources
 
-    documents = resolve_sources().require().documents
+    documents = resolve_sources(automatic=automatic).require().documents
     if len(documents) != 1:
         raise ValueError("a component trial needs one catalog, pass --mechanical FILE")
     return canonical_mechanical_bytes(documents[0].document)
@@ -656,8 +656,8 @@ def _translation_stage(args: argparse.Namespace) -> int:
         return USAGE_ERROR
     try:
         planner = TranslationStagePlanner(
-            _component_document(args.mechanical), Path(args.project).read_bytes() if args.project else None,
-            args.observation,
+            _component_document(args.mechanical, automatic=not args.reopen),
+            Path(args.project).read_bytes() if args.project else None, args.observation,
         )
         request = parse_stage_json(Path(args.request).read_bytes())
         snapshot = (planner.reopen(parse_stage_json(Path(args.reopen).read_bytes()), request)
@@ -693,7 +693,8 @@ def _laser_clamp(args: argparse.Namespace) -> int:
         return USAGE_ERROR
 
     try:
-        planner = LaserClampPlanner(_component_document(args.mechanical), Path(args.project).read_bytes(), args.instance)
+        mechanical = _component_document(args.mechanical, automatic=not args.reopen)
+        planner = LaserClampPlanner(mechanical, Path(args.project).read_bytes(), args.instance)
         fields = parse_laser_clamp_json(Path(args.request or args.reopen).read_bytes())
         snapshot = planner.plan(fields) if args.request else planner.reopen(fields)
         files = {}
@@ -727,7 +728,7 @@ def _iris(args: argparse.Namespace) -> int:
         _note("error: use distinct new files in existing directories")
         return USAGE_ERROR
     try:
-        mechanical = _component_document(args.mechanical)
+        mechanical = _component_document(args.mechanical, automatic=not args.reopen)
         planner = IrisPlanner(mechanical, Path(args.project).read_bytes(), args.instance)
         if args.request:
             plan = planner.derive(parse_iris_json(Path(args.request).read_bytes()))
@@ -771,7 +772,8 @@ def _tube(args: argparse.Namespace) -> int:
         _note("error: use distinct, new output files")
         return USAGE_ERROR
     try:
-        planner = TubePlanner(_component_document(args.mechanical), Path(args.catalog).read_bytes() if args.catalog else None,
+        mechanical = _component_document(args.mechanical, automatic=not args.reopen and not args.catalog)
+        planner = TubePlanner(mechanical, Path(args.catalog).read_bytes() if args.catalog else None,
                               project=Path(args.project).read_bytes() if args.project else None, instance=args.instance)
         if args.reopen:
             saved = json.loads(Path(args.reopen).read_bytes())

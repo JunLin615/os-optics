@@ -70,6 +70,85 @@ def _mechanical_paths(stub) -> list[str]:
     return [p for p in stub.state.paths() if "/mechanical" in p]
 
 
+def test_autocheck_respects_explicit_files_read_only_and_offline_mode(online, stub, monkeypatch):
+    from os_optics.catalog import CatalogStore
+
+    stub.state.publish_mechanical(_release())
+    assert _cli("catalog", "mechanical", "list", "--mechanical", str(fixture_path(OPENSCI_FIXTURE)))[0] == 0
+    with monkeypatch.context() as patch:
+        patch.setenv(ENV_MECHANICAL_CATALOG, str(fixture_path(OPENSCI_FIXTURE)))
+        assert resolve_sources().opensci.document.mechanical_version == OPENSCI_VERSION
+    with monkeypatch.context() as patch:
+        snapshot = CatalogStore.from_environment().read_state()
+        patch.setattr(CatalogStore, "read_snapshot", lambda self: (snapshot, True))
+        assert resolve_sources().empty
+    monkeypatch.setenv("OPENSCI_CATALOG_CHECK_INTERVAL", "0")
+    assert resolve_sources().empty
+    assert not stub.state.requests
+    assert _cli("catalog", "sync")[0] == 0
+    before = stub.state.paths()
+    assert resolve_sources().opensci.document.mechanical_version == NEXT_VERSION
+    assert stub.state.paths() == before
+
+
+def test_optical_heartbeat_handles_a_damaged_or_busy_mechanical_store(online, stub, monkeypatch):
+    from os_optics.local import load_public_catalog
+
+    stub.state.publish_mechanical(OPENSCI_BYTES)
+    online.root.mkdir(parents=True)
+    (online.root / "state.json").write_text(json.dumps({
+        **online.state(), "active": ["invalid"], "last_check": {"sync_at": 10 ** 400},
+    }))
+
+    def busy(self, change):
+        raise CatalogError(CatalogErrorCode.CATALOG_STORE_BUSY, "another process is writing")
+
+    monkeypatch.setattr(MechanicalStore, "update_state", busy)
+    assert load_public_catalog().catalog_version == stub.state.current
+    assert not online.active_version()
+
+
+def test_a_late_automatic_download_does_not_roll_back_a_newer_selection(online, stub, monkeypatch):
+    stub.state.publish_mechanical(OPENSCI_BYTES)
+    original = catalog_service.remote.fetch_release
+
+    def delayed(url, entry, *, timeout):
+        data = original(url, entry, timeout=timeout)
+        if url.endswith(f"/{OPENSCI_VERSION}.json"):
+            stub.state.publish_mechanical(_release(), published_at="2026-10-02T00:00:00Z")
+            assert catalog_service.sync_mechanical()["active"] == NEXT_VERSION
+        return data
+
+    monkeypatch.setattr(catalog_service.remote, "fetch_release", delayed)
+    assert resolve_sources().opensci.document.mechanical_version == NEXT_VERSION
+    assert online.state()["last_check"]["mechanical_version"] == NEXT_VERSION
+
+
+@pytest.mark.parametrize("damage", ["incompatible", "corrupt"])
+def test_bad_mechanical_update_preserves_the_active_release_independently_of_optical_expiry(online, stub, capsys, damage):
+    from os_optics.local import load_public_catalog
+
+    stub.state.publish_mechanical(OPENSCI_BYTES)
+    assert load_public_catalog().catalog_version == stub.state.current
+    assert online.active_version() == OPENSCI_VERSION
+    publication = stub.state.publish_mechanical(_release(), published_at="2026-10-02T00:00:00Z")
+    if damage == "incompatible":
+        publication["schema_version"] = "99.0"
+    else:
+        stub.state.mechanical_served[NEXT_VERSION] = b"corrupt"
+    online.update_state(lambda s: {**s, "last_check": {**s["last_check"], "sync_at": 0}})
+    before = stub.state.paths().count("/api/v1/catalog")
+    capsys.readouterr()
+    assert resolve_sources().opensci.document.mechanical_version == OPENSCI_VERSION
+    assert stub.state.paths().count("/api/v1/catalog") == before
+    assert online.state()["last_check"]["outcome"] == "FAILED"
+    assert not online.release_file(NEXT_VERSION).exists()
+    assert "stays in use" in capsys.readouterr().err
+    before = stub.state.paths()
+    assert resolve_sources().opensci.document.mechanical_version == OPENSCI_VERSION
+    assert stub.state.paths() == before
+
+
 def test_a_service_without_the_mechanical_route_is_not_offered_and_the_optical_sync_succeeds(online, stub, capsys):
     capsys.readouterr()
     code, synced = _cli("catalog", "sync")

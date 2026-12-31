@@ -15,7 +15,7 @@ Some mounts list compatible post SKUs under `compatible_post_skus` in `os-optics
 ## Derive a plan
 
 ```bash
-os-optics catalog sync                  # or: os-optics catalog import FILE (optical and mechanical releases)
+os-optics catalog mechanical list       # or: os-optics catalog import FILE (optical and mechanical releases)
 os-optics project example --kind focus > project.json
 os-optics assembly plan derive project.json --out plan
 ```
@@ -100,7 +100,6 @@ The printed commands come in three forms: `next` (texts for your default shell),
 When sync activates an OpenSci mechanical catalog with schema `1.3`, the solver uses the collision geometry in that catalog automatically.
 
 ```bash
-os-optics catalog sync
 os-optics assembly plan derive project.json --out plan
 os-optics assembly plan check plan --json
 ```
@@ -268,12 +267,12 @@ If the edit cannot be applied, the commands derive the drawn Project into a sepa
 
 The Viewer requests a V2 display index for both customer and internal views. An additional SKU from the synchronized assembly catalog requires the exact SHA-256 of that catalog in the display index, even offline. If the digest is missing or stale, the Viewer uses simplified geometry for that SKU without requesting its asset. Ordinary mechanical catalog parts remain eligible. Run `os-optics catalog sync` to refresh the catalogs.
 
-Find a SKU with `os-optics catalog mechanical list`. Run `os-optics view --part SKU --fetch-display` to inspect its reference pose. This also works for synchronized composition parts. There is no placement or fit check in this view. A missing required body sends the entire part back to its catalog primitives. If only the collision bounds are available, the preview labels the envelope. Realistic mode counts CAD models and parametric previews separately by SKU. Select a part to inspect its source and fidelity.
+Find a SKU with `os-optics catalog mechanical list`. Run `os-optics view --part SKU` to inspect its reference pose. This also works for synchronized composition parts. There is no placement or fit check in this view. A missing required body sends the entire part back to its catalog primitives. If only the collision bounds are available, the preview labels the envelope. Realistic mode counts CAD models and parametric previews separately by SKU. Select a part to inspect its source and fidelity.
 
 ```bash
 os-optics view preview.zip
-os-optics view plan --fetch-display
-os-optics view plan --composition support.json --fetch-display
+os-optics view plan
+os-optics view plan --composition support.json
 os-optics view stage-plan --mechanical mechanical.json --catalog optical.json --fetch-display
 os-optics view plan --fetch-display --write-html assembly.html
 ```
@@ -284,7 +283,7 @@ Pass the snapshot saved by `compose solve` to `--composition`. Include the origi
 
 An internal trial may specify a local appearance file with `OPENSCI_CAD_APPEARANCE`. Finishes require matching source and mesh digests. Direct CAD uses a neutral finish without a valid match. Default exports omit private finish ranges.
 
-An Assembly Preview Package opens offline using its packaged meshes. A verified plan directory uses eligible cached geometry for its exact OpenSci mechanical version and document SHA-256 by default. `--fetch-display` allows the Python client to fetch the bound index and assets on demand from the configured catalog service. A translation-stage plan also requires an explicit local `--mechanical` input.
+An Assembly Preview Package opens offline using its packaged meshes. For ordinary viewing the Python client checks the bound index when due and downloads missing authorized GLBs on demand. It verifies the exact OpenSci mechanical version and document SHA-256. Set `OPENSCI_CATALOG_CHECK_INTERVAL=0` for cached assets only or use `--fetch-display` to revalidate immediately. A translation-stage plan also requires an explicit local `--mechanical` input.
 
 Ordinary viewing uses customer-cache permissions. Only eligible GLBs can be saved to disk, subject to cache permission and the service's cache policy. The disk cache is scoped by service origin, use, mechanical version and document digest. `--write-html` selects export permissions because the HTML embeds meshes. An authorized internal trial requires `OPENSCI_DISPLAY_TRIAL_TOKEN`, `--fetch-display` and a configured loopback service. Use the interactive view or `--snapshot` with the trial index. Trial indexes, asset bytes and CAD meshes are kept in memory by the client. The per-file limit is 32 MiB for GLB and 256 MiB for internal-trial catalog CAD (STEP or IGS with the optional worker).
 
@@ -369,7 +368,7 @@ Add `--html FILE` to either command to create a standalone Viewer preview. Use `
 ## Reviewed component trials
 
 Use a local trial to position a special mount, evaluate a lens seat with a replacement stud, or check
-a diaphragm, laser clamp or tube assembly. Run `os-optics catalog sync` first. When the service offers
+a diaphragm, laser clamp or tube assembly. When the service offers
 assembly choices for this release pair, the commands below read their checked local copies. Look for
 `assembly.component` in `os-optics catalog mechanical show SKU`. Some parts offer only a composition.
 For an independent review, supply `--library FILE --library-sha256 DIGEST` or the pair
@@ -469,7 +468,7 @@ collision checks, optical clearance, locking and load capacity remain unverified
 
 Use `os-optics assembly plan compose` when a reviewed component and an ordinary support layout must share holes and space.
 This local extension has its own revision history. It reads the ordinary plan without writing to it.
-After `os-optics catalog sync`, use `list` to discover choices for the active pair of catalogs.
+Use `list` to discover choices for the active pair of catalogs.
 For an independent review, provide `--library FILE --library-sha256 DIGEST` with matching catalogs.
 The component and interface libraries retain their separate bindings.
 
@@ -734,7 +733,7 @@ os-optics view NEW/plan --composition NEW/composition.json --fetch-display
 
 ## Manual translation stage trial
 
-After `os-optics catalog sync`, the `translation-stage`, `iris`, `laser-clamp` and `tube` commands can use a single active mechanical catalog. An explicit `--mechanical FILE` selects that file. When multiple sources are configured, choose one file. The tube command can also resolve its optical catalog from the Project or active release. Keep the same catalog for replay.
+The `translation-stage`, `iris`, `laser-clamp` and `tube` commands can use a single active mechanical catalog. An explicit `--mechanical FILE` selects that file. When multiple sources are configured, choose one file. The tube command can also resolve its optical catalog from the Project or active release. Keep the same catalog for replay.
 
 To let the planner choose a stage and four board holes, replace `BOARD_SKU` with a catalog identity and save this as `select.json`.
 

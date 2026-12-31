@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+import time
+from types import SimpleNamespace
 
 import pytest
 
@@ -204,6 +206,46 @@ def test_same_mechanical_release_can_replace_only_the_assembly_inputs(publicatio
     assert len(p.downloads) == 2
     assert load_assembly_catalog(p.mechanical) == (p.data, sha(p.data))
     assert service.check_mechanical()["up_to_date"]
+
+
+def test_automatic_assembly_refresh_keeps_last_good_inputs_until_explicit_withdrawal(publication, monkeypatch, capsys):
+    p = publication
+    indexes = []
+
+    def missing(url, **kwargs):
+        assert url.endswith(f"/{p.version}.json?schema_version=2.0")
+        indexes.append(url)
+        return 404, {}, b""
+
+    monkeypatch.setattr(remote, "fetch_display", missing)
+    now = time.time()
+    monkeypatch.setattr(service, "time", SimpleNamespace(time=lambda: now))
+    monkeypatch.setenv("OPENSCI_CATALOG_CHECK_INTERVAL", "60")
+    listing = ("assembly", "plan", "compose", "list", "--sku", MOUNT)
+    code, result = _cli(*listing)
+    assert code == 0 and "seated" in result["recipes"]
+    assert load_assembly_catalog(p.mechanical) == (p.data, sha(p.data))
+    assert len(indexes) == 1
+    fresh = p.data + b"\n"
+    p.publish(fresh)
+    now += 61
+    assert _cli(*listing)[0] == 0
+    assert load_assembly_catalog(p.mechanical) == (fresh, sha(fresh))
+    assert len(indexes) == 2  # new assembly digest bypasses the display clock for this mechanical version
+    capsys.readouterr()
+    p.publish(fresh + b" ")
+    p.data = fresh + b"x"  # same length, wrong digest
+    now += 61
+    assert _cli(*listing)[0] == 0
+    assert "CATALOG_INTEGRITY_FAILED" in capsys.readouterr().err
+    assert load_assembly_catalog(p.mechanical) == (fresh, sha(fresh))
+    assert len(indexes) == 2
+    p.manifest.pop("assembly_catalog")
+    now += 61
+    assert _cli(*listing)[0] == 65
+    assert load_assembly_catalog(p.mechanical) is None
+    assert p.store.active_version() == p.version
+    assert len(indexes) == 3
 
 
 def test_switching_optics_leaves_only_the_original_explicit_pair_usable(publication):
