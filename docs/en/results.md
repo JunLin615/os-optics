@@ -9,7 +9,9 @@ For source-qualified infrared throughput scenarios, see [infrared material budge
 ## Read the run directory
 
 A completed `project run --out-dir RUN` replaces the previous run at that location. Choose a new directory
-to keep both. After an interruption, use `project verify RUN` to check the saved files and
+to keep both. If another run is writing there, the command exits with 64. Retry when the writer finishes.
+An earlier run can verify as `CONSISTENT` and still be `HISTORICAL` with the current engine.
+After an interruption, use `project verify RUN` to check the saved files and
 `results freshness RUN --project P` to compare them with the Project. See the
 [run directory reference](../engine/RESULTS_AND_EXPORT.md#run-directory-replacement-and-recovery).
 

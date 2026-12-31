@@ -17,9 +17,12 @@ import copy
 import hashlib
 import json
 from decimal import Decimal
+from pathlib import Path
+from zipfile import ZipFile
 
 import pytest
 
+import os_optics.local.artifacts as artifacts
 import os_optics.local.run as local_run
 from os_optics import trace_ray_paths
 from os_optics.cli import main
@@ -205,6 +208,37 @@ def test_an_edited_result_or_request_is_detected(reference, tmp_path):
     assert any(p.startswith("simulation_result.json: does not match its own manifest result_hash") for p in problems)
 
 
+def test_historical_request_verifies_as_written_and_is_still_historical(tmp_path, capsys):
+    from os_optics.local.freshness import run_freshness
+
+    # Complete output of PyPI os-optics 0.19.0 project run on the enclosed laser + observation Project.
+    with ZipFile(Path(__file__).parent / "fixtures" / "laser019.zip") as archive:
+        original = {name: archive.read(name) for name in RUN_FILE_NAMES}
+    for name, data in original.items():
+        (tmp_path / name).write_bytes(data)
+    assert main(["project", "verify", str(tmp_path)]) == 0
+    assert json.loads(capsys.readouterr().out)["status"] == "CONSISTENT"
+    report = run_freshness(tmp_path / "project.json", tmp_path, verify=True)
+    assert report["integrity"] == {"checked": True, "consistent": True, "problems": []}
+    assert report["freshness"] == "HISTORICAL"
+    assert report["run"]["engine_input_hash"] != report["current"]["engine_input_hash"]
+    assert {f.name: f.read_bytes() for f in tmp_path.iterdir()} == original
+
+    # Refresh the outer digest so only the independently recomputed input identity catches the edit.
+    path = tmp_path / "engine_request.json"
+    request = json.loads(path.read_bytes())
+    request["project"]["components"][0]["source"]["power_W"] = 0.5
+    path.write_bytes(json.dumps(request).encode())
+    _refresh_manifest(tmp_path)
+    assert main(["project", "verify", str(tmp_path)]) == 66
+    assert json.loads(capsys.readouterr().out)["problems"] == [
+        "engine_request.json: does not hash to the record's Engine input_hash"]
+    for invalid in ({}, None):
+        path.write_bytes(json.dumps(invalid).encode())
+        _refresh_manifest(tmp_path)
+        assert any(problem.startswith("engine_request.json:") for problem in verify_run_artifacts(tmp_path))
+
+
 def test_missing_or_foreign_directories_are_reported(tmp_path):
     assert verify_run_artifacts(tmp_path) == ("not a run directory: it has no manifest.json (write one with 'os-optics "
                                               "project run PROJECT --out-dir DIR')",)
@@ -226,6 +260,38 @@ def test_writing_again_is_deterministic_and_safe(reference, tmp_path):
     assert json.loads((tmp_path / "b" / "local_validation.json").read_bytes()) == other.local_validation.payload()
     assert (tmp_path / "b" / "notes.txt").read_text(encoding="utf-8") == "mine"
     assert not list((tmp_path / "b").glob("*.partial")) and not list((tmp_path / "b").glob(".*.partial"))
+
+
+@pytest.mark.parametrize("earlier", [False, True])
+def test_overlapping_publication_cannot_take_another_writers_staged_files(reference, tmp_path, monkeypatch, earlier):
+    out = tmp_path / "run"
+    files = run_artifact_files(reference)
+    if earlier:
+        artifacts.write_run_files(files, out)
+        (out / "notes.txt").write_bytes(b"keep")
+    replacement = run_optical_project(_document(power=lambda d: d["components"][0]["source_model"].update(power_w=0.002)))
+    commit = artifacts._commit_run
+
+    def overlap(write, result):
+        # Stop at the dangerous point with all shared temporary names occupied, including the manifest.
+        monkeypatch.setattr(artifacts, "_commit_run", commit)
+        assert (out / ".manifest.json.partial").exists()
+        with pytest.raises(artifacts.RunDirectoryOccupiedError, match="another run writer"):
+            artifacts.write_run_files(files, out)
+        if earlier:
+            assert verify_run_artifacts(out) == ()
+        artifacts.write_run_files(files, tmp_path / "independent")
+        commit(write, result)
+
+    monkeypatch.setattr(artifacts, "_commit_run", overlap)
+    replacement.write_artifacts(out)
+    assert verify_run_artifacts(out) == verify_run_artifacts(tmp_path / "independent") == ()
+    assert json.loads((out / "local_validation.json").read_bytes()) == replacement.local_validation.payload()
+    reference.write_artifacts(out)
+    assert verify_run_artifacts(out) == ()
+    assert {f.name for f in out.iterdir()} == RUN_FILE_NAMES | ({"notes.txt"} if earlier else set())
+    if earlier:
+        assert (out / "notes.txt").read_bytes() == b"keep"
 
 
 def test_in_memory_files_equal_the_written_files(reference):

@@ -79,9 +79,9 @@ class LocalRunErrorCode(StrEnum):
     selection of one reading matches more than one beam, pair or operand: that reading alone is refused, naming each
     candidate, and every other reading is answered).
 
-    Run directory (``json_api.run_project`` with ``output_dir``; nothing is written): ``RUN_DIRECTORY_OCCUPIED`` (a file
-    there the Engine did not write, at a name the run writes: ``artifacts.RunDirectoryOccupiedError``; move it, or write
-    the run into another directory) and ``RUN_DIRECTORY_LINK`` (the directory, or a name the run writes, is a link:
+    Run directory (``json_api.run_project`` with ``output_dir``; nothing is written): ``RUN_DIRECTORY_OCCUPIED`` (another
+    writer is active or a file there the Engine did not write occupies a run name: ``artifacts.RunDirectoryOccupiedError``)
+    and ``RUN_DIRECTORY_LINK`` (the directory, or a name the run writes, is a link:
     ``artifacts.RunDirectoryLinkError``).
 
     Modulator patterns (``ProjectDocumentV2.components[].modulator_pattern``; location ``component <instance_id>``;

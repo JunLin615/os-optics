@@ -33,7 +33,7 @@ FORBIDDEN_IMPORTS = {
 }
 # cli.py is the only module that touches stdio / process exit codes. Besides it, only the local workflow touches files, and only
 # files a caller names explicitly: local/catalog.py reads catalog / Project files a caller names; local/artifacts.py writes and
-# re-reads a run directory (pathlib only). The physics core and the optical view do no I/O.
+# re-reads a run directory and takes an OS lock for publication. The physics core and the optical view do no I/O.
 IO_ALLOWED = {"cli.py", "cli_view.py", "__main__.py"}
 # `os-optics doctor` (cli_doctor.py) inspects the installation: interpreter, platform, installed distributions, the
 # commercial-access environment variables and the token file's presence / permissions (never printing the credential).
@@ -214,6 +214,7 @@ def test_only_declared_third_party_dependencies_are_imported():
         permitted |= CLI_STDLIB if rel == CLI_MODULE else set()
         # Atomic Project edits use an exclusively created sibling file for concurrent writers.
         permitted |= {"tempfile"} if rel == "cli_project.py" else set()
+        permitted |= {"contextlib", "os", "fcntl"} if rel == "local/artifacts.py" else set()
         # MappingProxyType keeps selected AGF records and substitutions read-only.
         permitted |= {"types"} if rel == "prescription/agf.py" else set()
         # A context manager collects located ZMX errors while checking independent records.
@@ -396,6 +397,8 @@ def test_no_io_environment_or_global_state(path):
             pytest.fail(f"{path.name}:{node.lineno} uses the 'global' statement")
         if (isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name) and node.value.id == "os"
                 and not rel.startswith((CLIENT_PACKAGE, CATALOG_PACKAGE))
+                and not (rel == "local/artifacts.py" and node.attr in {
+                    "open", "close", "O_CREAT", "O_EXCL", "O_RDWR", "O_TEMPORARY", "O_RDONLY", "O_DIRECTORY"})
                 and not (rel in {MONITOR_PROVIDERS, COMPONENT_CLI, CAD_WORKER} and node.attr == "environ")):
             pytest.fail(f"{path.name}:{node.lineno} touches os.{node.attr}")
         if isinstance(node, ast.Attribute) and node.attr in {"lru_cache", "cache", "cached_property"}:

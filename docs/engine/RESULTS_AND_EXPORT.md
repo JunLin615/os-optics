@@ -26,6 +26,9 @@ cover both outputs and verification of manifests without the note.
 `os-optics project verify RUN` / `verify_run_artifacts(RUN)` check every hash and cross-reference, including that
 the ray data belongs to the Engine result. The verifier accepts manifests 1.1, 1.2 and 1.3 with or without
 `status_note`. It rejects version 1.0, which predates `ray_data.json`.
+The verifier validates the typed Engine request and recomputes `input_hash` from the stored JSON document.
+Defaults added by a newer reader stay out of that digest. A consistent run can still be historical for the
+current Project and Engine. Use `results freshness RUN --project P --verify` to check both.
 
 When fluorescence exceeds the thin-sample limit or Raman scattering exceeds the single-scattering limit,
 the [model scope check](../../src/os_optics/local/validity.py) carries the sample record’s failed check
@@ -2394,6 +2397,13 @@ After an interruption run `os-optics project verify RUN` to check the files and
 `os-optics results freshness RUN --project P` to compare the saved run with the current Project.
 See [the run writer](../../src/os_optics/local/artifacts.py) and the
 [interruption and recovery tests](../../tests/test_run_control.py).
+
+Writers take an exclusive lock on the output directory before inspecting earlier files and hold it through
+staging, replacement and cleanup. Unix uses `flock` on the directory. Windows exclusively creates
+`.os-optics-run.lock` with delete-on-close. The OS releases the lock on process exit. A competing publication
+fails with exit 64 (`RUN_DIRECTORY_OCCUPIED` in the JSON API). A stopped attempt skips its stop record if
+the directory is busy. The lock covers cooperating writers to the same output directory. Readers can still
+observe an incomplete run during replacement.
 
 A run that completes replaces the run in its directory; an attempt that fails or stops
 before the run is moved into place leaves the directory as it found it; one that fails while the run is moved into place

@@ -76,9 +76,12 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import re
 import struct
+import sys
 from collections.abc import Callable, Iterable, Iterator, Mapping
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -470,10 +473,9 @@ class RunDirectoryLinkError(OSError):
 
 
 class RunDirectoryOccupiedError(OSError):
-    """A run would replace a file it did not write: a plain file at a run-file name that no Engine manifest there lists
-    (nor a staged manifest of an interrupted commit, nor the record of what a completed commit could not remove), a ``configurations/<id>`` holding a run that the directory's manifest
-    does not name, or a ``project.json`` holding another design that no manifest lists with its bytes. A run never replaces
-    it: it refuses to write (``project run`` exits 64) and every file stays as it was."""
+    """Another writer holds the directory or a run would replace a file it did not write. This includes an unlisted
+    run file, a ``configurations/<id>`` holding a run the directory's manifest does not name or a ``project.json``
+    holding another design that no manifest lists with its bytes. The writer refuses (``project run`` exits 64)."""
 
 
 def _refuse_link(path: Path) -> Path:
@@ -495,22 +497,50 @@ def run_subdirectory(directory: Path | str, relative: str, *, make: bool = True)
     return path
 
 
+@contextmanager
+def _publication(out_dir: Path | str) -> Iterator[Path]:
+    """Exclude other writers to this directory until cleanup, including after a failed commit.
+
+    Lock the directory itself on Unix. On Windows exclusively create a delete-on-close file.
+    Both are released by the OS even if the writer is killed. Never unlink a live writer's lock.
+    """
+    directory = _refuse_link(Path(out_dir))
+    directory.mkdir(parents=True, exist_ok=True)
+    busy = f"{directory} is in use by another run writer. Retry when it finishes or choose another directory."
+    if sys.platform == "win32":
+        lock = _refuse_link(directory / ".os-optics-run.lock")
+        try:
+            descriptor = os.open(lock, os.O_CREAT | os.O_EXCL | os.O_RDWR | os.O_TEMPORARY)
+        except FileExistsError:
+            raise RunDirectoryOccupiedError(busy) from None
+    else:
+        descriptor = os.open(directory, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        if sys.platform != "win32":
+            import fcntl
+
+            try:
+                fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                raise RunDirectoryOccupiedError(busy) from None
+        yield directory
+    finally:
+        os.close(descriptor)
+
+
 def record_stopped_run(out_dir: Path | str, stopped: Any) -> None:
     """Write the ``StoppedRun`` record of a run that stopped before it completed into ``out_dir`` (``run_stopped.json``),
     beside whatever is there: an earlier run in the directory stays as it was. A directory that cannot be written, or a
     directory or a ``run_stopped.json`` that is a link, keeps no record."""
 
     try:
-        directory = Path(out_dir)
-        if _is_link(directory):
-            return  # (a run directory that is a link is never written through)
-        directory.mkdir(parents=True, exist_ok=True)
-        staged = StagedFiles(directory, check=_refuse_link)
-        try:
-            staged.stage(STOPPED_FILE, canonical_json_bytes(stopped.model_dump(mode="json")))
-            staged.commit()
-        finally:
-            staged.discard()
+        with _publication(out_dir) as directory:
+            staged = StagedFiles(directory, check=_refuse_link)
+            try:
+                staged.stage(STOPPED_FILE, canonical_json_bytes(stopped.model_dump(mode="json")))
+                staged.commit()
+            finally:
+                staged.discard()
     except (OSError, ValueError):
         pass
 
@@ -969,9 +999,21 @@ class _RunWrite:
     copies: dict[str, str] = field(default_factory=dict)
 
 
+@contextmanager
 def _open_run_write(out_dir: Path | str, names: Iterable[str], project: bytes | None, without_run: Iterable[str] = (),
-                    projects: Mapping[str, bytes] | None = None) -> _RunWrite:
-    """Before a run is written into ``out_dir``: the directory is made; the directory, every name the run writes
+                    projects: Mapping[str, bytes] | None = None) -> Iterator[_RunWrite]:
+    # Even preflight can move a staged manifest left by an interruption. Keep exclusion through discard.
+    with _publication(out_dir) as directory:
+        write = _prepare_run_write(directory, names, project, without_run, projects)
+        try:
+            yield write
+        finally:
+            write.staged.discard()
+
+
+def _prepare_run_write(directory: Path, names: Iterable[str], project: bytes | None, without_run: Iterable[str],
+                       projects: Mapping[str, bytes] | None) -> _RunWrite:
+    """Before a run is written into ``directory``: every name the run writes
     (``names``, relative; ``configurations/<id>/<file>`` for a configuration's run) with the directories on its way and its
     temporary name must be no link (``RunDirectoryLinkError``); every file at those names must be the Engine's
     (``_refuse_unlisted``) and the ``project.json`` there must not be another design of the person's own (``project``: the
@@ -979,8 +1021,6 @@ def _open_run_write(out_dir: Path | str, names: Iterable[str], project: bytes | 
     Nothing in the directory has changed when this raises. When it returns, the staged manifest an interrupted commit left
     where the run stages a manifest is kept under its own name (``_keep_interrupted``); nothing else has changed."""
 
-    directory = _refuse_link(Path(out_dir))
-    directory.mkdir(parents=True, exist_ok=True)
     names, without_run = tuple(names), tuple(without_run)
     for relative in without_run:
         run_subdirectory(directory, relative, make=False)
@@ -1174,14 +1214,11 @@ def write_run_artifacts(run: LocalOpticalRun, out_dir: Path | str) -> RunArtifac
     a link is refused (``RunDirectoryLinkError``) and nothing is written through it."""
 
     patterns = _pattern_files(run)
-    write = _open_run_write(out_dir, (*(name for _, name, _, _ in RUN_FILES), *patterns, MANIFEST_FILE),
-                            canonical_json_bytes(run.project.payload()), projects=patterns)
-    with phase("write", unit="bytes"):
-        try:
+    with _open_run_write(out_dir, (*(name for _, name, _, _ in RUN_FILES), *patterns, MANIFEST_FILE),
+                         canonical_json_bytes(run.project.payload()), projects=patterns) as write:
+        with phase("write", unit="bytes"):
             manifest = _stage_run(write.staged, run)
             _commit_run(write, RunArtifacts(directory=write.directory, manifest=manifest))
-        finally:
-            write.staged.discard()
     return RunArtifacts(directory=write.directory, manifest=manifest)
 
 
@@ -1204,15 +1241,12 @@ def write_run_files(files: Mapping[str, bytes], out_dir: Path | str, *, without_
     ``configurations/<id>/<file>`` names) by the rule of ``write_run_artifacts``, and return where everything is.
     ``without_run``: the configuration directories of the run that hold no run."""
 
-    write = _open_run_write(out_dir, files, files.get(PROJECT_FILE), without_run,
-                            {name: data for name, data in files.items()
-                             if Path(name).name == PROJECT_FILE or PATTERN_FILE_NAME.match(Path(name).name)})
-    try:
+    projects = {name: data for name, data in files.items()
+                if Path(name).name == PROJECT_FILE or PATTERN_FILE_NAME.match(Path(name).name)}
+    with _open_run_write(out_dir, files, files.get(PROJECT_FILE), without_run, projects) as write:
         for name in _staging_order(files):
             write.staged.stage(name, files[name])
         _commit_run(write, RunArtifacts(directory=write.directory, manifest=json.loads(files[MANIFEST_FILE])))
-    finally:
-        write.staged.discard()
     return RunArtifacts(directory=write.directory, manifest=json.loads(files[MANIFEST_FILE]))
 
 
@@ -1244,7 +1278,10 @@ def written_run_problems(files: Mapping[str, bytes], out_dir: Path | str) -> tup
 
 def _load_json(read: Callable[[str], bytes], name: str, problems: list[str]) -> Any:
     try:
-        return json.loads(read(name))
+        document = json.loads(read(name))
+        if document is None:  # None signals a read failure to _parse. A literal null must also fail.
+            problems.append(f"{name}: expected a document, got null")
+        return document
     except FileNotFoundError:
         problems.append(f"{name}: missing")
     except OSError as exc:
@@ -1447,7 +1484,11 @@ def _verify_run_checked(read: Callable[[str], bytes], problems: list[str],
         if len(data) != entry.get("bytes") or _sha256(data) != entry.get("sha256"):
             problems.append(f"{name}: size or SHA-256 differs from {MANIFEST_FILE}")
     project = _parse(ProjectDocumentV2, _load_json(read, PROJECT_FILE, problems), PROJECT_FILE, problems)
-    request = _parse(ValidationRequest, _load_json(read, ENGINE_REQUEST_FILE, problems), ENGINE_REQUEST_FILE, problems)
+    # The writer hashed the request as saved. Reading it as a model can add defaults introduced since that run.
+    stored_request = _load_json(read, ENGINE_REQUEST_FILE, problems)
+    input_hash = hash_exact(stored_request)
+    request = _parse(ValidationRequest, stored_request, ENGINE_REQUEST_FILE, problems)
+    del stored_request
     stored_result = _load_json(read, SIMULATION_RESULT_FILE, problems)
     result = _parse(ValidationResult, stored_result, SIMULATION_RESULT_FILE, problems)
     record = _parse(LocalValidationRecordV1, _load_json(read, LOCAL_VALIDATION_FILE, problems), LOCAL_VALIDATION_FILE, problems)
@@ -1496,7 +1537,7 @@ def _verify_run_checked(read: Callable[[str], bytes], problems: list[str],
             problems.append(f"{MANIFEST_FILE}: its status differs from the local validation record's")
         if version != "1.1" and _object(manifest.get("engine_run")).get("engine_package") != record.runtime.engine_package:
             problems.append(f"{MANIFEST_FILE}: its engine package differs from the local validation record's")
-    if request is not None and record is not None and hash_exact(request.model_dump(mode="json")) != record.input_hash.digest:
+    if request is not None and record is not None and input_hash != record.input_hash.digest:
         problems.append(f"{ENGINE_REQUEST_FILE}: does not hash to the record's Engine input_hash")
     if isinstance(stored_result, dict) and request is not None:
         cfg = request.configuration.numerical

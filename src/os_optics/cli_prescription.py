@@ -111,6 +111,7 @@ def _pose(text: str) -> dict | None:
 
 
 def _import(args: argparse.Namespace) -> int:
+    from .cli_project import _write_project
     from .local import load_public_catalog
     from .prescription.api import import_prescription_json
 
@@ -156,7 +157,7 @@ def _import(args: argparse.Namespace) -> int:
         return IMPORT_REFUSED
     if args.out and "project" in result:
         try:
-            Path(args.out).write_text(json.dumps(result["project"], indent=2, ensure_ascii=True) + "\n", encoding="utf-8")
+            _write_project(args.out, result["project"])
         except OSError as exc:
             print(f"error: cannot write the Project: {exc}", file=sys.stderr)
             return USAGE_ERROR

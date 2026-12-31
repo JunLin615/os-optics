@@ -268,6 +268,22 @@ def _printed(capsys) -> dict:
     return json.loads(capsys.readouterr().out)
 
 
+def test_cli_project_update_keeps_symlink_and_target_permissions(tmp_path):
+    doc = project()
+    target = Path(_write(tmp_path / "project.json", doc))
+    target.chmod(0o640)
+    mode = target.stat().st_mode
+    link = tmp_path / "alias.json"
+    try:
+        link.symlink_to(target.name)
+    except OSError as exc:
+        pytest.skip(f"symlinks unavailable: {exc}")
+    ops = _write(tmp_path / "ops.json", [{"op": "set_component_pose", "instance_id": lens_id(doc), "position_mm": [3, 0, 0]}])
+    assert main(["project", "update", str(link), "--ops", ops, "-o", str(link)]) == 0
+    assert link.is_symlink() and target.stat().st_mode == mode
+    assert json.loads(target.read_bytes())["components"][1]["nominal_pose"]["position_mm"][0] == 3
+
+
 def test_cli_project_update_prints_or_writes_and_never_touches_the_input(tmp_path, capsys):
     doc = project()
     source = _write(tmp_path / "p.json", doc)
