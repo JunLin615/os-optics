@@ -68,7 +68,17 @@ behind it. Section letters are kept so that references to them stay valid.
 * **Gaussian model domain**: paraxial/moderate-NA, untwisted astigmatism only. Twisted astigmatism, anisotropic `M²` with rotated axes, severe truncation, high NA,
   strongly curved or steeply tilted surfaces, and arrivals whose pupil rays spread more than `gaussian_max_ray_spread_ratio` (2) times as wide as any
   aberration-free beam with that Gaussian envelope (`GAUSSIAN_ABERRATION_DOMINATED`, PHYSICS_SCOPE P4.2b) → `OUT_OF_MODEL_SCOPE` (no numbers). Below that
-  limit the Gaussian numbers are paraxial and carry the aberration unflagged (the real spot may be up to about `√(1 + r²)` times the Gaussian radius). Diffraction from apertures, pinholes and spatial filters is not propagated.
+  limit the Gaussian numbers are paraxial and carry the aberration unflagged (the real spot may be up to about `√(1 + r²)` times the Gaussian radius).
+  A finite detector or stop cutting an aberration-dominated beam leaves the captured power unknown.
+  Below the limit, power on a finite active area or behind a stop, its interval and its target
+  assessment all use the paraxial profile. The interval does not include error in that profile.
+  In [one singlet example](https://github.com/JunLin615/os-optics/issues/584), a 1 mW beam
+  of radius 2.5 mm at 632.8 nm enters a 100 mm focal length plano-convex lens flat side first.
+  On a detector of radius 12 µm at focus, the model gives 0.9070 mW and meets a 0.88 mW minimum.
+  Diffraction of the traced wavefront gives 0.8494 mW. The model overestimates power by 6.8%
+  in that example, and by 2.6% to 15% across the three input radii tested.
+  Check tight encircled-power requirements against diffraction of the aberrated wavefront.
+  Diffraction from apertures, pinholes and spatial filters is not propagated.
 * **Chief ray and deterministic pupil samples in a beam packet.** Where the chief ray meets a physical surface or an absorbing plane (on its active area), the pupil rays
   that would first meet another such surface are retired (`diverged`); a transparent observation plane never retires a ray. The packet's power and Gaussian
   beam stay those of the chief's path, so a beam partly falling on a physical surface its chief ray misses is delivered at full power downstream. The ray-path

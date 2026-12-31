@@ -123,7 +123,7 @@ CAPABILITIES: tuple[Capability, ...] = (
         produces=("paths", "grating_orders", "nonlinear_conversions", "surface_profiles", "summary.path_count", "manifest.trace_hash"),
         controls=("max_paths", "max_trace_steps", "max_interactions_per_path", "negligible_power_fraction", "pupil_ring_count",
                   "pupil_points_per_ring", "power_epsilon_W", "gaussian_warn_divergence_rad", "gaussian_scope_divergence_rad",
-                  "gaussian_max_w_over_radius", "gaussian_max_aoi_deg", "gaussian_clip_warn_fraction",
+                  "gaussian_max_w_over_radius", "gaussian_max_aoi_deg", "gaussian_max_ray_spread_ratio", "gaussian_clip_warn_fraction",
                   "gaussian_clip_scope_fraction", "nonlinear_depletion_rel_tol", "nonlinear_focusing_rel_tol",
                   "nonlinear_quadrature_rel_tol", "nonlinear_harmonic_gaussian_rel_tol", "nonlinear_beam_quality_tol",
                   "nonlinear_linewidth_rel_tol", "aperture_quad_sector_nodes", "capture_min_power_fraction",
