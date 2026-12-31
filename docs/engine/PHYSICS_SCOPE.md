@@ -1106,6 +1106,55 @@ about as fast as a round beam. Circular aperture, centred round beam closed
 form: `T = 1 − exp(−2a²/w²)`; rectangle with the beam's axes: `erf` products
 (both used as tests).
 
+#### Successive openings
+
+The first resolved cut transmits `P T`. For a mild cut the trace retains q for the
+uncut reference beam. Neither a power reduction nor q predicts the peak of the
+remaining field. Even a cut below `gaussian_clip_warn_fraction` matters here.
+The warning setting controls the first-cut warning, independently of the
+quadrature's `cross_runtime_abs_tol` for resolving a cut.
+
+For a later opening the trace bounds the incident field's power on the opening
+and on its complement. Normalize the reference field `g` to unit power, and use
+the same scale for the clipped field `u`. Let `e²` bound `‖g − u‖²`, initially zero.
+In the paraxial model free propagation and ideal focusing preserve this norm.
+Uniform losses and branch coefficients scale both fields together. For a hard
+opening with projection `A`, let `T = ‖Ag‖²`. Orthogonality gives
+
+```
+‖g − Au‖² = ‖(1 − A)g‖² + ‖A(g − u)‖² ≤ 1 − T + e².
+```
+
+Thus each path carries a running sum of reference losses as its squared error
+bound. Before adding this opening's loss, the triangle inequality bounds
+the new normalized power interval from the incident interval `[L, H]`.
+
+```
+H′ = min(H, (√T + e)²)
+L′ = max(max(0, √T − e)², L − (√(1 − T) + e)²)
+```
+
+The ledger carries the ceiling and books only its reduction. Any increase
+in interval width travels as a possible shortfall in watts
+(`POWER_TAKEN_BEFORE_PLANE`). Earlier shortfalls remain on each branch in
+watts even after attenuation, so the stored lower end may be more conservative.
+A tighter or offset opening can lower the ceiling. Even a later opening
+that passes the whole reference beam can widen the interval because the
+clipped field may extend beyond the opening. An absorbing area uses
+the same calculation and bounds the light passing beside it separately.
+Transparent monitors still read crossing power. The trace withholds a
+split it cannot resolve, for example between an opening and light passing
+beside the element's support. The aberration check runs before clipping.
+Severe first cuts retain the geometric pupil-sample rules.
+
+These are bounds within the embedded Gaussian and first-order propagation
+model. They do not simulate edge diffraction or cover surface aberrations,
+unmodelled spatial variation of coatings or unknown input modes. For a
+diffraction calculation start before the first rim. See the
+[successive opening tests](../../tests/test_repeated_gaussian_edges.py).
+
+#### Light beside an element
+
 The light beside a support, or beside a surface the beam coincides with, is the part of the
 beam outside the edge. Its share is integrated directly
 (`optics/gaussian/tail.py`): with the beam centre inside the edge, in the beam's whitened

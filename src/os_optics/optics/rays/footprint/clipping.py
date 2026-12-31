@@ -123,6 +123,7 @@ def facet_edge(cfg: NumericalConfig, accounting: TraceAccounting, pk: _Packet, s
     lost = p_in * share
     accounting.flow(pk, SINK_TERMINATED_OUT_OF_MODEL, lost, surf, "facet edge")
     severe = share > cfg.gaussian_clip_scope_fraction
+    pk.gstate = pk.gstate.after_aperture(1.0 - share, 1.0 - share)
     if severe:
         pk.gstate = pk.gstate.invalidated(
             ErrorCode.FACET_EDGE_DIVIDES_BEAM,
@@ -351,12 +352,13 @@ class ApertureClipping:
             return None
         return spread
 
-    def withhold_capture(self, pk: _Packet, surf: SurfaceG, spread: RaySpread) -> None:
+    def withhold_capture(self, pk: _Packet, surf: SurfaceG, spread: RaySpread | None) -> None:
         """An invalid envelope gives neither a lower nor an upper estimate of the transmitted fraction.
         Keep the incident power as a passive bound and book it only once, even across successive stops."""
-        code = ErrorCode.GAUSSIAN_ABERRATION_DOMINATED
-        facts = spread.facts(self.cfg)
-        text = spread.message(self.cfg) + " The power within the finite opening is unknown, at most the incident power."
+        code = ErrorCode.GAUSSIAN_ABERRATION_DOMINATED if spread else ErrorCode.OUT_OF_MODEL_SCOPE
+        facts = spread.facts(self.cfg) if spread else {}
+        why = spread.message(self.cfg) if spread else "An upstream rim has changed the incident profile."
+        text = why + " The power within the finite opening is unknown, at most the incident power."
         pk.gstate = pk.gstate.invalidated(code, text, **facts)
         if not self.bounding:
             oid = surf.interaction.observation_id
@@ -367,6 +369,43 @@ class ApertureClipping:
                 path_id=pk.path_id, **facts, power_upper_bound_W=power, untraced_power_W=power,
                 suggested_action="Read the power bounds and the pupil-ray spot."))
             self.accounting.power_not_computed(pk, surf, TRUNCATED_NOT_FOLLOWED)
+
+    def repeated_cut(self, pk: _Packet, surf: SurfaceG, h: Hits, chief_cos: float, p_in: float, fraction: float) -> float:
+        """Carry the power ceiling through a second or later rim. Only the unavoidable
+        reduction of that ceiling leaves the ledger. Bound the remaining shortfall
+        on this path, including on its subsequent forks.
+        """
+        support = support_of(surf)
+        centre = (float(h.u[0]), float(h.v[0]))
+        if (surf.facet is not None or (fraction < 1.0 and pk.medium not in self.interior.get(surf.owner_id, ()) and apertures.bounded(support)
+                and beyond_share(self.cfg, self.quad_rule, pk.gstate, support, centre, *aperture_frame(self.cfg, surf, h, chief_cos)) > 0.0)):
+            # Dividing power between different paths needs the actual profile.
+            self.withhold_capture(pk, surf, None)
+            return 1.0
+        high, extra, _ = pk.gstate.capture_bounds(fraction)
+        pk.gstate = pk.gstate.after_aperture(fraction, high, extra)
+        if 1.0 - high > self.cfg.gaussian_clip_scope_fraction:
+            pk.gstate = pk.gstate.invalidated(ErrorCode.OUT_OF_MODEL_SCOPE,
+                                             "The reduction of the power ceiling exceeds the Gaussian truncation limit.",
+                                             ceiling_reduction_fraction=1.0 - high)
+            if not self.bounding:
+                self.accounting.report_gaussian_state(pk, surf)
+        if not self.bounding and pk.power_bound_W is None:
+            self.record_shortfall(pk, surf, p_in, high, extra)
+        return high
+
+    def record_shortfall(self, pk: _Packet, surf: SurfaceG, p_in: float, high: float, extra: float) -> None:
+        shortfall = p_in * extra
+        if not shortfall:
+            return
+        pk.take(surf.surface_id, shortfall)
+        self.accounting.issue(make_issue(
+            ErrorCode.POWER_TAKEN_BEFORE_PLANE, Status.WARNING,
+            "An upstream rim changed the Gaussian profile. This opening passes at most "
+            f"{p_in * high:.4g} W. The possible shortfall increases by {shortfall:.4g} W.",
+            location=f"surface:{surf.surface_id}", path_id=pk.path_id, surface_ids=[surf.surface_id],
+            next_surface_id=surf.surface_id, power_upper_bound_W=p_in * high, additional_loss_upper_W=shortfall,
+            suggested_action="Read the plane's power interval or propagate the field from before the first rim."))
 
     def apply(self, pk: _Packet, surf: SurfaceG, h: Hits, plane_normal: Array, chief_cos: float,
               p_in: float, central: Obstruction) -> tuple[Hits, Array, float] | str:
@@ -382,6 +421,9 @@ class ApertureClipping:
             spread = self.aberrated_cut(pk, h, surf.aperture, chief_cos)
             if spread is not None:
                 self.withhold_capture(pk, surf, spread)
+            elif pk.gstate.valid and pk.gstate.truncated and not h.inside[0]:
+                # Promotion or a central obstruction would require a fresh split of the field.
+                self.withhold_capture(pk, surf, None)
             if h.wall is not None and pk.gstate.valid and not self.bounding:
                 # On the side wall the normal is perpendicular to the aperture axis. A tangent-plane Gaussian
                 # cannot give the power crossing the end face. A surviving part takes the usual sampled basis.
@@ -431,7 +473,10 @@ class ApertureClipping:
                 ap_u, ap_v, ap_cos = aperture_frame(self.cfg, surf, h, chief_cos)
                 frac = transmission_fraction(pk.gstate, surf.aperture, (float(h.u[0]), float(h.v[0])), ap_u, ap_v,
                                              ap_cos, cfg, self.quad_rule)
-                if surf.facet is not None:  # (beyond a patch's edge lie the neighbouring facets, not the surround)
+                code = None
+                if pk.gstate.truncated:
+                    frac = self.repeated_cut(pk, surf, h, chief_cos, p_in, frac)
+                elif surf.facet is not None:  # (beyond a patch's edge lie the neighbouring facets, not the surround)
                     facet_edge(self.cfg, self.accounting, pk, surf, p_in, 1.0 - frac)
                     if self.accounting.spent(pk):
                         self.paths.end_event(pk, "zero_power")
@@ -439,7 +484,7 @@ class ApertureClipping:
                     frac = 1.0
                 else:
                     beside = self.spill_beside(pk, surf, h, chief_cos, pk.gstate, p_in, frac)
-                pk.gstate, code = (pk.gstate, None) if surf.facet is not None else mark_truncation(pk.gstate, 1.0 - frac, cfg)
+                    pk.gstate, code = mark_truncation(pk.gstate, 1.0 - frac, cfg)
                 if code is not None:
                     status = Status.OUT_OF_MODEL_SCOPE if code is ErrorCode.GAUSSIAN_SEVERE_TRUNCATION else Status.WARNING
                     self.accounting.issue(make_issue(code, status, f"aperture truncates {1.0 - frac:.4g} of the beam power",

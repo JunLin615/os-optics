@@ -650,6 +650,10 @@ def _hit_values_of(h: SurfaceHit, pass_index: int, pulse: PulseTrain | None, cfg
         return _beside_values(h, base, pulse, kind, converters)
     if base["unvalidated_surfaces"]:
         reason, status = ErrorCode.METRIC_NOT_VALIDATED_FOR_ELEMENT.value, Status.OUT_OF_MODEL_SCOPE
+    elif g.valid and g.truncated:
+        # q still describes the reference envelope. The integral after a hard edge
+        # and that envelope do not determine a peak, fluence or line density.
+        reason, status = ErrorCode.GAUSSIAN_TRUNCATION.value, Status.OUT_OF_MODEL_SCOPE
     elif h.power_scope:  # (the beam's power is not the light's: no exposure, no bound of it)
         reason, status = _power_scope_reason(h, converters), Status.OUT_OF_MODEL_SCOPE
     elif h.chief_obstructed:
@@ -734,6 +738,9 @@ def _beside_values(h: SurfaceHit, base: dict, pulse: PulseTrain | None,
     base = {**base, "miss_distance_mm": d if d != math.inf else None}
     if base["unvalidated_surfaces"]:
         return _HitValues(ExposureHit(**base, status=Status.OUT_OF_MODEL_SCOPE, reason=ErrorCode.METRIC_NOT_VALIDATED_FOR_ELEMENT.value),
+                          pulse is not None, pulse, None, kind, h, BESIDE)
+    if g.valid and g.truncated:
+        return _HitValues(ExposureHit(**base, status=Status.OUT_OF_MODEL_SCOPE, reason=ErrorCode.GAUSSIAN_TRUNCATION.value),
                           pulse is not None, pulse, None, kind, h, BESIDE)
     if h.power_scope:
         return _HitValues(ExposureHit(**base, status=Status.OUT_OF_MODEL_SCOPE, reason=_power_scope_reason(h, converters)),

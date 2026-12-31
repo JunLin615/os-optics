@@ -1762,6 +1762,9 @@ def _measure(
             st = Status.WARNING
             codes = (g.reason,) if g.reason else ()
         if val is None:
+            if m == "active_area_power_fraction" and g is not None and g.reason == ErrorCode.GAUSSIAN_TRUNCATION.value:
+                return MetricValue(None, unit, Status.UNKNOWN, (g.reason,),
+                                   "An upstream aperture changed the beam profile. Its active-area fraction is unknown.")
             return MetricValue(None, unit, Status.UNKNOWN, (ErrorCode.NUMERICAL_FAILURE.value,), "metric is undefined for this beam")
         return MetricValue(val, unit, st, codes)
     if m in PAIR_METRICS:

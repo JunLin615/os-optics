@@ -106,7 +106,8 @@ def _envelope(arrival: ArrivalResult, u: Array, v: Array, power_W: float | None 
     """(S, A): the envelope matrix in plane coordinates and the peak transverse intensity (W/mm^2) of a beam of
     ``power_W`` (default: the incident beam's); None without a valid Gaussian state."""
     g = arrival.beam.gaussian
-    if g is None or not g.valid or g.e1 is None or g.e2 is None or not g.beam_radius_x_mm or not g.beam_radius_y_mm:
+    if (g is None or not g.valid or g.reason == ErrorCode.GAUSSIAN_TRUNCATION.value
+            or g.e1 is None or g.e2 is None or not g.beam_radius_x_mm or not g.beam_radius_y_mm):
         return None
     wx, wy = g.beam_radius_x_mm, g.beam_radius_y_mm
     bx = np.array([dot(g.e1, u), dot(g.e1, v)])

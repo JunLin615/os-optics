@@ -115,16 +115,34 @@ def test_a_plane_whose_power_has_no_upper_bound_says_why_and_so_does_its_power_t
     assert out.quantity_state.value == "BOUNDED" and out.power_upper_bound_W is None and out.untraced_power_W > 0.0
     assert "negligible may add power without bound" in out.message and "no upper bound" in out.message
     entry = out.value_basis["total_power_W"]
-    assert entry.kind.value == "LOWER_BOUND" and [o.part.value for o in entry.omitted] == ["NOT_FOLLOWED", "POSSIBLE_RETURN"]
-    assert entry.omitted[0].upper == pytest.approx(out.untraced_power_W, rel=1e-12) and entry.omitted[1].upper is None
+    assert entry.kind.value == "ESTIMATE"
+    rim, ghosts, returns = entry.omitted
+    assert rim.part.value == "BEAM_PART_ELSEWHERE" and "L2/back" in rim.at
+    assert 0 < out.power_lower_bound_W == pytest.approx(out.total_power_W - rim.upper, rel=1e-12)
+    assert ghosts.part.value == "NOT_FOLLOWED" and ghosts.upper == pytest.approx(out.untraced_power_W, rel=1e-12)
+    assert returns.part.value == "POSSIBLE_RETURN" and returns.upper is None
     (target,) = result.targets
     assert target.status is Status.UNKNOWN
     assert target.message.index("adds at most") < target.message.index("without bound") < target.message.index("at least")
     absorbing = run(_uncoated_pair(absorbing=True))
     out = next(o for o in absorbing.observations if o.observation_id == "OUT")
     assert out.quantity_state.value == "BOUNDED" and out.message == ""
-    assert out.power_upper_bound_W == pytest.approx(out.total_power_W + out.untraced_power_W, rel=1e-6)
-    assert out.value_basis is None  # (the flat fields hold the followed light and its bound)
+    entry = out.value_basis["total_power_W"]
+    assert entry.kind.value == "ESTIMATE"
+    rim, ghosts, unresolved, faint = entry.omitted
+    assert rim.part.value == "BEAM_PART_ELSEWHERE" and "L2/back" in rim.at
+    assert ghosts.part.value == "NOT_FOLLOWED" and ghosts.code == "UNTRACED_LIGHT_BOUNDED"
+    assert unresolved.part.value == "OUT_OF_MODEL" and unresolved.code == "OUT_OF_MODEL_SCOPE"
+    assert faint.part.value == "POSSIBLE_RETURN" and faint.setting == "negligible_power_fraction"
+    assert all(part.upper > 0 for part in entry.omitted)
+    assert out.untraced_power_W == pytest.approx(ghosts.upper + unresolved.upper, rel=1e-12)
+    assert out.power_lower_bound_W == pytest.approx(out.total_power_W - rim.upper, rel=1e-12)
+    assert out.power_upper_bound_W == pytest.approx(out.total_power_W + out.untraced_power_W + faint.upper, rel=1e-12)
+    assert out.power_lower_bound_W < out.total_power_W < out.power_upper_bound_W < P_W
+    (target,) = absorbing.targets
+    assert target.assessment.value == "MET"
+    assert target.numerical_context["interval_lower"] == pytest.approx(out.power_lower_bound_W, rel=1e-12)
+    assert target.numerical_context["interval_upper"] == pytest.approx(out.power_upper_bound_W, rel=1e-12)
 
 
 def _windows(count: int, *targets: Target, absorbing: bool) -> ProjectSnapshot:

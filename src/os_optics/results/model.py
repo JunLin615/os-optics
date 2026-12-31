@@ -229,8 +229,8 @@ CONVENTIONS = {
     "handoff": "handoff(monitor): the beams at an observation plane in its (u, v, n) frame -- q, waist, curvature, M^2, Jones vector, "
                "power, medium -- with the TEM00 field-construction convention and each beam's validity, and for a named element its "
                "clear apertures in the same frame. After GAUSSIAN_TRUNCATION (an aperture cut more than the run's "
-               "gaussian_clip_warn_fraction) the power is exact while q, spot size and irradiance are those of the untruncated "
-               "Gaussian (validity.beam_parameters TRUNCATED_GAUSSIAN); a smaller cut keeps TEM00 and is stated as "
+               "gaussian_clip_warn_fraction) q describes the uncut reference (TRUNCATED_GAUSSIAN). The first rim integrates "
+               "the Gaussian. Later rims can leave only power bounds. A smaller first cut keeps TEM00 and is stated as "
                "validity.truncated_power_fraction and field_intensity_ripple.",
     "element_models": "element_models: what each element's simulation is (a catalog product's SKU or a declared model's "
                       "optical_model_id; model kind, fidelity, approximations; a compound unit's members). "
