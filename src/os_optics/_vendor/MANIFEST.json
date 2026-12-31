@@ -175,7 +175,7 @@
       "sha256": "54beb12ef930466d7de4a57f43986d36fd260e98c31f101e198f7bce7ad51114"
     },
     "shared_contracts/optical_view/scene.py": {
-      "sha256": "1738bb0728e6b52c71ae03d90f6c15005189a3a9af545ab7767a6c5a7dd5e747"
+      "sha256": "13f06ec41f7b8b6c57757d38af75a2ee74c261e6ff2531c7ce73090f6ab8a8ca"
     },
     "shared_contracts/protected_assembly_delivery/__init__.py": {
       "sha256": "c51696f2936339942dce4cde33914626f91a88c6abe556203b01dac76bae6f98"

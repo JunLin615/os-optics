@@ -19,6 +19,11 @@ For source-qualified infrared throughput scenarios, see [infrared material budge
 | `optical_scene.json` | Structured optical scene |
 | `optical_scene.glb` | 3D scene in glTF binary format |
 
+For a declared `COMPOUND`, each array cell has its own pose and member ID in both scene files.
+A Project allows up to 64 member declarations per unit, up to 256 cells per array, and up to 512
+bodies per unit after expansion. To open a scene with more than 64 bodies in one unit, use a viewer
+with an Engine that supports expanded array scenes. Older readers can reject such scenes.
+
 ```bash
 os-optics results describe run
 os-optics results monitor run output

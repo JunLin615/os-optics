@@ -19,6 +19,10 @@
 | `optical_scene.json` | 结构化光学场景 |
 | `optical_scene.glb` | glTF 二进制格式的三维场景 |
 
+对项目声明的 `COMPOUND`，两个场景文件都保留每个阵列单元的独立位姿和成员编号。
+每个组合件最多声明 64 项成员，单个阵列最多 256 格，全部展开后每个组合件最多 512 个实体。
+若某个组合件展开后超过 64 个实体，请使用支持展开阵列场景的引擎和配套查看器。旧版读取器可能拒绝该场景。
+
 ```bash
 os-optics results describe run
 os-optics results monitor run output

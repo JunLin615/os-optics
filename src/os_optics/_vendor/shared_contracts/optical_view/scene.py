@@ -84,7 +84,7 @@ from ..design_catalog.optical_catalog import (
 from ..optical_design.design_content import ApertureV1
 from ..optical_design.component import ModelId, OpticalRoleV1, require_unit_quaternion
 from ..common.meshes import MAX_MESH_TRIANGLES, MAX_MESH_VERTICES
-from ..optical_design.optical_model import MAX_FACET_GROUPS, MemberId
+from ..optical_design.optical_model import MAX_COMPOUND_CELLS, MAX_COMPOUND_MEMBERS, MAX_FACET_GROUPS, MemberId
 from ..optical_design.local_validation import ENGINE_PACKAGE_NAME, EnginePackageName, ValidatedProjectRefV1
 
 
@@ -855,7 +855,8 @@ class OpticalUnitGeometryV1(OmitAbsentFields, StrictContractModel):
     half_extents_mm: Vector3 | None = None
     vertices_mm: tuple[Vector3, ...] | None = Field(None, min_length=4, max_length=32)
     ports: tuple[UnitPortV1, ...] | None = Field(None, min_length=1)
-    members: tuple[UnitMemberV1, ...] = Field(min_length=1, max_length=64)
+    # A declared array is expanded to one scene body per cell, each with its own member id and pose.
+    members: tuple[UnitMemberV1, ...] = Field(min_length=1, max_length=MAX_COMPOUND_CELLS)
     status: Literal[GeometryStatusV1.NOMINAL] = GeometryStatusV1.NOMINAL
     basis: Literal[GeometryBasisV1.PROJECT_DECLARED_MODEL, GeometryBasisV1.PUBLIC_CATALOG_DESIGN_GEOMETRY] = GeometryBasisV1.PROJECT_DECLARED_MODEL
     category: OpticalCategory | None = None
@@ -887,6 +888,8 @@ class OpticalUnitGeometryV1(OmitAbsentFields, StrictContractModel):
             if self.category is not None or self.form is not None:
                 raise ValueError("a declared unit has no catalog category or form")
         else:
+            if len(self.members) > MAX_COMPOUND_MEMBERS:
+                raise ValueError(f"a catalog OPTICAL_UNIT has at most {MAX_COMPOUND_MEMBERS} member bodies")
             if self.form not in POLARIZING_PRISM_FORMS or self.form not in FORMS_BY_CATEGORY.get(self.category, frozenset()):  # type: ignore[arg-type]
                 raise ValueError("a catalog OPTICAL_UNIT is a polarizing prism product: its category and one of its forms")
             if any(m.body.category is not self.category or m.body.form is not self.form for m in self.members):
