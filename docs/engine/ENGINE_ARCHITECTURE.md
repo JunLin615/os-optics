@@ -198,6 +198,16 @@ compiled elements keyed by what each compiles from, with the optical bodies its 
 model-scope findings it read last. The local workflow's catalog store memoizes the parsed releases it reads
 (`local/catalog.py`, at most four) and holds the releases a host installs in memory.
 
+The [optical-solid checks](../../src/os_optics/optical_solids/checks.py) keep placed bounds, axial crossings
+and sampled points on each placement. Replacing the pose starts with an empty memo. For two bodies defined
+by exactly six rectangular half-spaces, the check projects the corners of each into the other frame.
+The intervals include face slack and outward rounding through both transforms. Only a proved separation
+beyond the contact tolerance in both directions removes the boundary searches. The axial surface test
+remains independent. A box member wholly inside a rectangular unit envelope can be certified by the same
+projection. Ambiguous cases retain the original sampling and refinement. The report still counts every pair.
+The [box tests](../../tests/test_optical_solids_boxes.py) compare the resulting findings against the full
+search for offset bodies, rotations, large translations and near contacts.
+
 Composable evaluation. An evaluation is a plan over named capabilities, one constant
 table (`os_optics/evaluation/capabilities.py`), each with one implementation:
 
