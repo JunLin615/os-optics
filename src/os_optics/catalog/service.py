@@ -983,8 +983,6 @@ def check_mechanical(*, environ: Any = None, timeout: float = EXPLICIT_TIMEOUT_S
             if manifest.assembly_catalog is not None:
                 block["assembly_catalog"] = manifest.assembly_catalog.model_dump(mode="json")
                 block["up_to_date"] &= assembly_current(store, manifest.assembly_catalog)
-            elif "assembly_catalog" in store.state():
-                block["up_to_date"] = False
     except CatalogError as exc:
         block = _mechanical_failure(block, exc)
     store.record_check({"checked_at": utc_text(time.time()), "outcome": block["outcome"], "manifest_url": block["manifest_url"],
@@ -1012,7 +1010,6 @@ def sync_mechanical(mechanical_version: str | None = None, *, environ: Any = Non
     previous = store.state()
     block: dict[str, Any] = {"offered": None, "mechanical_version": mechanical_version, "sha256": None,
                              "active": previous["active"], "assembly_catalog": {"outcome": "SKIPPED"}}
-    old_assembly = previous.get("assembly_catalog") if mechanical_version is None else None
     guard = previous if automatic else None
     url = None
     try:
@@ -1094,18 +1091,6 @@ def sync_mechanical(mechanical_version: str | None = None, *, environ: Any = Non
             block["assembly_catalog"]["outcome"] = block["outcome"]
     except ValueError as exc:  # MechanicalCatalogError: the downloaded document is not a valid mechanical catalog
         block = _mechanical_failure(block, exc)
-    if old_assembly is not None and (block["outcome"] == MECHANICAL_NOT_OFFERED
-                                     or (not automatic and block["outcome"] == MECHANICAL_FAILED)):
-        # An automatic failure is not a withdrawal. An explicit sync still fails closed on invalid inputs.
-        def withdraw(state: dict[str, Any]) -> dict[str, Any]:
-            if state.get("assembly_catalog") != old_assembly or (automatic and state["last_check"] != previous["last_check"]):
-                return state
-            return {k: v for k, v in state.items() if k != "assembly_catalog"}
-
-        try:
-            store.update_state(withdraw)
-        except CatalogError as exc:
-            block = _mechanical_failure(block, exc)
     block["active"] = store.active_version()
     at = time.time()
     store.record_check({"checked_at": utc_text(at), "outcome": block["outcome"], "manifest_url": url,
@@ -1129,6 +1114,7 @@ def sync_display_geometry(mechanical: dict[str, Any], *, environ: Any = None) ->
     display = open_display_catalog(mechanical_version=mechanical["mechanical_version"],
                                    mechanical_sha256=mechanical["sha256"], fetch=True, usage=usage, environ=env)
     return {"outcome": "AVAILABLE" if display.catalog is not None else "UNAVAILABLE",
+            **({"local_only": True} if display.catalog is not None and display.local_only else {}),
             "reason": display.reason, "mechanical_version": display.mechanical_version,
             "mechanical_sha256": display.mechanical_sha256, "index_sha256": display.index_sha256}
 

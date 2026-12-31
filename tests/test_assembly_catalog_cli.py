@@ -66,14 +66,13 @@ def test_fresh_sync_to_discovery_and_both_offline_workflows(publication, tmp_pat
     assert _cli("catalog", "mechanical", "show", MOUNT, "--mechanical", str(manual))[0] == 1
 
 
-def test_local_inventory_is_not_a_fallback_after_withdrawal(publication):
+def test_local_inventory_survives_withdrawal_for_preview(publication):
     publication.install()
     publication.manifest.pop("assembly_catalog")
     assert publication.install()["outcome"] == "NOT_OFFERED"
-    assert _cli("catalog", "mechanical", "show", MOUNT)[0] == 1
+    assert ok("catalog", "mechanical", "show", MOUNT)["assembly"]["preview_only"]
     for command in ("component", "compose"):
-        code, result = _cli("assembly", "plan", command, "list")
-        assert code == 65 and result["error"]["code"] == "ASSEMBLY_CATALOG_NOT_AVAILABLE"
+        assert ok("assembly", "plan", command, "list")
 
 
 def test_empty_base_mount_uses_only_the_published_thread_and_geometry(inputs):

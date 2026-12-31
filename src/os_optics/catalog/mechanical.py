@@ -20,7 +20,8 @@ Store layout (inside the catalog store directory, ``store_directory``)::
     mechanical/assembly/<sha256>.json   verified optional assembly inputs, separate from ordinary supports
     mechanical/state.json   {"schema": "opensci.engine.mechanical_store", "version": "1", "active": <version> | null,
                              "stored": {<version>: {"sha256", "size_bytes", "publisher", "source", "stored_at"}},
-                             "last_check": {...} | null, "assembly_catalog": <optional assembly descriptor>}
+                             "last_check": {...} | null, "assembly_catalog": <optional assembly descriptor>,
+                             "assembly_pairs": {"<mechanical sha256>:<optical sha256>": <previous pair descriptor>}}
 
 A release is written once (exact bytes, temporary file + rename) after its SHA-256, its size and its content were
 verified, and never replaced by different bytes (a mechanical version always denotes the same document). Every change of
@@ -102,9 +103,28 @@ def with_active_release(state: dict[str, Any], version: str, *, activate: bool,
         # A concurrent selection won while this automatic download was in flight. Keep both files.
         return state
     updated = {**state, "active": version}
-    updated.pop("assembly_catalog", None)
+    # Omission changes the remote offer only. Keep the last selection for each exact
+    # release pair, without promoting a superseded library for the same pair.
+    if state["active"] == version and (
+        assembly_catalog is None or state.get("assembly_catalog") == assembly_catalog.model_dump(mode="json")
+    ):
+        return updated
+    old = updated.pop("assembly_catalog", None)
+    if old is not None:
+        try:
+            entry = AssemblyCatalogEntryV1.model_validate(old)
+        except ValueError:
+            pass  # A damaged descriptor must still be repairable by sync.
+        else:
+            if (entry.mechanical_version == state["active"]
+                    and entry.mechanical_sha256 == state["stored"][entry.mechanical_version]["sha256"]):
+                pair = f"{entry.mechanical_sha256}:{entry.optical_sha256}"
+                updated["assembly_pairs"] = {**state.get("assembly_pairs", {}), pair: old}
     if assembly_catalog is not None:
         updated["assembly_catalog"] = assembly_catalog.model_dump(mode="json")
+        pair = f"{assembly_catalog.mechanical_sha256}:{assembly_catalog.optical_sha256}"
+        if pair in updated.get("assembly_pairs", {}):
+            updated["assembly_pairs"] = {k: v for k, v in updated["assembly_pairs"].items() if k != pair}
     return updated
 
 
@@ -156,6 +176,7 @@ class MechanicalStore:
         return {"schema": MECHANICAL_STATE_SCHEMA, "version": MECHANICAL_STATE_VERSION,
                 "active": active if _version_ok(active) and active in stored else None, "stored": stored,
                 **({"assembly_catalog": document["assembly_catalog"]} if "assembly_catalog" in document else {}),
+                **({"assembly_pairs": document["assembly_pairs"]} if isinstance(document.get("assembly_pairs"), dict) else {}),
                 "last_check": last_check if isinstance(last_check, dict) else None}
 
     def active_version(self) -> str | None:

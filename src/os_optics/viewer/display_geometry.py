@@ -5,6 +5,7 @@ from __future__ import annotations
 import math
 import re
 from dataclasses import replace
+from functools import cached_property
 from hashlib import sha256
 from threading import Lock
 from typing import TYPE_CHECKING, Any, Protocol
@@ -209,7 +210,7 @@ class StaticDisplay:
         )
         self.binding = binding if valid_binding else None
         self.reason = ""
-        self.selections: dict[tuple[str, tuple[str, ...]], tuple[_DisplayBodies, dict[str, Any]]] = {}
+        self.selections: dict[tuple[str, tuple[str, ...], str | None], tuple[_DisplayBodies, dict[str, Any]]] = {}
         self.glb: dict[tuple, tuple[ViewMesh, ...]] = {}
         self.styles: dict[str, list[DisplayGeometryStyleV1]] = {}
         if not valid_binding:
@@ -249,6 +250,8 @@ class StaticDisplay:
         }
         if self.reason:
             identity["reason"] = self.reason
+        elif getattr(self.display, "local_only", False):
+            identity["source"] = "cache"
         else:
             identity["source"] = _INDEX_SOURCES.get(self.display.reason, "provided")
         return identity
@@ -261,15 +264,35 @@ class StaticDisplay:
         self, sku: str, chain: tuple[str, ...], *, assembly_sha256: str | None = None,
     ) -> tuple[_DisplayBodies, dict[str, Any]]:
         """Return one mesh group per required body, or a diagnostic for the whole item."""
-        # An extension can change independently of the mechanical document. Check
-        # its parent digest even before reusing an in-scene selection or decoded GLB.
+        key = (sku, chain, assembly_sha256)
+        if key not in self.selections:
+            result = self._bound_selection(sku, chain, assembly_sha256)
+            if not result[0] and not self.reason:
+                for previous in self._history:
+                    bodies, _ = previous._bound_selection(sku, chain, assembly_sha256)
+                    if bodies:
+                        for _, facts in bodies.values():
+                            facts["display_index_sha256"] = previous.display.index_sha256
+                        result = bodies, {}
+                        break
+            self.selections[key] = result
+        return self.selections[key]
+
+    @cached_property
+    def _history(self) -> tuple[StaticDisplay, ...]:
+        # A retained index has its own styles, decoded meshes and assembly binding.
+        history = getattr(self.display, "local_history", None)
+        if self.display.usage not in ("customer_cache", "export") or history is None:
+            return ()
+        return tuple(StaticDisplay(source, self.binding) for source in history())
+
+    def _bound_selection(
+        self, sku: str, chain: tuple[str, ...], assembly_sha256: str | None,
+    ) -> tuple[_DisplayBodies, dict[str, Any]]:
         catalog = self.display.catalog
         if assembly_sha256 is not None and catalog is not None and catalog.assembly_sha256 != assembly_sha256:
             return {}, {"display_fallback": "display index does not match the assembly catalog"}
-        key = (sku, chain)
-        if key not in self.selections:
-            self.selections[key] = self._select(sku, chain)
-        return self.selections[key]
+        return self._select(sku, chain)
 
     def _cad_meshes(self, data: bytes, ref: DisplayCadRefV2, count: int) -> tuple[ViewMesh, ...]:
         from .model_loader import load_cad

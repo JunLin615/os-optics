@@ -83,6 +83,8 @@ def open_design(design_path, agf_path, trusted_sha256):
 
 需要立即刷新时，运行 `catalog sync`，分别查看 `mechanical.outcome` 和 `display_geometry`。目录检查只取展示索引。查看已校验的方案、组合或单件时，Viewer 按需下载已获授权且本地缺失的 GLB，并复用通过校验的缓存。没有匹配模型时使用简模。加上 `--fetch-display` 可立即重新校验。
 
+停止授权只影响后续下载和下单。本机已经保存并通过校验的客户数据仍可使用，包括旧方案的模型。自动检查或手动同步可能提示服务已不再提供某个模型。`display_geometry.local_only` 为 true 表示同步找到了本地索引，Viewer 仍可使用匹配的本地文件。下载被拒后，不能凭旧索引再次下载。
+
 默认同步客户版索引。设置 `OPENSCI_DISPLAY_TRIAL_TOKEN` 时选择内部试验索引，仅通过配置的回环服务验证，并将试验索引保留在内存中。普通光学和机械发布文件仍按常规同步规则存储。正式客户缓存索引要求 `DOWNLOADABLE` 或更高权限，导出索引要求 `EXPORTABLE` 权限。仅有缓存许可无法授权 HTML 导出。
 
 ## 更新已保存的项目

@@ -87,6 +87,8 @@ On first use and when due, a lookup of the current catalog checks optical releas
 
 Use `catalog sync` to refresh immediately. Check `mechanical.outcome` and `display_geometry` separately. Catalog checks fetch the optional index only. For a verified plan, composition or part, the Viewer downloads missing authorized GLBs when needed and reuses verified files. If a matching model is unavailable, it uses simplified geometry. Use `--fetch-display` to revalidate immediately.
 
+Stopping authorization affects future downloads and orders. You can still use verified customer data already saved on this device, including models for older plans. An automatic check or manual sync can report that a model is no longer offered. When `display_geometry.local_only` is true, sync found a local index and the Viewer can use matching files already stored. A saved index alone cannot authorize another download after a refusal.
+
 Sync requests the customer index by default and selects the internal trial index when `OPENSCI_DISPLAY_TRIAL_TOKEN` is set. That validation is restricted to a configured loopback service and keeps the trial index in memory. Ordinary optical and mechanical release storage follows the usual sync rules. Published customer-cache indexes require `DOWNLOADABLE` rights or higher. Export indexes require `EXPORTABLE` rights. Cache permission alone does not authorize HTML export.
 
 ## Update a saved project

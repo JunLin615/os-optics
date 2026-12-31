@@ -33,6 +33,8 @@ Start with `os-optics catalog mechanical list`. By default, list and show obtain
 
 When offered, `mechanical.assembly_catalog` describes optional [assembly choices](assembly-plan.md#compose-a-shared-board) bound to the exact optical and mechanical files. Sync checks the download and the embedded component libraries. The same commands work offline after sync. A catalog pair without matching choices still supports ordinary plans.
 
+If the service omits the assembly choices or a refresh fails, you can still use the last verified choices for that exact optical and mechanical pair. `NOT_OFFERED` describes the service response. A verified update can supply new choices. For a saved composition that needs a superseded library, follow the [archive instructions](assembly-plan.md#compose-a-shared-board).
+
 `os-optics catalog mechanical list --json` joins the part numbers once and maps each optional path in `assembly_catalog.choices`. The compact list and `catalog mechanical show SKU` include an `assembly` field where applicable. `catalog=ASSEMBLY` means that a part is available through the preview commands only. A part from `MECHANICAL` can also have special preview choices. Always check the selected recipe's limits. A preview cannot grant ordinary support compatibility or purchasing rights.
 
 After a successful sync, check `mechanical.schema_version`. For `1.3`, `mechanical.collision` counts parts in each mode. Run `os-optics catalog mechanical list` to see each part's `collision_mode`. The same download supplies both mounting data and collision geometry. The Engine can solve offline without a display download or a CAD reader.

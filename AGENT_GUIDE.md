@@ -193,7 +193,8 @@ The Viewer downloads missing authorized GLBs on demand. Set `OPENSCI_CATALOG_CHE
 for offline use. Use `--fetch-display` to revalidate immediately. Parts added
 by the assembly catalog use simplified geometry until the display index matches that exact document.
 Parametric models and estimated finishes are for preview only. Use the assembly checks for fit.
-Offline HTML requires separate export rights.
+A service refusal leaves verified local customer models usable. An old index cannot authorize
+new downloads after a refusal. Offline HTML requires separate export rights.
 
 ## Tools, cases and skills
 

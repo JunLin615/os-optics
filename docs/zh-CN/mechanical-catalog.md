@@ -33,6 +33,8 @@
 
 服务提供[组合试装](assembly-plan.md#在同一块板上组合试装)时，`mechanical.assembly_catalog` 会给出与两份目录摘要绑定的可选构型。同步会校验下载文件和内嵌组件库，之后可离线使用。当前两份目录没有匹配构型时，仍可推导普通装配计划。
 
+服务不再列出组合构型或刷新失败时，同一对光学、机械目录仍可使用上次通过校验的构型。`NOT_OFFERED` 表示服务本次未提供。通过校验的更新可以提供新构型。已保存的组合若依赖更新前的库，请按[归档说明](assembly-plan.md#在同一块板上组合试装)重开。
+
 `os-optics catalog mechanical list --json` 按料号合并展示，在 `assembly_catalog.choices` 中列出可选路径。简表及 `catalog mechanical show SKU` 的 `assembly` 字段也会列出试装入口。`catalog=ASSEMBLY` 的零件仅供试装，`MECHANICAL` 中的零件也可有额外的试装选项。需逐一核对选中构型的适用范围。试装通过不能证明普通支撑适配，也不授予采购权限。
 
 同步成功后，查看 `mechanical.schema_version`。版本为 `1.3` 时，`mechanical.collision` 给出各类零件数量。运行 `os-optics catalog mechanical list` 可查看每个零件的 `collision_mode`。装配参数和碰撞几何随同一份目录下载。离线求解无需下载显示模型或安装 CAD 工具。

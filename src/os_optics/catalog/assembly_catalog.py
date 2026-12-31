@@ -1,7 +1,7 @@
 """Verify optional assembly inputs without changing the ordinary mechanical solver's identity set.
 
 The mechanical manifest binds one content-addressed file to both published releases. Synchronization sets the
-active descriptor in the mechanical store. Reads use that descriptor and never fetch a file.
+descriptor for that pair in the mechanical store. Reads use the local selection and never fetch a file.
 """
 
 from __future__ import annotations
@@ -64,14 +64,33 @@ def _descriptor(state: dict[str, Any]) -> AssemblyCatalogEntryV1 | None:
 
 
 def _bound_entry(store: MechanicalStore, mechanical_sha256: str, optical: bytes | None) -> AssemblyCatalogEntryV1 | None:
-    entry = _descriptor(store.state())
-    if entry is None or entry.mechanical_sha256 != mechanical_sha256:
+    state = store.state()
+    entry = _descriptor(state)
+    if entry is None and not state.get("assembly_pairs"):
         return None
     if optical is None:
-        if _active_optical(CatalogStore(store.root.parent), entry.optical_sha256) is None:
+        catalog = CatalogStore(store.root.parent)
+        selection = catalog.read_state()
+        active = selection.active_release
+        if not selection.usable_active or active is None:
             return None
-    elif sha256_hex(optical) != entry.optical_sha256:
-        return None
+        optical = catalog.read_release(active)
+    optical_sha256 = sha256_hex(optical)
+    if entry and (entry.mechanical_sha256, entry.optical_sha256) == (mechanical_sha256, optical_sha256):
+        return entry
+    pair = f"{mechanical_sha256}:{optical_sha256}"
+    previous = state.get("assembly_pairs", {}).get(pair)
+    return _previous_entry(state, pair, previous) if previous is not None else None
+
+
+def _previous_entry(state: dict[str, Any], pair: str, descriptor: Any) -> AssemblyCatalogEntryV1:
+    try:
+        entry = AssemblyCatalogEntryV1.model_validate(descriptor)
+    except ValueError:
+        raise _integrity("invalid stored assembly catalog descriptor") from None
+    if (pair != f"{entry.mechanical_sha256}:{entry.optical_sha256}"
+            or state["stored"].get(entry.mechanical_version, {}).get("sha256") != entry.mechanical_sha256):
+        raise _integrity("the stored assembly catalog does not match its release pair")
     return entry
 
 
@@ -111,7 +130,7 @@ def _archive_entries(index: Path) -> dict[str, AssemblyCatalogEntryV1]:
 
 def load_replay_catalog(mechanical: bytes, optical: bytes, library_sha256: str, *,
                         environ: Any = None) -> tuple[bytes, str, bool] | None:
-    """Resolve an original snapshot pin offline, preserving withdrawal and the active catalog pair."""
+    """Resolve an original snapshot pin offline, requiring the same optical and mechanical pair."""
     store = MechanicalStore.from_environment(environ)
     active = _bound_entry(store, sha256_hex(mechanical), optical)
     if active is None:
@@ -187,10 +206,13 @@ def prepare_assembly_catalog(store: MechanicalStore, url: str, entry: AssemblyCa
 
 
 def verify_assembly_catalog(store: MechanicalStore) -> dict[str, Any] | None:
-    """Check the active descriptor and its immutable bytes even if another optical release is now active."""
+    """Verify the local selections, including pairs that are no longer active."""
 
     try:
-        entry = _descriptor(store.state())
+        state = store.state()
+        for pair, descriptor in state.get("assembly_pairs", {}).items():
+            _read(store, _previous_entry(state, pair, descriptor))
+        entry = _descriptor(state)
         if entry is None:
             return None
         _read(store, entry)

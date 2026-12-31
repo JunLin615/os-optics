@@ -224,7 +224,12 @@ Each `libraries` key is the SHA-256 of its exact UTF-8 component library string.
 [Catalog sync](../../src/os_optics/catalog/assembly_catalog.py) negotiates optional assembly inputs
 on the mechanical manifest. It checks both active release hashes, the size, the file digest and the
 planner's nested bindings before activation. Reads recheck the cached file and the matching release
-pair. A reviewed file and its independent digest can explicitly override the synchronized input.
+pair. A remote omission, denial or invalid replacement leaves the local selection intact. The
+[mechanical store](../../src/os_optics/catalog/mechanical.py) retains the last selected descriptor for
+each optical and mechanical digest pair. A new library for the same pair supersedes the earlier one.
+Replaying that earlier library still requires its approved archive entry or a reviewed file and its
+independent digest. See [sync tests](../../tests/test_assembly_catalog_sync.py) and
+[replay tests](../../tests/test_assembly_catalog_archive.py).
 The catalog browser joins preview identities by SKU. The support resolver uses the original documents.
 An existing mechanical identity can have an empty-mount recipe without redefining its geometry.
 `recipes` map names to a target SKU, kind, approved case and required actions. The service supplies

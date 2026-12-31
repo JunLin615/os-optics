@@ -359,3 +359,40 @@ def test_catalog_igs_preserves_safe_in_memory_diagnostic(assembly, monkeypatch):
     part = _part(plan_view_scene(revision, context, display=assets), post.part_ref)
     assert "IGS decode failed" in part.facts["display_fallback"]
     assert "test-credential" not in part.facts["display_fallback"]
+
+
+def test_plan_reopens_with_delivered_model_and_style_after_index_omission(assembly, monkeypatch, tmp_path):
+    from os_optics.catalog import remote
+    from os_optics.catalog.display_geometry import open_display_catalog
+
+    revision, context, package = assembly
+    post = next(part for part in package.scene.parts if part.part_ref == "pst-1")
+    binding = _binding(revision)
+    sku = post.identity.opensci_sku
+    ref, data = _glb(sku, post.appearance)
+    style = dict(glb_sha256=ref["sha256"], primitive_index=0, base_color_rgba=(.1, .2, .3, 1.),
+                 metallic=.7, roughness=.4, basis="preview_estimate")
+    index = Assets(binding, [_entry(sku, ref)], {}, styles=[style]).catalog
+    env = {"OPENSCI_CATALOG_DIR": str(tmp_path), "OPENSCI_CATALOG_URL": "https://catalog.invalid"}
+
+    def source(**options):
+        return open_display_catalog(mechanical_version=binding[0], mechanical_sha256=binding[1], environ=env, **options)
+
+    def serve(url, **kwargs):
+        if url.endswith(".glb"):
+            return 200, {"content-type": "model/gltf-binary"}, data
+        return 200, {"content-type": "application/json"}, index.model_dump_json(by_alias=True).encode()
+
+    monkeypatch.setattr(remote, "fetch_display", serve)
+    before = plan_view_scene(revision, context, display=source(automatic=True))
+    index = Assets(binding, [], {}).catalog
+    source(fetch=True, refresh_only=True)
+    monkeypatch.setattr(remote, "fetch_display", lambda *a, **kw: pytest.fail("offline read used network"))
+    after = plan_view_scene(revision, context, display=source())
+    item = _part(after, post.part_ref)
+    assert item.facts["display_sha256"] == ref["sha256"]
+    assert item.facts["display_index_sha256"] == before.identity["display_geometry"]["index_sha256"]
+    assert item.meshes[0].metallic == .7
+    np.testing.assert_array_equal(item.meshes[0].positions, _part(before, post.part_ref).meshes[0].positions)
+    exported = plan_view_scene(revision, context, display=source(usage="export"))
+    assert _part(exported, post.part_ref).facts["display_source"] == "package"

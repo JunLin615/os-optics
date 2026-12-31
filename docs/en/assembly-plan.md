@@ -265,7 +265,7 @@ If the edit cannot be applied, the commands derive the drawn Project into a sepa
 
 ### Optional display geometry
 
-The Viewer requests a V2 display index for both customer and internal views. An additional SKU from the synchronized assembly catalog requires the exact SHA-256 of that catalog in the display index, even offline. If the digest is missing or stale, the Viewer uses simplified geometry for that SKU without requesting its asset. Ordinary mechanical catalog parts remain eligible. Run `os-optics catalog sync` to refresh the catalogs.
+The Viewer requests a V2 display index for both customer and internal views. An additional SKU from the synchronized assembly catalog requires the exact SHA-256 of that catalog in the display index, even offline. If no matching index is available locally or from the service, the Viewer uses simplified geometry for that SKU without requesting its asset. Ordinary mechanical catalog parts remain eligible. Run `os-optics catalog sync` to refresh the catalogs.
 
 Find a SKU with `os-optics catalog mechanical list`. Run `os-optics view --part SKU` to inspect its reference pose. This also works for synchronized composition parts. There is no placement or fit check in this view. A missing required body sends the entire part back to its catalog primitives. If only the collision bounds are available, the preview labels the envelope. Realistic mode counts CAD models and parametric previews separately by SKU. Select a part to inspect its source and fidelity.
 
@@ -285,7 +285,9 @@ An internal trial may specify a local appearance file with `OPENSCI_CAD_APPEARAN
 
 An Assembly Preview Package opens offline using its packaged meshes. For ordinary viewing the Python client checks the bound index when due and downloads missing authorized GLBs on demand. It verifies the exact OpenSci mechanical version and document SHA-256. Set `OPENSCI_CATALOG_CHECK_INTERVAL=0` for cached assets only or use `--fetch-display` to revalidate immediately. A translation-stage plan also requires an explicit local `--mechanical` input.
 
-Ordinary viewing uses customer-cache permissions. Only eligible GLBs can be saved to disk, subject to cache permission and the service's cache policy. The disk cache is scoped by service origin, use, mechanical version and document digest. `--write-html` selects export permissions because the HTML embeds meshes. An authorized internal trial requires `OPENSCI_DISPLAY_TRIAL_TOKEN`, `--fetch-display` and a configured loopback service. Use the interactive view or `--snapshot` with the trial index. Trial indexes, asset bytes and CAD meshes are kept in memory by the client. The per-file limit is 32 MiB for GLB and 256 MiB for internal-trial catalog CAD (STEP or IGS with the optional worker).
+If the index drops a part or the service refuses a request, the Viewer can still display a complete model previously saved for the same part and catalog binding. It checks the files again when you reopen the plan. The Viewer prefers a verified update when available. A `no-store` response keeps new data off disk and leaves previously saved files intact.
+
+Ordinary viewing uses customer-cache permissions. Only eligible GLBs can be saved to disk, subject to cache permission and the service's cache policy. The disk cache is scoped by service origin, use, mechanical version and document digest. `--write-html` selects export permissions because the HTML embeds meshes. Previously saved export assets remain available for the same binding. A model saved for viewing alone cannot be used for export. An authorized internal trial requires `OPENSCI_DISPLAY_TRIAL_TOKEN`, `--fetch-display` and a configured loopback service. Use the interactive view or `--snapshot` with the trial index. Trial indexes, asset bytes and CAD meshes are kept in memory by the client. The per-file limit is 32 MiB for GLB and 256 MiB for internal-trial catalog CAD (STEP or IGS with the optional worker).
 
 A stage needs one complete representation of its ordered body chain (`base` followed by the mechanical catalog's axis keys). The Viewer tries eligible internal-trial CAD with matching groups, then a complete GLB set at one LOD and fidelity. If neither passes authorization, integrity and geometry checks, the whole stage uses its native preview and reports the fallback reason. Body meshes share the stage's reference frame. The Viewer applies the saved base pose plus each body's cumulative world-space offset, including parent motion and base yaw, once. The virtual payload and observation marker use their already solved positions. Scene notes and selection details flag motion as a preview estimate. Retainers, springs and micrometers follow their assigned bodies. Their individual motion and deformation have not been measured.
 
@@ -521,8 +523,9 @@ New compositions use snapshot version 1.1. Reopening a 1.0 result preserves the 
 order and collision rules. Editing it keeps the original revisions. For offline review across library
 updates an operator can set `OPENSCI_ASSEMBLY_ARCHIVE` to the absolute path of a JSON array of trusted
 `assembly_catalog` manifest entries. Each entry needs its original cached bytes. Only `compose reopen`
-and `view --composition` select an archived descriptor by digest. The active optical and mechanical
-releases must still match. An archived view uses simplified geometry. New solves use the current inputs.
+and `view --composition` select an archived descriptor by digest. The optical and mechanical
+files must still match. An archived view stays offline even with `--fetch-display`. It can use matching
+customer models on this device. Archived HTML uses simplified geometry. New solves use the current inputs.
 
 ```json
 {
