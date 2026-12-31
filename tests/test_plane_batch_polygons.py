@@ -32,6 +32,38 @@ def _control(monkeypatch, faces):
         return geometry.PlaneBatch(faces)
 
 
+@pytest.mark.parametrize("aperture", [
+    ApertureG("circle", .5),
+    ApertureG("rectangle", .5, .5),
+    ApertureG("rectangle", .5, .5, holes=(MASK,)),
+    ApertureG("polygon", vertices=tuple((x / 2, y / 2) for x, y in SQUARE)),
+    ApertureG("polygon", vertices=((-0.5, -0.5), (.5, -.5), (.5, .25), (.25, .5), (-.5, .5)), holes=(MASK,)),
+    ApertureG("ellipse", .5, .75),
+])
+def test_projection_uses_the_intersection_point_at_the_tolerance_edge(aperture):
+    face = replace(_face(aperture), origin=np.array([1., 0., 0.]))
+    x = .900000001
+    # (o.x - 1) + t*d.x lands on the upper tolerance edge, (o.x + t*d.x) - 1 just outside.
+    o = np.array([[a, 0., .8] for a in (np.nextafter(x, 0.), x, np.nextafter(x, np.inf))])
+    d = np.tile([.6, 0., -.8], (len(o), 1))
+    cfg = CFG.model_copy(update={"aperture_edge_tol_mm": 1e-9})
+    expected = geometry.intersect(face, o, d, cfg).t
+    assert np.isfinite(expected).tolist() == [True, False, False]
+    batch = geometry.PlaneBatch([face, _face(ApertureG("none"))])
+    assert batch.times(o, d, cfg)[0].tobytes() == expected.tobytes()
+    assert batch.times(o[1:2], d[1:2], cfg)[0].tobytes() == expected[1:2].tobytes()
+
+
+def test_cached_direction_columns_do_not_alias_a_mutable_single_ray():
+    batch = geometry.PlaneBatch([_face(ApertureG("rectangle", .25, .25))])
+    o, d = np.array([[0., 0., 1.]]), np.array([[0., 0., -1.]])
+    same = d.copy()
+    assert batch.times(o, d, CFG).item() == 1.
+    d[:] = [.6, 0., -.8]
+    assert batch.times(o, same, CFG).item() == 1.
+    assert np.isinf(batch.times(o, d, CFG)).all()
+
+
 def test_a_notch_a_shifted_hole_and_their_boundaries_remain_distinct():
     region = ApertureG("polygon", vertices=NOTCH, holes=(MASK,))
     batch = geometry.PlaneBatch([_face(region)])

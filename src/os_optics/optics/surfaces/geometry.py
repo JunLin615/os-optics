@@ -201,10 +201,10 @@ class RimBatch:
 
 
 def _direct_plane_frame(s: SurfaceG) -> bool:
-    """For an edged plane keep intersect's point-before-projection rounding at the aperture boundary.
+    """Restrict the round-wall shortcut to unobstructed, signed coordinate frames at the transverse origin.
 
-    PlaneBatch projects first. These operations commute exactly for signed coordinate axes through the
-    transverse origin. For other frames and for central obstructions keep the point test.
+    PlaneBatch matches the face projection in every frame. Keep the complete rim intersection for
+    other frames and for central obstructions, independently of the plane support test.
     """
     support = support_of(s)
     return (support.obstruction == 0.0 and all(np.count_nonzero(axis) == 1 and np.max(np.abs(axis)) == 1.0
@@ -245,7 +245,7 @@ class PlaneBatch:
         self._groups.extend(_SupportGroup(self, np.asarray(ids, dtype=np.int64), _POLYGON)
                             for ids in polygons.values())
         self._direction_key: tuple | None = None
-        self._direction_terms: tuple[Array, list[tuple[Array, Array]]] | None = None
+        self._direction_terms: tuple[Array, list[Array]] | None = None
 
     def times(self, o: Array, d: Array, cfg: NumericalConfig) -> Array:
         """Include flanges and side walls unless the caller batches them across both face types."""
@@ -255,18 +255,18 @@ class PlaneBatch:
     def _face_times(self, o: Array, d: Array, cfg: NumericalConfig) -> Array:
         """``(P, N)`` ray parameters, ``inf`` where the ray misses the plane's support.
 
-        Every entry is computed with the operations, in the order, of ``_intersect_plane``: ``(origin - o) . n / (d . n)``
-        and the in-plane coordinates ``u = ((o . u - origin . u) + t (d . u)) - offset`` as index-order sums of separately
-        rounded products. The products of the directions alone (``d . n``, ``d . u``, ``d . v``) are kept while the
-        directions are unchanged (a packet crossing observation planes): the same inputs give the same bits."""
+        Match ``_intersect_plane`` in both the ray parameter and the order of operations for
+        the aperture coordinates. First construct the point, then subtract the plane origin
+        and project. Moving the dot products ahead of the point construction changes which
+        side of an aperture edge a ray lands on. Reuse d and d.n for unchanged directions."""
         o_cols = [np.ascontiguousarray(o[:, k]) for k in range(3)]  # (N,): broadcast against the (P, 1) plane columns
         key = (d.shape, d.dtype.str, d.tobytes())
         if key != self._direction_key or self._direction_terms is None:
-            d_cols = [np.ascontiguousarray(d[:, k]) for k in range(3)]
-            self._direction_terms = (_column_dot(d_cols, self._normal_cols),
-                                     [(_column_dot(d_cols, g.u_cols), _column_dot(d_cols, g.v_cols)) for g in self._groups])
+            # A single-row slice can already be contiguous yet still alias the caller's ray packet.
+            d_cols = [d[:, k].copy() for k in range(3)]
+            self._direction_terms = (_column_dot(d_cols, self._normal_cols), d_cols)
             self._direction_key = key
-        denom, direction_uv = self._direction_terms
+        denom, d_cols = self._direction_terms
         n0, n1, n2 = self._normal_cols
         c0, c1, c2 = self._origin_cols
         numer = (c0 - o_cols[0]) * n0  # (origin - o) . n, as _intersect_plane
@@ -278,16 +278,14 @@ class PlaneBatch:
         t = np.where(valid, t, np.inf)
         if not self._groups:
             return t
-        # in-plane coordinates of o + t d without materializing a (P, N, 3) array: u = (o - origin).u + t (d.u)
         ts = np.where(valid, t, 0.0)
         tol = cfg.aperture_edge_tol_mm
-        for group, (du, dv) in zip(self._groups, direction_uv):
+        for group in self._groups:
             rows = group.rows
             whole = rows.size == t.shape[0]
             ts_g = ts if whole else ts[rows]
+            u, v = group.coordinates(o_cols, d_cols, ts_g)
             if group.code >= _OTHER_SHAPE:  # (u, v) in each plane's frame: the regions answer about their own offsets
-                u = (_column_dot(o_cols, group.u_cols) - group.origin_u) + ts_g * du
-                v = (_column_dot(o_cols, group.v_cols) - group.origin_v) + ts_g * dv
                 if group.code in (_RECTANGULAR_HOLE, _POLYGON):
                     support = group.bounded_support(self._outer, u, v, tol)
                 else:
@@ -296,8 +294,8 @@ class PlaneBatch:
                     return np.where(valid & support, t, np.inf)
                 t[rows] = np.where(valid[rows] & support, t[rows], np.inf)
                 continue
-            u = (_column_dot(o_cols, group.u_cols) - group.origin_u) + ts_g * du - group.off_u
-            v = (_column_dot(o_cols, group.v_cols) - group.origin_v) + ts_g * dv - group.off_v
+            u -= group.off_u
+            v -= group.off_v
             if group.code == 1:
                 support = (u * u + v * v) <= (group.p1 + tol) ** 2
             else:
@@ -329,8 +327,7 @@ class _SupportGroup:
         self.rows, self.code = rows, code
         self.u_cols = _columns(batch.u_axis[rows])
         self.v_cols = _columns(batch.v_axis[rows])
-        self.origin_u = batch.origin_u[rows][:, None]
-        self.origin_v = batch.origin_v[rows][:, None]
+        self.origin_cols = _columns(batch.origin[rows])
         self.off_u = batch.off_u[rows][:, None]
         self.off_v = batch.off_v[rows][:, None]
         self.p1 = batch.p1[rows][:, None]
@@ -338,6 +335,16 @@ class _SupportGroup:
         self._rectangle_limits: tuple[float, Array] | None = None
         self._polygons = (apertures.PolygonColumns([batch._outer[int(i)] for i in rows])
                           if code == _POLYGON else None)
+
+    def coordinates(self, o: list[Array], d: list[Array], t: Array) -> tuple[Array, Array]:
+        """Project (o + t*d) - origin in index order, keeping one spatial component at a time."""
+        x = (o[0] + t * d[0]) - self.origin_cols[0]
+        u, v = x * self.u_cols[0], x * self.v_cols[0]
+        for i in (1, 2):
+            x = (o[i] + t * d[i]) - self.origin_cols[i]
+            u += x * self.u_cols[i]
+            v += x * self.v_cols[i]
+        return u, v
 
     def bounded_support(self, outer: list[ApertureG], u: Array, v: Array, tol: float) -> NDArray[np.bool_]:
         """Test a rectangle or polygon with at most one rectangular opening. Consumes the projection arrays.
