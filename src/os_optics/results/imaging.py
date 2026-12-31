@@ -120,7 +120,7 @@ from .imaging_otf import (
     map_transfer,
     selected_weights,
 )
-from .imaging_trace import RIM_SAMPLES, FieldRays, launch_grid, trace_fields
+from .imaging_trace import RIM_SAMPLES, TRANSMITTED_POWER_UNKNOWN, FieldRays, launch_grid, trace_fields
 from .model import ResultsError
 from .own_rays import NOT_CHECKED_KEY, OwnRays, beyond, held_marks
 from .pupil_field import SCALAR_SINE_LIMIT
@@ -221,6 +221,8 @@ TRANSFER_MESSAGES = {
     **COMPONENT_MESSAGES,
     "COATING_OUT_OF_RANGE": "a contributing pupil ray needs a coating response outside its range",
     "PUPIL_UNRESOLVED": "the route of at least one pupil sample could not be established",
+    TRANSMITTED_POWER_UNKNOWN: "the optical response needed to weight the pupil is unknown",
+    "NO_LIGHT_ON_PUPIL": "no ray keeps any light to the plane (a sample or the coatings stop it): there is no pupil field",
 }
 ASSUMPTIONS_DIFFRACTION = (
     "a point object lights the pupil uniformly; each ray carries the irradiance its field keeps to the plane (a sample's "
@@ -367,10 +369,13 @@ class _Level:
         self.parts = [part[arrived] for part in rays.component_irradiance] or [self.intensity]
         if rays.problem is not None:  # (the source's polarization components cannot be added on this route)
             self.problems["wavefront"] = self.problems["diffraction"] = rays.problem
-        if not float(self.intensity.sum()) > 0.0:  # (no ray keeps any field: nothing weights the pupil)
-            self.problems["diffraction"] = "NO_LIGHT_ON_PUPIL"
-            self.intensity = np.ones(self.count)
-            self.parts = [self.intensity]
+        # A missing response can clear the packet fields. Neither that placeholder nor
+        # a genuinely dark pupil defines weights for an MTF, even a geometric one.
+        dark = not float(self.intensity.sum()) > 0.0
+        if rays.unknown_transmission is not None and (dark or rays.unknown_transmission[0] == TRANSMITTED_POWER_UNKNOWN):
+            self.problems.setdefault("transfer", TRANSMITTED_POWER_UNKNOWN)
+        elif dark:
+            self.problems.setdefault("transfer", "NO_LIGHT_ON_PUPIL")
         self.image_sine = float(np.sqrt(self.beam_u * self.beam_u + self.beam_v * self.beam_v).max())
         self.na = self.n * self.image_sine
         # the geometric spot on the image's plane through the reference point (the points themselves lie on the observation plane)
@@ -414,7 +419,7 @@ class _Level:
         self.opd_waves = None if self.opd is None else self.opd / wavelength_mm
         # each ray's solid angle from its grid neighbours
         self._tubes(rays, arrived)
-        if not self.intensity[self.usable].sum() > 0.0:
+        if "transfer" not in self.problems and not self.intensity[self.usable].sum() > 0.0:
             self.problems.setdefault("diffraction", "PUPIL_UNDERSAMPLED")
 
     def _opd(self, points: np.ndarray, directions: np.ndarray, opl: np.ndarray, radius: float) -> np.ndarray | None:
@@ -1476,7 +1481,7 @@ def _analyse_field(results: Any, monitor: str, request: ImagingRequestV1, plane:
                 message=f"diffraction sets the MTF here: read mtf_{name}")
 
     # what leaves the field without a wavefront (and so without a point spread function)
-    problem = fine_level.problems.get("diffraction") or transfer_problem
+    problem = transfer_problem or fine_level.problems.get("diffraction")
     # the diffraction quantities, in their domain -- when the request asks for them
     if not request.diffraction:
         for name in DIFFRACTION_QUANTITIES:
@@ -1524,7 +1529,6 @@ def _analyse_field(results: Any, monitor: str, request: ImagingRequestV1, plane:
                    IMAGE_PLANE_GRAZED: "some of the light crosses the observation plane from its other side or runs along it: it forms no image on it",
                    "RAY_MISSES_REFERENCE": "a ray does not meet the reference sphere",
                    **TRANSFER_MESSAGES,
-                   "NO_LIGHT_ON_PUPIL": "no ray keeps any light to the plane (a sample or the coatings stop it): there is no pupil field",
                    "PUPIL_UNDERSAMPLED": f"the rays sample the pupil too coarsely for this aberration or window (phase step {fine_level.neighbour_phase:.3g} rad): "
                                          "raise launch_grid or narrow psf_half_width_um"}[problem]
         for name in DIFFRACTION_QUANTITIES:
