@@ -272,7 +272,12 @@ Ray `r(t) = o + t d̂`, `|d̂| = 1`, `t > t_min`.
   Shared polygon edges are classified directly without rounding interpolated
   points to either side.
   A ray in a hole continues in its incident medium. A ray on the rim, including
-  the edge band, meets the surface. A hole alone specifies no side wall. The
+  the edge band, meets the surface. For rectangular holes, the trace compares
+  surface coordinates directly with open interval endpoints rounded outwards
+  in the Project's decimal convention. For other holes an eight-ulp filter at
+  the scale of the surface coordinates selects near-edge points for decimal
+  resolution of subtraction roundoff. The physical tolerance stays unchanged.
+  A hole alone specifies no side wall. The
   Gaussian power on the surface is the clear aperture's less every hole's (exact for the
   incident Gaussian); the share through the holes goes on beside the element like the light
   beyond the support (an `UntracedBranch` inside `APERTURE_TRUNCATION`). A beam whose chief

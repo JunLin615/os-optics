@@ -26,7 +26,8 @@ from __future__ import annotations
 
 import math
 from dataclasses import replace
-from decimal import Decimal
+from decimal import Context, Decimal, localcontext
+from functools import lru_cache
 
 import numpy as np
 from numpy.typing import NDArray
@@ -45,9 +46,9 @@ SHAPES = (NONE, CIRCLE, RECTANGLE, ELLIPSE, D_SHAPE, POLYGON)
 #: Points per full turn of a round boundary drawn as a closed ring (``boundary``); a ring holds every corner of a polygon.
 RING_POINTS = 64
 
-# A filter for subtraction and projection roundoff in the polygon test. Only
+# A filter for subtraction and projection roundoff at a hole's rim. Only
 # points near the edge-band threshold need the scalar decimal comparison.
-POLYGON_EDGE_ULPS = 8
+HOLE_EDGE_ULPS = 8
 
 
 # --------------------------------------------------------------------------------------------- frame helpers
@@ -99,30 +100,81 @@ def squared_radius(x: float) -> float:
     return square
 
 
+@lru_cache
+def _open_interval(offset: float, half_width: float, inset: float) -> tuple[float, float]:
+    """Strict rectangular hole bounds for repeated tests in the surface frame.
+
+    Round outwards in the Project's decimal convention. A binary64 coordinate
+    strictly between these bounds lies inside the stated open interval.
+    """
+    with localcontext(Context(prec=40)):
+        centre = Decimal(str(offset))
+        radius = Decimal(str(half_width)) - Decimal(str(inset))
+        low, high = centre - radius, centre + radius
+        left, right = float(low), float(high)
+        if Decimal(str(left)) > low:
+            left = math.nextafter(left, -math.inf)
+        if Decimal(str(right)) < high:
+            right = math.nextafter(right, math.inf)
+        return left, right
+
+
+def _resolve_rim(ap: ApertureG, u: Array, v: Array, tol: float, result: NDArray[np.bool_],
+                 disputed: NDArray[np.bool_]) -> NDArray[np.bool_]:
+    """Subtracting a hole centre can put an exact rim hit inside the opening.
+    Resolve only ambiguous points using the same strict test as the Project.
+    """
+    if np.any(disputed):
+        u, v = np.broadcast_arrays(u, v)
+        contour = _contour(ap)
+        inset = Decimal(str(-tol))
+        result = np.asarray(result)
+        for i in np.flatnonzero(disputed):
+            result.flat[i] = contour.interior((Decimal(str(u.flat[i])), Decimal(str(v.flat[i]))), inset)
+    return result
+
+
 def _outer_inside(ap: ApertureG, u: Array, v: Array, tol: float, *, hole: bool = False) -> NDArray[np.bool_]:
+    if hole and ap.shape == RECTANGLE:
+        x0, x1 = _open_interval(ap.offset_u, ap.p1, -tol)
+        y0, y1 = _open_interval(ap.offset_v, ap.p2, -tol)
+        return (u > x0) & (u < x1) & (v > y0) & (v < y1)
     du, dv = u - ap.offset_u, v - ap.offset_v
+    if ap.shape == RECTANGLE:
+        return (np.abs(du) <= ap.p1 + tol) & (np.abs(dv) <= ap.p2 + tol)
     # A through hole is open only in its strict interior. If the edge band
     # consumes either radius, squaring a nonpositive radius would reopen it.
     if hole and ap.shape != POLYGON and (ap.p1 + tol <= 0.0 or (ap.shape == ELLIPSE and ap.p2 + tol <= 0.0)):
         return np.zeros_like(du, dtype=bool)
     within = np.less if hole else np.less_equal
-    if ap.shape == CIRCLE:
+    rounding = 0.0
+    if hole and tol <= 0.0 and ap.shape != POLYGON:
+        rounding = HOLE_EDGE_ULPS * math.ulp(max(abs(ap.offset_u), abs(ap.offset_v), ap.p1, ap.p2))
+    if ap.shape == CIRCLE or ap.shape == D_SHAPE:
         r2 = du * du + dv * dv
-        inside = within(r2, squared_radius(ap.p1 + tol))
+        limit = squared_radius(ap.p1 + tol)
+        inside = within(r2, limit)
         if ap.obstruction > 0.0:
             inside &= r2 >= squared_radius(ap.obstruction - tol)
-        return inside
-    if ap.shape == RECTANGLE:
-        return within(np.abs(du), ap.p1 + tol) & within(np.abs(dv), ap.p2 + tol)
-    if ap.shape == ELLIPSE:
+        if rounding:
+            disputed = np.abs(r2 - limit) <= rounding * (2.0 * (ap.p1 + tol) + rounding)
+        if ap.shape == D_SHAPE:
+            x, _y = _local(ap, du, dv)
+            if rounding:
+                disputed |= inside & (np.abs(x - (ap.p2 + tol)) <= rounding)
+            inside &= within(x, ap.p2 + tol)
+    elif ap.shape == ELLIPSE:
         x, y = _local(ap, du, dv)
         a, b = ap.p1 + tol, ap.p2 + tol
-        return within((x * x) / (a * a) + (y * y) / (b * b), 1.0)
-    if ap.shape == D_SHAPE:
-        x, _y = _local(ap, du, dv)
-        return within(du * du + dv * dv, squared_radius(ap.p1 + tol)) & within(x, ap.p2 + tol)
-    return _polygon_inside(ap, np.asarray(du, dtype=np.float64), np.asarray(dv, dtype=np.float64), tol,
-                           hole_points=(u, v) if hole else None)
+        r2 = (x * x) / (a * a) + (y * y) / (b * b)
+        inside = within(r2, 1.0)
+        if rounding:
+            error = rounding / min(a, b)
+            disputed = np.abs(r2 - 1.0) <= error * (2.0 + error)
+    else:
+        return _polygon_inside(ap, np.asarray(du, dtype=np.float64), np.asarray(dv, dtype=np.float64), tol,
+                               hole_points=(u, v) if hole else None)
+    return _resolve_rim(ap, u, v, tol, inside, disputed) if rounding else inside
 
 
 def _polygon_inside(ap: ApertureG, du: Array, dv: Array, tol: float, *,
@@ -135,7 +187,7 @@ def _polygon_inside(ap: ApertureG, du: Array, dv: Array, tol: float, *,
     disputed = None
     if hole and tol <= 0.0:
         scale = max(abs(ap.offset_u), abs(ap.offset_v), float(np.max(np.abs(xs))), float(np.max(np.abs(ys))))
-        rounding = POLYGON_EDGE_ULPS * math.ulp(scale)
+        rounding = HOLE_EDGE_ULPS * math.ulp(scale)
         width = rounding * (2.0 * abs(tol) + rounding)
         disputed = np.zeros_like(near)
     n = xs.size
@@ -151,14 +203,8 @@ def _polygon_inside(ap: ApertureG, du: Array, dv: Array, tol: float, *,
             disputed |= np.abs(distance_sq - tol * tol) <= width
     # a positive tolerance takes in the boundary band, a negative one leaves it out
     result = inside | near if tol > 0.0 or (tol == 0.0 and not hole) else inside & ~near
-    if hole_points is not None and disputed is not None and np.any(disputed):
-        # At a tolerance-sized offset, subtracting the vertex from the
-        # intersection can move an exact rim hit into the opening.
-        u, v = np.broadcast_arrays(*hole_points)
-        contour = _contour(ap)
-        result = np.asarray(result)
-        for i in np.flatnonzero(disputed):
-            result.flat[i] = contour.interior((Decimal(str(u.flat[i])), Decimal(str(v.flat[i]))), Decimal(str(-tol)))
+    if hole_points is not None and disputed is not None:
+        return _resolve_rim(ap, *hole_points, tol, result, disputed)
     return result
 
 

@@ -266,16 +266,27 @@ def test_clipped_discs_can_miss_even_with_overlapping_boxes():
         },
     ],
 )
-def test_hole_edge_belongs_to_the_surface_in_both_representations(opening):
-    model = _mirror([{"center_mm": ["0", "0"], **opening}])["optical_models"][0]["model"]
+@pytest.mark.parametrize("offset", [0, 1])
+def test_hole_edge_belongs_to_the_surface_in_both_representations(opening, offset):
+    doc = _mirror([{"center_mm": [str(offset), "0"], **opening}], clear_half_widths_mm=["2", "1"])
+    model = doc["optical_models"][0]["model"]
     surface = PosedSurfaceV1.model_validate(model["surfaces"][0])
-    face = replace(_rectangle(0, 0, 0.775, 0.775), holes=(hole_region(surface.holes[0]),))
-    edge = 0.5 - 1e-9
-    x = np.array([0.5 - 2e-9, np.nextafter(edge, 0.0), edge, 0.5 - 0.5e-9, 0.5, 0.5 + 0.5e-9])
+    face = replace(_rectangle(0, 0, 2, 1), holes=(hole_region(surface.holes[0]),))
+    rim = offset + 0.5
+    edge = rim - 1e-9
+    x = np.array([rim - 2e-9, np.nextafter(edge, 0.0), edge, rim - 0.5e-9, rim, rim + 0.5e-9])
     expected = [False, False, True, True, True, True]
     assert [surface.aperture_contains(Decimal(str(t)), Decimal(0)) for t in x] == expected
     assert inside(face, x, np.zeros_like(x), 1e-9).tolist() == expected
     assert inside(face, x, np.zeros_like(x), 0.0).tolist() == [False, False, False, False, True, True]
+
+
+def test_open_rectangle_keeps_the_last_representable_point_at_both_ends():
+    # Both mathematical endpoints fall between adjacent binary64 coordinates.
+    hole = _rectangle(1000, 0, 0.50000000000002, 0.5)
+    face = replace(_rectangle(1000, 0, 1, 1), holes=(hole,))
+    x = np.array([np.nextafter(999.5, 0), 999.5, 1000.5, np.nextafter(1000.5, np.inf)])
+    assert inside(face, x, np.zeros_like(x), 0.0).tolist() == [True, False, False, True]
 
 
 @pytest.mark.parametrize("hole", [_ellipse(0, 0, 1e-9, 0.1), _circle(0, 0, 0.5e-9), _rectangle(0, 0, 0.5e-9, 0.1)])
