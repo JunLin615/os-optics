@@ -871,7 +871,10 @@ def _coating_values(item: _Placed, wavelength_nm: float, cfg: NumericalConfig) -
     element = item.element
     surface = reflecting_surface(element)
     engine = next((s for s in element.surfaces if s.surface_id == surface.surface_id), None) if surface is not None else None
-    coating = getattr(getattr(engine, "interaction", None), "coating", None)
+    interaction = getattr(engine, "interaction", None)
+    if item.turned and getattr(interaction, "negative_response", None) is not None:
+        interaction = interaction.negative_response
+    coating = getattr(interaction, "coating", None)
     if coating is None:
         return None, 0.0, REFLECTANCE_NOT_STATED, f"{item.instance_id!r} states no coating reflectance: state it in reflectances", None
     turn = (item.direction_out[0] - item.direction_in[0], item.direction_out[1] - item.direction_in[1], item.direction_out[2] - item.direction_in[2])

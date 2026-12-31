@@ -28,6 +28,7 @@ class ElementEvent:
     e_in: NDArray[np.complex128]  # 3D field (flux-normalized) before the interaction
     e_out: NDArray[np.complex128]  # after it (on the output branch)
     aoi_deg: float
+    negative_response: bool = False
 
     @property
     def key(self) -> tuple[str, int, str, str]:
@@ -79,7 +80,8 @@ class ElementRecorder:
             return
         aoi = pk.segments[-1].angle_of_incidence_deg if pk.segments else None
         self.events.append(ElementEvent(pk.path_id, self._occurrence(pk.path_id, surface_id), surface_id, event, d_in, pk.d[0].copy(),
-                                        e_in, _field(pk), float(aoi) if aoi is not None else 0.0))
+                                        e_in, _field(pk), float(aoi) if aoi is not None else 0.0,
+                                        bool(pk.segments and pk.segments[-1].mirror_incidence_side == "negative")))
 
     def branch_spawned(self, parent, child) -> None:
         before = self._before.get(parent.path_id)

@@ -3584,6 +3584,28 @@ coatings); it compiles to one closed `MeshSurface` named `facets`. A `MeshSurfac
 the owning frame); a `FACET_SOLID` member of a `COMPOUND` unit keeps its vertices as written and takes its member pose as this placement
 (composed with one it has), so it has the faces it has placed directly.
 
+**Reflecting side of a finite face.** A `REFLECTED` facet group accepts `reflective_side` equal to `INSIDE` (the
+default), `OUTSIDE` or `BOTH`. Outside means the air-facing side, including the wall of a through-hole. A posed
+`SURFACE_SET` mirror accepts `FRONT` (the default, towards the normal), `BACK` or `BOTH`. The surface local normal,
+media, edge and clear aperture are independent of this choice. Incidence on the inactive side ends at
+`BLOCKED_BY_BACK_SIDE`. Sequential prescriptions retain their existing orientation convention.
+
+With `BOTH`, `coating_id` applies on both sides unless a facet group supplies `outside_coating_id` or a posed
+mirror supplies `back_coating_id`. The omitted base coating gives ideal reflection. The Engine's `MirrorInteraction`
+uses `reflective_side` equal to `positive`, `negative` or `both`. Its optional `negative_response` supplies the
+negative side's coating and phases independently. The tracer selects the response by the sign of the incident
+direction dotted with the hit normal (negative dot product for incidence on the positive side). Both the traced
+power and the validity checks use that response, including all sampled rays. The run summary records explicit
+selections in `element_models[].mirror_sides`. With independent coatings a ray segment ending on the mirror records
+`mirror_incidence_side`. The same response applies to the reflected polarization and to coating transmission
+booked under `UNTRACED_TRANSMISSION`. An absorbing facet terminates light from either side. An interface that
+must follow both branches can use a posed `TRANSMITTED_AND_REFLECTED` surface.
+
+For paraxial analysis of a lone posed mirror the radius seen from the back has the opposite sign. Without a
+specified incidence direction its standalone matrix uses the front of a two-sided mirror. A placed mirror uses
+the incoming axis, including for the coating of a cavity mirror. [Finite mirror tests](../../tests/test_mirror_sides.py)
+compare an open channel with separate mirror faces in both reflection orders and check phase, power and scope.
+
 Model (`optics/surfaces/facets.py`, `scene/lower.py`). The triangles are grouped into planar patches: edge-connected triangles of one
 facet group whose corners lie within the coplanarity tolerance of the patch's plane. The tolerance is read from the coordinates as given
 (`coplanar_tolerance`): their rounding `q` is half a unit of the last decimal any coordinate uses, or, where every coordinate is a

@@ -731,6 +731,7 @@ def _step(sc: _Scene, solid: _Solid, t: int, side: int, low: float, high: float)
         if (inter.reflective_side != "both" and from_side in (POSITIVE, NEGATIVE)
                 and (inter.reflective_side == "positive") != (from_side == POSITIVE)):
             return 0.0, False, None  # (its back stops the light)
+        inter = inter.from_side(from_side == POSITIVE)
         if inter.coating is None:
             return 1.0, False, None
         value, refused = _coated(inter.coating, n_in, low, high, sc.wavelength_nm)
@@ -983,7 +984,7 @@ def _uses(sc: _Scene, solid: _Solid, refusals: dict[tuple[int, int], tuple[float
     out = []
     for (t, side), (low, high, why) in sorted(refusals.items()):
         s = sc.surfaces[t]
-        declared = s.interaction.coating.declared_validity
+        declared = s.interaction.from_side(side == POSITIVE).coating.declared_validity
         air, _ = judge(low, high, solid.body_index, declared, sc.wavelength_nm)
         out.append(CoatingUse(s.surface_id, s.owner_id, side, sc.wavelength_nm, declared.record_id,
                               s.medium_pos if side == POSITIVE else s.medium_neg, solid.body_index,
@@ -997,7 +998,7 @@ def _steps(sc: _Scene, solid: _Solid, cones: _Cones, starts: list[tuple[int, int
     ``None``: the cone limit. Each state holds the part of its face's aperture its light can leave from (a box on the face's
     grid, the whole aperture for an entering state), grown as steps reach it; a state is stepped from again whenever its
     part grows, its steps replaced."""
-    from .resonance import _reflected
+    from .resonance import _reflected, _sides
 
     members = solid.members
     index: dict[tuple[int, int], int] = {}
@@ -1058,13 +1059,17 @@ def _steps(sc: _Scene, solid: _Solid, cones: _Cones, starts: list[tuple[int, int
                 continue
             low, high, box = found
             side = solid.inner.get(t, sc.toward(t, s))
-            w, critical, refused = _step(sc, solid, t, side, low, high)
-            if critical:
-                reaches_critical = True
-            if refused is not None:
-                key = (t, side)
-                old = refusals.get(key)
-                refusals[key] = (low, high, refused) if old is None else (min(old[0], low), max(old[1], high), old[2])
+            sides = _sides(side) if sc.surfaces[t].interaction.negative_response is not None else (side,)
+            w = 0.0
+            for incidence in sides:
+                amplitude, critical, refused = _step(sc, solid, t, incidence, low, high)
+                w = max(w, amplitude)
+                if critical:
+                    reaches_critical = True
+                if refused is not None:
+                    key = (t, incidence)
+                    old = refusals.get(key)
+                    refusals[key] = (low, high, refused) if old is None else (min(old[0], low), max(old[1], high), old[2])
             step_bound[t] = max(step_bound[t], w)
             if w <= 0.0:
                 continue

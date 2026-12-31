@@ -2889,16 +2889,19 @@ def _volume_and_centroid(vertices: tuple[Vec, ...], planes: list[tuple[Vec, Deci
     return total / 6, _scale(moment, _ONE / total)
 
 
-class PosedSurfaceV1(_SurfaceProfile, StrictContractModel):
+class PosedSurfaceV1(_SurfaceProfile, OmitAbsentFields, StrictContractModel):
     """One surface of a ``SURFACE_SET`` model, placed in the element frame.
 
     Its vertex is ``origin_mm``; ``normal`` (unit) is its axis and front direction; ``u_axis`` (unit, perpendicular to
     ``normal``) is its local X and ``v = normal x u_axis`` its local Y. The profile and clear aperture are those of
     ``PrescriptionSurfaceV1`` in this (u, v) frame (``radius_mm`` positive when the centre of curvature lies on the
     +normal side; ``cylinder_axis = "X"``: straight along u). ``medium_front`` fills the +normal (front) side,
-    ``medium_back`` the other; a ``REFLECTED`` surface reflects light arriving on its front side.
+    ``medium_back`` the other. A ``REFLECTED`` surface reflects light arriving on its front side by default. ``BACK``
+    selects the opposite side. ``BOTH`` uses ``coating_id`` on both sides (ideal when omitted) unless ``back_coating_id``
+    overrides the back.
     """
 
+    _omit_when_none: ClassVar[tuple[str, ...]] = ("reflective_side", "back_coating_id")
     surface_id: SurfaceId
     origin_mm: DecimalTriple
     normal: DecimalTriple
@@ -2919,6 +2922,8 @@ class PosedSurfaceV1(_SurfaceProfile, StrictContractModel):
     medium_front: MaterialId
     medium_back: MaterialId
     coating_id: CoatingId | None = None
+    reflective_side: Literal["FRONT", "BACK", "BOTH"] | None = None
+    back_coating_id: CoatingId | None = None
     traced: TracedBranches
     status: FactStatus
 
@@ -2937,6 +2942,10 @@ class PosedSurfaceV1(_SurfaceProfile, StrictContractModel):
         self._check_profile()
         self._check_scatter()
         self._check_diffractive()
+        if self.reflective_side is not None and self.traced is not TracedBranches.REFLECTED:
+            raise ValueError(f"surface {self.surface_id}: reflective_side applies only to a REFLECTED surface")
+        if self.back_coating_id is not None and self.reflective_side != "BOTH":
+            raise ValueError(f"surface {self.surface_id}: back_coating_id overrides one side of a mirror with reflective_side BOTH")
         if (self.medium_front == self.medium_back and self.traced is TracedBranches.TRANSMITTED and self.coating_id is None
                 and self.diffractive is None):
             raise ValueError(f"surface {self.surface_id}: an uncoated transmitting surface between the same medium does nothing")
@@ -3129,7 +3138,7 @@ class SurfaceSetModelV1(StrictContractModel):
         return tuple(sorted({m for s in self.surfaces for m in (s.medium_front, s.medium_back) if m not in RESERVED_MEDIA}))
 
     def coating_ids(self) -> tuple[str, ...]:
-        return tuple(sorted({s.coating_id for s in self.surfaces if s.coating_id is not None}))
+        return tuple(sorted({c for s in self.surfaces for c in (s.coating_id, s.back_coating_id) if c is not None}))
 
 
 # ---------------------------------------------------------------------------------- JOINED_BODIES model

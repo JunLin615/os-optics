@@ -139,14 +139,15 @@ def hold_coating(accounting: TraceAccounting, pk: _Packet, surf: SurfaceG, value
     (``_live_coating``): the surface joins the packet's ``power_scope`` and ``held``, once, with a notice that names the
     path, the wavelength and angle asked for, the data's range and the point the values were read at."""
     point = values.held
-    if point is None or any(item.surface_id == surf.surface_id for item in pk.held):
+    side = pk.segments[-1].mirror_incidence_side if pk.segments and surf.interaction.negative_response is not None else None
+    if point is None or any(item.surface_id == surf.surface_id and item.mirror_incidence_side == side for item in pk.held):
         return
     parameters = []
     if point.wavelength_nm != point.asked_wavelength_nm:
         parameters.append(("wavelength_nm", "nm", point.asked_wavelength_nm, point.wavelength_nm, *point.valid_wavelength_nm))
     if point.aoi_deg != point.asked_aoi_deg:
         parameters.append(("aoi_deg", "deg", point.asked_aoi_deg, point.aoi_deg, *point.valid_aoi_deg))
-    pk.held = (*pk.held, HeldData(surf.surface_id, ErrorCode.COATING_OUT_OF_RANGE.value, tuple(parameters)))
+    pk.held = (*pk.held, HeldData(surf.surface_id, ErrorCode.COATING_OUT_OF_RANGE.value, tuple(parameters), side))
     if surf.surface_id not in pk.power_scope:
         pk.power_scope = (*pk.power_scope, surf.surface_id)
     asked = " and ".join(f"{value:.6g} {unit}" for _name, unit, value, *_rest in parameters)
@@ -158,6 +159,7 @@ def hold_coating(accounting: TraceAccounting, pk: _Packet, surf: SurfaceG, value
         location=f"surface:{surf.surface_id}", path_id=pk.path_id, wavelength_nm=point.asked_wavelength_nm,
         aoi_deg=point.asked_aoi_deg, valid_wavelength_nm=list(point.valid_wavelength_nm), valid_aoi_deg=list(point.valid_aoi_deg),
         held_wavelength_nm=point.wavelength_nm, held_aoi_deg=point.aoi_deg,
+        **({"mirror_incidence_side": side} if side else {}),
         suggested_action="restrict the operating wavelength/AOI or provide a coating table covering them"))
 
 
@@ -280,7 +282,12 @@ class Interfaces:
             if not self.hold_coating_data:
                 chief = coating.coefficients(pk.wavelength_nm, aoi[:1], location=location)
                 if chief.issue is not None:
-                    self.accounting.issue(chief.issue)
+                    issue = chief.issue
+                    if surf.interaction.negative_response is not None:
+                        side = "negative" if coating is surf.interaction.negative_response.coating else "positive"
+                        context = {**issue.numerical_context, "mirror_incidence_side": side}
+                        issue = issue.model_copy(update={"numerical_context": context})
+                    self.accounting.issue(issue)
                 pk.alive[:] = False
                 return None
             values = coating.coefficients(pk.wavelength_nm, aoi, location=location)

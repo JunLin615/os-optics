@@ -1049,7 +1049,7 @@ class _Exporter:
                 if event.event not in COATED_EVENTS or event.surface_id in seen or event.aoi_deg >= POLARIZING_NORMAL_INCIDENCE_DEG:
                     continue
                 surf = surfaces.get(event.surface_id)
-                coating = surf.interaction.coating if surf is not None else None
+                coating = surf.interaction.from_side(not event.negative_response).coating if surf is not None else None
                 if coating is None:
                     continue
                 location = f"surface:{event.surface_id}"

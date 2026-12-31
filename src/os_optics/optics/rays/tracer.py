@@ -1230,6 +1230,13 @@ class Tracer:
                 return aperture
             h, plane_normal, chief_cos = aperture
 
+        if inter.negative_response is not None:
+            # Select by incidence on the local normal before weighing polarization, phases and energy.
+            from_positive = float(dot(pk.d[0], h.normal[0])) < 0.0
+            inter = inter.from_side(from_positive)
+            if pk.segments:
+                pk.segments[-1] = pk.segments[-1].model_copy(
+                    update={"mirror_incidence_side": "positive" if from_positive else "negative"})
         if pk.polarization_open and (interfaces.weighs_polarization(inter, incidence_deg(chief_cos, pk.d[0], plane_normal))
                                      or crystal_optics.crystal_face(self.scene, surf)):
             self._open_power(pk, surf)

@@ -275,7 +275,7 @@ def _number(value: Any) -> bool:
 
 
 def materials_of(model: Any) -> list[str]:
-    """The materials a model's physics names (media of a sequence; media and body of a surface set), AIR excluded."""
+    """Media of a sequence, posed faces and their body, or a facet solid, excluding the surroundings."""
 
     m = _record(model)
     if m is None:
@@ -295,20 +295,26 @@ def materials_of(model: Any) -> list[str]:
             add(s.get("medium_front"))
             add(s.get("medium_back"))
         add((_record(m.get("body")) or {}).get("medium"))
+    if m.get("model_kind") == "FACET_SOLID":
+        add(m.get("medium"))
     return [x for x in out if x not in (AIR, VACUUM)]
 
 
 def coatings_of(model: Any) -> list[str]:
-    """The coatings a model's surfaces name."""
+    """The coatings a model's surfaces name, including per-side overrides and the default of a facet solid."""
 
     m = _record(model)
-    if m is None or not isinstance(m.get("surfaces"), list):
+    if m is None:
         return []
     out: list[str] = []
-    for surface in m["surfaces"]:
-        coating = (_record(surface) or {}).get("coating_id")
-        if isinstance(coating, str) and coating not in out:
-            out.append(coating)
+    faces = m.get("surfaces") if isinstance(m.get("surfaces"), list) else []
+    if m.get("model_kind") == "FACET_SOLID":
+        faces = [m, *(m["facet_groups"] if isinstance(m.get("facet_groups"), list) else [])]
+    for surface in faces:
+        for key in ("coating_id", "back_coating_id", "outside_coating_id"):
+            coating = (_record(surface) or {}).get(key)
+            if isinstance(coating, str) and coating not in out:
+                out.append(coating)
     return out
 
 

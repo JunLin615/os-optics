@@ -71,6 +71,11 @@ class CoatingEvaluator:
                     self._tables[name] = table
 
     @property
+    def model(self) -> CoatingModel:
+        """The immutable coefficient record used by this evaluator."""
+        return self._model
+
+    @property
     def group_delay_bound_fs(self) -> float | None:
         """The coating's group-delay bound (fs; ``CoatingModel.group_delay_bound_fs``), or None when it states none."""
         return self._model.group_delay_bound_fs

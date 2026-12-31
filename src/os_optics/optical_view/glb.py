@@ -386,7 +386,7 @@ def _surface_extras(element: SceneElementV1, drawing: optic_mesh.SurfaceDrawing,
 SURFACE_FACT_FIELDS = ("vertex_z_mm", "origin_mm", "normal", "u_axis", "radius_mm", "conic", "aspheric_coefficients", "linear_sag_coefficient",
                        "cylinder_axis", "sag",
                        "clear_radius_mm", "clear_half_widths_mm", "aperture_center_mm", "edge_radius_mm", "edge_half_widths_mm",
-                       "coating_kind", "obstruction_radius_mm", "focal_length_mm")
+                       "coating_kind", "reflective_side", "back_coating_kind", "obstruction_radius_mm", "focal_length_mm")
 
 
 def _body_content(b: _GltfBuilder, element: SceneElementV1, geom: OpticBodyGeometryV1, member_id: str | None = None

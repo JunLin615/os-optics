@@ -159,7 +159,8 @@ def _with_holes(ap: ApertureG, outline: ApertureG | None, margin: float, holes: 
     return replace(ap, holes=lowered), (None if outline is None else replace(outline, holes=lowered))
 
 
-def _phases(inter: co.RefractInteraction | co.MirrorInteraction | co.BeamSplitterInteraction, cfg: NumericalConfig) -> PhaseEvaluator | None:
+def _phases(inter: co.RefractInteraction | co.MirrorInteraction | co.MirrorResponse | co.BeamSplitterInteraction,
+            cfg: NumericalConfig) -> PhaseEvaluator | None:
     return PhaseEvaluator(inter.phases, cfg) if inter.phases is not None else None
 
 
@@ -190,9 +191,15 @@ def _lower_interaction(inter: co.Interaction, pose: Pose, cfg: NumericalConfig, 
                             trace_reflection=inter.trace_fresnel_reflection, phases=_phases(inter, cfg), scatter=_scatter(inter),
                             diffractive=lower_diffractive(inter.diffractive))
     if isinstance(inter, co.MirrorInteraction):
-        return InteractionG("mirror", coating=CoatingEvaluator(inter.coating, cfg) if inter.coating else None,
-                            reflective_side=inter.reflective_side, phase_s=inter.phase_s_rad, phase_p=inter.phase_p_rad,
-                            phases=_phases(inter, cfg), scatter=_scatter(inter))
+        mirror = InteractionG("mirror", coating=CoatingEvaluator(inter.coating, cfg) if inter.coating else None,
+                              reflective_side=inter.reflective_side, phase_s=inter.phase_s_rad, phase_p=inter.phase_p_rad,
+                              phases=_phases(inter, cfg), scatter=_scatter(inter))
+        other = inter.negative_response
+        if other is None:
+            return mirror
+        negative = replace(mirror, coating=CoatingEvaluator(other.coating, cfg) if other.coating else None,
+                           phases=_phases(other, cfg))
+        return replace(mirror, negative_response=negative)
     if isinstance(inter, co.ThinLensInteraction):
         return InteractionG("thin_lens", focal_length=inter.focal_length_mm, transmittance=inter.transmittance)
     if isinstance(inter, co.TabulatedThinLensInteraction):

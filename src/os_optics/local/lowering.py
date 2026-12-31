@@ -572,12 +572,16 @@ def declared_surface_kind(model: ProjectOpticalModelV1, project: ProjectDocument
 
     inner = model.model
     kind = getattr(inner, "model_kind", None)
-    if kind in ("SURFACE_SEQUENCE", "SURFACE_SET"):
+    if kind in ("SURFACE_SEQUENCE", "SURFACE_SET", "FACET_SOLID"):
         coatings = {c.coating_id: str(c.kind) for c in project.model_coatings or ()}
         unknown = False
-        for surface in inner.surfaces:
+        surfaces = (inner.facet_groups or ()) if kind == "FACET_SOLID" else inner.surfaces
+        for surface in surfaces:
+            if kind == "FACET_SOLID" and surface.reflective_side is None:
+                continue  # keep the rating convention of unqualified legacy facet groups
             coating = coatings.get(surface.coating_id) if surface.coating_id is not None else None
-            if coating == "METALLIC_REFLECTOR":
+            other = getattr(surface, "back_coating_id", None) or getattr(surface, "outside_coating_id", None)
+            if coating == "METALLIC_REFLECTOR" or coatings.get(other) == "METALLIC_REFLECTOR":
                 return "METALLIC_REFLECTOR"
             if str(surface.traced) == "REFLECTED" and coating is None:
                 unknown = True

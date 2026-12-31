@@ -174,7 +174,8 @@ def _approximations(element: Any) -> list[str]:
 
     derived = {label.value for label in DERIVED_APPROXIMATIONS}
     labels = {a.value for a in element.model.approximations} - derived
-    if any(envelope.coating is not None and envelope.coating.is_typical for envelope in element.envelopes):
+    if any(side is not None and side.coating is not None and side.coating.is_typical
+           for envelope in element.envelopes for side in (envelope, envelope.negative_response)):
         labels.add(SimulationApproximation.TYPICAL_SPECTRAL_CURVE.value)
     if getattr(element.model, "has_untraced_faces", False):
         labels.add(SimulationApproximation.UNTRACED_FACES_BLOCK.value)
@@ -243,6 +244,18 @@ def _model_row(element: Any) -> dict[str, Any]:
     ideal = [envelope.surface_id for envelope in element.envelopes if envelope.ideal_reflector]
     if ideal:  # reflecting surfaces that state no coating: ideal reflectors (R = 1, reflection phases pi / 0)
         row["ideal_reflectors"] = ideal
+    mirrors = []
+    for envelope in element.envelopes:
+        if envelope.reflective_side is None:
+            continue
+        mirror: dict[str, Any] = {"surface_id": envelope.surface_id, "reflective_side": envelope.reflective_side}
+        if envelope.negative_response is not None:
+            # Each coating is the one read by the trace from this side. An ideal side has no coating record.
+            for key, response in (("positive", envelope), ("negative", envelope.negative_response)):
+                mirror[key] = ({"coating_id": response.coating.coating_id} if response.coating is not None else {"ideal": True})
+        mirrors.append(mirror)
+    if mirrors:
+        row["mirror_sides"] = mirrors
     crystal = next((m for m in element.materials if getattr(m, "nonlinear", None) is not None), None)
     if crystal is not None:  # a NONLINEAR_CRYSTAL: the slab and the interaction the run computes
         spec = crystal.nonlinear

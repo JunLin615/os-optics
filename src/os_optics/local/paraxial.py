@@ -49,7 +49,8 @@ arriving on the side its local +Z faces, ``PARAXIAL_REFLECTOR_BACK_FACE`` otherw
 vertex (``R > 0`` is concave, focal length ``R / 2``), its local Z along the axis (``PARAXIAL_CURVED_REFLECTOR_TILTED``
 otherwise). Plane: the identity, at any tilt, folding the axis by the law of reflection. A reflector the light reaches
 through other surfaces of its element is refused (``PARAXIAL_REFLECTOR_BEHIND_SURFACES``), and so is a ``SURFACE_SET``,
-but for one mirror face about its own axis (an off-axis section): its first-order numbers are its parent surface's.
+but for one mirror face about its own axis (an off-axis section). Its first-order numbers are its parent surface's.
+On such a face ``BACK`` or ``BOTH`` allows incidence from local -Z. The curvature then changes sign.
 With a reflector in the request the light starts along the light's direction; assumed, it arrives along the first element's
 axis for a curved first mirror (normal incidence), as the mirror image of the direction to the next element for a plane
 first mirror, or from the first element to the next. The axis is then followed element by
@@ -563,8 +564,16 @@ def _place_reflector(walk: _AxisWalk, instance_id: str, element: CompiledElement
         raise _off_axis(instance_id, element, f"has its reflecting vertex {off:.6g} mm off the optical axis ({tolerance.lateral_text()})")
     direction = walk.current.direction
     cosine = _dot(direction, normal)
+    side = getattr(surface, "reflective_side", None) or "FRONT"
+    turned = side == "BACK" or (side == "BOTH" and cosine > 0.0)
+    if turned:
+        normal = (-normal[0], -normal[1], -normal[2])
+        cosine = -cosine
     if cosine > -PERPENDICULAR_COSINE_TOLERANCE:
-        raise _refuse(REFLECTOR_BACK_FACE, f"{who} reflects on the side its local +Z faces, and the light along the optical axis "
+        if side == "BOTH":
+            raise _refuse(REFLECTOR_BACK_FACE, f"{who} lies parallel to the optical axis so the light reaches neither face", where)
+        face = "-Z" if turned else "+Z"
+        raise _refuse(REFLECTOR_BACK_FACE, f"{who} reflects on the side its local {face} faces, and the light along the optical axis "
                       f"({', '.join(f'{v:.6g}' for v in direction)}) does not arrive on that side: turn it around, or check the order of the components", where)
     back = (-direction[0], -direction[1], -direction[2])
     tilt = None if surface.is_plane else _angle(normal, back)
@@ -576,10 +585,14 @@ def _place_reflector(walk: _AxisWalk, instance_id: str, element: CompiledElement
                       "analysis takes a curved reflector only at normal incidence, whatever coaxial_tolerance says, and a plane mirror at "
                       "any tilt", where)
     matrices, element_sections = _section_matrices(element, axes[0], walk, instance_id, axis, wavelength_nm, frame_reference)
+    if side == "BOTH" and turned and not surface.is_plane:
+        # paraxial_matrix uses the front of a two-sided mirror. The same vertex seen from behind
+        # has opposite signed curvature in each section.
+        matrices = {section: (first, (-c, d)) for section, (first, (c, d)) in matrices.items()}
     point = walk.point(along)
     met_on = len(walk.stretches) - 1
     walk.reflect(along, normal)
-    return _Placed(instance_id, element, origin, False, matrices, element_sections, along, along, point, point, direction, walk.current.direction,
+    return _Placed(instance_id, element, origin, turned, matrices, element_sections, along, along, point, point, direction, walk.current.direction,
                    stretch=met_on, reflector=True, decentre_mm=off, tilt_rad=tilt)
 
 
@@ -744,6 +757,9 @@ def _first_direction(stations: Sequence[tuple[CompiledElement, Vector, tuple[Vec
         return to_next if to_next is not None else axes[2]
     if surface.is_plane and to_next is not None:
         return _mirrored(to_next, axes[2])
+    side = getattr(surface, "reflective_side", None)
+    if side == "BACK" or (side == "BOTH" and to_next is not None and _dot(to_next, axes[2]) < 0.0):
+        return axes[2]
     return (-axes[2][0], -axes[2][1], -axes[2][2])
 
 
@@ -941,7 +957,7 @@ def _lay_out(project: Any, ids: Sequence[str], wavelength_nm: float, axis: str |
     else:
         own = stations[0][2] if folded else axes_of[ids[0]]
         frame_x, frame_y, frame_reference = own[0], own[1], f"component {frame_label}"
-        if folded and reflecting_surface(stations[0][0]) is not None and _dot(optical_axis, own[2]) < -PERPENDICULAR_COSINE_TOLERANCE:
+        if folded and reflecting_surface(stations[0][0]) is not None and abs(_dot(optical_axis, own[2])) > PERPENDICULAR_COSINE_TOLERANCE:
             # the axes of a first plane mirror lie in its tilted plane: the section axes are their parts across the light
             frame_x = _unit(_across(frame_x, optical_axis))
             frame_y = _unit(_across(_across(frame_y, optical_axis), frame_x))

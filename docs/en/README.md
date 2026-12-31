@@ -26,6 +26,7 @@ To see how focus moves with temperature, [sweep the temperature](thermal.md).
 For a cooled infrared detector, [match the exit pupil to the cold stop](cold-stop.md).
 For illumination, compare the [transmitted pupil and a forward ring](radiometry.md). For reflections,
 keep the [brightest sampled ghost pixel and the sensor integral](ghost-radiometry.md) separate.
+For mirror strips, open channels or coated solids, [select the reflecting side of each face](mirror-sides.md).
 
 ## Cases, tools and skills
 

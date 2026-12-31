@@ -139,6 +139,12 @@ class InteractionG:
     modulator: ModulatorG | None = None
     # refract: the diffractive structure on the face (optics/surfaces/diffractive.py)
     diffractive: DiffractiveG | None = None
+    # A two-sided mirror can have a different power response and phases on its negative side.
+    negative_response: InteractionG | None = None
+
+    def from_side(self, positive: bool) -> InteractionG:
+        """The response to light arriving from the specified side of the local surface normal."""
+        return self if positive or self.negative_response is None else self.negative_response
 
     def transmittances(self, wavelength_nm: float) -> tuple[float, float]:
         """``(t, t_perp)`` at ``wavelength_nm``: the values of a band holding it -- on a boundary two bands share, the

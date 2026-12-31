@@ -513,8 +513,8 @@ def optic_body(product: PublicOpticalProductV2, model: PublicModel, catalog: Pub
     Numbers are the published decimals as floats; nothing is derived. A polarizing prism (a ``JOINED_BODIES`` model) is the
     ``OPTICAL_UNIT`` of its bodies (``catalog_unit``)."""
 
-    def coating_kind(surface: Any):
-        coating = catalog.coating(surface.coating_id) if surface.coating_id is not None else None
+    def coating_kind(coating_id: str | None):
+        coating = catalog.coating(coating_id) if coating_id is not None else None
         return None if coating is None else coating.kind
 
     from ..local.compile import model_fidelity  # lazy: os_optics.local imports this package
@@ -563,8 +563,8 @@ def declared_body(element: Any, project: ProjectDocumentV2) -> OpticBodyGeometry
                                   fidelity=model_fidelity(model), basis=GeometryBasisV1.PROJECT_DECLARED_MODEL)
     coatings = {c.coating_id: c for c in project.model_coatings or ()}
 
-    def coating_kind(surface: Any):
-        coating = coatings.get(surface.coating_id) if surface.coating_id is not None else None
+    def coating_kind(coating_id: str | None):
+        coating = coatings.get(coating_id) if coating_id is not None else None
         return None if coating is None else coating.kind
 
     if model.model_kind == "APERTURE_STOP":
@@ -624,7 +624,8 @@ def _facets(model: Any, coatings: dict[str, Any]) -> OpticFacetsV1:
         vertices_mm=model.vertex_floats(), triangles=tuple(tuple(t) for t in model.triangles), approximation=model.approximation,
         max_chord_deviation_mm=None if model.max_chord_deviation_mm is None else float(model.max_chord_deviation_mm), medium=model.medium,
         coating_kind=kind(model.coating_id),
-        groups=tuple(OpticFacetGroupV1(triangles=tuple(group.triangles), role=FACET_GROUP_ROLES[group.traced], coating_kind=kind(group.coating_id))
+        groups=tuple(OpticFacetGroupV1(triangles=tuple(group.triangles), role=FACET_GROUP_ROLES[group.traced], coating_kind=kind(group.coating_id),
+                                       reflective_side=group.reflective_side, outside_coating_kind=kind(group.outside_coating_id))
                      for group in model.facet_groups or ()))
 
 
@@ -653,13 +654,14 @@ def _body(common: dict[str, Any], model: PublicModel, coating_kind: Callable[[An
 
     if isinstance(model, SurfaceSequenceModelV1):
         surfaces = [OpticSurfaceV1(surface_id=s.surface_id, role=SURFACE_ROLE_BY_TRACED[s.traced], vertex_z_mm=float(s.vertex_z_mm),
-                                   coating_kind=coating_kind(s), **_profile_fields(s), **_edge_fields(s)) for s in model.surfaces]
+                                   coating_kind=coating_kind(s.coating_id), **_profile_fields(s), **_edge_fields(s)) for s in model.surfaces]
         outline = ({"edge_radius_mm": float(model.edge_radius_mm)} if model.edge_radius_mm is not None
                    else {"edge_half_widths_mm": _floats(model.edge_half_widths_mm)})  # type: ignore[arg-type]
         return OpticBodyGeometryV1(**common, **outline, surfaces=tuple(surfaces), media=model.media)
     if isinstance(model, SurfaceSetModelV1):
         surfaces = [OpticSurfaceV1(surface_id=s.surface_id, role=SURFACE_ROLE_BY_TRACED[s.traced], origin_mm=_floats(s.origin_mm),
-                                   normal=_floats(s.normal), u_axis=_floats(s.u_axis), coating_kind=coating_kind(s), **_profile_fields(s))
+                                   normal=_floats(s.normal), u_axis=_floats(s.u_axis), coating_kind=coating_kind(s.coating_id),
+                                   reflective_side=s.reflective_side, back_coating_kind=coating_kind(s.back_coating_id), **_profile_fields(s))
                     for s in model.surfaces]
         solid = None
         if model.body is not None:
@@ -827,7 +829,7 @@ def _arriving_power(segment, sig_digits: int, abs_floor: float) -> float:
 #: Internal display states of a path's segments: a main beam, a weak branch, light its element rejected.
 _MAIN, _WEAK, _BLOCKED = 2, 1, 0
 #: ``(surface "<instance>/<surface>", reflected) -> the best share that surface's published coating passes`` (None: none).
-SurfacePeak = Callable[[str, bool, float | None, float | None], "float | None"]
+SurfacePeak = Callable[[str, bool, float | None, float | None, bool], "float | None"]
 
 
 def surface_peaks(models: dict[str, tuple[PublicOpticalProductV2, PublicModel]], catalog: PublicOpticalCatalogV2 | None,
@@ -837,21 +839,26 @@ def surface_peaks(models: dict[str, tuple[PublicOpticalProductV2, PublicModel]],
     elements, whose surface envelopes carry their coatings; a compound unit's ``<member>-<surface>`` ids)."""
 
     coatings: dict[str, Any] = {}
+    negative_coatings: dict[str, Any] = {}
     for instance_id, (_, model) in models.items():
         for surface in getattr(model, "surfaces", ()):
             coating = catalog.coating(surface.coating_id) if getattr(surface, "coating_id", None) and catalog is not None else None
             if coating is not None:
                 coatings[f"{instance_id}/{surface.surface_id}"] = coating
+            if getattr(surface, "back_coating_id", None) and catalog is not None:
+                negative_coatings[f"{instance_id}/{surface.surface_id}"] = catalog.coating(surface.back_coating_id)
     for instance_id, element in (compiled or {}).items():
         if instance_id in models:
             continue
         for engine_id, envelope in element.envelope_by_engine_id().items():
             if envelope.coating is not None:
                 coatings[engine_id] = envelope.coating
+            if envelope.negative_response is not None:
+                negative_coatings[engine_id] = envelope.negative_response.coating
 
     def peak(surface_id: str, reflected: bool, wavelength_nm: float | None = None,
-             aoi_deg: float | None = None) -> float | None:
-        coating = coatings.get(surface_id)
+             aoi_deg: float | None = None, negative: bool = False) -> float | None:
+        coating = (negative_coatings if negative else coatings).get(surface_id)
         if coating is None:
             return None
         if wavelength_nm is None:
@@ -908,7 +915,7 @@ def _path_roles(project: ProjectDocumentV2, trace: RayPathTrace, result: Validat
     def share(power_after: float, arriving: float) -> float:
         return 1.0 if arriving <= 0.0 else power_after / arriving
 
-    def rejected(kept: float | None, event: str | None, wavelength_nm: float, aoi_deg: float | None) -> bool:
+    def rejected(kept: float | None, event: str | None, wavelength_nm: float, segment) -> bool:
         """A known retained share, or a guaranteed small coating share when upstream bulk power is unknown.
 
         No unknown beam power is substituted with zero: only the coating's published *fraction* can mark a line blocked.
@@ -919,9 +926,10 @@ def _path_roles(project: ProjectDocumentV2, trace: RayPathTrace, result: Validat
         if event is not None and peak is not None:
             surface, _, interaction = event.rpartition(":")
             reflected = "reflect" in interaction
-            best = peak(surface, reflected, None, None)
+            negative = segment.mirror_incidence_side == "negative"
+            best = peak(surface, reflected, None, None, negative)
             if kept is None:
-                kept = peak(surface, reflected, wavelength_nm, aoi_deg)
+                kept = peak(surface, reflected, wavelength_nm, segment.angle_of_incidence_deg, negative)
         return kept is not None and kept < BLOCKED_POWER_SHARE * (best if best is not None and best > 0.0 else 1.0)
 
     def states(path, start: int | None, lift_to: int) -> list[int]:
@@ -943,7 +951,7 @@ def _path_roles(project: ProjectDocumentV2, trace: RayPathTrace, result: Validat
                         if power is not None and (path.segments[k - 1].power_end_W is not None or
                                                   path.segments[k - 1].power_start_W is not None) else None)
                 event = lineage[k - 1 + offset] if k - 1 + offset < len(lineage) else None
-                if rejected(kept, event, path.wavelength_nm, path.segments[k - 1].angle_of_incidence_deg):
+                if rejected(kept, event, path.wavelength_nm, path.segments[k - 1]):
                     state = _BLOCKED
                 elif kept is not None and kept < SECONDARY_BRANCH_POWER_SHARE and splits_at(path, k):
                     state = min(state, _WEAK)
@@ -966,7 +974,7 @@ def _path_roles(project: ProjectDocumentV2, trace: RayPathTrace, result: Validat
         power = path.segments[0].power_start_W
         kept = (share(q(power), _arriving_power(before, sig_digits, abs_floor))
                 if power is not None and (before.power_end_W is not None or before.power_start_W is not None) else None)
-        if rejected(kept, path.lineage[0] if path.lineage else None, path.wavelength_nm, before.angle_of_incidence_deg):
+        if rejected(kept, path.lineage[0] if path.lineage else None, path.wavelength_nm, before):
             return _BLOCKED
         return min(arriving, _WEAK) if kept is not None and kept < SECONDARY_BRANCH_POWER_SHARE else arriving
 

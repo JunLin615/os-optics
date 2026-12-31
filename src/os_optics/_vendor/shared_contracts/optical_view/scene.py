@@ -225,7 +225,7 @@ _POLARIZATION_ELEMENT_BY_CATEGORY = {OpticalCategory.WAVEPLATE: PolarizationElem
                                      OpticalCategory.POLARIZER: PolarizationElementKind.LINEAR_POLARIZER}
 
 
-class OpticSurfaceV1(StrictContractModel):
+class OpticSurfaceV1(OmitAbsentFields, StrictContractModel):
     """One optical surface of an ``OPTIC_BODY``, in the element frame (from the simulation model the run used).
 
     Placement: a coaxial surface (surface sequence, polarization element) has its vertex at ``vertex_z_mm`` on local Z;
@@ -248,6 +248,7 @@ class OpticSurfaceV1(StrictContractModel):
     the same model by the view builder.
     """
 
+    _omit_when_none: ClassVar[tuple[str, ...]] = ("reflective_side", "back_coating_kind")
     surface_id: OpticSurfaceId
     role: OpticSurfaceRoleV1
     vertex_z_mm: float | None = None
@@ -268,11 +269,17 @@ class OpticSurfaceV1(StrictContractModel):
     edge_radius_mm: float | None = Field(None, gt=0)
     edge_half_widths_mm: tuple[float, float] | None = None
     coating_kind: CoatingKind | None = None
+    reflective_side: Literal["FRONT", "BACK", "BOTH"] | None = None
+    back_coating_kind: CoatingKind | None = None
     obstruction_radius_mm: float | None = Field(None, gt=0)
     focal_length_mm: float | None = None
 
     @model_validator(mode="after")
     def _check(self) -> OpticSurfaceV1:
+        if self.reflective_side is not None and (self.role != OpticSurfaceRoleV1.REFLECT or self.origin_mm is None):
+            raise ValueError("reflective_side describes a posed mirror")
+        if self.back_coating_kind is not None and self.reflective_side != "BOTH":
+            raise ValueError("back_coating_kind describes the back of a two-sided mirror")
         numbers = [v for v in (self.vertex_z_mm, self.radius_mm, self.conic, self.clear_radius_mm, self.obstruction_radius_mm,
                                self.focal_length_mm, self.linear_sag_coefficient, self.edge_radius_mm) if v is not None]
         for group in (self.origin_mm, self.normal, self.u_axis, self.aspheric_coefficients, self.clear_half_widths_mm, self.aperture_center_mm,
@@ -439,13 +446,24 @@ class OpticGratingV1(StrictContractModel):
         return self
 
 
-class OpticFacetGroupV1(StrictContractModel):
+class OpticFacetGroupV1(OmitAbsentFields, StrictContractModel):
     """Facets of a ``FACET_SOLID`` body with their own surface: ``REFRACT`` (a coated refracting face, ``coating_kind`` its
     coating), ``REFLECT`` (a mirrored face) or ``ABSORB`` (a blackened face)."""
 
+    _omit_when_none: ClassVar[tuple[str, ...]] = ("reflective_side", "outside_coating_kind")
     triangles: tuple[int, ...] = Field(min_length=1, max_length=MAX_MESH_TRIANGLES)
     role: Literal["REFRACT", "REFLECT", "ABSORB"]
     coating_kind: CoatingKind | None = None
+    reflective_side: Literal["INSIDE", "OUTSIDE", "BOTH"] | None = None
+    outside_coating_kind: CoatingKind | None = None
+
+    @model_validator(mode="after")
+    def _check(self) -> OpticFacetGroupV1:
+        if self.reflective_side is not None and self.role != "REFLECT":
+            raise ValueError("reflective_side describes mirrored facets")
+        if self.outside_coating_kind is not None and self.reflective_side != "BOTH":
+            raise ValueError("outside_coating_kind describes the outside of a two-sided mirror")
+        return self
 
 
 class OpticFacetsV1(StrictContractModel):
