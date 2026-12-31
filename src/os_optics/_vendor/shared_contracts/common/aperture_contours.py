@@ -157,6 +157,7 @@ def _segment_matches(a: Point, b: Point, ring: Ring, tol: Decimal, *, overlap: b
     if not dd:
         return _point_in_polygon(a, ring, tol, strict=overlap)
     cuts = {_ZERO, _ONE}
+    shared = []
     for p, q in _edges(ring):
         e, r = _delta(q, p), _delta(p, a)
         den, cross = _cross(d, e), _cross(r, e)
@@ -169,7 +170,9 @@ def _segment_matches(a: Point, b: Point, ring: Ring, tol: Decimal, *, overlap: b
             lo, hi = _dot(r, d), _dot(_delta(q, a), d)
             if overlap and max(0, lo) < min(dd, hi):
                 return True
-            cuts.update((lo / dd, hi / dd))
+            start, end = min(lo, hi) / dd, max(lo, hi) / dd
+            cuts.update((start, end))
+            shared.append((start, end))
         if tol:
             disc = dd * tol * tol - _cross(r, d) ** 2
             if disc >= 0:
@@ -178,6 +181,10 @@ def _segment_matches(a: Point, b: Point, ring: Ring, tol: Decimal, *, overlap: b
     parameters = sorted(t for t in cuts if 0 <= t <= 1)
     for lo, hi in _intervals(parameters):
         t = (lo + hi) / 2
+        # A point on a shared edge is on the boundary by construction.
+        # Re-interpolating it may round a non-terminating fraction to one side.
+        if any(start <= t <= end for start, end in shared):
+            continue
         p = (a[0] + t * d[0], a[1] + t * d[1])
         if _point_in_polygon(p, ring, tol, strict=overlap) == overlap:
             return overlap
@@ -196,7 +203,10 @@ def _enters(a: Point, b: Point, curve: Contour, inset: Decimal = _ZERO) -> bool:
     lo, hi = _ZERO, _ONE
     if curve.shape == "d_shape":
         flat = curve.b - inset
-        if min(x, u) >= flat:
+        # Projecting an oblique chord back to its own normal can leave a
+        # last-digit residual. Apply the same dimensionless roundoff guard
+        # as on the circular part before clipping to the open half-plane.
+        if min(x, u) >= flat - curve.a * _ROUNDOFF:
             return False
         if max(x, u) > flat:
             cut = (flat - x) / (u - x)
@@ -367,7 +377,10 @@ def _fits(outer: Contour, inner: Contour, tol: Decimal) -> bool:
                 _segment_matches(a, b, ring, tol, overlap=False) for a, b in _edges(corners)
             )
         return _curve_in_polygon(inner, ring, tol)
-    if outer.shape == "d_shape" and _dot(d, outer.axis) + inner.support(outer.axis) > outer.b + tol:
+    if (
+        outer.shape == "d_shape"
+        and _dot(d, outer.axis) + inner.support(outer.axis) > outer.b + tol + outer.a * _ROUNDOFF
+    ):
         return False
     if corners:
         for p in corners:

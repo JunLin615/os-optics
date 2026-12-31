@@ -265,7 +265,10 @@ Ray `r(t) = o + t d̂`, `|d̂| = 1`, `t > t_min`.
   Endpoints, flat cuts and derivative roots on the interval determine the sign.
   The predicates use a 40-digit decimal context and a dimensionless 1e−34 guard
   for root isolation and conic roundoff. The same tests cover decentring and the
-  native Engine's rotated axes (see `tests/test_aperture_contours.py`).
+  native Engine's rotated axes (see `tests/test_aperture_contours.py`). Opposite
+  angles share one reduced angle, so a pair of complementary D shapes has a
+  common chord even at oblique angles. A shared polygon edge is classified
+  directly without rounding interpolated points to either side.
   A ray in a hole continues in its incident medium. A ray on the rim, including
   the edge band, meets the surface. A hole alone specifies no side wall. The
   Gaussian power on the surface is the clear aperture's less every hole's (exact for the

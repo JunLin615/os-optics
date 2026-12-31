@@ -171,6 +171,15 @@ def test_concave_contour_needs_whole_segments_and_arcs():
     assert not _apart(shape, bridge)
 
 
+def test_polygon_shared_edges_remain_boundaries_at_zero_tolerance():
+    # Other edge extensions split the oblique edge at fractions that cannot
+    # all be represented exactly as decimals.
+    region = _polygon((0, 0), (4, 1), (5, 1), (2, 2), (0, 1))
+    assert _fits(region, region, 0)
+    assert not _apart(region, region)
+    assert _apart(region, _polygon((0, 0), (4, 0), (4, 1)))
+
+
 def test_intersections_distinguish_tangencies_clipped_caps_and_enclosure():
     long = _ellipse(0, 0, 4, 0.2)
     assert _apart(long, _ellipse(0, 0.4, 4, 0.2))
@@ -193,6 +202,17 @@ def test_cap_cut_on_either_side_of_the_centre(center, r, flat):
     reach = math.sqrt(r * r + center * center + 2 * center * flat)
     assert _fits(_circle(0, 0, reach), hole)
     assert not _fits(_circle(0, 0, reach - 1e-7), hole)
+
+
+@pytest.mark.parametrize(("angle", "opposite"), [(1, -179), (17.3, -162.7), (46, -134), (137.2, -42.8)])
+@pytest.mark.parametrize("flat", [0, 0.3, -0.7])
+def test_opposite_rotated_flats_share_one_boundary(angle, opposite, flat):
+    first = _cap(0, 0, 1, flat, angle)
+    second = _cap(0, 0, 1, -flat, opposite)
+    assert _fits(first, first, 0)
+    assert first.axis == (-second.axis[0], -second.axis[1])
+    assert _apart(first, second)
+    assert not _apart(first, _cap(0, 0, 1, -flat, opposite + 1e-6))
 
 
 def test_clipped_discs_can_miss_even_with_overlapping_boxes():

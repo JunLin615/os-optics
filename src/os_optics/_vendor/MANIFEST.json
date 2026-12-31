@@ -43,7 +43,7 @@
       "sha256": "6f1d260101f53286fed7e22c0202fd37145284c487811acabc4229522db43ce1"
     },
     "shared_contracts/common/aperture_contours.py": {
-      "sha256": "f8119430badb23e86cb8a8311bfb2eb65031578b66074fba676d15ea7b826068"
+      "sha256": "b24b130cbdd777e3fdfe3ff058c56b659e83c181253aed32dcdc07877020ad56"
     },
     "shared_contracts/common/decimal_string.py": {
       "sha256": "4765fa025584b0f9b6673bb07266a4849ace32aff0ef5cfacadc740d872ba825"

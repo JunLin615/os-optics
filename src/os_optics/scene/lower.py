@@ -5,6 +5,7 @@ from __future__ import annotations
 import math
 from dataclasses import replace
 from collections.abc import Mapping
+from decimal import Context, Decimal, localcontext
 from typing import Any
 
 import numpy as np
@@ -108,6 +109,8 @@ def _source_jones(jones: object, cfg: NumericalConfig, location: str) -> Array:
 #: Degrees per quarter turn and per half turn.
 QUARTER_TURN_DEG = 90.0
 HALF_TURN_DEG = 180.0
+# Enough digits for a binary64 angle's shortest decimal spelling and a half turn.
+_ANGLE_CONTEXT = Context(prec=20)
 
 
 def _turn(angle_deg: float) -> tuple[float, float]:
@@ -115,7 +118,16 @@ def _turn(angle_deg: float) -> tuple[float, float]:
     quarter = angle_deg / QUARTER_TURN_DEG
     if quarter == int(quarter):
         return ((1.0, 0.0), (0.0, 1.0), (-1.0, 0.0), (0.0, -1.0))[int(quarter) % 4]
+    # Opposite flats must share one line. Independent trigonometric evaluations
+    # of e.g. 17.3° and -162.7° can put a spurious sliver between two D shapes.
+    # Reduce the stated decimal angle first, then negate the same unit vector.
+    opposite = abs(angle_deg) > QUARTER_TURN_DEG
+    if opposite:
+        with localcontext(_ANGLE_CONTEXT):
+            angle_deg = float(Decimal(str(angle_deg)) - Decimal(math.copysign(HALF_TURN_DEG, angle_deg)))
     c, s = cos_sin(np.array([angle_deg * (math.pi / HALF_TURN_DEG)]))
+    if opposite:
+        return -float(c[0]), -float(s[0])
     return float(c[0]), float(s[0])
 
 
