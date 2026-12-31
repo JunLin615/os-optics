@@ -227,6 +227,30 @@ The run directory is no capability of an evaluation (an evaluation writes nothin
 (`os_optics.evaluate(request, capabilities=["layout"])`); a Project evaluation neither lists nor
 accepts them.
 
+An optional [sample history](../../src/os_optics/optics/rays/sample_history.py) belongs to a session's
+recorder. The policy is fixed at session construction. When `secondary_rays` traces extended emitters,
+the instrumented `SampleTracer` reads the same packets as the ordinary trace. It uses each native
+known-power row as it is appended, including off-area and rejected crossings. The selected policy has no
+effect on the evaluation plan, validation result, physical identity, trace hash or run files. Consumers
+caching these side records separately should include the policy (`selection`), schema, version and
+evaluation identity. A new trace replaces the recorder's evidence. Each completed evaluation retains its
+own read-only snapshot. See the [history tests](../../tests/test_sample_history.py).
+
+The `opensci.sample_history` version 1 document covers the traced extended emitters only. `coverage`
+is sparse by monitor, source and spectral line. `unknown_power_crossings` counts geometrical crossings
+omitted from the native row table because their power is unknown. The per-line `summaries` count
+distinct samples and paths within each bin. Only `counted` rows contribute to `power_W`.
+Missing entries of `group_counts` have zero interactions. Branches inherit a cursor per monitor at
+the split so preceding rows remain unique. A crossing includes the physical events of its ancestors.
+In `events` mode each entry of `paths` keeps only its own events and declares how many events of
+the parent's full history it inherits. `representatives` retains the first counted example of each
+distinct monitor, source and interaction-count signature up to the chosen limit, across wavelengths.
+An example identifies the source line, sampling seed (in `lines`), sample and branch for replay.
+`terminations` counts path ends. `sinks` copies the sample tracer's booked power, including any
+unfollowed shares. A system-wide budget, including beam light or uncertain excitation of a sample,
+requires `power_ledger`. The [user guide](../en/results.md#follow-samples-from-an-extended-emitter)
+describes selection, limits and crossing order.
+
 `plan_evaluation` adds the requirements of what is requested (and of each selected
 target's metric) and refuses a selection it cannot run: an excluded capability that something
 requested requires (`EXCLUDED_CAPABILITY_REQUIRED`, naming what requires it and the preset the

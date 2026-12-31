@@ -36,7 +36,9 @@ not followed (``optics/rays/scatter.py``: one scatter per traced beam).
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass, field
+from typing import Any
 
 import numpy as np
 
@@ -51,7 +53,6 @@ from ..materials.library import MaterialLibrary
 from ..surfaces import Hits
 from .decisions import counts_on_active_area
 from .emitter_samples import EmitterSamples, global_samples
-from .hits import SurfaceHit
 from .path_ids import root_path_id
 from .scheduler import TraceScheduler
 from .tracer import (
@@ -164,6 +165,8 @@ class SampledTrace:
     ray_steps: int = 0
     step_budget: int = 0
     budget_reached: bool = False
+    # Optional sample history. Like scope, it is separate from the result and its hashes.
+    history: dict[str, Any] | None = None
 
 
 def field_bases(directions: np.ndarray, e1: np.ndarray, e2: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
@@ -192,6 +195,9 @@ class SampleTracer(Tracer):
     #: an incoherent sampled ray carries no beam to convert: it passes a crystal that generates a second harmonic as a linear
     #: crystal (``SecondHarmonic.generate`` is for Gaussian beams)
     _converts_harmonics = False
+    # Only the history recorder listens here. The observer reads the row just appended, including its actual
+    # footprint and cone decisions, before the packet records this observation in its lineage.
+    _crossing_observer: Callable[[_Packet, SurfaceG, SampledRows, bool, bool | None], None] | None = None
 
     def __init__(self, scene: Scene, library: MaterialLibrary, cfg: NumericalConfig, *, recorder: TraceObserver | None = None,
                  quad_rule=None) -> None:
@@ -477,6 +483,8 @@ class SampleTracer(Tracer):
         rows.direction_n.append(float(dot(d, surf.normal)))
         rows.power_W.append(pk.chief_power() if pk.power_bound_W is None else None)
         rows.counted.append(on_area and accepted is not False)
+        if self._crossing_observer is not None:
+            self._crossing_observer(pk, surf, rows, on_area, accepted)
         if self._geometric_pupil:
             rows.path_ids.append(pk.path_id)
             rows.refractive_indices.append(pk.n)

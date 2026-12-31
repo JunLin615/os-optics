@@ -55,6 +55,7 @@ from ..run_control import checkpoint, phase
 from .pipeline import _schema_ok, evaluate
 
 if TYPE_CHECKING:
+    from ..optics.rays.sample_history import SampleHistory
     from ..optics.rays.scatter_trace import ScatterTrace
 
 RAY_PATHS_VERSION = "2.0"
@@ -207,8 +208,9 @@ class _RayPathRecorder:
     finished, sampled or scattered rays kept): a caller that read the record when it was ``epoch`` knows that the record
     is unchanged while ``epoch`` stays (``EvaluationSession`` keeps the ray paths and model-scope findings it read)."""
 
-    def __init__(self, keep_fields: bool = False) -> None:
+    def __init__(self, keep_fields: bool = False, *, sample_history: SampleHistory | None = None) -> None:
         self.keep_fields = keep_fields
+        self.sample_history_request = sample_history
         self._live: dict[str, _Recording] = {}
         self.beam: list[tuple[OpticalPath, _Recording]] = []
         self.secondary: list[tuple[OpticalPath, _Recording]] = []
@@ -369,15 +371,16 @@ def validate_with_ray_paths(request: ValidationRequest, *, patterns: Mapping[str
     return recorded_ray_paths(request, evaluate(request, recorder=recorder, patterns=patterns), recorder)
 
 
-def ray_path_recorder() -> TraceObserver:
+def ray_path_recorder(*, sample_history: SampleHistory | None = None) -> TraceObserver:
     """A recorder of the beam trace's rays: pass it to ``os_optics.evaluate(request, ..., recorder=recorder)`` (with the
     ``EvaluationState`` of every later evaluation that reuses that trace), then read ``recorded_ray_paths``. It holds the
     record of the latest beam trace it observed and of the latest secondary rays traced from it: a trace made again for
     it, or continued after a monitor stopped it, replaces what the recorder held. After a monitor stopped an evaluation
     inside the beam trace or the secondary rays, give the recorder to the evaluation that continues it: a recorder that
     holds part of a beam trace, or of the secondary rays traced from it, a monitor stopped answers ``NOT_TRACED`` in
-    ``recorded_ray_paths``."""
-    return _RayPathRecorder()
+    ``recorded_ray_paths``. A Project evaluation can separately keep sample history on the observed
+    ``SampledTrace`` for the session's ``sample_history`` policy."""
+    return _RayPathRecorder(sample_history=sample_history)
 
 
 def recorded_ray_paths(request: ValidationRequest, result: ValidationResult, recorder: TraceObserver) -> tuple[ValidationResult, RayPathTrace]:

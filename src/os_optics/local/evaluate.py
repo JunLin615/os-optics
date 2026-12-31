@@ -105,6 +105,7 @@ from ..evaluation.capabilities import (
     READINGS,
     RECORD,
     RUN_FILES,
+    SECONDARY_RAYS,
     SOLID_CHECK,
     VIEW,
     analyses,
@@ -117,6 +118,7 @@ from ..evaluation.plan import EXCLUDED_CAPABILITY_REQUIRED, EvaluationPlan, Eval
 from ..evaluation.state import EvaluationState
 from ..manifest import engine_build_id
 from ..monitor_providers import EVALUATE, RUN, providing
+from ..optics.rays.sample_history import SampleHistory
 from ..run_control import RunStopped, active_monitor, begin_attempt, end_attempt, monitored
 from ..validation.ray_paths import RAY_DATA_FULL, RAY_DATA_LEVELS, RayPathTrace, ray_path_recorder, ray_paths_document
 from .artifacts import recorded_status
@@ -187,12 +189,19 @@ class EvaluationSession:
     compound members) the session keeps between lowerings, least recently used first out (``CompiledElementCache``):
     ``None``, automatic -- twice the most one lowering used, at least 32; ``0`` keeps none, so every lowering compiles every
     element (``ValueError`` for a negative or non-integer size).
+
+    ``sample_history`` optionally records the histories of extended-emitter samples whenever an evaluation actually
+    traces secondary rays. A fixed policy belongs to this session. It adds no capabilities to the plan. Its records
+    are available from ``Evaluation.sample_history`` and never added to the validation result or run files.
     """
 
     def __init__(self, catalog: Any = None, model_kind: str | None = None, runtime_kind: LocalRuntimeKindV1 | str | None = None,
                  *, pattern_files: Mapping[str, bytes] | None = None, pattern_dir: Path | str | None = None,
-                 compiled_cache_size: int | None = None) -> None:
+                 compiled_cache_size: int | None = None, sample_history: SampleHistory | None = None) -> None:
         self._compiled = CompiledElementCache(compiled_cache_size)  # (first: a bad size is refused before anything else)
+        if sample_history is not None and not isinstance(sample_history, SampleHistory):
+            raise TypeError("sample_history must be a SampleHistory policy or None")
+        self._sample_history = sample_history
         self.catalog = catalog
         self.model_kind = model_kind
         self.runtime_kind = runtime_kind
@@ -419,7 +428,7 @@ class EvaluationSession:
                 and state.identity is not None and state.identity.engine_build_id == state.build_id
                 and _same_physics(self._recorded_request, request)):
             return self._recorder
-        self._recorder, self._recorded_request = ray_path_recorder(), request
+        self._recorder, self._recorded_request = ray_path_recorder(sample_history=self._sample_history), request
         return self._recorder
 
     def evaluation(self, project: Any, outputs: Iterable[str] | str = (READINGS,), exclude: Iterable[str] | str = (),
@@ -552,13 +561,17 @@ class EvaluationSession:
             answers = read_quantities(asked, document, request, result, state=self.state, executed=engine,
                                       excluded={r.reading_id: r.excluded for r in plan.readings if r.excluded}, scope_rows=scope_issues,
                                       configuration_id=prepared.configuration_id if prepared is not None else configuration_id)
+        history = None
+        if (self._sample_history is not None and plan.runs(SECONDARY_RAYS) and recorder is not None
+                and recorder.sampled is not None and not recorder.secondary_open):
+            history = recorder.sampled.history
         return Evaluation(
             session=self, project=document, catalog=catalog, lowered=lowered, scope=plan, result=result, ray_paths=ray_paths,
             model_scope_issues=scope_issues, local_validation=record, optical_view=scene, targets=target_ids,
             view_settings=view_settings, material_budgets=budgets,
             executed=(*self.state.last_executed, *ran), reused=(*self.state.last_reused, *read_again),
             configuration_id=prepared.configuration_id if prepared is not None else configuration_id,
-            reading_requests=asked, readings=answers)
+            reading_requests=asked, readings=answers, _sample_history=history)
 
 
 @dataclass(frozen=True)
@@ -652,6 +665,16 @@ class Evaluation:
     #: (``ReadingResultV1``: a ``Quantity``, or the refusal of that reading alone). ``extend`` reads them again.
     reading_requests: tuple[Any, ...] | None = None
     readings: tuple[Any, ...] | None = None
+    _sample_history: dict[str, Any] | None = None
+
+    @property
+    def sample_history(self) -> dict[str, Any] | None:
+        """Optional sample evidence as read-only JSON data, bound to this evaluation's ``identity``.
+
+        ``None`` when disabled or when this evaluation did not include a completed extended-emitter trace. An
+        extension reuses the underlying rows. Reading them never runs a trace or computes missing capabilities.
+        """
+        return None if self._sample_history is None else {**self.identity, **self._sample_history}
 
     @property
     def request(self) -> ValidationRequest:
@@ -901,19 +924,21 @@ def evaluate_project(project: Any, outputs: Iterable[str] | str = (READINGS,), e
                      targets: Iterable[str] | None = None, monitor: Any = None, *, catalog: Any = None,
                      model_kind: str | None = None, view_settings: OpticalViewSettingsV1 | None = None,
                      configuration_id: str | None = None, readings: Any = None,
-                     pattern_files: Mapping[str, bytes] | None = None, pattern_dir: Path | str | None = None) -> Evaluation:
+                     pattern_files: Mapping[str, bytes] | None = None, pattern_dir: Path | str | None = None,
+                     sample_history: SampleHistory | None = None) -> Evaluation:
     """One evaluation in a session of its own (``EvaluationSession(catalog, model_kind).evaluate(...)``): its ``extend``
     and ``run`` still reuse the Engine products it computed. ``configuration_id``: the configuration to evaluate, of a
     Project that declares configurations (its ``configured(id)``; ``configurations.configured_project``). ``readings``:
     quantities to read without a requirement (``EvaluationSession.evaluate``). ``pattern_files`` / ``pattern_dir``: where
-    its ``FILE`` modulator patterns are read from (``EvaluationSession``)."""
+    its ``FILE`` modulator patterns are read from. ``sample_history`` selects optional extended-emitter evidence
+    (``EvaluationSession``)."""
 
     if pattern_dir is None:
         pattern_dir = project_directory(project)
-    return EvaluationSession(catalog=catalog, model_kind=model_kind, pattern_files=pattern_files,
-                             pattern_dir=pattern_dir).evaluate(project, outputs, exclude, targets, monitor,
-                                                               view_settings=view_settings,
-                                                               configuration_id=configuration_id, readings=readings)
+    session = EvaluationSession(catalog=catalog, model_kind=model_kind, pattern_files=pattern_files,
+                                pattern_dir=pattern_dir, sample_history=sample_history)
+    return session.evaluate(project, outputs, exclude, targets, monitor, view_settings=view_settings,
+                            configuration_id=configuration_id, readings=readings)
 
 
 #: What each preset computes, in words (``capability_index``).
