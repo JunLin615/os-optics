@@ -1,7 +1,7 @@
 """Verify optional assembly inputs without changing the ordinary mechanical solver's identity set.
 
-The mechanical manifest binds one content-addressed file to both published releases. Only an explicit sync
-can set the active descriptor in the mechanical store. Reads use that descriptor and never fetch a file.
+The mechanical manifest binds one content-addressed file to both published releases. Synchronization sets the
+active descriptor in the mechanical store. Reads use that descriptor and never fetch a file.
 """
 
 from __future__ import annotations

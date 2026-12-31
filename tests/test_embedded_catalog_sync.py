@@ -1,13 +1,59 @@
 """A single mechanical release supplies both the hardware and the solver's geometry."""
 
 import json
+import time
+from types import SimpleNamespace
 
-from catalog_service_stub import CatalogServiceState
-from test_mechanical_store_sync import _cli
+from catalog_service_stub import MECHANICAL_MANIFEST, CatalogServiceState
+from test_mechanical_store_sync import _cli, online as online, stub as stub
 from test_plan_embedded_collision import document, packed
 
+from os_optics.assembly_plan.mechanical import MechanicalPlanBinding
 from os_optics.catalog import remote, service
 from os_optics.catalog.mechanical import resolve_sources
+
+
+def test_automatic_first_use_addition_and_withdrawal_with_unchanged_optics(online, stub, monkeypatch):
+    """A new mechanical schema 1.3 release needs no optical change, sync command or store reset."""
+    now = time.time()
+    monkeypatch.setattr(service, "time", SimpleNamespace(time=lambda: now))
+    monkeypatch.delenv("OPENSCI_CATALOG_CHECK_INTERVAL")  # the normal one-hour interval
+    complete = document()
+    reduced = dict(complete, identities=complete["identities"][1:])
+    sku = complete["identities"][0]["opensci_sku"]
+    listing = ("catalog", "mechanical", "list")
+    show = ("catalog", "mechanical", "show", sku)
+    observed = []
+    for n, publication in enumerate((reduced, complete, reduced), start=1):
+        version = f"m{n}.0123456789ab"
+        entry = stub.state.publish_mechanical(packed(dict(publication, mechanical_version=version)),
+                                              published_at=f"2026-10-0{n}T00:00:00Z")
+        if n > 1:
+            before = stub.state.paths()
+            now += 3599
+            assert _cli(*listing)[1]["total"] == observed[-1]
+            assert stub.state.paths() == before
+            now += 1
+        code, result = _cli(*listing)
+        assert code == 0, result
+        observed.append(result["total"])
+        assert result["documents"][0]["sha256"] == entry["sha256"]
+        assert all(row["collision_mode"] == "solid" for row in result["identities"])
+        assert _cli(*show)[0] == (0 if n == 2 else 1)
+        if n == 2:
+            selection = resolve_sources()
+            assert selection.collision.sha256 == entry["sha256"]
+            pinned = MechanicalPlanBinding(selection.binding())
+    assert observed == [18, 19, 18]
+    optical = [r for r in stub.state.requests if r["path"] == "/api/v1/catalog"]
+    assert len(optical) == 3 and all(r["if_none_match"] for r in optical[1:])
+    assert sum("/releases/" in path for path in stub.state.paths()) == 1
+    assert stub.state.paths().count(MECHANICAL_MANIFEST) == 3
+    before = stub.state.paths()
+    now += 3601
+    assert resolve_sources(plan_binding=pinned).identity(sku) is not None
+    assert _cli("catalog", "mechanical", "status")[0] == 0
+    assert stub.state.paths() == before
 
 
 def test_sync_negotiates_validates_and_reuses_embedded_geometry(empty_catalog_store, monkeypatch):

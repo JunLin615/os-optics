@@ -1,6 +1,6 @@
 """The public mechanical catalog on this device: which mechanical documents a command uses (``resolve_sources``).
 
-Documents (``opensci.public_mechanical_catalog`` 1.0, ``os_optics.assembly_plan.mechanical``) come from, in order:
+Documents (``opensci.public_mechanical_catalog``, ``os_optics.assembly_plan.mechanical``) come from, in order:
 
 1. ``--mechanical FILE`` (repeatable; the ``cli_files`` a command passes);
 2. else ``OS_OPTICS_MECHANICAL_CATALOG``: one or more paths separated by ``os.pathsep``;
@@ -11,7 +11,8 @@ Documents (``opensci.public_mechanical_catalog`` 1.0, ``os_optics.assembly_plan.
 
 Explicit documents (1 or 2) win per publisher: an explicit OPENSCI document replaces the store's / the plan's, and
 explicit USER documents replace the plan's copies. At most one OPENSCI and ``MAX_USER_DOCUMENTS`` USER documents with
-disjoint identities are used together (``MechanicalSources``). Nothing here needs a token or the network.
+disjoint identities are used together (``MechanicalSources``). An unbound lookup with no supplied files checks the
+public catalogs when due. Explicit files, plan bindings, custom stores and local status queries stay offline.
 
 Store layout (inside the catalog store directory, ``store_directory``)::
 
@@ -91,10 +92,14 @@ def _file_has(path: Path, digest: str) -> bool:
 
 
 def with_active_release(state: dict[str, Any], version: str, *, activate: bool,
-                        assembly_catalog: AssemblyCatalogEntryV1 | None) -> dict[str, Any]:
+                        assembly_catalog: AssemblyCatalogEntryV1 | None,
+                        previous: dict[str, Any] | None = None) -> dict[str, Any]:
     """Activate a release and its optional assembly inputs in the same atomic index update."""
 
     if not activate and state["active"] is not None:
+        return state
+    if previous is not None and any(state.get(k) != previous.get(k) for k in ("active", "assembly_catalog", "last_check")):
+        # A concurrent selection won while this automatic download was in flight. Keep both files.
         return state
     updated = {**state, "active": version}
     updated.pop("assembly_catalog", None)
@@ -149,7 +154,7 @@ class MechanicalStore:
         active = document.get("active")
         last_check = document.get("last_check")
         return {"schema": MECHANICAL_STATE_SCHEMA, "version": MECHANICAL_STATE_VERSION,
-                "active": active if active in stored else None, "stored": stored,
+                "active": active if _version_ok(active) and active in stored else None, "stored": stored,
                 **({"assembly_catalog": document["assembly_catalog"]} if "assembly_catalog" in document else {}),
                 "last_check": last_check if isinstance(last_check, dict) else None}
 
@@ -218,9 +223,11 @@ class MechanicalStore:
     def add_release(self, data: bytes, *, source: str, expected_sha256: str | None = None,
                     expected_size: int | None = None, expected_version: str | None = None,
                     activate: bool = True,
-                    assembly_catalog: AssemblyCatalogEntryV1 | None = None) -> tuple[dict[str, Any], LoadedMechanicalDocument]:
+                    assembly_catalog: AssemblyCatalogEntryV1 | None = None,
+                    previous: dict[str, Any] | None = None) -> tuple[dict[str, Any], LoadedMechanicalDocument]:
         """Verify ``data`` and store it (unless already held), making it the active release when ``activate`` (or when
-        no release is active). Returns the written index and the loaded document.
+        no release is active). A background check supplies ``previous`` to avoid replacing a concurrent selection.
+        Returns the written index and the loaded document.
 
         Refuses bytes that differ from ``expected_sha256`` / ``expected_size`` (``CATALOG_INTEGRITY_FAILED``), a document
         that is not a valid OPENSCI mechanical catalog (``MechanicalCatalogError``), a release whose version differs from
@@ -261,17 +268,22 @@ class MechanicalStore:
             record = held if held is not None else {"sha256": digest, "size_bytes": len(data), "publisher": PUBLISHER_OPENSCI,
                                                     "source": source, "stored_at": utc_text(time.time())}
             updated = {**state, "stored": {**state["stored"], version: record}}
-            return with_active_release(updated, version, activate=activate, assembly_catalog=assembly_catalog)
+            return with_active_release(updated, version, activate=activate, assembly_catalog=assembly_catalog, previous=previous)
 
         state = self.update_state(change)
         return state, loaded
 
-    def record_check(self, check: Mapping[str, Any]) -> dict[str, Any]:
+    def record_check(self, check: Mapping[str, Any], *, previous: dict[str, Any] | None = None) -> dict[str, Any]:
         """Record the outcome of the last mechanical manifest request (``last_check``); an unwritable store keeps its
         index (the next check records again)."""
 
+        def record(state: dict[str, Any]) -> dict[str, Any]:
+            if previous is not None and state["last_check"] != previous["last_check"]:
+                return state
+            return {**state, "last_check": dict(check)}
+
         try:
-            return self.update_state(lambda state: {**state, "last_check": dict(check)})
+            return self.update_state(record)
         except CatalogError:
             return self.state()
 
@@ -332,7 +344,7 @@ def _plan_user_copy(binding: MechanicalPlanBinding, sha256: str) -> LoadedMechan
 
 def resolve_sources(cli_files: Iterable[str | Path] = (), environ: Mapping[str, str] | None = None,
                     plan_binding: MechanicalPlanBinding | None = None, *,
-                    store: MechanicalStore | None = None) -> MechanicalSources:
+                    store: MechanicalStore | None = None, automatic: bool = True) -> MechanicalSources:
     """The ``MechanicalSources`` one command uses (module docstring). ``environ`` defaults to the process environment,
     ``store`` to the store of ``environ``'s catalog directory. An empty result is possible (no document anywhere): the
     caller that needs one calls ``MechanicalSources.require()``."""
@@ -341,6 +353,10 @@ def resolve_sources(cli_files: Iterable[str | Path] = (), environ: Mapping[str, 
     source = MechanicalSourceKind.FILE
     if not files:
         files, source = environment_files(environ), MechanicalSourceKind.ENVIRONMENT
+    if automatic and not files and plan_binding is None and store is None:
+        from .service import refresh_catalogs
+
+        refresh_catalogs(environ=environ)
     explicit = [read_document_file(path, source) for path in files]
     documents: list[LoadedMechanicalDocument] = list(explicit)
     explicit_opensci = any(d.publisher == PUBLISHER_OPENSCI for d in explicit)
