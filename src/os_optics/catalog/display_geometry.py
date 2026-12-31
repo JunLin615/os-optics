@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import time
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -25,6 +26,7 @@ from .store import CatalogStore, display_store, read_bounded_file, sha256_hex
 
 ENV_DISPLAY_TRIAL_TOKEN = "OPENSCI_DISPLAY_TRIAL_TOKEN"
 _INDEX_FILE = "index.v2"
+_CHECK_FILE = "checked.v2"
 _DIGEST = re.compile(r"[a-f0-9]{64}")
 _INDEX_LIMIT = remote.MAX_MANIFEST_BYTES
 _MAX_TRIAL_CAD_BYTES = 256 * 1024 * 1024
@@ -39,6 +41,13 @@ _HTTP_INVALID_DATA = 422
 _WITHDRAWN = (401, 403, 404, 410)
 _MIME = {"glb": "model/gltf-binary", "step": "model/step", "igs": "model/iges"}
 AssetRef = DisplayCadRefV2 | DisplayGeometryRefV1
+
+
+def _recent(path: Path, interval: int) -> bool:
+    try:
+        return 0 <= time.time() - path.stat().st_mtime < interval
+    except OSError:
+        return False
 
 
 def _transient(status: int) -> bool:
@@ -88,6 +97,7 @@ class DisplayAssets:
     _base: str | None = field(default=None, repr=False)
     _token: str | None = field(default=None, repr=False)
     _fetch: bool = field(default=False, repr=False)
+    _interval: int = field(default=0, repr=False)
     _memory: dict[str, bytes] = field(default_factory=dict, repr=False)
     _refs: dict[str, list[AssetRef]] = field(default_factory=dict, repr=False)
 
@@ -136,21 +146,50 @@ class DisplayAssets:
 
         if self._store is not None:
             self._drop_index()
+            (self._store.root / _CHECK_FILE).unlink(missing_ok=True)
             for path in self._store.root.glob("*.glb"):
                 path.unlink(missing_ok=True)
             self._store = None
 
-    def _open(self) -> None:
+    def _open(self, *, refresh_only: bool = False) -> None:
+        # A service heartbeat and Viewer can share one check, including a missing optional index.
+        recent = (self._interval > 0 and self._store is not None
+                  and _recent(self._store.root / _CHECK_FILE, self._interval))
+        if refresh_only and (not self._fetch or recent):
+            return
         cached = self._load_index()
-        if not self._fetch:
+        if recent and cached is None and self._store is not None:
+            # A lost or damaged positive entry is a cache miss, even inside the interval.
+            try:
+                recent = read_bounded_file(self._store.root / _CHECK_FILE, 64) == b"-"
+            except (ValueError, OSError):
+                recent = False
+        if not self._fetch or recent:
             if cached is not None:
                 self._accept(*cached, "cached display index")
             return
+        self._refresh_index(cached)
+        if self._store is not None:
+            # Negative results are paced too. The marker conveys no authority to read a blob.
+            try:
+                marker = (self.index_sha256 or "-").encode("ascii")
+                self._store._write_atomic(self._store.root / _CHECK_FILE, marker)
+            except CatalogError:
+                pass
+
+    def _request(self, url: str, *, accept: str, limit: int, etag: str | None):
+        from .service import AUTOMATIC_TIMEOUT_SECONDS
+
+        if self._interval:
+            return remote.fetch_display(url, accept=accept, limit=limit, etag=etag, timeout=AUTOMATIC_TIMEOUT_SECONDS)
+        return remote.fetch_display(url, accept=accept, limit=limit, etag=etag, trial_token=self._token)
+
+    def _refresh_index(self, cached: tuple[DisplayGeometryCatalogV2, str] | None) -> None:
         url = f"{self._base}/{self.mechanical_version}.json?schema_version={DISPLAY_GEOMETRY_CATALOG_SCHEMA_VERSION_V2}"
         etag = f'"{cached[1]}"' if cached else None
         try:
-            status, headers, data = remote.fetch_display(
-                url, accept="application/json", limit=_INDEX_LIMIT, etag=etag, trial_token=self._token,
+            status, headers, data = self._request(
+                url, accept="application/json", limit=_INDEX_LIMIT, etag=etag,
             )
         except OSError:
             status, headers, data = _HTTP_UNAVAILABLE, {}, b""
@@ -161,6 +200,8 @@ class DisplayAssets:
         if status == remote.HTTP_NOT_MODIFIED and cached is not None and headers.get("etag", etag) == etag:
             self._accept(*cached, "display index unchanged")
         elif _transient(status):
+            if self._interval:
+                self._fetch = False
             self.reason = "display index service temporarily unavailable"
             if cached is not None:
                 self._accept(*cached, "cached display index (service temporarily unavailable)")
@@ -233,17 +274,21 @@ class DisplayAssets:
                 pass
         # Trial bytes require successful authorization on every read.
         fallback = None if trial else cached
+        if fallback is not None and self._interval and path is not None and _recent(path, self._interval):
+            return fallback
         if not self._fetch:
             if fallback is not None:
                 return fallback
             raise OSError("display asset is missing or invalid in the offline cache")
         etag = f'"{ref.sha256}"' if cached is not None else None
         try:
-            status, headers, data = remote.fetch_display(
+            status, headers, data = self._request(
                 f"{self._base}/blobs/{ref.sha256}.{fmt}", accept=_MIME[fmt],
-                limit=ref.size_bytes, etag=etag, trial_token=self._token,
+                limit=ref.size_bytes, etag=etag,
             )
         except OSError:
+            if self._interval:
+                self._fetch = False  # Do not repeat a connection timeout for every part in this scene.
             if fallback is not None:
                 return fallback
             raise
@@ -259,6 +304,11 @@ class DisplayAssets:
             if trial and self._memory.get(ref.sha256) is not cached:
                 cached = None
             if cached is not None and headers.get("etag", etag) == etag:
+                if path is not None and not no_store:
+                    try:
+                        os.utime(path)
+                    except OSError:
+                        pass  # A verified response is usable even when the timestamp cannot be updated.
                 return cached
             raise ValueError("display asset returned an unexpected not-modified response")
         if _transient(status) and fallback is not None:
@@ -294,9 +344,13 @@ def _local_appearance(path: str) -> dict[str, Any] | None:
 
 def open_display_catalog(
     *, mechanical_version: str, mechanical_sha256: str, fetch: bool = False,
-    usage: str = "customer_cache", environ: Any = None,
+    usage: str = "customer_cache", environ: Any = None, automatic: bool = False, refresh_only: bool = False,
 ) -> DisplayAssets:
-    """Open the exact bound V2 index. Only explicit fetch may contact the configured catalog service."""
+    """Open the exact bound V2 index. Automatic access covers only customer-cache viewing.
+
+    A heartbeat can set refresh_only to skip parsing a fresh local index. Explicit fetch always
+    revalidates, including when automatic checks have been disabled.
+    """
 
     assets = DisplayAssets(mechanical_version, mechanical_sha256, usage)
     environ = os.environ if environ is None else environ
@@ -314,7 +368,11 @@ def open_display_catalog(
         return assets
     origin = remote.origin_of(location)
     assets._base = origin + remote.DISPLAY_PATH
-    assets._fetch = fetch
+    if automatic and not fetch and checked_usage is DisplayGeometryUsageV1.CUSTOMER_CACHE:
+        from .service import check_interval
+
+        assets._interval = check_interval(environ)
+    assets._fetch = fetch or assets._interval > 0
     if checked_usage is DisplayGeometryUsageV1.INTERNAL_TRIAL:
         if not assets._fetch:
             assets.reason = "display trial requires explicit network access"
@@ -333,11 +391,14 @@ def open_display_catalog(
     try:
         if assets._store is not None and assets._fetch:
             with assets._store.lock():
-                assets._open()
+                assets._open(refresh_only=refresh_only)
         else:
-            assets._open()
+            assets._open(refresh_only=refresh_only)
     except (CatalogError, OSError):
         assets.reason = "display index cache is unavailable"
+        if assets._interval and not refresh_only:
+            assets._fetch = False
+            assets._open()
     path = environ.get("OPENSCI_CAD_APPEARANCE")
     if assets.catalog is not None and checked_usage is DisplayGeometryUsageV1.INTERNAL_TRIAL and isinstance(path, str) and path:
         assets.cad_appearance = _local_appearance(path)

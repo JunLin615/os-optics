@@ -68,7 +68,7 @@ class Endpoint:
         self.blob_conditional = True
         self.requests = []
 
-    def fetch(self, url, *, accept, limit, etag=None, trial_token=None):
+    def fetch(self, url, *, accept, limit, etag=None, trial_token=None, timeout=None):
         self.requests.append((url, etag, trial_token))
         if "/blobs/" in url:
             status, mime, data, headers = self.blob_status, "model/gltf-binary", self.blob, self.blob_headers
@@ -493,3 +493,64 @@ def test_sync_trial_refuses_non_loopback_without_a_display_request(endpoint, env
     assert synced["outcome"] == "UNAVAILABLE" and "loopback" in synced["reason"]
     assert not endpoint.requests
     assert not list(tmp_path.iterdir())
+
+
+def test_viewer_automatic_fetch_reuses_verified_bytes_and_detects_a_model_only_change(endpoint, env, tmp_path):
+    import os
+
+    first = _open(env, automatic=True)
+    assert len(endpoint.requests) == 1
+    assert first.read(_ref(first)) == endpoint.blob
+    assert len(endpoint.requests) == 2
+    # A heartbeat and another view inside the interval need no HTTP round trips.
+    _open(env, automatic=True, refresh_only=True)
+    cached = _open(env, automatic=True)
+    assert cached.read(_ref(cached)) == endpoint.blob
+    assert len(endpoint.requests) == 2
+    path, = tmp_path.rglob("*.glb")
+    path.write_bytes(b"broken")
+    assert cached.read(_ref(cached)) == endpoint.blob
+    assert len(endpoint.requests) == 3
+
+    endpoint.blob = _glb()[:-12] + struct.pack("<3I", 1, 2, 0)
+    endpoint.index = _index(endpoint.blob)
+    for file in tmp_path.rglob("*"):
+        if file.is_file():
+            os.utime(file, (1, 1))
+    _open(env, automatic=True, refresh_only=True)
+    assert len(endpoint.requests) == 4
+    with pytest.raises(ValueError, match="no longer current"):
+        first.read(_ref(first))
+    updated = _open(env, automatic=True)
+    assert _ref(updated).sha256 != _ref(first).sha256
+    assert updated.read(_ref(updated)) == endpoint.blob
+    assert len(endpoint.requests) == 5
+    offline = _open(dict(env, OPENSCI_CATALOG_CHECK_INTERVAL="0"), automatic=True)
+    assert offline.read(_ref(offline)) == endpoint.blob and len(endpoint.requests) == 5
+
+
+def test_automatic_display_is_customer_only_and_respects_zero_interval(endpoint, env):
+    for usage in ("internal_trial", "export"):
+        assert _open(dict(env, OPENSCI_DISPLAY_TRIAL_TOKEN=TOKEN), usage=usage, automatic=True).catalog is None
+    env["OPENSCI_CATALOG_CHECK_INTERVAL"] = "0"
+    assert _open(env, automatic=True).catalog is None
+    assert not endpoint.requests
+    manual = _open(env, fetch=True)
+    assert manual.read(_ref(manual)) == endpoint.blob
+    assert len(endpoint.requests) == 2
+
+
+def test_automatic_request_paces_absence_and_fails_closed_after_revocation(endpoint, env, tmp_path):
+    import os
+
+    first = _open(env, automatic=True)
+    first.read(_ref(first))
+    for file in tmp_path.rglob("*"):
+        if file.is_file():
+            os.utime(file, (1, 1))
+    endpoint.index_status = 403
+    assert _open(env, automatic=True).catalog is None
+    assert _open(env, automatic=True).catalog is None
+    assert len(endpoint.requests) == 3 and _open(env).catalog is None
+    with pytest.raises(ValueError, match="no longer current"):
+        first.read(_ref(first))
