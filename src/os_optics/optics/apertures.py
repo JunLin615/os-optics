@@ -27,7 +27,6 @@ from __future__ import annotations
 import math
 from dataclasses import replace
 from decimal import Context, Decimal, localcontext
-from functools import lru_cache
 
 import numpy as np
 from numpy.typing import NDArray
@@ -49,6 +48,8 @@ RING_POINTS = 64
 # A filter for subtraction and projection roundoff at a hole's rim. Only
 # points near the edge-band threshold need the scalar decimal comparison.
 HOLE_EDGE_ULPS = 8
+# Match the precision used to check the corresponding finite contours.
+_INTERVAL_CONTEXT = Context(prec=40)
 
 
 # --------------------------------------------------------------------------------------------- frame helpers
@@ -100,14 +101,13 @@ def squared_radius(x: float) -> float:
     return square
 
 
-@lru_cache
 def _open_interval(offset: float, half_width: float, inset: float) -> tuple[float, float]:
     """Strict rectangular hole bounds for repeated tests in the surface frame.
 
     Round outwards in the Project's decimal convention. A binary64 coordinate
     strictly between these bounds lies inside the stated open interval.
     """
-    with localcontext(Context(prec=40)):
+    with localcontext(_INTERVAL_CONTEXT):
         centre = Decimal(str(offset))
         radius = Decimal(str(half_width)) - Decimal(str(inset))
         low, high = centre - radius, centre + radius
