@@ -214,6 +214,58 @@ def _polygon_inside(ap: ApertureG, du: Array, dv: Array, tol: float, *,
     return result
 
 
+class PolygonColumns:
+    """Outer regions with the same number of vertices, one polygon per row.
+
+    As in _polygon_inside, test parity and distance to every segment, including concave
+    boundaries. Keep the vertex order and the separate multiplications and divisions.
+    The caller subtracts the outer offset and handles any openings in the plane frame.
+    """
+
+    @staticmethod
+    def supports(ap: ApertureG) -> bool:
+        """Leave collapsed and unrepresentable edges to the original per-segment test."""
+        if len(ap.vertices) < 3:
+            return False
+        prev = ap.vertices[-1]
+        for point in ap.vertices:
+            dx, dy = float(point[0]) - float(prev[0]), float(point[1]) - float(prev[1])
+            if not 0.0 < dx * dx + dy * dy < math.inf:
+                return False
+            prev = point
+        return True
+
+    def __init__(self, regions: list[ApertureG]) -> None:
+        corners = np.asarray([ap.vertices for ap in regions], dtype=np.float64)
+        self.edges: list[tuple[Array, ...]] = []
+        # As in Python's scalar edge arithmetic, a single squared component can underflow
+        # harmlessly. supports() already checked the sum of both squares.
+        for j in range(corners.shape[1]):
+            k = (j + 1) % corners.shape[1]
+            x1, y1 = (np.ascontiguousarray(corners[:, j, a])[:, None] for a in (0, 1))
+            x2, y2 = (np.ascontiguousarray(corners[:, k, a])[:, None] for a in (0, 1))
+            with np.errstate(under="ignore"):
+                ex, ey = x2 - x1, y2 - y1
+                length_sq = ex * ex + ey * ey
+            self.edges.append((x1, y1, y2, ex, ey, length_sq))
+
+    def inside(self, du: Array, dv: Array, tol: float) -> NDArray[np.bool_]:
+        parity = np.zeros(du.shape, dtype=bool)
+        near = np.zeros_like(parity)
+        for x1, y1, y2, ex, ey, length_sq in self.edges:
+            rx, ry = du - x1, dv - y1
+            straddles = (y1 > dv) != (y2 > dv)
+            # A horizontal edge cannot straddle. Do not evaluate its crossing, even with
+            # strict floating-point errors enabled.
+            cross = np.zeros_like(du)
+            nonhorizontal = ey != 0.0
+            np.multiply(ex, ry, where=nonhorizontal, out=cross)
+            np.divide(cross, ey, where=nonhorizontal, out=cross)
+            parity ^= straddles & (du < x1 + cross)
+            near |= _edge_distance_sq(rx, ry, ex, ey, length_sq) <= tol * tol
+        return parity | near if tol >= 0.0 else parity & ~near
+
+
 def _segment_distance_sq(px: Array, py: Array, x1: float, y1: float, x2: float, y2: float) -> Array:
     """Squared distance of the points ``(px, py)`` from the segment ``(x1, y1)-(x2, y2)``."""
     ex, ey = x2 - x1, y2 - y1
@@ -221,6 +273,11 @@ def _segment_distance_sq(px: Array, py: Array, x1: float, y1: float, x2: float, 
     rx, ry = px - x1, py - y1
     if length_sq == 0.0:
         return rx * rx + ry * ry
+    return _edge_distance_sq(rx, ry, ex, ey, length_sq)
+
+
+def _edge_distance_sq(rx: Array, ry: Array, ex: Array | float, ey: Array | float, length_sq: Array | float) -> Array:
+    """Distance to a non-collapsed edge, in the same operation order for one plane and a stack."""
     t = np.clip((rx * ex + ry * ey) / length_sq, 0.0, 1.0)
     qx, qy = rx - t * ex, ry - t * ey
     return qx * qx + qy * qy

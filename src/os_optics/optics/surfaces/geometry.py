@@ -133,15 +133,19 @@ def _with_rims(surface: SurfaceG, o: Array, d: Array, cfg: NumericalConfig, hit:
 
 
 _SHAPE_CODE = {"none": 0, "circle": 1, "rectangle": 2}
-#: Other bounded supports use ``apertures.inside`` per plane except for rectangles with one rectangular hole.
+#: Non-batched regions keep the per-plane aperture test, including complex openings.
 _OTHER_SHAPE = 3
 _RECTANGULAR_HOLE = 4
+_POLYGON = 5
 
 
 def _support_code(ap: ApertureG) -> int:
+    opening = len(ap.holes) == 1 and ap.holes[0].shape == apertures.RECTANGLE
+    if ap.shape == apertures.POLYGON and (not ap.holes or opening) and apertures.PolygonColumns.supports(ap):
+        return _POLYGON
     if not ap.holes:
         return _SHAPE_CODE.get(ap.shape, _OTHER_SHAPE)
-    if ap.shape == apertures.RECTANGLE and len(ap.holes) == 1 and ap.holes[0].shape == apertures.RECTANGLE:
+    if ap.shape == apertures.RECTANGLE and opening:
         return _RECTANGULAR_HOLE
     return _OTHER_SHAPE
 
@@ -234,6 +238,12 @@ class PlaneBatch:
         # the bounded supports, by shape: their in-plane coordinates are needed (an unbounded plane's support is everything)
         self._groups = [_SupportGroup(self, rows, code) for code in (1, 2, _OTHER_SHAPE, _RECTANGULAR_HOLE)
                         if (rows := np.flatnonzero(self.shape == code)).size]
+        # Group once, so differently clipped boundaries need neither padding nor an edge loop per plane.
+        polygons: dict[tuple[int, bool], list[int]] = {}
+        for i in np.flatnonzero(self.shape == _POLYGON).tolist():
+            polygons.setdefault((len(outer[i].vertices), bool(outer[i].holes)), []).append(i)
+        self._groups.extend(_SupportGroup(self, np.asarray(ids, dtype=np.int64), _POLYGON)
+                            for ids in polygons.values())
         self._direction_key: tuple | None = None
         self._direction_terms: tuple[Array, list[tuple[Array, Array]]] | None = None
 
@@ -278,8 +288,8 @@ class PlaneBatch:
             if group.code >= _OTHER_SHAPE:  # (u, v) in each plane's frame: the regions answer about their own offsets
                 u = (_column_dot(o_cols, group.u_cols) - group.origin_u) + ts_g * du
                 v = (_column_dot(o_cols, group.v_cols) - group.origin_v) + ts_g * dv
-                if group.code == _RECTANGULAR_HOLE:
-                    support = group.rectangles_with_holes(self._outer, u, v, tol)
+                if group.code in (_RECTANGULAR_HOLE, _POLYGON):
+                    support = group.bounded_support(self._outer, u, v, tol)
                 else:
                     support = np.stack([apertures.inside(self._outer[int(row)], u[k], v[k], tol) for k, row in enumerate(rows)])
                 if whole:
@@ -326,13 +336,17 @@ class _SupportGroup:
         self.p1 = batch.p1[rows][:, None]
         self.p2 = batch.p2[rows][:, None]
         self._rectangle_limits: tuple[float, Array] | None = None
+        self._polygons = (apertures.PolygonColumns([batch._outer[int(i)] for i in rows])
+                          if code == _POLYGON else None)
 
-    def rectangles_with_holes(self, outer: list[ApertureG], u: Array, v: Array, tol: float) -> NDArray[np.bool_]:
-        """Test one rectangular opening per rectangular support. Consumes the two temporary projection arrays.
+    def bounded_support(self, outer: list[ApertureG], u: Array, v: Array, tol: float) -> NDArray[np.bool_]:
+        """Test a rectangle or polygon with at most one rectangular opening. Consumes the projection arrays.
 
         Holes are in the plane frame, independent of the outer rectangle's offset. Use the same strict
         intervals as ``apertures.inside``, retaining only the last tolerance for this batch of fixed planes.
         """
+        if self._polygons is not None and not outer[int(self.rows[0])].holes:
+            return self._polygons.inside(u - self.off_u, v - self.off_v, tol)
         cached = self._rectangle_limits
         if cached is None or cached[0] != tol:
             bounds = np.empty((6, self.rows.size, 1), dtype=np.float64)
@@ -346,6 +360,8 @@ class _SupportGroup:
         support = ~((u > x0) & (u < x1) & (v > y0) & (v < y1))
         u -= self.off_u
         v -= self.off_v
+        if self._polygons is not None:
+            return support & self._polygons.inside(u, v, tol)
         np.abs(u, out=u)
         np.abs(v, out=v)
         support &= u <= half_width
