@@ -173,7 +173,7 @@ geometry. Only simplified hardware uses category-based estimates. Check highligh
 Realistic initially hides labels and outlines and accents eligible design axes. Each mode retains its
 own overlay settings. Use the interactive **Save PNG** action to capture this appearance.
 
-The reference view (`os-optics view --part SKU --fetch-display`) looks up the SKU in the effective
+The reference view (`os-optics view --part SKU`) looks up the SKU in the effective
 catalogs before opening a display source. The engineering record defines the required bodies.
 Reference poses keep their shared frame. In plans and compositions the Viewer uses solved body
 transforms and the selected fittings. These adjustments affect only presentation. The Realistic

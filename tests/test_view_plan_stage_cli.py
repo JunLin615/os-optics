@@ -88,7 +88,7 @@ def test_view_mixed_plan_dir_with_explicit_stage_catalog(tmp_path, capsys, monke
     assert "PLAN_TRANSLATION_STAGE_ONLY" in html.read_text(encoding="utf-8")
     assert summary["identity"]["plan_state"] == "INCOMPLETE"
     assert requests == [dict(zip(("mechanical_version", "mechanical_sha256"), _binding(plan.revision)),
-                             usage="export", fetch=False)]
+                             usage="export", fetch=False, automatic=False)]
     code = cli.main([
         "view", str(plan_dir), "--mechanical", str(mechanical), "--catalog", str(fx.FIXTURE_CATALOG),
         "--snapshot", str(shots), "--views", "iso", "--size", "400x300", "--fetch-display",

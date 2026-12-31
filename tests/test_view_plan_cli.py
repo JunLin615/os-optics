@@ -236,8 +236,8 @@ def test_plan_display_access_follows_verified_binding(tmp_path, capsys, monkeypa
     assert _run(capsys, str(directory), "--fetch-display", *shots)[0] == 0
     html = tmp_path / "scene.html"
     assert _run(capsys, str(directory), "--fetch-display", "--write-html", str(html))[0] == 0
-    assert [(r["fetch"], r["usage"]) for r in requests] == [
-        (False, "customer_cache"), (True, "internal_trial"), (True, "export"),
+    assert [(r["fetch"], r["automatic"], r["usage"]) for r in requests] == [
+        (False, True, "customer_cache"), (True, False, "internal_trial"), (True, False, "export"),
     ]
     assert all((r["mechanical_version"], r["mechanical_sha256"]) == (
         ctx.mechanical.opensci.document.mechanical_version, ctx.mechanical.opensci.sha256,

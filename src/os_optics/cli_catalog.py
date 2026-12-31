@@ -44,7 +44,7 @@ The public optical catalog lives in a local store synchronized with the OpenSci 
   unchanged. With ``--mechanical-release`` the named release is required and existing active releases stay in use.
   ``catalog import FILE`` stores a mechanical document as well as an optical release (detected by
   its schema), and ``catalog mechanical list|show|status`` browse the mechanical documents in effect (``--mechanical
-  FILE``, else ``OS_OPTICS_MECHANICAL_CATALOG``, else the active stored release; no token, no network);
+  FILE``, else ``OS_OPTICS_MECHANICAL_CATALOG``, else the active stored release). List and show check for updates when due. Status stays local;
 * ``catalog mechanical seal FILE [--out FILE]``: set a USER mechanical document's ``content_digest`` and write it as its
   osc1 canonical bytes (``SEAL_DESCRIPTION``); exit 0, 64 (unreadable / unwritable), 65 (not a valid USER document);
 * ``project update-catalog project.json [--out FILE] [--catalog FILE] [--include-changed]``: re-pin the Project's
@@ -75,7 +75,7 @@ CATALOG_HELP = (
     "once on first use, then at most every OPENSCI_CATALOG_CHECK_INTERVAL seconds (default 3600, 0 = never automatically). "
     "'list' / 'show' browse the active release, 'materials' / 'material' its materials; 'status', 'check', 'sync', 'verify', "
     "'import' and 'use' manage the store; 'mechanical list|show|status' browse the public mechanical catalog (mounts, posts, "
-    "post holders, breadboards) that 'catalog sync' or 'catalog import' stored, or a --mechanical FILE. "
+    "post holders, breadboards) from the store or a --mechanical FILE. "
     "When a command downloads a release by itself, one line on stderr says so."
 )
 UPDATE_DESCRIPTION = (
@@ -96,9 +96,9 @@ MECHANICAL_DESCRIPTION = (
     "is derived from, with their engineering facts and the basis of each fact. The documents in effect are the --mechanical "
     "FILE documents (repeatable: at most one OPENSCI document and up to 8 USER documents with your own hardware, "
     "USER-MECH-*), else those OS_OPTICS_MECHANICAL_CATALOG names (paths separated by the system path separator), else the "
-    "active release 'catalog sync' or 'catalog import' stored. A synchronized catalog may also list restricted "
+    "active release in the store. A synchronized catalog may also list restricted "
     "assembly choices. Follow 'assembly plan compose list --sku SKU' to inspect limits and required approvals. "
-    "No token and no network are used. Exit codes: 0, 64 = an "
+    "List and show check for updates when due unless files are supplied. Status stays local. Exit codes: 0, 64 = an "
     "unreadable file, 65 = no usable mechanical catalog (or an invalid document), 1 = 'show' of an unknown identity."
 )
 SEAL_DESCRIPTION = (
@@ -639,7 +639,7 @@ def _mechanical_status(args: argparse.Namespace) -> int:
 
     document = {"store": mechanical_status(), "environment_files": list(environment_files())}
     try:
-        sources = resolve_sources(args.mechanical)
+        sources = resolve_sources(args.mechanical, automatic=False)
     except MechanicalCatalogError as exc:
         _out({**document, "status": "ERROR", "error": exc.as_dict()})
         return USAGE_ERROR if exc.code is MechanicalErrorCode.MECHANICAL_FILE_UNREADABLE else LOCAL_INPUT_ERROR

@@ -102,3 +102,31 @@ def test_neutral_body_chain_is_independent_and_atomic():
     fallback, = scene(identity).parts
     assert fallback.facts["display_source"] == "ENVELOPE"
     assert fallback.facts["display_fallback"]
+
+
+def test_first_view_gets_only_the_bound_part_and_reuses_its_cache(publication, monkeypatch, tmp_path):
+    p = publication
+    ref, data = _glb(MOUNT, AppearanceV1(base_color_rgb=(.3, .2, .1), finish="METAL"))
+    index = Assets((p.version, p.entry["mechanical_sha256"]), [_entry(MOUNT, ref)], {},
+                   assembly_sha256=p.entry["sha256"]).catalog.model_dump_json(by_alias=True).encode()
+    requests = []
+
+    def serve(url, **kwargs):
+        requests.append(url)
+        if url.endswith(".glb"):
+            assert url.endswith(f"/blobs/{ref['sha256']}.glb")
+            return 200, {"content-type": "model/gltf-binary"}, data
+        assert url.endswith(f"/{p.version}.json?schema_version=2.0")
+        return 200, {"content-type": "application/json"}, index
+
+    monkeypatch.setattr(remote, "fetch_display", serve)
+    monkeypatch.delenv("OPENSCI_CATALOG_CHECK_INTERVAL", raising=False)
+    for name in ("first", "repeat", "offline"):
+        if name == "offline":
+            monkeypatch.setenv("OPENSCI_CATALOG_CHECK_INTERVAL", "0")
+        out = tmp_path / name
+        assert _cli("view", "--part", MOUNT, "--snapshot", str(out), "--views", "iso", "--size", "320x240")[0] == 0
+        summary = json.loads((out / "scene_summary.json").read_bytes())
+        part, = [p for items in summary["parts_by_class"].values() for p in items]
+        assert part["display_source"] == "GLB" and part["display_sha256"] == ref["sha256"]
+        assert len(requests) == 2

@@ -41,11 +41,14 @@ def test_historical_reopen_and_view_are_offline_and_only_for_replay(archive, pub
 
     monkeypatch.setattr(remote, "_get", forbidden)
     monkeypatch.setattr(display_geometry, "open_display_catalog", forbidden)
+    monkeypatch.delenv("OPENSCI_CATALOG_CHECK_INTERVAL", raising=False)
+    monkeypatch.setattr(remote, "fetch_display", forbidden)
     assert ok(*COMPOSE, "reopen", path) == saved
     html = tmp_path / "archived.html"
     code, _, err = run("view", "--composition", str(path), "--fetch-display", "--write-html", str(html), mechanical=())
     assert code == 0 and html.stat().st_size > 0 and "archived" in err.lower()
     assert (path.read_bytes(), publication.store.state()) == before
+    monkeypatch.setenv("OPENSCI_CATALOG_CHECK_INTERVAL", "0")
     # No implicit reuse of the archive when making new decisions.
     assert ok(*COMPOSE, "solve", "--request", req)["bindings"]["library_sha256"] == publication.entry["sha256"]
     assert run(*COMPOSE, "edit", str(path), "--expected-base", saved["digest"], "--request", str(req), mechanical=())[0]

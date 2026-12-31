@@ -79,7 +79,9 @@ def open_design(design_path, agf_path, trusted_sha256):
 
 ## 显示几何索引
 
-机械目录同步成功后，`catalog sync` 会刷新与该机械发布版本精确绑定的可选显示索引。`display_geometry` 单独报告索引结果。同步只请求索引，Viewer 默认读取与计划绑定匹配的缓存。单个方案目录可通过 `os-optics view PLAN --fetch-display` 按需联网获取资产，位移台方案还须显式提供本地机械文件。光学目录的自动更新检查不会获取显示几何。
+首次使用和到期查询当前目录时，客户端分别检查光学目录、包含可选装配构型的机械清单以及绑定的 V2 展示索引。默认间隔 3600 秒。即使光学目录未变，也能收到机械更新。设置 `OPENSCI_CATALOG_CHECK_INTERVAL=0` 可关闭自动联网。`status` 和 `verify` 始终读取本地数据。
+
+需要立即刷新时，运行 `catalog sync`，分别查看 `mechanical.outcome` 和 `display_geometry`。目录检查只取展示索引。查看已校验的方案、组合或单件时，Viewer 按需下载已获授权且本地缺失的 GLB，并复用通过校验的缓存。没有匹配模型时使用简模。加上 `--fetch-display` 可立即重新校验。
 
 默认同步客户版索引。设置 `OPENSCI_DISPLAY_TRIAL_TOKEN` 时选择内部试验索引，仅通过配置的回环服务验证，并将试验索引保留在内存中。普通光学和机械发布文件仍按常规同步规则存储。正式客户缓存索引要求 `DOWNLOADABLE` 或更高权限，导出索引要求 `EXPORTABLE` 权限。仅有缓存许可无法授权 HTML 导出。
 

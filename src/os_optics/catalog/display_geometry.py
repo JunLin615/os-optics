@@ -169,7 +169,7 @@ class DisplayAssets:
                 self._accept(*cached, "cached display index")
             return
         self._refresh_index(cached)
-        if self._store is not None:
+        if self._store is not None and (self.catalog is not None or not (self._store.root / _INDEX_FILE).exists()):
             # Negative results are paced too. The marker conveys no authority to read a blob.
             try:
                 marker = (self.index_sha256 or "-").encode("ascii")
@@ -388,15 +388,18 @@ def open_display_catalog(
     else:
         assets._store = display_store(origin=origin, usage=usage, mechanical_version=mechanical_version,
                                       mechanical_sha256=mechanical_sha256, environ=environ)
+    opening = False
     try:
         if assets._store is not None and assets._fetch:
             with assets._store.lock():
+                opening = True
                 assets._open(refresh_only=refresh_only)
         else:
             assets._open(refresh_only=refresh_only)
     except (CatalogError, OSError):
         assets.reason = "display index cache is unavailable"
-        if assets._interval and not refresh_only:
+        # Only lock acquisition can fall back. A failed withdrawal must never reopen a stale index.
+        if not opening and assets._interval and not refresh_only:
             assets._fetch = False
             assets._open()
     path = environ.get("OPENSCI_CAD_APPEARANCE")

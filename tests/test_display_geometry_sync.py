@@ -554,3 +554,24 @@ def test_automatic_request_paces_absence_and_fails_closed_after_revocation(endpo
     assert len(endpoint.requests) == 3 and _open(env).catalog is None
     with pytest.raises(ValueError, match="no longer current"):
         first.read(_ref(first))
+
+
+def test_failed_index_eviction_never_reopens_revoked_geometry(endpoint, env, tmp_path, monkeypatch):
+    import os
+    from pathlib import Path
+
+    first = _open(env, automatic=True)
+    assert first.read(_ref(first)) == endpoint.blob
+    os.utime(next(tmp_path.rglob("checked.v2")), (1, 1))
+    endpoint.index_status = 403
+    unlink = Path.unlink
+
+    def readonly(path, *args, **kwargs):
+        if path.name == "index.v2":
+            raise PermissionError
+        return unlink(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "unlink", readonly)
+    assert _open(env, automatic=True).catalog is None
+    assert _open(env, automatic=True).catalog is None
+    assert len(endpoint.requests) == 4
