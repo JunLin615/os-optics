@@ -204,7 +204,12 @@ The second form also adds them to `project.json`: the component `OBJ` uses the i
 file in, see [Units](#units)), `--wavelength-min-nm` / `--wavelength-max-nm`, `--glass-source catalog|inline`,
 `--catalog FILE`, `--ignore-column NAME` (repeatable).
 
-Exit codes: 0 imported, 65 refused (the problems are printed as JSON), 64 unreadable file or wrong arguments.
+For an in-place import the [Project writer](../../src/os_optics/cli_project.py) closes a temporary sibling
+before replacing the destination. The same rule applies to `project update` and `project update-catalog`.
+A [partial write](../../tests/test_prescription_import.py) or a [failed rename](../../tests/test_catalog_resolution.py)
+leaves the original intact. The writer follows a symbolic link to the destination and copies its POSIX permission bits.
+
+Exit codes are 0 for a successful import, 65 for a refusal (JSON problems) and 64 for a file error or wrong arguments.
 
 **Local JSON API**
 

@@ -241,6 +241,29 @@ def test_the_unverified_step_is_number_correct_and_names_the_way_to_the_old_rele
         assert "could not be downloaded" in message and "once the catalog service is reachable" in message
 
 
+def test_in_place_catalog_update_preserves_project_if_replace_fails(empty_catalog_store, tmp_path, monkeypatch, capsys):
+    from pathlib import Path
+
+    import_release(FIXTURE_BYTES)
+    import_release(_release(NEXT_VERSION))
+    path = tmp_path / "project.json"
+    original = json.dumps(_lens_project()).encode()
+    path.write_bytes(original)
+    replace = Path.replace
+
+    def fail_replace(self, target):
+        if target == path:
+            assert self.parent == path.parent and pinned_catalog_version(self) == NEXT_VERSION
+            raise OSError("simulated rename failure")
+        return replace(self, target)
+
+    monkeypatch.setattr(Path, "replace", fail_replace)
+    assert cli_main(["project", "update-catalog", str(path), "--out", str(path)]) == 64
+    assert "simulated rename failure" in capsys.readouterr().err
+    assert path.read_bytes() == original
+    assert not list(tmp_path.glob("*.tmp"))
+
+
 def test_update_catalog_command_and_json_api(empty_catalog_store, tmp_path):
     import_release(FIXTURE_BYTES)
     import_release(_release(NEXT_VERSION))

@@ -122,6 +122,10 @@ os-optics results targets run-revised
 os-optics results freshness run --project revised.json
 ```
 
+When saving in place, `project update`, `project import-prescription` and `project update-catalog`
+write a temporary file beside the Project and replace the original only after the file closes successfully.
+If the output is a symbolic link, the commands update its target and keep the link.
+
 `project update` reports the result of `project check`. A refused operation writes nothing.
 Add `--require-check` to write the Project only when the check passes. The final command identifies how the old run differs
 from the revised Project. Inspect execution, quantity validity and optional target

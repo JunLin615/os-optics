@@ -729,6 +729,7 @@ def _same_file(a: str, b: str) -> bool:
 
 
 def _update_project(args: argparse.Namespace) -> int:
+    from .cli_project import _write_project
     from .local import LocalRunError, update_project_catalog
 
     try:
@@ -746,7 +747,7 @@ def _update_project(args: argparse.Namespace) -> int:
     unchanged_in_place = bool(args.out) and not update.repinned and _same_file(args.out, args.project)
     if args.out and not unchanged_in_place:
         try:
-            Path(args.out).write_text(json.dumps(update.project.payload(), indent=2, ensure_ascii=True) + "\n", encoding="utf-8")
+            _write_project(args.out, update.project.payload())
         except OSError as exc:
             print(f"error: cannot write the Project: {exc}", file=sys.stderr)
             return USAGE_ERROR

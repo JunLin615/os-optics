@@ -513,15 +513,14 @@ def write_configurations_artifacts(run: ConfiguredProjectRun, out_dir: Path | st
     top = _top_files(run)
     names = [f"{c.directory}/{name}" for c in run.configurations if c.run is not None
              for name in (*(name for _, name, _, _ in RUN_FILES), *c.run.pattern_files, MANIFEST_FILE)]
-    write = _open_run_write(out_dir, (*names, *top, MANIFEST_FILE), top[PROJECT_FILE],
-                            [c.directory for c in run.configurations if c.run is None],
-                            {**{f"{c.directory}/{PROJECT_FILE}": canonical_json_bytes(c.run.project.payload())
-                                for c in run.configurations if c.run is not None},
-                             **{f"{c.directory}/{name}": data for c in run.configurations if c.run is not None
-                                for name, data in c.run.pattern_files.items()},
-                             **{name: top[name] for name in _run_patterns(run)}})
+    without_run = [c.directory for c in run.configurations if c.run is None]
+    projects = {name: top[name] for name in _run_patterns(run)}
+    for c in run.configurations:
+        if c.run is not None:
+            projects[f"{c.directory}/{PROJECT_FILE}"] = canonical_json_bytes(c.run.project.payload())
+            projects.update({f"{c.directory}/{name}": data for name, data in c.run.pattern_files.items()})
     manifests: dict[str, bytes | None] = {}
-    try:
+    with _open_run_write(out_dir, (*names, *top, MANIFEST_FILE), top[PROJECT_FILE], without_run, projects) as write:
         for c in run.configurations:
             if c.run is None:
                 manifests[c.configuration_id] = None
@@ -533,8 +532,6 @@ def write_configurations_artifacts(run: ConfiguredProjectRun, out_dir: Path | st
         manifest = _manifest(run, top, manifests)
         write.staged.stage(MANIFEST_FILE, canonical_json_bytes(manifest))
         _commit_run(write, ConfigurationsRunArtifacts(directory=write.directory, manifest=manifest))
-    finally:
-        write.staged.discard()
     return ConfigurationsRunArtifacts(directory=write.directory, manifest=manifest)
 
 

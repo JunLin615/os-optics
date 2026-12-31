@@ -697,6 +697,35 @@ def test_json_api_import_without_a_catalog_names_the_way_out(empty_catalog_store
     assert inline["ok"] is True and inline["report"]["catalog_version"] is None
 
 
+def test_in_place_import_preserves_project_on_partial_write(tmp_path, monkeypatch, capsys):
+    import errno
+    import tempfile
+
+    from os_optics.cli import main
+
+    project = tmp_path / "project.json"
+    original = json.dumps(base_project()).encode()
+    project.write_bytes(original)
+    create = tempfile.NamedTemporaryFile
+
+    def limited_file(**kwargs):
+        stream = create(**kwargs)
+
+        def write(data):
+            stream.file.write(data[:100])
+            raise OSError(errno.ENOSPC, "simulated disk full")
+
+        stream.write = write
+        return stream
+
+    monkeypatch.setattr(tempfile, "NamedTemporaryFile", limited_file)
+    assert main(["project", "import-prescription", str(FIXTURES / "doublet_singlet.csv"), "--catalog", str(REAL_CATALOG),
+                 "--into", str(project), "--instance-id", "OBJ", "--pose", "0,0,5", "--out", str(project)]) == 64
+    assert "simulated disk full" in capsys.readouterr().err
+    assert project.read_bytes() == original
+    assert list(tmp_path.iterdir()) == [project]
+
+
 def test_cli_import_prescription(tmp_path, capsys):
     from os_optics.cli import main
 

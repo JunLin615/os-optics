@@ -118,6 +118,9 @@ os-optics results targets run-revised
 os-optics results freshness run --project revised.json
 ```
 
+原地保存时，`project update`、`project import-prescription` 和 `project update-catalog`
+会先在 Project 所在目录写入临时文件，成功关闭后才替换原文件。若输出路径为符号链接，命令会保留链接并更新其目标文件。
+
 `project update` 会报告 `project check` 的检查结果。任一操作被拒绝时都不会写入文件。
 加上 `--require-check` 可要求检查通过后才写入 Project。
 最后一条命令说明旧运行与修改后 Project 的关系。分别读取执行情况、科学量有效性和可选目标判定。

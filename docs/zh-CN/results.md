@@ -9,6 +9,8 @@
 ## 阅读运行目录
 
 `project run --out-dir RUN` 完成后会替换该目录中的上一次运行。若要保留两次运行，请指定新目录。
+若另一次运行正在写入该目录，命令会以退出码 64 结束。请等写入完成后再试。
+旧运行的文件可以通过一致性校验（`CONSISTENT`），同时在当前引擎下标为历史结果（`HISTORICAL`）。
 运行中断后，可用 `project verify RUN` 检查保存的文件，用 `results freshness RUN --project P` 与项目比对。
 详见[运行目录参考](../engine/RESULTS_AND_EXPORT.md#run-directory-replacement-and-recovery)。
 

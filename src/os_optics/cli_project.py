@@ -13,6 +13,7 @@ from typing import Any
 
 USAGE_ERROR = 64
 LOCAL_INPUT_ERROR = 65
+PROJECT_ACCESS_BITS = 0o777
 CAPABILITIES_DESCRIPTION = (
     "Print what this runtime is and offers as JSON (the same document as os_optics.local.json_api.capabilities()): engine "
     "version and build id, json_api version, the active catalog release with product counts per category, form and model "
@@ -186,7 +187,7 @@ def _same_file(a: str, b: str) -> bool:
         return False
 
 
-def _write_atomically(path: str, data: bytes) -> None:
+def _write_atomically(path: str | Path, data: bytes, *, mode: int | None = None) -> None:
     """Write ``data`` to a temporary file beside ``path``, then rename it over ``path`` (a reader never sees a part)."""
 
     target = Path(path)
@@ -197,9 +198,28 @@ def _write_atomically(path: str, data: bytes) -> None:
     try:
         with stream:
             stream.write(data)
+        if mode is not None:
+            temporary.chmod(mode)
         temporary.replace(target)
     finally:
         temporary.unlink(missing_ok=True)
+
+
+def _write_project(path: str, document: Any) -> None:
+    """Replace the Project at the destination, keeping a symlink and the existing file's access bits."""
+    try:
+        target = Path(path).resolve()
+    except RuntimeError as exc:  # symlink loop on older Python
+        raise OSError(str(exc)) from exc
+    try:
+        mode = target.stat().st_mode & PROJECT_ACCESS_BITS
+    except FileNotFoundError:
+        mode = None
+    else:
+        if not target.is_file():
+            raise OSError(f"{target} is not a regular file")
+    data = (json.dumps(document, indent=2, ensure_ascii=True) + "\n").encode("utf-8")
+    _write_atomically(target, data, mode=mode if sys.platform != "win32" else None)
 
 
 def _ops(data: bytes) -> Any:
@@ -238,7 +258,7 @@ def _update(args: argparse.Namespace) -> int:
         unchanged_in_place = not update.changed and args.project != "-" and _same_file(args.out, args.project)
         if not unchanged_in_place:
             try:
-                _write_atomically(args.out, (json.dumps(project_doc, indent=2, ensure_ascii=True) + "\n").encode("utf-8"))
+                _write_project(args.out, project_doc)
             except OSError as exc:
                 print(f"error: cannot write the Project: {exc}", file=sys.stderr)
                 return USAGE_ERROR
