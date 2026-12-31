@@ -19,7 +19,7 @@ before the interaction (``decisions.SurfaceCoincidenceRecord``): each such arriv
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass, replace
+from dataclasses import replace
 
 import numpy as np
 from numpy.typing import NDArray
@@ -48,6 +48,7 @@ from ..math.exact_linalg import cmul, det2
 from ..math.exact_trig import atan2, atan2_deg, cis
 from ..math.phase import reported_phase
 from ..math.vectors import correctly_rounded_sum, dot, matvec
+from ..optics.gaussian.spread import RaySpread, gaussian_ray_spread as measure_spread
 from ..optics.gaussian.truncation import transmission_fraction
 from ..optics.rays.sampled import SampledTrace
 from ..optics.interference.source_coherence import SourceCoherence
@@ -269,63 +270,9 @@ def _miss_distance(rec: ArrivalRecord, ap: ApertureG) -> float:
     return aperture_miss_distance(ap, rec.uv[0], rec.uv[1])
 
 
-@dataclass(frozen=True)
-class RaySpread:
-    """The worst ratio of one arrival's pupil-ray spread to the Gaussian bound (``gaussian_ray_spread``)."""
-
-    ratio: float
-    axis: str  # "x" | "y": the Gaussian beam axis
-    at_waist: bool  # False: at the observation plane; True: on the plane of that axis' Gaussian waist
-    distance_mm: float  # axial position of that plane from the chief-ray hit point (along the beam)
-    geometric_rms_mm: float
-    gaussian_bound_mm: float
-
-
 def gaussian_ray_spread(rec: ArrivalRecord, cfg: NumericalConfig) -> RaySpread | None:
-    """Compare the arrival's live pupil rays with its Gaussian beam.
-
-    The pupil rays are launched on the source's Gaussian envelope (ring radii ``rho_k w``, slopes of its wavefront
-    curvature). In any aberration-free first-order system a Gaussian beam is exactly the pair of real rays of the
-    two-ray (complex-ray) decomposition, ``w^2 = x_A^2 + x_B^2`` per axis, and every geometric pupil ray is ``a_i x_A``
-    (``a_i`` its launch offset in units of the source radius), so on every transverse plane its RMS spread is at most
-    ``sqrt(m_a) w`` (``m_a``: the rays' launch second moment along that axis). Divided by the rotation-invariant
-    ``sqrt(m) w``, ``m = mean((a_x^2 + a_y^2) / 2)``, the aberration-free ratio is <= 1 for a complete or symmetrically
-    truncated sample and <= sqrt(2) for any subset of rays or rotation of the axes (``m_a <= 2 m``).
-    This returns, per Gaussian axis, the RMS spread of the rays about their centroid divided by that bound, on the
-    observation plane and on the plane of that axis' Gaussian waist (the rays extended along straight lines in the
-    medium of the plane, as the Gaussian's own waist is), and keeps the largest. ``None``: no valid Gaussian state or
-    fewer than two live pupil rays. A ray travelling against the beam gives an infinite ratio.
-    """
-    g = rec.gstate
-    if not g.valid or rec.pupil_points.shape[0] < 2:
-        return None
-    # (plain ufunc reductions: this runs for every arrival of every run, so numpy call overhead matters)
-    count = rec.pupil_points.shape[0]
-    d0 = rec.direction / math.sqrt(float(dot(rec.direction, rec.direction)))
-    rel = rec.pupil_points - rec.position
-    along = dot(rec.pupil_directions, d0)
-    if float(along.min()) <= cfg.zero_vector_tol:
-        return RaySpread(math.inf, "x", False, 0.0, math.inf, 0.0)
-    z = dot(rel, d0)
-    second_moment = float((rec.pupil_launch * rec.pupil_launch).sum()) / (2.0 * count)
-    # every (axis, plane) case at once, columns: x on the plane, x on its waist plane, y on the plane, y on its waist plane
-    distances = np.array((0.0, -g.waist_distance("x"), 0.0, -g.waist_distance("y")))
-    rel_x, rel_y = dot(rel, g.bx), dot(rel, g.by)  # (each axis projected once: the x and y columns repeat)
-    dir_x, dir_y = dot(rec.pupil_directions, g.bx), dot(rec.pupil_directions, g.by)
-    spread = np.stack((rel_x, rel_x, rel_y, rel_y), axis=1) + np.stack((dir_x, dir_x, dir_y, dir_y), axis=1) / along[:, None] * (
-        distances - z[:, None])
-    spread -= spread.sum(axis=0) / count
-    rms_cases = np.sqrt((spread * spread).sum(axis=0) / count)
-    worst_spread: RaySpread | None = None
-    for column, (axis, at_waist) in enumerate((("x", False), ("x", True), ("y", False), ("y", True))):
-        distance = float(distances[column])
-        rms = float(rms_cases[column])
-        # the Gaussian radius on that plane: the arrival's own, or the waist radius (no state propagation needed)
-        bound = math.sqrt(second_moment) * (g.waist_radius(axis) if at_waist else g.radius(axis))
-        ratio = rms / bound if bound > 0.0 else math.inf
-        if worst_spread is None or ratio > worst_spread.ratio:
-            worst_spread = RaySpread(ratio, axis, at_waist, distance, rms, bound)
-    return worst_spread
+    """Measure an arrival or surface hit with the same spread check used at apertures."""
+    return measure_spread(rec.gstate, rec.position, rec.direction, rec.pupil_points, rec.pupil_directions, rec.pupil_launch, cfg)
 
 
 def check_gaussian_aberration(arrivals: list[ArrivalRecord], cfg: NumericalConfig) -> tuple[list[ArrivalRecord], list[ValidationIssue]]:
@@ -341,15 +288,11 @@ def check_gaussian_aberration(arrivals: list[ArrivalRecord], cfg: NumericalConfi
         if spread is None or spread.ratio <= cfg.gaussian_max_ray_spread_ratio:
             checked.append(rec)
             continue
-        where = f"at the {spread.axis} waist" if spread.at_waist else "on the observation plane"
-        text = (f"The pupil ray spread {where} is {spread.ratio:.4g} times the aberration-free bound, "
-                f"above the limit of {cfg.gaussian_max_ray_spread_ratio:g} for Gaussian metrics.")
+        text = spread.message(cfg)
         checked.append(replace(rec, gstate=rec.gstate.invalidated(ErrorCode.GAUSSIAN_ABERRATION_DOMINATED, text)))
         issues.append(make_issue(
             ErrorCode.GAUSSIAN_ABERRATION_DOMINATED, Status.OUT_OF_MODEL_SCOPE, text, location=f"observation:{rec.observation_id}",
-            path_id=rec.path_id, ray_spread_ratio=spread.ratio, ray_spread_limit=cfg.gaussian_max_ray_spread_ratio, beam_axis=spread.axis,
-            at_waist=spread.at_waist, axial_distance_mm=spread.distance_mm, geometric_rms_mm=spread.geometric_rms_mm,
-            gaussian_bound_rms_mm=spread.gaussian_bound_mm,
+            path_id=rec.path_id, **spread.facts(cfg),
             suggested_action="read the ray spot (pupil_rms_radius_mm) instead of the Gaussian metrics"))
     return checked, issues
 

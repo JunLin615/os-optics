@@ -17,6 +17,7 @@ from ....math.vectors import correctly_rounded_sum, dot, matmul, normalize, para
 from ....scene.model import ApertureG, Scene, SurfaceG
 from ... import apertures
 from ...gaussian import GState, mark_truncation, transmission_fraction
+from ...gaussian.spread import RaySpread, gaussian_ray_spread
 from ...gaussian.tail import outside_fraction
 from ...surfaces import Hits, aperture_inside, intersect
 from ...surfaces.geometry import support_of
@@ -33,6 +34,7 @@ from ..records import (
     SINK_CLIPPED,
     SINK_TERMINATED_OUT_OF_MODEL,
     SQRT_TWO,
+    TRUNCATED_NOT_FOLLOWED,
     ZERO_POWER,
 )
 from . import bounds, obstruction, pupil_cells
@@ -328,6 +330,44 @@ class ApertureClipping:
     straight: StraightPropagation
     light_beside: LightBeside
 
+    def aberrated_cut(self, pk: _Packet, h: Hits, region: ApertureG | None, chief_cos: float) -> RaySpread | None:
+        """Test the incident pupil before the opening retires rays. An edge beyond both the projected
+        envelope and the ray footprint needs no fractional capture model (as in unresolved_reach)."""
+        if pk.chief_obstructed or not pk.gstate.valid or region is None or not apertures.bounded(region):
+            return None
+        rays = np.flatnonzero(pk.alive & pk.pupil_mask())
+        if rays.size < 2:
+            return None
+        g, cfg = pk.gstate, self.cfg
+        spread = gaussian_ray_spread(g, h.point[0], pk.d[0], h.point[rays], pk.d[rays], self.pupil_cells.pupil_launch(pk, rays), cfg)
+        if spread is None or spread.ratio <= cfg.gaussian_max_ray_spread_ratio:
+            return None
+        du, dv = h.u[rays] - h.u[0], h.v[rays] - h.v[0]
+        far2 = float((du * du + dv * dv).max())
+        width = max(g.radius("x"), g.radius("y")) / max(chief_cos, cfg.zero_vector_tol)
+        reach = cfg.aperture_quad_extent_sigmas * math.sqrt(far2 + width * width)
+        room = apertures.room(region, float(h.u[0]), float(h.v[0]))
+        if not region.obstruction and abs(room) >= reach:
+            return None
+        return spread
+
+    def withhold_capture(self, pk: _Packet, surf: SurfaceG, spread: RaySpread) -> None:
+        """An invalid envelope gives neither a lower nor an upper estimate of the transmitted fraction.
+        Keep the incident power as a passive bound and book it only once, even across successive stops."""
+        code = ErrorCode.GAUSSIAN_ABERRATION_DOMINATED
+        facts = spread.facts(self.cfg)
+        text = spread.message(self.cfg) + " The power within the finite opening is unknown, at most the incident power."
+        pk.gstate = pk.gstate.invalidated(code, text, **facts)
+        if not self.bounding:
+            oid = surf.interaction.observation_id
+            power = pk.chief_power() if pk.power_bound_W is None else pk.power_bound_W
+            self.accounting.gaussian_reported.add((pk.path_id, code.value))
+            self.accounting.issue(make_issue(
+                code, Status.OUT_OF_MODEL_SCOPE, text, location=f"observation:{oid}" if oid else f"surface:{surf.surface_id}",
+                path_id=pk.path_id, **facts, power_upper_bound_W=power, untraced_power_W=power,
+                suggested_action="Read the power bounds and the pupil-ray spot."))
+            self.accounting.power_not_computed(pk, surf, TRUNCATED_NOT_FOLLOWED)
+
     def apply(self, pk: _Packet, surf: SurfaceG, h: Hits, plane_normal: Array, chief_cos: float,
               p_in: float, central: Obstruction) -> tuple[Hits, Array, float] | str:
         """Pass the beam through the clear aperture, returning its reference hit or the path termination."""
@@ -339,6 +379,9 @@ class ApertureClipping:
                 return term
         else:
             pup_out = pk.alive & ~h.inside
+            spread = self.aberrated_cut(pk, h, surf.aperture, chief_cos)
+            if spread is not None:
+                self.withhold_capture(pk, surf, spread)
             if h.wall is not None and pk.gstate.valid and not self.bounding:
                 # On the side wall the normal is perpendicular to the aperture axis. A tangent-plane Gaussian
                 # cannot give the power crossing the end face. A surviving part takes the usual sampled basis.
@@ -375,7 +418,7 @@ class ApertureClipping:
                     if term is not None:
                         return term
                     p_in = pk.chief_power()
-                if not pk.gstate.valid and not self.bounding and apertures.bounded(surf.aperture):
+                if not pk.gstate.valid and not self.bounding and spread is None and apertures.bounded(surf.aperture):
                     # no valid Gaussian (e.g. severely truncated upstream): the power this aperture passes is the share of
                     # the equal-power pupil samples that pass it, where they represent the beam (a probe goes on with its
                     # whole power: an upper bound of what passes)
