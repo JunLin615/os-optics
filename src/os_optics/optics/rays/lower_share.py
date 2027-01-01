@@ -53,6 +53,8 @@ LOWER_CELL_DEPTH = 3
 #: where a line may meet the surface (with a stretch on either side) cut again into LOWER_STRETCHES
 LOWER_ZONE_STRETCHES = 256
 LOWER_STRETCHES = 1024
+#: Target at most 2 MiB per float64 box array. Keep each cell's full row of stretches together.
+_BOXES_PER_BATCH = 262_144
 #: the stopping side of a surface: either side (an absorber)
 EITHER_SIDE = 0
 
@@ -302,22 +304,31 @@ def _meeting_share(surf: SurfaceG, leg: Leg, k_sigma: float | None, stop_side: i
         if not budget.take(len(cells) * (len(cuts) - 1)):
             # Only the lines already certified can count toward the minimum. For a maximum all unresolved light may cross.
             return None if possible else total
-        if possible:
-            _, plus, minus, on, meets = boxes(cells)
-            may = meets.any(axis=1)
-            # (the cells that may meet it count whole at the last level, or once cutting them again would weigh more than
-            # cfg.max_lower_boxes boxes on the whole stretch)
-            last = level == LOWER_CELL_DEPTH or 4 * int(may.sum()) * LOWER_ZONE_STRETCHES > cfg.max_lower_boxes
-            sure = may if last else np.zeros(len(cells), dtype=bool)
-        else:
-            last = False
-            sure, may = certain(cells)
+        # Charge the full level above, but retain only per-cell decisions between batches. The coarse
+        # zone search uses at most LOWER_GRID**2 * LOWER_ZONE_STRETCHES boxes without subdivision.
+        batch = max(1, _BOXES_PER_BATCH // (len(cuts) - 1))
+        may = np.empty(len(cells), dtype=bool)
+        sure = np.zeros(len(cells), dtype=bool)
+        for start_cell in range(0, len(cells), batch):
+            part = slice(start_cell, start_cell + batch)
+            if possible:
+                _, plus, minus, on, meets = boxes(cells[part])
+                may[part] = meets.any(axis=1)
+                if limit is not None and level < LOWER_CELL_DEPTH:
+                    sure[part] = met_whole(plus, minus, on)
+            else:
+                sure[part], may[part] = certain(cells[part])
+        # Refinement, the limit test and mass accumulation all depend on the original level as a whole.
+        last = possible and (level == LOWER_CELL_DEPTH or 4 * int(may.sum()) * LOWER_ZONE_STRETCHES > cfg.max_lower_boxes)
+        if possible and last:
+            sure = may
         if below is None and (limit is not None or bool(sure.any())):
             below = [_below(e) for e in edges.tolist()]
         if limit is not None and not last:
-            held = cells[met_whole(plus, minus, on)]
+            held = cells[sure]
             if correctly_rounded_sum((_mass(below, held[:, 0], held[:, 1]) * _mass(below, held[:, 2], held[:, 3])).tolist()) >= limit:
                 return limit
+            sure.fill(False)
         if bool(sure.any()):
             held = cells[sure]
             weights = _mass(below, held[:, 0], held[:, 1]) * _mass(below, held[:, 2], held[:, 3])

@@ -1,7 +1,7 @@
 """The shares a stopping surface takes before an observation plane keep their bits.
 
 ``lower_share._meeting_share`` (``certain_meeting_share`` / ``possible_meeting_share``) and ``bounds._sag_region_share``
-weigh the boxes of every profile cell and chief-ray stretch at once (``boxes``: cells as columns, stretches as rows,
+weigh batches of profile cells across all chief-ray stretches (``boxes``: cells as columns, stretches as rows,
 ``share_bounds._box_terms`` computed once for every linear function) and weigh the certain cells with the axis shares of every
 grid edge computed once (``_below`` / ``_mass``). Their results reach ``power_taken_before_lower_W`` /
 ``power_taken_before_upper_W``, which results report and hash, and no frozen snapshot depends on a share's last bits. The
@@ -205,3 +205,31 @@ def test_a_share_needed_only_below_a_limit_is_the_smaller_of_the_two() -> None:
             assert lower_share.possible_meeting_share(s, leg, k_sigma, cfg, BoxBudget(cfg.max_path_boxes), limit) == min(whole, limit), (label, limit)
             ended += lower_share._meeting_share(s, leg, k_sigma, lower_share.EITHER_SIDE, cfg, BoxBudget(cfg.max_path_boxes), True, limit) == limit < whole
     assert ended >= 8  # (the early end is reached, not only the full count)
+
+
+def test_profile_batches_bound_box_arrays_without_changing_work_or_share(monkeypatch) -> None:
+    """Splitting a level must not split its budget charge, limit test or sum."""
+    _, calls = _recorded_bowl("sphere")
+    surf, leg, k_sigma, side, cfg, *_ = calls[0]
+    plane = _surfaces(surf, leg)["plane circle"]
+
+    def evaluate():
+        budget = BoxBudget(cfg.max_path_boxes)
+        lower = lower_share.certain_meeting_share(surf, leg, k_sigma, side, cfg, budget)
+        upper = lower_share.possible_meeting_share(plane, leg, k_sigma, cfg, budget, limit=0.9)
+        return _hex(lower), _hex(upper), budget.remaining
+
+    monkeypatch.setattr(lower_share, "_BOXES_PER_BATCH", cfg.max_path_boxes)
+    reference = evaluate()
+    terms = lower_share._box_terms
+    sizes = []
+
+    def record(s, x, y):
+        sizes.append(x[0].size)
+        return terms(s, x, y)
+
+    cap = lower_share.LOWER_GRID**2 * lower_share.LOWER_ZONE_STRETCHES
+    monkeypatch.setattr(lower_share, "_BOXES_PER_BATCH", cap)
+    monkeypatch.setattr(lower_share, "_box_terms", record)
+    assert evaluate() == reference
+    assert max(sizes) <= cap
