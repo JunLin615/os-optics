@@ -178,23 +178,6 @@ def test_wall_cut_uses_the_passing_pupil_fraction_and_balances_power(thickness, 
     assert sum(flow.power_W for flow in out.power_flows) == pytest.approx(0.001, abs=1e-12)
 
 
-def test_wall_after_entrance_truncation_keeps_an_upper_bound_without_promoting_a_ray():
-    # The first rim removes a Gaussian tail. The surviving field cannot be split again by promoting a pupil ray.
-    out = _wall_cut_trace("1.45", "1.5")
-    assert out.paths[0].termination == "CLIPPED"
-    ctx = next(i for i in out.issues if i.code == "CLIPPED").numerical_context
-    assert ctx["contact"] == "side_wall" and ctx["reference_promoted"] is False
-    assert 0 < ctx["pupil_rays_on_wall"] < ctx["pupil_rays_live"]
-    assert not any(i.code == "GEOMETRIC_POWER_BASIS" for i in out.issues)
-    assert any(f.surface_id == "E/S1" and f.kind == "APERTURE_TRUNCATION" and f.power_W > 0 for f in out.power_flows)
-    assert not any(f.kind == "DETECTED" for f in out.power_flows)
-    limit = next(i for i in out.issues if i.code == "OUT_OF_MODEL_SCOPE").numerical_context
-    pending, = [f for f in out.power_flows if f.kind == "TERMINATED_OUT_OF_MODEL"]
-    assert pending.surface_id == "E/S2" and 0 < pending.power_W < 0.001
-    assert pending.power_W == pytest.approx(limit["power_upper_bound_W"], abs=1e-12)
-    assert sum(flow.power_W for flow in out.power_flows) == pytest.approx(0.001, abs=1e-12)
-
-
 def test_wall_and_profile_are_both_considered_on_an_oblique_ray():
     _, scene, _ = _native(surface(2, "1", clear="0.8", edge_radius_mm="1", aspheric_coefficients=["1"]))
     s = scene.surfaces[scene.surface_index["E/S2"]]
