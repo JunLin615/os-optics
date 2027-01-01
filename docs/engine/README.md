@@ -82,7 +82,7 @@ python -m pip install --upgrade os-optics
 os-optics catalog sync
 os-optics project update-catalog project.json --out project.json   # its next_steps say what to do with each component
 os-optics project run project.json --out-dir run
-os-optics resolve run
+os-optics assembly plan derive project.json --run run --out plan   # then: assembly plan bom plan --purchase --out bom.json; order quote bom.json
 ```
 
 `update-catalog` lists components as `unverified` when their product data cannot be compared with the current release.
@@ -440,7 +440,7 @@ the 1/e² radius), so they show the lenses' real aberrations; the Gaussian beam 
 (`GAUSSIAN_ABERRATION_DOMINATED`) and `pupil_rms_radius_mm` gives the rays' own spot.
 Where a finite detector or stop cuts that beam, the captured power is unknown and only a
 decisive bound can settle a power target. Below the spread limit, [finite-area power and
-its target assessment remain paraxial](KNOWN_LIMITATIONS.md).
+its target assessment remain paraxial](https://github.com/JunLin615/os-optics/blob/main/docs/engine/KNOWN_LIMITATIONS.md).
 
 **Four answers, four fields** (section "Read the result"): `run.summary()`, the `run_project` and `evaluate_project` replies and the `project run` JSON list `execution`, `requirements` and the diagnostic summary in that order.
 

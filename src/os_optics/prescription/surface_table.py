@@ -415,7 +415,7 @@ class _Extraction:
                 continue
             if component.optical_model_id is None:
                 if component.product is not None:
-                    self.refuse(C.PRODUCT_UNSUPPORTED, f"catalog product {component.product.sku if hasattr(component.product, 'sku') else ''} "
+                    self.refuse(C.PRODUCT_UNSUPPORTED, f"catalog product {component.product.optical_sku} "
                                 "is not exported; declare its optical model in the Project (a SURFACE_SEQUENCE) to export it", cid,
                                 "product")
                 else:
