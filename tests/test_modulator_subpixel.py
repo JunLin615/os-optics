@@ -196,6 +196,21 @@ def test_one_sample_per_pixel_is_the_per_pixel_result_bit_for_bit(request_):
     assert SUBPIXEL_ASSUMPTIONS[0] in fine.scalars["assumptions"] and "subpixel_field" not in base.scalars
 
 
+def test_one_sample_per_pixel_preserves_stated_amplitude_without_a_magnitude_round_trip():
+    model = small("LCOS_PHASE", "0.81", phase_responses=[{"kind": "TABLE", "wavelength_nm": "500", "phase_rad": list(PHASES),
+                                                           "amplitude": ["1", "0.9", "0.8", "0.95"], "data_kind": "ASSUMED"}])
+    shown = np.ones((48, 64), dtype=int)
+    values = 0.9 * np.exp(1j * np.full(shown.shape, float(PHASES[1])))
+
+    def delivered(fields):
+        result = modulator_field(model, shown, "LEVELS", [oblique()], DEVICE_PLANE, subpixel_fields=fields)
+        return result.scalars["delivered_relative_power"]
+
+    reference = delivered(())
+    assert delivered(stated(values, (1, 1))) == reference
+    assert delivered(stated(0.5 * values, (1, 1))) < reference
+
+
 def test_a_whole_matrix_at_one_sample_per_pixel_is_the_per_level_matrix_result():
     shown = np.random.default_rng(271).integers(0, len(PHASES), (48, 64))
     m = matrices({"phase_rad": PHASES, **MATRIX}, len(PHASES))[shown]

@@ -1566,7 +1566,14 @@ def _lights(beams: list[IncidentBeam], device: _Device, pattern: float | NDArray
         matrix: JonesLevels | None = subpixel_jones(sub.values)
         if not sub.whole_matrix:  # (the a-a form: the b axis reflected unmodulated, the ideal element's arithmetic)
             transmission = matrix.aa  # type: ignore[union-attr]
+            # Reconstructing the magnitude of a rounded complex phasor can move the
+            # delivered power by a few ulps. Reuse the declared amplitude only when
+            # the entire sampled field exactly matches the per-pixel transmission.
             amplitude = np.sqrt(transmission.real * transmission.real + transmission.imag * transmission.imag)
+            if sub.oversampling == (1, 1):
+                phase, stated_amplitude = pattern_phases(content, values, response)
+                if np.array_equal(transmission, stated_amplitude * np.exp(1j * phase)):
+                    amplitude = stated_amplitude
             matrix = None
         axis_a = in_plane_axis(np.array([1.0, 0.0, 0.0]), np.array([0.0, 1.0, 0.0]), device.modulated_angle_deg or 0.0)
     elif device.mechanism == LCOS:
