@@ -397,19 +397,7 @@ Ray `r(t) = o + t d̂`, `|d̂| = 1`, `t > t_min`.
   `surface_ids` for the other surfaces and `pupil_rays_escaping` for departing samples that leave the scene.
   A detector that cannot count the annulus whole reports `pupil_rays_on_area` and `pupil_rays_live`
   as geometric counts. They do not determine the annular power fraction.
-* An aberration-dominated beam at a finite opening (P4.2b) has no established encircled
-  power. The trace checks the **incident** pupil before the edge removes samples.
-  The RMS discrepancy diagnoses failure of the Gaussian profile. Neither that discrepancy
-  nor the fraction of rays inside the opening bounds the power of the diffracted spot.
-  When the edge is in reach, the ledger books the incident power once to
-  `TERMINATED_OUT_OF_MODEL`. The detected power or the power carried behind the stop
-  is unknown, bounded above by what arrived. Independent known contributions still
-  add to the plane's subtotal. A power target is decided only if the interval allows it.
-  As for unresolved diffraction below, a distant edge is treated as clear of the beam.
-  The reach here is `aperture_quad_extent_sigmas` times the quadrature sum of the
-  farthest live pupil offset on the surface and the larger paraxial radius projected
-  by the chief incidence cosine. This footprint approximation does not model diffraction by the opening.
-* Geometric pupil-sample basis. A beam already without a valid Gaussian state (`GAUSSIAN_SEVERE_TRUNCATION` upstream,
+* Geometric pupil-sample basis. A beam without a valid Gaussian state (`GAUSSIAN_SEVERE_TRUNCATION` upstream,
   `GAUSSIAN_SURFACE_TOO_STRONG`, or another reason) whose chief ray passes a clear aperture that cuts some of
   its pupil rays: the pupil samples carry equal shares of the line's power (equal-power rings and azimuths,
   `pupil_offsets`) and keep them along their rays, so the aperture passes `f = n_pass / n_live` of the power that
@@ -1166,9 +1154,8 @@ launches none.
       (`GAUSSIAN_SURFACE_TOO_STRONG`, `GAUSSIAN_LARGE_AOI`). This is necessary
       but not sufficient: a beam well inside it can still be focused into an
       aberration-dominated spot (a fast singlet turned the wrong way round).
-   b. at every arrival on an observation plane and before computing power through
-      a finite opening, against the Engine's own pupil rays
-      (`optics/gaussian/spread.py::gaussian_ray_spread`). In an
+   b. at every arrival on an observation plane, against the Engine's own pupil
+      rays (`validation/observations.py::gaussian_ray_spread`). In an
       aberration-free first-order (ABCD) system a Gaussian beam is exactly the
       two-ray (complex-ray) decomposition `w² = x_A² + x_B²` per axis (`x_A`:
       the ray launched at the 1/e² radius along the wavefront curvature,
@@ -1189,9 +1176,8 @@ launches none.
       arrival's Gaussian state is withheld: `GAUSSIAN_ABERRATION_DOMINATED`,
       `OUT_OF_MODEL_SCOPE`, with the ratio, the plane and both RMS values; its
       Gaussian metrics (radius, waist, divergence, capture margin, active-area
-      fraction, interference) become `OUT_OF_MODEL_SCOPE`. Integrated power
-      remains available when it does not depend on a finite capture fraction.
-      Meaning of the limit: it lies above √2, the largest value an
+      fraction, interference) become `OUT_OF_MODEL_SCOPE`, its power is still
+      reported. Meaning of the limit: it lies above √2, the largest value an
       aberration-free beam can reach whatever pupil rays were lost on the way,
       so a flagged arrival is aberrated; with the full sample its rays spread
       at least twice as wide as any aberration-free beam with that Gaussian
@@ -1200,10 +1186,7 @@ launches none.
       Below the limit the Gaussian numbers carry the aberration unflagged (the
       real second-moment radius is up to about `√(1 + r²)` times the Gaussian
       one, `r` the ratio); they are paraxial values, not diffraction-limited
-      guarantees, and `pupil_rms_radius_mm` gives the rays' own spot. In particular,
-      a small detector near focus can lose appreciable power to aberrated wings
-      below the limit. The reported interval accounts for light left out of
-      the trace within the model. It does not cover paraxial model error.
+      guarantees, and `pupil_rms_radius_mm` gives the rays' own spot.
       Waist-derived metrics read at a plane far from the waist are validated
       through the waist-plane check.
 3. Truncation: power loss at an aperture `> gaussian_clip_warn_fraction` →
