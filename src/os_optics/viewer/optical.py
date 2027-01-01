@@ -85,7 +85,7 @@ def _node_meshes(gltf: dict[str, Any], binary: bytes, node: dict[str, Any]) -> l
 SURFACE_FACTS = ("surface_id", "member_id", "role", "radius_mm", "conic", "aspheric_coefficients", "odd_aspheric_coefficients", "linear_sag_coefficient", "cylinder_axis", "sag",
                  "vertex_z_mm", "origin_mm", "normal",
                  "clear_radius_mm", "clear_half_widths_mm", "aperture_center_mm", "edge_radius_mm", "edge_half_widths_mm", "coating_kind",
-                 "medium_before", "medium_after",
+                 "reflective_side", "back_coating_kind", "medium_before", "medium_after",
                  "solid_medium", "placement", "obstruction_radius_mm", "focal_length_mm", "profile_domain_limit_mm", "chord_tolerance_mm", "max_deviation_mm",
                  "chord_tolerance_met")
 
@@ -94,6 +94,21 @@ def _surface_key(extras: dict[str, Any]) -> str:
     """A surface's id within its part: ``<member>-<surface>`` inside a compound unit, else the surface id."""
 
     return extras.get("engine_surface_id") or extras["surface_id"]
+
+
+def _mirror_facets(geometry: Any) -> list[dict[str, Any]]:
+    """Facet groups share material meshes in the GLB. Keep their incidence side on the part that owns them."""
+    members = getattr(geometry, "members", ())
+    bodies = [(member.member_id, member.body) for member in members] or [(None, geometry)]
+    out = []
+    for member_id, body in bodies:
+        facets = getattr(body, "facets", None)
+        for index, group in enumerate(facets.groups if facets is not None else ()):
+            if group.reflective_side is not None:
+                out.append({**({"member_id": member_id} if member_id is not None else {}),
+                            "group_index": index, "triangle_count": len(group.triangles),
+                            "reflective_side": group.reflective_side})
+    return out
 
 
 def _surface_facts(gltf: dict[str, Any], node: dict[str, Any]) -> tuple[dict[str, Any], ...]:
@@ -181,6 +196,8 @@ def optical_scene_from(scene: OpticalSimulationSceneV1, gltf: dict[str, Any], bi
             geom = element.geometry
             if element.optical_model_id is not None:
                 facts["optical_model_id"] = element.optical_model_id
+            if mirrors := _mirror_facets(geom):
+                facts["mirror_facets"] = mirrors
             if getattr(geom, "form", None) is not None:
                 facts.update({"category": geom.category.value, "form": geom.form.value})
                 if getattr(geom, "diameter_mm", None) is not None:

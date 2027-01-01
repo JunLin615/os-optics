@@ -79,6 +79,9 @@ def catalog_response(catalog: PublicOpticalCatalogV2, simulated_parts: Iterable[
         if step in _REFLECTED or step.endswith(_PORT_REFLECTED):
             split = [s for s in model.surfaces if s.traced is TracedBranches.TRANSMITTED_AND_REFLECTED]
             reflectors = split or [s for s in model.surfaces if s.traced is TracedBranches.REFLECTED]
+            # Without the nominal direction we cannot select one of two different mirror coatings.
+            if any(getattr(s, "back_coating_id", None) not in (None, s.coating_id) for s in reflectors):
+                return None
             values = [v for v in (value(s, True, wavelength) for s in reflectors) if v is not None]
             return values[0] if values else None
         if step in _TRANSMITTED or step.endswith(_PORT_TRANSMITTED):

@@ -259,10 +259,32 @@ Ray `r(t) = o + t d̂`, `|d̂| = 1`, `t > t_min`.
   Every aperture question (membership, distance to the edge, extents along a direction, bounds)
   is answered by `optics/apertures.py`; where a shape's exact answer is not closed form a
   sound bound is used (an ellipse's distance `b (|A d| − 1)`, `b` the smaller semi-axis).
-* Holes through an element (`holes`, plane and sag surfaces): openings inside the clear
-  aperture, each a circle, rectangle, ellipse, D shape or polygon, apart from each other
-  (their enclosing circles about their centres do not overlap). There is no surface in a
-  hole: a ray through it passes straight on, a ray on the element around it interacts. The
+* Holes through an element (`holes`, plane and sag surfaces) lie inside the clear aperture.
+  Each hole is a circle, rectangle, ellipse, D shape or polygon. The Project contract
+  and scene lowering use `common/aperture_contours.py` for containment and overlap.
+  The fit includes the edge band (`aperture_edge_tol_mm`, 1e−9 mm in a Project).
+  A tangent or shared edge has zero area. Intersecting interiors are refused because the
+  power integral subtracts each opening separately. A box can exclude an intersection.
+  An intersection of enclosing boxes or circles alone cannot establish one.
+  The predicates use support extrema at straight constraints, edge intervals and
+  even-odd membership for simple polygons, and rational semicircles for curved
+  boundaries. In the other conic's unit-disc frame the implicit arc test is quartic.
+  Endpoints, flat cuts and derivative roots on the interval determine the sign.
+  The predicates use a 40-digit decimal context and a dimensionless 1e−34 guard
+  for root isolation and conic roundoff. The same tests cover decentring and the
+  native Engine's rotated axes (see `tests/test_aperture_contours.py`). Opposite
+  angles share one reduced angle, so a pair of complementary D shapes has a
+  common chord even at oblique angles. Testing the pair in a frame centred on
+  one hole preserves this coincidence for small holes far from the origin.
+  Shared polygon edges are classified directly without rounding interpolated
+  points to either side.
+  A ray in a hole continues in its incident medium. A ray on the rim, including
+  the edge band, meets the surface. For rectangular holes, the trace compares
+  surface coordinates directly with open interval endpoints rounded outwards
+  in the Project's decimal convention. For other holes an eight-ulp filter at
+  the scale of the surface coordinates selects near-edge points for decimal
+  resolution of subtraction roundoff. The physical tolerance stays unchanged.
+  A hole alone specifies no side wall. The
   Gaussian power on the surface is the clear aperture's less every hole's (exact for the
   incident Gaussian); the share through the holes goes on beside the element like the light
   beyond the support (an `UntracedBranch` inside `APERTURE_TRUNCATION`). A beam whose chief
@@ -3777,6 +3799,28 @@ model kind `FACET_SOLID` (closed, a declared medium inside, air outside, groups 
 coatings); it compiles to one closed `MeshSurface` named `facets`. A `MeshSurface` may state a `placement` (a rigid pose of its vertices in
 the owning frame); a `FACET_SOLID` member of a `COMPOUND` unit keeps its vertices as written and takes its member pose as this placement
 (composed with one it has), so it has the faces it has placed directly.
+
+**Reflecting side of a finite face.** A `REFLECTED` facet group accepts `reflective_side` equal to `INSIDE` (the
+default), `OUTSIDE` or `BOTH`. Outside means the air-facing side, including the wall of a through-hole. A posed
+`SURFACE_SET` mirror accepts `FRONT` (the default, towards the normal), `BACK` or `BOTH`. The surface local normal,
+media, edge and clear aperture are independent of this choice. Incidence on the inactive side ends at
+`BLOCKED_BY_BACK_SIDE`. Sequential prescriptions retain their existing orientation convention.
+
+With `BOTH`, `coating_id` applies on both sides unless a facet group supplies `outside_coating_id` or a posed
+mirror supplies `back_coating_id`. The omitted base coating gives ideal reflection. The Engine's `MirrorInteraction`
+uses `reflective_side` equal to `positive`, `negative` or `both`. Its optional `negative_response` supplies the
+negative side's coating and phases independently. The tracer selects the response by the sign of the incident
+direction dotted with the hit normal (negative dot product for incidence on the positive side). Both the traced
+power and the validity checks use that response, including all sampled rays. The run summary records explicit
+selections in `element_models[].mirror_sides`. With independent coatings a ray segment ending on the mirror records
+`mirror_incidence_side`. The same response applies to the reflected polarization and to coating transmission
+booked under `UNTRACED_TRANSMISSION`. An absorbing facet terminates light from either side. An interface that
+must follow both branches can use a posed `TRANSMITTED_AND_REFLECTED` surface.
+
+For paraxial analysis of a lone posed mirror the radius seen from the back has the opposite sign. Without a
+specified incidence direction its standalone matrix uses the front of a two-sided mirror. A placed mirror uses
+the incoming axis, including for the coating of a cavity mirror. [Finite mirror tests](../../tests/test_mirror_sides.py)
+compare an open channel with separate mirror faces in both reflection orders and check phase, power and scope.
 
 Model (`optics/surfaces/facets.py`, `scene/lower.py`). The triangles are grouped into planar patches: edge-connected triangles of one
 facet group whose corners lie within the coplanarity tolerance of the patch's plane. The tolerance is read from the coordinates as given

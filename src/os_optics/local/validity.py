@@ -358,8 +358,8 @@ class ModelScopeIssue:
     affected_observation_ids: tuple[str, ...] = ()
     affected_target_ids: tuple[str, ...] = ()
     affected_element_ids: tuple[str, ...] = ()
-    #: The structured facts of a finding at a single design point (``design_point_facts``): ``{"design_point": {...}}``;
-    #: ``None`` for every other finding.
+    #: The structured facts of a finding at a single design point (``design_point_facts``) and the incident side when
+    #: one of two independent mirror responses exceeded a limit. Absent when neither applies.
     details: dict | None = None
     #: The beams the finding's light reaches on the observation planes, ``(observation_id, path_id, crossing_index)`` in
     #: order: each arrival behind the point of the finding. An analysis of the light on a plane reads it
@@ -600,11 +600,11 @@ def _band_text(low: str, high: str, tolerance: Decimal) -> str:
 
 
 class _Collector:
-    """Offending values per (body, surface, code), in first-seen order (floats, or per-path tuples). A body is an element,
+    """Offending values per (body, surface, code, independent negative response), in first-seen order. A body is an element,
     or a member of a compound unit: ``(instance_id, member_id)``."""
 
     def __init__(self, result: ValidationResult, owners) -> None:
-        self.values: dict[tuple[tuple[str, str | None], str | None, str], set] = {}
+        self.values: dict[tuple[tuple[str, str | None], str | None, str, bool], set] = {}
         self.affected: dict[tuple, set[str]] = {}
         self.result = result
         self.paths = {p.path_id: p for p in result.paths}
@@ -721,9 +721,9 @@ class _Collector:
                     self.context_devices.add(owner[0].instance_id)
                     self.context_device_beams.add((owner[0].instance_id, path.source_id, path.wavelength_nm))
 
-    def add(self, element: CompiledElement, surface_id: str | None, code: str, value: object) -> None:
+    def add(self, element: CompiledElement, surface_id: str | None, code: str, value: object, *, negative: bool = False) -> None:
         self._resolve()
-        key = ((element.instance_id, element.member_id), surface_id, code)
+        key = ((element.instance_id, element.member_id), surface_id, code, negative)
         self.values.setdefault(key, set()).add(value)
         self.affected.setdefault(key, set()).update(self.context or ())
         self.arrivals.setdefault(key, set()).update(self.context_arrivals)
@@ -739,20 +739,21 @@ class _Collector:
 
 
 def _check_interaction(found: _Collector, element: CompiledElement, envelope: SurfaceEnvelope, wavelength_nm: float, aoi_deg: float | None,
-                       refractive_index: float) -> None:
+                       refractive_index: float, *, negative: bool = False) -> None:
     if envelope.traced in (TABULATED_THIN_LENS, DIFFRACTION_GRATING):  # the Engine checks its own domain (module docstring)
         return
     wavelength = _decimal(wavelength_nm)
     band = element.valid_band_nm
     if band is not None and envelope.traced not in ENGINE_CHECKED_DOMAINS and not _in_band(band, wavelength, wavelength_tolerance(element)):
         found.add(element, None, MODEL_WAVELENGTH_OUTSIDE_BAND, wavelength_nm)
+    envelope = envelope.from_side(not negative)
     coating = envelope.coating
     if coating is not None and not _coating_covers(element, coating, wavelength):
-        found.add(element, envelope.surface_id, COATING_WAVELENGTH_OUTSIDE_BANDS, wavelength_nm)
+        found.add(element, envelope.surface_id, COATING_WAVELENGTH_OUTSIDE_BANDS, wavelength_nm, negative=negative)
     if aoi_deg is not None:
         outside = aoi_outside_range(element, envelope, aoi_deg, refractive_index, wavelength_nm)
         if outside is not None:
-            found.add(element, envelope.surface_id, *outside)
+            found.add(element, envelope.surface_id, *outside, negative=negative)
 
 
 def aoi_outside_range(element: CompiledElement, envelope: SurfaceEnvelope, aoi_deg: float, refractive_index: float,
@@ -780,22 +781,24 @@ def aoi_outside_range(element: CompiledElement, envelope: SurfaceEnvelope, aoi_d
     return None
 
 
-def surface_aoi_checks(elements: tuple[CompiledElement, ...]) -> dict[str, Callable[[float, float], str | None]]:
+def surface_aoi_checks(elements: tuple[CompiledElement, ...]) -> dict[str, Callable[..., str | None]]:
     """For every compiled surface characterized for a range of angles (a coated surface, a polarization element), keyed by
-    its Engine surface id: ``check(aoi_deg, refractive_index) -> code | None`` with the rule of ``aoi_outside_range`` (the
+    its Engine surface id: ``check(aoi_deg, refractive_index, wavelength_nm=None, positive=True) -> code | None``
+    with the rule of ``aoi_outside_range`` (the
     same rule the run's validity applies). For callers that follow light without tracing it
     (``optics.polarization.routing.PolarizationRouter``)."""
 
-    checks: dict[str, Callable[[float, float], str | None]] = {}
+    checks: dict[str, Callable[..., str | None]] = {}
     for element in elements:
         for body in element.bodies():
             for engine_id, envelope in body.envelope_by_engine_id().items():
-                if envelope.valid_aoi_deg is None:
+                if envelope.valid_aoi_deg is None and envelope.negative_response is None:
                     continue
 
-                def check(aoi_deg: float, refractive_index: float, wavelength_nm: float | None = None, body: CompiledElement = body,
+                def check(aoi_deg: float, refractive_index: float, wavelength_nm: float | None = None, positive: bool = True, *,
+                          body: CompiledElement = body,
                           envelope: SurfaceEnvelope = envelope) -> str | None:
-                    outside = aoi_outside_range(body, envelope, aoi_deg, refractive_index, wavelength_nm)
+                    outside = aoi_outside_range(body, envelope.from_side(positive), aoi_deg, refractive_index, wavelength_nm)
                     return None if outside is None else outside[0]
 
                 checks[engine_id] = check
@@ -1527,20 +1530,20 @@ def _check_line(found: _Collector, scope: SampledScope, key: tuple[str, int], wa
     and the data ranges they exceeded (``scope``), each issue reaching the line on the planes and the elements the rays
     went on to from that surface."""
 
-    for (surface_id, source_id, j, event, index), (smallest, largest, _count) in scope.meets.items():
+    for (surface_id, source_id, j, event, index, negative), (smallest, largest, _count) in scope.meets.items():
         owner = owners.get(surface_id)
         if owner is None or (source_id, j) != key or event not in INTERACTION_EVENTS:
             continue
-        _reach_of_rays(found, scope, key, wavelength_nm, scope.met_behind.get((surface_id, *key), 0), owners)
-        _check_interaction(found, owner[0], owner[1], wavelength_nm, smallest, index)
+        _reach_of_rays(found, scope, key, wavelength_nm, scope.met_behind.get((surface_id, *key, negative), 0), owners)
+        _check_interaction(found, owner[0], owner[1], wavelength_nm, smallest, index, negative=negative)
         if largest != smallest:
-            _check_interaction(found, owner[0], owner[1], wavelength_nm, largest, index)
-    for surface_id, source_id, j, termination in sorted(scope.stops | scope.held):
+            _check_interaction(found, owner[0], owner[1], wavelength_nm, largest, index, negative=negative)
+    for surface_id, source_id, j, termination, negative in sorted(scope.stops | scope.held):
         owner = owners.get(surface_id)
         if owner is not None and (source_id, j) == key and termination in (MATERIAL_OUT_OF_RANGE, COATING_OUT_OF_RANGE):
             code = MATERIAL_DATA_OUTSIDE_RANGE if termination == MATERIAL_OUT_OF_RANGE else COATING_DATA_OUTSIDE_RANGE
-            _reach_of_rays(found, scope, key, wavelength_nm, scope.met_behind.get((surface_id, *key), 0), owners)
-            found.add(owner[0], owner[1].surface_id, code, wavelength_nm)
+            _reach_of_rays(found, scope, key, wavelength_nm, scope.met_behind.get((surface_id, *key, negative), 0), owners)
+            found.add(owner[0], owner[1].surface_id, code, wavelength_nm, negative=negative)
 
 
 def _check_scattered(found: _Collector, scattered: ScatterTrace, owners: dict[str, tuple[CompiledElement, SurfaceEnvelope]],
@@ -1744,14 +1747,14 @@ def _check_tabulated_domains(found: _Collector, result: ValidationResult, owners
             found.add(owner[0], owner[1].surface_id, issue.code.value, (p.path_id, p.wavelength_nm, index))
 
 
-def _check_held_data(found: _Collector, result: ValidationResult, owners) -> None:
+def _check_held_data(found: _Collector, result: ValidationResult, owners, sampled_sources: set[str]) -> None:
     """``COATING_DATA_OUTSIDE_RANGE`` and ``MATERIAL_DATA_OUTSIDE_RANGE`` for beams continued with held optical data.
     The corresponding issue at the surface names the path; what the path reaches behind its
-    first crossing of the surface is affected. An issue whose path the run does not list is taken at every path that
-    meets the surface. A ``WARNING`` of that code is not such a beam: the pupil rays beside a chief ray inside the data,
+    first crossing of the surface is affected. The sampled scope already covers every ray of an extended emitter,
+    including those omitted from the preview. Other missing paths conservatively cover beams meeting that face. A ``WARNING`` of that code is not such a beam: the pupil rays beside a chief ray inside the data,
     held at its edge, carry no power of the beam (``Tracer._live_coating``)."""
 
-    paths = {p.path_id: p for p in result.paths}
+    paths = {p.path_id: p for p in result.paths if p.source_id not in sampled_sources}
     for issue in result.issues:
         location = issue.location or ""
         if issue.code.value not in (COATING_OUT_OF_RANGE, MATERIAL_OUT_OF_RANGE) or not location.startswith("surface:") or issue.status.value == "WARNING":
@@ -1760,19 +1763,26 @@ def _check_held_data(found: _Collector, result: ValidationResult, owners) -> Non
         owner = owners.get(surface_id)
         if owner is None:
             continue
-        path = paths.get(str(issue.numerical_context.get("path_id")))
-        meeting = [path] if path is not None else [p for p in result.paths if any(s.end_surface_id == surface_id for s in p.segments)]
+        path_id = str(issue.numerical_context.get("path_id", ""))
+        side = issue.numerical_context.get("mirror_incidence_side")
+        # The final # separates a source id (which can contain #) from its line and descendant branches.
+        if path_id.rpartition("#")[0] in sampled_sources or (side is not None and not path_id):
+            continue
+        path = paths.get(path_id)
+        meeting = [path] if path is not None else [
+            p for p in paths.values()
+            if any(s.end_surface_id == surface_id and (side is None or s.mirror_incidence_side == side) for s in p.segments)]
         for p in meeting:
             distance = found.start_length(p)
             for segment in p.segments:
                 distance += segment.length_mm or 0.0
-                if segment.end_surface_id == surface_id:
+                if segment.end_surface_id == surface_id and (side is None or segment.mirror_incidence_side == side):
                     break
             else:
                 distance = found.start_length(p)  # (not in the recorded segments: nothing the path reaches is left out)
             found.after(p.path_id, distance)
             code = MATERIAL_DATA_OUTSIDE_RANGE if issue.code.value == MATERIAL_OUT_OF_RANGE else COATING_DATA_OUTSIDE_RANGE
-            found.add(owner[0], owner[1].surface_id, code, p.wavelength_nm)
+            found.add(owner[0], owner[1].surface_id, code, p.wavelength_nm, negative=side == "negative")
 
 
 class _TargetReads:
@@ -1889,7 +1899,8 @@ def element_scope_issues(result: ValidationResult, elements: tuple[CompiledEleme
     found = _Collector(result, owners)
     sampled = None if ray_paths is None else ray_paths.sampled
     # (an extended emitter's rays are read all together, by _check_sampled)
-    beams = result.paths if sampled is None else [p for p in result.paths if p.source_id not in {line.source_id for line in sampled.lines}]
+    sampled_sources = set() if sampled is None else {line.source_id for line in sampled.lines}
+    beams = result.paths if not sampled_sources else [p for p in result.paths if p.source_id not in sampled_sources]
     for path in beams:
         checkpoint()  # (one more path checked: the run's monitor may stop the run here, os_optics/run_control.py)
         distance = found.start_length(path)
@@ -1899,13 +1910,15 @@ def element_scope_issues(result: ValidationResult, elements: tuple[CompiledEleme
             if owner is None or segment.end_event not in INTERACTION_EVENTS:
                 continue
             found.after(path.path_id, distance)
-            _check_interaction(found, owner[0], owner[1], path.wavelength_nm, segment.angle_of_incidence_deg, segment.refractive_index)
+            _check_interaction(found, owner[0], owner[1], path.wavelength_nm, segment.angle_of_incidence_deg, segment.refractive_index,
+                               negative=segment.mirror_incidence_side == "negative")
         stopped = owners.get(path.termination_surface_id or "")
         if stopped is not None and path.termination in (MATERIAL_OUT_OF_RANGE, COATING_OUT_OF_RANGE):
             found.after(path.path_id, distance)
             code = MATERIAL_DATA_OUTSIDE_RANGE if path.termination == MATERIAL_OUT_OF_RANGE else COATING_DATA_OUTSIDE_RANGE
-            found.add(stopped[0], stopped[1].surface_id, code, path.wavelength_nm)
-    _check_held_data(found, result, owners)
+            negative = bool(path.segments and path.segments[-1].mirror_incidence_side == "negative")
+            found.add(stopped[0], stopped[1].surface_id, code, path.wavelength_nm, negative=negative)
+    _check_held_data(found, result, owners, sampled_sources)
     if tabulated_domains:
         _check_tabulated_domains(found, result, owners)
     if ray_paths is not None:
@@ -1926,19 +1939,29 @@ def element_scope_issues(result: ValidationResult, elements: tuple[CompiledEleme
         envelopes = {e.surface_id: e for e in element.envelopes}
         body_key = (element.instance_id, element.member_id)
         keys = [key for key in found.values if key[0] == body_key]
-        keys.sort(key=lambda key: (MODEL_SCOPE_CODES.index(key[2]), key[1] or ""))
+        keys.sort(key=lambda key: (MODEL_SCOPE_CODES.index(key[2]), key[1] or "", key[3]))
         for key in keys:
-            _, surface_id, code = key
+            _, surface_id, code, negative = key
             envelope = envelopes.get(surface_id) if surface_id is not None else None
+            side = None
+            if envelope is not None and envelope.negative_response is not None and code in (
+                    COATING_WAVELENGTH_OUTSIDE_BANDS, COATING_AOI_OUTSIDE_RANGE, COATING_DATA_OUTSIDE_RANGE):
+                side = "negative" if negative else "positive"
+                envelope = envelope.from_side(not negative)
             observations = tuple(sorted(found.affected.get(key, ())))
             affected = tuple(sorted(t.target_id for t in candidates
                                     if finding_applies(code, t.metric)
                                     and reads.reads(t, found.arrivals.get(key, set()), found.lines.get(key, set()),
                                                     found.device_beams.get(key, set()))))
-            issues.append(ModelScopeIssue(element.instance_id, code, _MESSAGES[code], surface_id,
+            message = _MESSAGES[code]
+            details = design_point_facts(element, envelope, code, found.values[key])
+            if side is not None:
+                message += f" This finding concerns the mirror's {side} side."
+                details = {**(details or {}), "mirror_incidence_side": side}
+            issues.append(ModelScopeIssue(element.instance_id, code, message, surface_id,
                                           element.member_id, observations, affected, tuple(sorted(found.devices.get(key, ()))),
                                           numerical_context=_numerical_context(element, envelope, code, found.values[key], result),
-                                          details=design_point_facts(element, envelope, code, found.values[key]),
+                                          details=details,
                                           affected_arrivals=tuple(sorted(found.arrivals.get(key, ()))),
                                           affected_sampled_lines=tuple(sorted(found.lines.get(key, ()))),
                                           validity=finding_validity(element, envelope, code, found.values[key]),
@@ -1967,9 +1990,11 @@ def ray_scope_findings(elements: tuple[CompiledElement, ...], poses: dict[str, P
     _check_sampled(found, SampledTrace(lines=[line], scope=scope), owners, elements, poses, _joined_bodies(elements))
     bodies = {(body.instance_id, body.member_id): body for element in elements for body in element.bodies()}
     rows = []
-    for key in sorted(found.values, key=lambda key: (MODEL_SCOPE_CODES.index(key[2]), key[0][0], key[0][1] or "", key[1] or "")):
+    for key in sorted(found.values, key=lambda key: (MODEL_SCOPE_CODES.index(key[2]), key[0][0], key[0][1] or "", key[1] or "", key[3])):
         body, surface_id, code = bodies[key[0]], key[1], key[2]
         envelope = next((e for e in body.envelopes if e.surface_id == surface_id), None)
+        if envelope is not None:
+            envelope = envelope.from_side(not key[3])
         rows.append({"code": code, "instance_id": body.instance_id, "touches": sorted(kind.value for kind in finding_quantity_kinds(code)),
                      "validity": [check.model_dump(mode="json") for check in finding_validity(body, envelope, code, found.values[key])]})
     return rows

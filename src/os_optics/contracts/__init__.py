@@ -73,6 +73,7 @@ from .optics import (
     Interaction,
     InterfacePhases,
     MirrorInteraction,
+    MirrorResponse,
     NeutralDensityInteraction,
     OpticalPath,
     OpticalPort,

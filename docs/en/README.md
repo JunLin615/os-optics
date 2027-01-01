@@ -15,6 +15,8 @@ Start with a working optical design, then explore its results and adapt it to yo
 9. [Analyze measurements](https://github.com/JunLin615/os-optics-kit/blob/main/docs/en/measurements.md) (os-optics-kit) — background subtraction, reference normalization, linear fits and residual plots.
 10. [Use external scientific tools](https://github.com/JunLin615/os-optics-kit/blob/main/docs/en/interop.md) (os-optics-kit) — optimization, diffraction, quantum photonics and metasurface components with SciPy, Optuna, SALib, LightPipes, prysm, POPPY, Perceval, Piquasso and grcwa.
 
+For a perforated plate or mirror, [specify through holes in a finite surface](through-holes.md).
+
 ## Working with a camera lens
 
 [Read a sequential prescription](zmx.md) and [check its finite edges](finite-rims.md) before tracing.
@@ -24,6 +26,7 @@ To see how focus moves with temperature, [sweep the temperature](thermal.md).
 For a cooled infrared detector, [match the exit pupil to the cold stop](cold-stop.md).
 For illumination, compare the [transmitted pupil and a forward ring](radiometry.md). For reflections,
 keep the [brightest sampled ghost pixel and the sensor integral](ghost-radiometry.md) separate.
+For mirror strips, open channels or coated solids, [select the reflecting side of each face](mirror-sides.md).
 
 ## Cases, tools and skills
 

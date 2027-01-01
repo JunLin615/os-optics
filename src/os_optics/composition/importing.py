@@ -32,7 +32,7 @@ from .._vendor.shared_contracts.optical_design import OpticalWorkspaceV1
 from .._vendor.shared_contracts.optical_design.component import ModelId
 from .._vendor.shared_contracts.optical_design.workspace import InstanceKeyV1
 from . import rotation as rot
-from .document import MATERIAL_KEYS
+from .document import COATING_KEYS, MATERIAL_KEYS
 from .errors import CompositionError, CompositionErrorCode, CompositionProblem, CompositionWarningCode, refuse, warning
 
 #: Roles of a terminal instrument (a detector, a beam dump): an absorbing plane attached to one (``device_instance_id``) is its
@@ -184,7 +184,7 @@ def rename_model_references(model: Any, materials: Mapping[str, str], coatings: 
                     out[key] = materials.get(value, value)
                 elif key == "media" and isinstance(value, list):
                     out[key] = [materials.get(v, v) if isinstance(v, str) else v for v in value]
-                elif key == "coating_id" and isinstance(value, str):
+                elif key in COATING_KEYS and isinstance(value, str):
                     out[key] = coatings.get(value, value)
                 elif key == "members" and isinstance(value, list):
                     out[key] = [{**m, "model_id": models.get(m.get("model_id"), m.get("model_id"))} if isinstance(m, Mapping) else m for m in value]

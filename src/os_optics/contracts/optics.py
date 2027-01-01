@@ -108,7 +108,7 @@ Aperture = Annotated[CircularAperture | RectangularAperture | EllipticalAperture
 HOLES_DESCRIPTION = (
     "Openings through the element inside its clear aperture (holed mirrors, perforated plates), in the same in-surface "
     "(u, v) coordinates: there is no surface there and light passes straight through. Each hole lies inside the clear "
-    "aperture and the holes lie apart (their enclosing circles about their centres do not overlap); a circular hole has no "
+    "aperture and the holes' interiors do not overlap. A circular hole has no "
     "obstruction. Omitted: no hole."
 )
 
@@ -300,11 +300,21 @@ class RefractInteraction(_OmitAbsent, StrictModel):
         return self
 
 
+class MirrorResponse(_OmitAbsent, StrictModel):
+    """A mirror side's own power coating and phases. An empty response is an ideal mirror."""
+
+    _omit_when_none: ClassVar[tuple[str, ...]] = ("coating", "phases")
+    coating: CoatingModel | None = None
+    phases: InterfacePhases | None = None
+
+
 class MirrorInteraction(_OmitAbsent, StrictModel):
     """Reflector. ``phases``: its reflection phases replace ``phase_s_rad`` / ``phase_p_rad`` (leave those at their
-    defaults); its transmission phases apply to the light the coating transmits (recorded, not traced)."""
+    defaults); its transmission phases apply to the light the coating transmits (recorded, not traced).
+    For a two-sided mirror the coating and phases apply on both sides unless ``negative_response`` supplies the
+    response seen from the negative side. The reflection phase defaults and scatter law are common to both sides."""
 
-    _omit_when_none: ClassVar[tuple[str, ...]] = ("phases", "scatter")
+    _omit_when_none: ClassVar[tuple[str, ...]] = ("phases", "scatter", "negative_response")
 
     kind: Literal["mirror"] = "mirror"
     reflective_side: Literal["positive", "negative", "both"] = "positive"
@@ -314,10 +324,14 @@ class MirrorInteraction(_OmitAbsent, StrictModel):
     phases: InterfacePhases | None = Field(None, description="Stated (constant or wavelength-tabulated) phases; reflection phases "
                                            "replace phase_s_rad / phase_p_rad.")
     scatter: SurfaceScatter | None = Field(None, description=SCATTER_DESCRIPTION + " A reflector scatters on its reflecting side.")
+    negative_response: MirrorResponse | None = None
 
     @model_validator(mode="after")
     def _one_reflection_phase(self) -> MirrorInteraction:
-        if self.phases is not None and self.phases.states_reflection and (self.phase_s_rad != math.pi or self.phase_p_rad != 0.0):
+        if self.negative_response is not None and self.reflective_side != "both":
+            raise ValueError("negative_response overrides one side of a mirror with reflective_side both")
+        phases = (self.phases, self.negative_response.phases if self.negative_response is not None else None)
+        if (self.phase_s_rad != math.pi or self.phase_p_rad != 0.0) and any(p is not None and p.states_reflection for p in phases):
             raise ValueError("phases.reflection_* replace phase_s_rad / phase_p_rad: state the reflection phases once")
         if self.scatter is not None and self.scatter.side != "reflect":
             raise ValueError("a reflector scatters on its reflecting side: scatter.side is reflect")
@@ -1623,7 +1637,7 @@ class BeamState(StrictModel):
 
 
 class RaySegment(OmitAbsentFields, StrictModel):
-    absent_omitted: ClassVar[tuple[str, ...]] = ("crystal_mode",)
+    absent_omitted: ClassVar[tuple[str, ...]] = ("crystal_mode", "mirror_incidence_side")
 
     start_mm: Vector3
     end_mm: Vector3 | None = Field(None, description="None for a segment that leaves the scene (escapes to infinity).")
@@ -1635,6 +1649,8 @@ class RaySegment(OmitAbsentFields, StrictModel):
     power_end_W: float | None = None
     end_surface_id: str | None = None
     end_event: str | None = None
+    mirror_incidence_side: Literal["positive", "negative"] | None = Field(
+        None, description="Side met at a mirror with independent responses. Positive is the surface normal side.")
     angle_of_incidence_deg: float | None = None
     beam_radius_start_mm: float | None = Field(None, description="Max(x, y) 1/e^2 beam radius at the segment start (None if the Gaussian model is not valid).")
     beam_radius_end_mm: float | None = None

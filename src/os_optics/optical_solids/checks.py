@@ -9,12 +9,13 @@ from __future__ import annotations
 
 import heapq
 import math
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass, field, replace
-from itertools import pairwise
+from itertools import pairwise, product
 from typing import Any
 
 from ..optical_view.surface_mesh import Circle, Polygon, Profile
+from .bodies import ON_FACE_MM as PATCH_TOLERANCE_MM
 from .bodies import (AIR, SURROUNDINGS, UNIT_ENVELOPE, CoaxialSurface, Convex, Facets, OpticalBody, Patch, Plate, Slab,
                      Vec3, design_solid, envelope_body, material_name, outline_point)
 from .radial import crossings, stationary
@@ -39,6 +40,10 @@ COAXIAL_TOLERANCE_MM = 1e-9
 #: BOX_ALLOWANCE_MM) outside that box: it lies outside the other body, deeper candidates come from nearer points.
 BOX_MARGIN = 0.1
 BOX_ALLOWANCE_MM = 1e-3
+#: Above this scale fall back to the general intersection test. The outward rounding bound for two
+#: frame transforms is derived in _project_box and expressed in units of the last place of the scale.
+MAX_BOX_SCALE_MM = 1e300
+BOX_PROJECTION_ULPS = 4096
 #: The pattern search stops below this step (fraction of a patch).
 MIN_STEP = 1e-9
 #: A surface lies on a face this close to its plane (mm, and in the cosine of their normals); a point is on an outline or in
@@ -109,6 +114,72 @@ def _rv(values, digits: int = 6) -> tuple[float, ...]:
 # ------------------------------------------------------------------------------------------------ placement
 
 
+@dataclass(frozen=True)
+class _Box:
+    """Exact local half-spaces and transformed corners covering the points its face patches can return."""
+
+    low: Vec3
+    high: Vec3
+    corners: tuple[Vec3, ...]
+    scale: float
+
+
+def _box(placed: PlacedBody) -> _Box | None:
+    pieces = placed.body.pieces
+    if len(pieces) != 1 or not isinstance(pieces[0], Convex):
+        return None
+    bounds = pieces[0].rectangular_bounds()
+    if bounds is None:
+        return None
+    # A boundary point accepted by a face patch is in this box. Round outward for both the plane
+    # subtraction in Convex.depth and the addition below.
+    pad = math.nextafter(PATCH_TOLERANCE_MM, math.inf)
+    lo = tuple(math.nextafter(x - pad, -math.inf) for x in bounds[0])
+    hi = tuple(math.nextafter(x + pad, math.inf) for x in bounds[1])
+    scale = max(1.0, *map(abs, lo + hi), *map(abs, placed.position_mm))
+    if not scale <= MAX_BOX_SCALE_MM or not all(abs(c) <= 2 for row in placed.rotation for c in row):
+        return None
+    points = tuple(placed.to_world(vertex) for vertex in product(*zip(lo, hi)))
+    return _Box(*bounds, points, scale)
+
+
+def _project_box(source: _Box, dst: PlacedBody) -> Iterator[tuple[float, float]]:
+    """Outward bounds in the target frame, avoiding the loose world box of a tilted assembly.
+
+    Each exact affine projection takes its extrema at corners. Bound rounding for *both* the corner
+    and the tested point, including large translations. In units of ulp(scale), with every matrix entry
+    bounded by 2, each to_world coordinate has error below 64 (three products, three sums of magnitude
+    below 8 * scale). Subtracting dst's origin gives error below 80. The second dot product magnifies
+    that by at most 6 and adds five roundings below 128 each. Twice the total is below 4096.
+    """
+
+    scale = max(source.scale, *map(abs, dst.position_mm))
+    if not scale <= MAX_BOX_SCALE_MM or not all(abs(c) <= 2 for row in dst.rotation for c in row):
+        yield from ((-math.inf, math.inf),) * 3
+        return
+    error = BOX_PROJECTION_ULPS * math.ulp(scale)
+    corners = [dst.to_local(w) for w in source.corners]
+    for axis in zip(*corners):
+        yield math.nextafter(min(axis) - error, -math.inf), math.nextafter(max(axis) + error, math.inf)
+
+
+def _misses_box(source: _Box, dst: PlacedBody, target: _Box) -> bool:
+    """At least one target half-space excludes the whole source, contact tolerance included."""
+
+    for i, (left, right) in enumerate(_project_box(source, dst)):
+        if target.high[i] - left < -TOLERANCE_MM or right - target.low[i] < -TOLERANCE_MM:
+            return True
+    return False
+
+
+def _inside_box(source: _Box, dst: PlacedBody, bounds: tuple[Vec3, Vec3]) -> bool:
+    """Every source point satisfies all six envelope planes within the accepted tolerance."""
+
+    lo, hi = bounds
+    return all(hi[i] - right >= -TOLERANCE_MM and left - lo[i] >= -TOLERANCE_MM
+               for i, (left, right) in enumerate(_project_box(source, dst)))
+
+
 def _matrix(q: tuple[float, float, float, float]) -> tuple[Vec3, Vec3, Vec3]:
     w, x, y, z = q
     n = math.sqrt(w * w + x * x + y * y + z * z)
@@ -142,6 +213,18 @@ class PlacedBody:
         if "samples" not in self.memo:
             self.memo["samples"] = _samples(self)
         return self.memo["samples"]
+
+    @property
+    def exact_box(self) -> _Box | None:
+        if "exact_box" not in self.memo:
+            self.memo["exact_box"] = _box(self)
+        return self.memo["exact_box"]
+
+    @property
+    def axis_crossings(self) -> list[tuple[str, float]]:
+        if "axis_crossings" not in self.memo:
+            self.memo["axis_crossings"] = self.body.axis_crossings()
+        return self.memo["axis_crossings"]
 
     def near_box(self, local: Vec3, slack_mm: float = 0.0) -> bool:
         """Whether an element-frame point lies within the body's sampled box grown by ``BOX_MARGIN`` of its diagonal (and by
@@ -1101,6 +1184,11 @@ def contact(a: PlacedBody, b: PlacedBody) -> Contact | None:
     gap = math.sqrt(sum((p - q) ** 2 for p, q in zip(a.position_mm, b.position_mm)))
     if gap > a.body.radius + b.body.radius + TOLERANCE_MM + a.body.allowance_mm + b.body.allowance_mm:
         return None
+    # Only skip the two boundary searches when both can be proved irrelevant. The independent
+    # axial surface check in pair_issues still runs even if a surface lies outside its design body.
+    first, second = a.exact_box, b.exact_box
+    if first and second and _misses_box(first, b, second) and _misses_box(second, a, first):
+        return None
     sign = _coaxial(a, b)
     if sign and a.body.rotational and b.body.rotational:
         return _coaxial_contact(a, b, sign)
@@ -1114,10 +1202,10 @@ def _crossing_contact(a: PlacedBody, b: PlacedBody, found: Contact | None) -> tu
     surfaces (a beam along the axis passes there)."""
 
     candidates = [] if found is None else [found.position]
-    if _coaxial(a, b):
-        for _, za in a.body.axis_crossings():
+    if a.axis_crossings and b.axis_crossings and _coaxial(a, b):
+        for _, za in a.axis_crossings:
             pa = a.to_world((0.0, 0.0, za))
-            for _, zb in b.body.axis_crossings():
+            for _, zb in b.axis_crossings:
                 pb = b.to_world((0.0, 0.0, zb))
                 if math.sqrt(sum((p - q) ** 2 for p, q in zip(pa, pb))) <= TOLERANCE_MM:
                     candidates.append(pa)
@@ -1145,11 +1233,13 @@ def pair_issues(a: PlacedBody, b: PlacedBody) -> list[SolidIssue]:
                 f"or separate them by more than {TOLERANCE_MM:g} mm", a.body.instance_id, a.body.member_id, surface_id=sa,
                 other_instance_id=b.body.instance_id, other_member_id=b.body.member_id, other_surface_id=sb, position_mm=where,
                 value_mm=0.0)]
+    if found is None:
+        return []
     # (tessellated facets lie within their chord deviation of the part's true surface: the parts' true shared depth lies
     # within the summed deviation of the facets' measured one; where that range reaches both sides of the tolerance the
     # check cannot tell an overlap from a contact or a clearance)
     allowance = a.body.allowance_mm + b.body.allowance_mm
-    if found is None or found.depth < -(TOLERANCE_MM + allowance):
+    if found.depth < -(TOLERANCE_MM + allowance):
         return []
     position = _rv(found.position)
     at = ", ".join(f"{v:.12g}" for v in position)
@@ -1251,9 +1341,12 @@ def envelope_issues(instance_id: str, envelope: Any, position_mm: Vec3, quaterni
     if solid is None:
         return []
     hull = Convex(solid, None, "DESIGN_GEOMETRY")
+    hull_box = hull.rectangular_bounds()
     unit = PlacedBody(OpticalBody(instance_id, None, "COMPOUND", ()), position_mm, quaternion_wxyz)
     issues = []
     for member in members:
+        if hull_box is not None and member.exact_box is not None and _inside_box(member.exact_box, unit, hull_box):
+            continue
         worst: tuple[float, Vec3] | None = None
         # Reuse the exact pair-check grid. For a member visited here alone, retain it only for this check.
         samples = member.memo.get("samples")

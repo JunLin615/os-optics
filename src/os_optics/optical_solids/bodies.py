@@ -27,7 +27,7 @@ in [0, 1]^2 -> point`` that the overlap search samples and refines.
 from __future__ import annotations
 
 import math
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field, replace
 from decimal import Decimal
 from typing import Any
@@ -299,6 +299,19 @@ class Convex:
     solid: Solid
     medium: str | None
     source: str  # "MODEL_BODY" or "DESIGN_GEOMETRY"
+
+    def rectangular_bounds(self) -> tuple[Vec3, Vec3] | None:
+        """Exact local bounds of a box, recognized by all six half-spaces. No sampled bounding box is used."""
+
+        if self.solid.side_radius is not None or len(self.solid.planes) != 6:
+            return None
+        plane = dict(self.solid.planes)
+        try:
+            lo = (-plane[(-1, 0, 0)], -plane[(0, -1, 0)], -plane[(0, 0, -1)])
+            hi = (plane[(1, 0, 0)], plane[(0, 1, 0)], plane[(0, 0, 1)])
+        except KeyError:
+            return None
+        return (lo, hi) if all(math.isfinite(a) and math.isfinite(b) and a <= b for a, b in zip(lo, hi)) else None
 
     @property
     def rotational(self) -> bool:
@@ -907,6 +920,30 @@ def envelope_body(instance_id: str, envelope: Any) -> OpticalBody | None:
     return OpticalBody(instance_id, None, "COMPOUND", pieces, radius=radius, box=box)
 
 
+def _boundary_extrema(piece: Piece, patch: Patch) -> Iterator[Vec3]:
+    """Points sufficient for the sampled box and radial reach, with the original grid as fallback.
+
+    Each coordinate of a polyhedron's planar patch is monotone in each parameter. If all four corners
+    are on the face, they therefore attain every coordinate extremum. A corner maximizing both absolute
+    X and absolute Y also attains the largest XY radius, even with rounding in the coordinate formulas.
+    If a corner is clipped or none attains both maxima, keep the full grid. The overlap search retains
+    its own grid.
+    """
+
+    if isinstance(piece, Convex) and piece.solid.side_radius is None and patch.samples is None:
+        corners = [p for u in (0.0, 1.0) for v in (0.0, 1.0) if (p := patch.point(u, v)) is not None]
+        if len(corners) == 4:
+            x = max(abs(p[0]) for p in corners)
+            y = max(abs(p[1]) for p in corners)
+            if any(abs(p[0]) == x and abs(p[1]) == y for p in corners):
+                yield from corners
+                return
+    for u, v in patch.parameters():
+        p = patch.point(u, v)
+        if p is not None:
+            yield p
+
+
 def _radius_bound(pieces: tuple[Piece, ...]) -> tuple[float, tuple[Vec3, Vec3] | None]:
     """A bound of every point's distance from the element origin: the pieces' largest distance from local Z (exact: an
     outline's or solid's farthest corner or rim) combined with the largest |z| of their sampled boundary points; and the
@@ -917,13 +954,11 @@ def _radius_bound(pieces: tuple[Piece, ...]) -> tuple[float, tuple[Vec3, Vec3] |
     for piece in pieces:
         xy = max(xy, piece.reach_xy())
         for patch in piece.patches():
-            for u, v in patch.parameters():
-                p = patch.point(u, v)
-                if p is not None:
-                    xy = max(xy, math.sqrt(p[0] * p[0] + p[1] * p[1]))
-                    z = max(z, abs(p[2]))
-                    for k in range(3):
-                        lo[k], hi[k] = min(lo[k], p[k]), max(hi[k], p[k])
+            for p in _boundary_extrema(piece, patch):
+                xy = max(xy, math.sqrt(p[0] * p[0] + p[1] * p[1]))
+                z = max(z, abs(p[2]))
+                for k in range(3):
+                    lo[k], hi[k] = min(lo[k], p[k]), max(hi[k], p[k])
     box = None if lo[0] > hi[0] else ((lo[0], lo[1], lo[2]), (hi[0], hi[1], hi[2]))
     return math.sqrt(xy * xy + z * z) * REACH_MARGIN + REACH_ALLOWANCE_MM, box
 
