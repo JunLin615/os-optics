@@ -671,7 +671,7 @@ def test_a_project_of_an_older_engine_moves_to_the_current_release(online, stub,
     assert code == 0 and report["status"] == "UPDATED_UNVERIFIED" and report["project_written"] is True
     assert report["unverified"] and report["unverified"] == report["repinned"] and report["changed"] == []
     assert report["old_releases"] == [{"catalog_version": TEST_CATALOG_VERSION, "reason": "NOT_DISTRIBUTED"}]
-    assert [s["action"] for s in report["next_steps"]] == ["RERUN_AND_REVIEW", "SUBMIT"]
+    assert [s["action"] for s in report["next_steps"]] == ["RERUN_AND_REVIEW", "PLAN_AND_QUOTE"]
     assert "no longer distributes it" in report["next_steps"][0]["message"] and "see next_steps" in report["summary"]
     assert run_optical_project(json.loads(project.read_text(encoding="utf-8"))).catalog_version == NEXT_VERSION
 
@@ -825,7 +825,7 @@ def test_a_pinned_release_the_service_has_only_in_an_earlier_schema_moves_the_pr
     # (it can never be compared: the Project is moved in this one step and the component stays listed as unverified)
     assert report["status"] == "UPDATED_UNVERIFIED" and [r["instance_id"] for r in report["unverified"]] == ["L1"]
     step, submit = report["next_steps"]
-    assert (step["action"], submit["action"]) == ("RERUN_AND_REVIEW", "SUBMIT")
+    assert (step["action"], submit["action"]) == ("RERUN_AND_REVIEW", "PLAN_AND_QUOTE")
     assert "written in an earlier catalog format" in step["message"] and "reachable" not in step["message"]
 
 

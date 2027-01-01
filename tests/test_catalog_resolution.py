@@ -155,7 +155,7 @@ def test_unchanged_products_are_repinned_to_the_active_release(empty_catalog_sto
     again = update_project_catalog(update.project)
     assert again.status == "CURRENT" and again.project == update.project
     report = update.as_dict()
-    assert "unchanged" in report["summary"] and [s["action"] for s in report["next_steps"]] == ["RERUN", "SUBMIT"]
+    assert "unchanged" in report["summary"] and [s["action"] for s in report["next_steps"]] == ["RERUN", "PLAN_AND_QUOTE"]
     assert again.as_dict()["next_steps"] == []
 
 
@@ -179,7 +179,7 @@ def test_changed_and_withdrawn_products_are_reported_and_keep_their_pin(empty_ca
     forced = update_project_catalog(_lens_project(), changed_release, include_changed=True)
     # re-pinned, but never presented as a clean update: the product changed, so the design must be run and reviewed
     assert forced.status == "UPDATED_UNVERIFIED" and pinned_catalog_version(forced.project) == NEXT_VERSION and len(forced.changed) == 1
-    assert [s["action"] for s in forced.next_steps] == ["RERUN_AND_REVIEW", "SUBMIT"]
+    assert [s["action"] for s in forced.next_steps] == ["RERUN_AND_REVIEW", "PLAN_AND_QUOTE"]
     assert "see next_steps" in forced.summary and "review" in forced.next_steps[0]["message"]  # what to do is in next_steps
     withdrawn = update_project_catalog(_lens_project(), _release(NEXT_VERSION, _withdrawn_lens), include_changed=True)
     assert withdrawn.status == "NEEDS_ATTENTION" and [r["optical_sku"] for r in withdrawn.withdrawn] == [PCX_F100]
@@ -218,7 +218,7 @@ def test_an_old_release_that_is_not_on_this_device_is_unverified(empty_catalog_s
     forced = update_project_catalog(_lens_project(), _release(NEXT_VERSION), include_changed=True)
     assert forced.status == "UPDATED_UNVERIFIED" and pinned_catalog_version(forced.project) == NEXT_VERSION
     assert [r["instance_id"] for r in forced.unverified] == ["L1"] and "could not be compared" in forced.summary
-    assert [s["action"] for s in forced.next_steps] == ["RERUN_AND_REVIEW", "SUBMIT"]
+    assert [s["action"] for s in forced.next_steps] == ["RERUN_AND_REVIEW", "PLAN_AND_QUOTE"]
     assert "cannot be compared" in forced.next_steps[0]["message"]
 
 
@@ -319,7 +319,7 @@ def test_update_catalog_reports_an_old_release_in_an_earlier_schema_as_unreadabl
     assert update.status == "UPDATED_UNVERIFIED" and [r["instance_id"] for r in update.unverified] == ["L1"]
     assert pinned_catalog_version(update.project) == NEXT_VERSION and update.kept_unverified == ()
     assert report["old_releases"] == [{"catalog_version": TEST_CATALOG_VERSION, "reason": "NOT_READABLE"}]
-    assert [s["action"] for s in report["next_steps"]] == ["RERUN_AND_REVIEW", "SUBMIT"]
+    assert [s["action"] for s in report["next_steps"]] == ["RERUN_AND_REVIEW", "PLAN_AND_QUOTE"]
     step = report["next_steps"][0]
     assert "earlier catalog format" in step["message"] and "once the catalog service is reachable" not in step["message"]
     forced = update_project_catalog(_lens_project(), _release(NEXT_VERSION), include_changed=True)
