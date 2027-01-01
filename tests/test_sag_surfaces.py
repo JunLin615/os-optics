@@ -822,8 +822,11 @@ def test_total_internal_reflection_inside_a_sag_bounded_glass():
     front = PlaneSurface(surface_id="front", origin_mm=(0.0, 0.0, 0.0), normal=Z, aperture=CircularAperture(radius_mm=12.0),
                          medium_positive="glass", medium_negative="air", interaction=RefractInteraction())
     back = sag("back", z=10.0, c=-0.1, aperture=CircularAperture(radius_mm=9.0), pos="air", neg="glass")
+    # an explicitly lossless glass, so the power on both sides of the reflection is stated and compared (os-optics#602)
+    lossless = ConstantIndexMaterial(material_id="glass", valid_wavelength_nm=(300.0, 2000.0), refractive_index=GLASS_N,
+                                     absorption_coefficient_per_mm=0.0)
     project = ProjectSnapshot(
-        materials=(GLASS,),
+        materials=(lossless,),
         components=(B.laser("L", wavelength_nm=LAM, waist_radius_mm=0.05, position=(8.0, 0.0, -20.0), direction=Z, up=Y_UP),
                     element("Block", front, back)),
     )
@@ -837,7 +840,8 @@ def test_total_internal_reflection_inside_a_sag_bounded_glass():
     d_ref = np.array([0.0, 0.0, 1.0]) - 2.0 * n[2] * n  # reflection law
     direction = (np.array(seg_out.end_mm) - np.array(seg_out.start_mm)) / seg_out.length_mm
     np.testing.assert_allclose(direction, d_ref, atol=1e-12)
-    assert seg_out.medium_id == "glass" and seg_in.power_end_W == pytest.approx(seg_out.power_start_W, rel=1e-15)
+    assert seg_out.medium_id == "glass" and seg_in.power_end_W is not None
+    assert seg_in.power_end_W == pytest.approx(seg_out.power_start_W, rel=1e-15)
 
 
 # ===================================================================================================================

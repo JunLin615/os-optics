@@ -18,8 +18,11 @@ GLASS = "GLASS15"
 N_GLASS = 1.5
 
 
-def glass(index: float = N_GLASS, material_id: str = GLASS) -> ConstantIndexMaterial:
-    return ConstantIndexMaterial(material_id=material_id, refractive_index=index, valid_wavelength_nm=(400.0, 1100.0))
+def glass(index: float = N_GLASS, material_id: str = GLASS, *, lossless: bool = False) -> ConstantIndexMaterial:
+    """A constant-index glass; ``lossless`` states an absorption of 0 (without it the glass states no bulk loss and the
+    power through it is withheld, BULK_LOSS_NOT_ESTABLISHED)."""
+    loss = {"absorption_coefficient_per_mm": 0.0} if lossless else {}
+    return ConstantIndexMaterial(material_id=material_id, refractive_index=index, valid_wavelength_nm=(400.0, 1100.0), **loss)
 
 
 def convex_solid(vertices, faces) -> tuple[tuple[tuple[float, float, float], ...], tuple[tuple[int, int, int], ...], list[list[int]]]:

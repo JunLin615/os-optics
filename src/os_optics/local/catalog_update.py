@@ -56,7 +56,7 @@ NOT_READABLE = "NOT_READABLE"
 FINAL_REASONS = frozenset({NOT_DISTRIBUTED, NOT_READABLE})
 UPDATE_COMMAND = "os-optics project update-catalog PROJECT --out PROJECT"
 RUN_COMMAND = "os-optics project run PROJECT --out-dir RUN_DIR"
-SUBMIT_COMMAND = "os-optics resolve RUN_DIR"
+PLAN_COMMAND = "os-optics assembly plan derive PROJECT --out PLAN"
 
 
 def _content(product: PublicOpticalProductV2) -> str:
@@ -201,8 +201,11 @@ class ProjectCatalogUpdate:
                                      "submitted (the result is expected to be unchanged)",
                           "command": RUN_COMMAND})
         if steps:
-            steps.append({"action": "SUBMIT", "message": "submit the new run when you want prices and an assembly",
-                          "command": SUBMIT_COMMAND})
+            steps.append({"action": "PLAN_AND_QUOTE",
+                          "message": "when you want prices, plan the assembly on this device and quote its parts as a BOM "
+                                     "(os-optics assembly plan bom PLAN --purchase --out BOM.json; os-optics order quote "
+                                     "BOM.json)",
+                          "command": PLAN_COMMAND})
         return steps
 
     def as_dict(self) -> dict[str, Any]:

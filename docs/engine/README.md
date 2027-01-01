@@ -82,7 +82,7 @@ python -m pip install --upgrade os-optics
 os-optics catalog sync
 os-optics project update-catalog project.json --out project.json   # its next_steps say what to do with each component
 os-optics project run project.json --out-dir run
-os-optics resolve run
+os-optics assembly plan derive project.json --run run --out plan   # then: assembly plan bom plan --purchase --out bom.json; order quote bom.json
 ```
 
 `update-catalog` lists components as `unverified` when their product data cannot be compared with the current release.

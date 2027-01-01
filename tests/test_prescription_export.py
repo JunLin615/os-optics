@@ -390,6 +390,20 @@ def test_coatings_and_extra_components_are_reported(projects):
     assert entry["status"] == "DEGRADED" and entry["where"] == "MOUNT"
 
 
+def test_a_catalog_product_refusal_names_its_part_number(projects):
+    """A catalog product has no sequential form here: the refusal names its optical_sku (os-optics#599)."""
+    p0, catalog = projects["5000548a"]
+
+    def product(d):
+        d["components"].append({"instance_id": "FOLD", "optical_role": "mirror",
+                                "product": {"optical_sku": "OS-OPT-TEST-MIR-FLAT"},
+                                "nominal_pose": {"position_mm": [0, 0, 5], "quaternion_wxyz": [1, 0, 0, 0]}})
+
+    entries = _refused(export_prescription(_edited(p0, product), catalog=catalog, read_back=False), "PRODUCT_UNSUPPORTED")
+    entry = next(e for e in entries if e["code"] == "PRODUCT_UNSUPPORTED")
+    assert entry["where"] == "FOLD" and "catalog product OS-OPT-TEST-MIR-FLAT is not exported" in entry["detail"]
+
+
 # --- interfaces
 
 
