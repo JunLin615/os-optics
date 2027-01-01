@@ -88,7 +88,11 @@ def _visits(a: float, gap: float, radii: list[float], ratio: float, angular: flo
 
 def _isolated(walk, axis, centre, depth, width):
     """Other optics cannot feed the lens again if each preserves a common projection and lies outside the lens there."""
-    other = [walk.surfaces[i] for i in walk.met if i not in walk.faces]
+    # A plain stop transmits straight through its opening. Neither it nor an
+    # absorber can turn a departing ray back towards the glass.
+    other = [walk.surfaces[i] for i in walk.met if i not in walk.faces
+             and (walk.surfaces[i].interaction.kind not in ("absorber", "aperture_stop")
+                  or walk.surfaces[i].interaction.diffractive is not None)]
     if not other:
         return True
     normal = other[0].normal
@@ -139,7 +143,7 @@ def _launch(walk, hits, inputs, open_lines, indices, centre, axis, glass, width,
         reflection, transmission = left_out(hit, walk.surfaces[i], side, n1, n2, level, line in open_lines)
         if reflection or transmission:
             missing.discard(line)
-        glass_side = i in walk.faces and side == NEGATIVE
+        glass_side = i in walk.faces and n1 == glass
         if not (reflection or transmission or glass_side):
             continue
         if i not in walk.faces:
@@ -178,12 +182,13 @@ def enclosure(walk, hits, inputs, open_lines, indices, levels) -> tuple[float | 
     bodies = list(walk.bodies.values())
     if any(len(pair) != 2 for pair in bodies) or (len(bodies) > 1 and not walk.forward):
         return None, "the faces do not form separated singlets with a proved forward transmission"
-    first = next(walk.surfaces[i] for i in bodies[0] if walk.surfaces[i].geometry != "plane")
+    first_index = next(i for i in bodies[0] if walk.surfaces[i].geometry != "plane")
+    first = walk.surfaces[first_index]
     if first.geometry != "sphere":
         return None, "a curved face is not spherical"
     axis = np.array(_unit(first.cap_axis))
     centre = first.center
-    outer, glass = walk.index[bodies[0][0]]
+    outer, glass = walk.index[first_index]
     if outer is None or glass is None or not 0.0 < outer < glass - INDEX_TOL:
         return None, "the index contrast is unknown or does not enclose a denser body"
     radii = []
@@ -193,11 +198,16 @@ def enclosure(walk, hits, inputs, open_lines, indices, levels) -> tuple[float | 
         limits = []
         for i in pair:
             s = walk.surfaces[i]
+            # Plane normals may point into the glass. Use the outward normal
+            # for the axial gap, retaining the actual media for ray incidence.
+            inward = s.geometry == "plane" and walk.index[i] == (glass, outer)
             if (s.geometry not in ("sphere", "plane") or s.interaction.diffractive is not None
-                    or walk.index[i] != (outer, glass) or s.profile_edge is not None
+                    or (not inward and walk.index[i] != (outer, glass)) or s.profile_edge is not None
                     or walk.library.uniaxial(s.medium_neg) is not None or walk.library.uniaxial(s.medium_pos) is not None):
                 return None, "the spherical singlet construction does not enclose these surfaces or media"
             normal = s.normal if s.geometry == "plane" else s.cap_axis
+            if inward:
+                normal = -normal
             sign = 1 if _dot(normal, axis) > 0 else -1
             if not np.array_equal(normal, sign * first.cap_axis):
                 return None, "the lens faces do not share an axis"
