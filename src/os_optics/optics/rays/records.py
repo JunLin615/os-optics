@@ -416,8 +416,6 @@ class TurnedShare:
     coherence_length_mm: float | None = None
     lineage: tuple[str, ...] = ()
     power_scope: tuple[str, ...] = ()
-    # The share passes outside a finite support. There is no interaction at this surface.
-    bypass: bool = False
 
 
 @dataclass(frozen=True)
@@ -483,8 +481,6 @@ class TraceOutput:
     partial_crossings: list[PartialCrossing] = field(default_factory=list)
     # the parts of the traced beams that surfaces beside their chief rays turn out of them (``TurnedShare``)
     turned_shares: list[TurnedShare] = field(default_factory=list)
-    # A later aperture defeated the field bound. Check whether geometry still bounds crossing power.
-    unresolved_repeated_cut: bool = False
     # the traced beams a budget stopped, for the planes their light may reach (``StoppedLight``)
     stopped_light: list[StoppedLight] = field(default_factory=list)
     # per source line (source_id, spectral_index): the total power of the branches of light the trace left out as negligible

@@ -178,7 +178,7 @@ from .outcome import quantity_state_of
 from .nonlinear import NONLINEAR_METRICS, nonlinear_value
 from .superposition import received_power_W
 from .untraced import (PARTIAL_CROSSING, TURNED_LIGHT_RETURNING, PlaneReach, faint_power_sum, faint_root_sum, hazard_root_sum, hazards,
-                       irradiance_root_sum, return_causes, single_pass, stop_charges, withheld_by_work)
+                       irradiance_root_sum, return_causes, stop_charges, withheld_by_work)
 from .polarization_mixture import POLARIZATION_METRICS, component_twins, mixture_metric, route_arrivals
 from .time_delay import GROUP_DELAY_METRICS, PAIR_DELAY_METRICS, PHASE_DELAY_METRICS, group_delay, phase_delay, time_delay
 
@@ -244,7 +244,7 @@ def _pair_row(r: InterferenceResult) -> dict[str, Any]:
 def _unknown_power(t: Target, arrivals: list[ArrivalResult], unit: str, obs: ObservationResult | None, fate: LineFate) -> MetricValue:
     """A power summed over beams none of whose power is known (a grating's orders without a stated response): no value, and the
     interval it lies in. A target that selects its path reads the beams' own bounds; the plane's power on an absorbing plane
-    is at most the power of unknown fate, on a transparent one it may cross repeatedly unless geometry excludes a return."""
+    is at most the power of unknown fate, on a transparent one nothing bounds it (that light may cross it more than once)."""
     selected = t.parameters.get("path_id") is not None
     if selected:
         upper = correctly_rounded_sum(a.power_upper_bound_W or 0.0 for a in arrivals)
@@ -252,8 +252,6 @@ def _unknown_power(t: Target, arrivals: list[ArrivalResult], unit: str, obs: Obs
         upper = fate.untraced_W + fate.faint_W if _absorbing(obs) else math.inf
     if _absorbing(obs):
         upper = capped_by_launch(upper, fate.input_W)
-    elif not selected and t.metric == "power_W" and fate.single_pass:
-        upper = fate.input_W
     return MetricValue(None, unit, Status.PASS, fate.cause_codes(),
                        f"{len(arrivals)} beam(s) reach the plane at known positions and directions, with a power that is not known "
                        f"({fate.describe()})", untraced=(0.0, upper))
@@ -1177,11 +1175,10 @@ def _with_open_harmonics(fate: LineFate, harmonics: list[Any], power_budget: Pow
 
 def _reach_fate(lines: list, observation_id: str | None, reach: PlaneReach, cfg: NumericalConfig) -> LineFate:
     keys = [(line.source_id, line.spectral_index) for line in lines]
-    fate = line_fate(lines, cfg, hazards(reach, observation_id, keys), hazard_root_sum(reach, observation_id, keys),
+    return line_fate(lines, cfg, hazards(reach, observation_id, keys), hazard_root_sum(reach, observation_id, keys),
                      faint_root_sum(reach, observation_id, keys), faint_power_sum(reach, observation_id, keys),
                      withheld_by_work(reach, observation_id, keys), return_causes(reach, observation_id, keys),
                      charged=stop_charges(reach, observation_id, keys))
-    return replace(fate, single_pass=not fate.unbounded_sources and single_pass(reach, observation_id))
 
 
 def _dark_fate(t: Target, power_budget: PowerBudget | None, cfg: NumericalConfig, reach: PlaneReach | None,
@@ -1280,21 +1277,21 @@ def _square(x: float) -> float:
 
 
 def _untraced_bounds(mv: MetricValue, fate: LineFate, obs: ObservationResult | None, *, coherent: bool) -> MetricValue:
-    """Cap ordinary power by the launch where a watt can only be received once."""
+    """``_untraced_interval``, whose upper end for ``power_W`` on an absorbing plane is at most the power the target's lines
+    launch (``observations.capped_by_launch``: each watt is absorbed once): an interval end above it says nothing."""
     out = _untraced_interval(mv, fate, obs, coherent=coherent)
     if mv.numerical_context and out.numerical_context is None:
         out = replace(out, numerical_context=mv.numerical_context)
     if mv.basis is not None and out.basis is None and out.value is not None:  # (the value keeps the entry it was stated with)
         out = replace(out, basis=mv.basis)
-    if coherent or out.untraced is None or not (_absorbing(obs) or fate.single_pass) or out.untraced[1] <= fate.input_W:
+    if coherent or out.untraced is None or not _absorbing(obs) or out.untraced[1] <= fate.input_W:
         return out
     low, high = out.untraced
     capped = capped_by_launch(high, max(fate.input_W, low))
     # The cap always applies numerically. Explain it when it changes the displayed bound.
     if f"{high:.4g}" == f"{capped:.4g}":
         return replace(out, untraced=(low, capped))
-    plane = "absorbing plane" if _absorbing(obs) else "exterior monitor"
-    note = f"this {plane} receives at most the {fate.input_W:.4g} W its lines launch"
+    note = f"this absorbing plane receives at most the {fate.input_W:.4g} W its lines launch"
     return replace(out, untraced=(low, capped), message=f"{out.message}; {note}" if out.message else note)
 
 
@@ -1580,17 +1577,13 @@ def _no_arrival(t: Target, unit: str, obs: ObservationResult | None, power_budge
         return MetricValue(None, unit, Status.PASS, (ErrorCode.NO_TRACED_ARRIVAL.value, _faint_code(fate, fate.faint_W)),
                            f"no {what} reaches the observation plane; light the trace leaves out as negligible may, {reach_text}",
                            untraced=(0.0, fate.faint_W))
-    if not fate.complete and known_zero and fate.unbounded and fate.single_pass and t.metric == "power_W":
-        return MetricValue(None, unit, Status.PASS, fate.cause_codes(),
-                           f"no {what} reaches this exterior monitor directly. Unresolved light can cross it at most once.",
-                           untraced=(0.0, fate.input_W))
     if not fate.complete and known_zero and not fate.unbounded:
         # no traced beam, and every watt that may reach the plane is light the probes followed to it: the plane's power has
         # no value and lies between 0 and the bound of that light (coherent: the square of the summed amplitudes). A finite
         # bound is proven, and the target is graded on that interval: a maximum at or above it is met, a minimum above it is
         # not, anything else is not decided. The plane's own power is BOUNDED from 0 with no value (validation/outcome.py)
         upper = _square(fate.root_sum + fate.faint_root) if t.metric == "coherent_power_W" else fate.untraced_W + fate.faint_W
-        if (_absorbing(obs) or fate.single_pass) and t.metric == "power_W":
+        if _absorbing(obs) and t.metric == "power_W":
             upper = capped_by_launch(upper, fate.input_W)
         reach_text = (f"no {what} reaches the observation plane as a whole: part of a traced beam reaches it where the beam's chief "
                       "ray does not cross it" if fate.partial_only else

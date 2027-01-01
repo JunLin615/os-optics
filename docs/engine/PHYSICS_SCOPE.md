@@ -1142,31 +1142,9 @@ A tighter or offset opening can lower the ceiling. Even a later opening
 that passes the whole reference beam can widen the interval because the
 clipped field may extend beyond the opening. An absorbing area uses
 the same calculation and bounds the light passing beside it separately.
-Transparent monitors still read crossing power.
-
-When the beam meets a finite body from outside, let `B` be the reference
-fraction beyond the support, including the mount in the support. Restriction
-to that exterior gives `‖A_ext u‖ ≤ √B + e`. For incident ceiling `P` in watts,
-at most `P min(H, (√B + e)²) / H` can pass beside the body. Even `B = 0`
-allows light there after an earlier cut. For an uncertain tilted curved
-shadow the entire complement of the opening is eligible. Inside the body
-the edge stops that light. A plain lossless stop passes the opening and
-the exterior on the same path, so one projection covers their union.
-
-Otherwise the exterior misses the surface response, including a splitter's
-branch weights or a filter's attenuation. Its possible crossings and
-exposures enter the bounds separately, with no assumed Gaussian profile.
-The through and exterior ceilings can overlap. Only the through ceiling
-continues as traced power and its reduction is booked once. The exterior
-bound adds no watts to the ledger and starts no pupil rays.
-
-For a parallel monitor beyond all launches and physical surfaces in a
-passive, uniform, non-scattering exterior, each watt can cross at most once.
-Even internal reflections then leave ordinary crossing power bounded by the
-launch. This argument gives no bound on a sum of field amplitudes. A return
-path across the monitor can also leave ordinary power without an upper bound.
-The aberration check runs before clipping. Where it rules out fractional
-capture, the trace can still report a passive interval without a value.
+Transparent monitors still read crossing power. The trace withholds a
+split it cannot resolve, for example between an opening and light passing
+beside the element's support. The aberration check runs before clipping.
 Severe first cuts retain the geometric pupil-sample rules.
 
 These are bounds within the embedded Gaussian and first-order propagation

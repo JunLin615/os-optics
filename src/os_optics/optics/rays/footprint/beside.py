@@ -179,9 +179,8 @@ class LightBeside:
     def applies(self, pk: _Packet, surf: SurfaceG, h: Hits) -> bool:
         """May the light beside ``surf`` go on as a traced annulus? For a traced beam with pupil rays, a known power and a valid
         Gaussian state that meets a face of a lens from outside the lens, some of its pupil rays passing beside that face."""
-        # The annulus needs an intact incident profile. Repeated rims use the bypass bound.
-        if (self.bounding or not self.include_pupil or pk.pupil_total == 0 or not pk.gstate.valid or pk.gstate.truncated
-                or pk.crystal is not None or pk.chief_obstructed or pk.power_bound_W is not None):
+        if (self.bounding or not self.include_pupil or pk.pupil_total == 0 or not pk.gstate.valid or pk.crystal is not None
+                or pk.chief_obstructed or pk.power_bound_W is not None):
             return False
         if surf.interaction.kind not in LENS_KINDS or surf.facet is not None or h.chief_on_wall or not bool(np.isfinite(h.t[0])):
             return False

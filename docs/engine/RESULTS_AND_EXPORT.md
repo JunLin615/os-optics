@@ -981,10 +981,7 @@ content or the coherence of a beam, and intensity or power alone does not determ
 parameters, never a sampled field. The first cut integrates the incident Gaussian. Behind it q describes
 the reference envelope. [Further openings](PHYSICS_SCOPE.md#successive-openings) can leave a power interval.
 When a rim takes a bounded share, `total_power_W` carries the traced ceiling. Read `power_lower_bound_W`
-and `power_upper_bound_W` for the interval including other light. In particular, light that may pass
-beside a later lens can raise the upper bound without contributing to the traced value. When capture
-is unresolved, an exterior monitor can have a zero lower bound and a launch-power upper bound with
-`total_power_W` null. Ordinary power targets use the interval. Even after a single resolved cut, a
+and `power_upper_bound_W` for the interval including other light. Even after a single resolved cut, a
 Gaussian peak or irradiance map is unavailable. Start diffraction propagation before the first aperture.
 The export kind `handoff` writes one row per beam (CSV / JSON Lines) or the whole document
 (JSON: rows plus the plane, the element and the conventions in `summary`).

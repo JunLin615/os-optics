@@ -403,9 +403,8 @@ class Obstruction:
         beam passing beside it (``Obstruction.blocker``: the back of a mirror -- the secondary mirror of a Cassegrain telescope, met by the
         incoming beam --, an absorber, or the opaque plate of an aperture stop beside its opening)? Only for a traced beam with
         pupil rays and a valid Gaussian state in the element's surround."""
-        # The annulus needs an intact incident profile. Repeated rims use the bypass bound.
-        if (self.bounding or not self.include_pupil or pk.pupil_total == 0 or not pk.gstate.valid or pk.gstate.truncated
-                or pk.crystal is not None or pk.power_bound_W is not None):
+        if (self.bounding or not self.include_pupil or pk.pupil_total == 0 or not pk.gstate.valid or pk.crystal is not None
+                or pk.power_bound_W is not None):
             return False
         if not bool(np.isfinite(h.t[0])) or pk.medium in self.interior.get(surf.owner_id, ()):
             return False
