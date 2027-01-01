@@ -245,7 +245,7 @@ Array = NDArray[np.float64]
 CArray = NDArray[np.complex128]
 
 MODULATOR_FIELD_ANALYSIS = "MODULATOR_FIELD"
-MODULATOR_FIELD_ANALYSIS_VERSION = "1.0"
+MODULATOR_FIELD_ANALYSIS_VERSION = "1.1"
 #: The ``ModelBasis.model_id`` of the analysis.
 MODEL_ID = "scalar_fraunhofer_pixelated_modulator"
 MODEL_NAME = "Scalar Fraunhofer diffraction of a pixelated modulator lit by TEM00 beams"
