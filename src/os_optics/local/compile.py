@@ -70,7 +70,10 @@ constant numbers, its optic axis normalized in exact decimal arithmetic and give
 
 * ``REFLECTED``: ``MirrorInteraction`` with the surface's coating, reflecting on the side light arrives from: the +Z side
   of a surface-sequence surface (``positive`` for a plane or a sag surface, ``positive`` for a convex and ``negative``
-  for a concave sphere), the front (``positive``) of a posed surface. A reflecting surface that states no coating is the
+  for a concave sphere), by default the front (``positive``) of a posed surface and the inside (``negative``) of a facet
+  solid. Posed surfaces and facet groups may select either side or both. A two-sided mirror with two coating records
+  carries the positive response as its main coating and the negative one in ``negative_response``.
+  A reflecting side that states no coating is the
   Engine's ideal reflector: ``MirrorInteraction`` without a coating (R = 1 for both polarizations, reflection phases pi
   for s and 0 for p); nothing is checked there after the run (it states no wavelength or angle range), and the run lists
   the surface in the element's model description (``element_models[].ideal_reflectors``);
@@ -219,7 +222,7 @@ import math
 from collections.abc import Iterable
 from dataclasses import dataclass, replace
 from decimal import ROUND_CEILING, ROUND_FLOOR, Decimal, localcontext
-from typing import Any
+from typing import Any, Literal
 
 import numpy as np
 from pydantic import ValidationError
@@ -346,6 +349,7 @@ from ..contracts.optics import (
     LinearGradientDensity,
     LinearRotaryDensity,
     MirrorInteraction,
+    MirrorResponse,
     ModulatorInteraction,
     ModulatorLinearResponse,
     ModulatorPattern,
@@ -514,12 +518,23 @@ class SurfaceEnvelope:
     traced: str
     coating: PublicCoatingV1 | None = None
     valid_aoi_deg: AngleRangeV1 | None = None
+    # Only on a two-sided mirror with two independent coating records. The main envelope is then the positive side.
+    negative_response: SurfaceEnvelope | None = None
+    reflective_side: str | None = None
+
+    def from_side(self, positive: bool) -> SurfaceEnvelope:
+        return self if positive or self.negative_response is None else self.negative_response
+
+    def renamed(self, surface_id: str) -> SurfaceEnvelope:
+        """Both envelopes follow a face when it becomes a compound member."""
+        negative = None if self.negative_response is None else replace(self.negative_response, surface_id=surface_id)
+        return replace(self, surface_id=surface_id, negative_response=negative)
 
     @property
     def ideal_reflector(self) -> bool:
         """A reflecting surface that states no coating: compiled as the Engine's ideal reflector (R = 1)."""
 
-        return self.traced == TracedBranches.REFLECTED.value and self.coating is None
+        return self.traced == TracedBranches.REFLECTED.value and self.coating is None and self.negative_response is None
 
 
 #: Every model kind ``compile_model`` compiles (catalog and declared).
@@ -1183,17 +1198,30 @@ def _problem(code: LocalRunErrorCode, message: str, where: str) -> LocalRunError
     return LocalRunError([LocalRunProblem(code, message, where)])
 
 
-def _coating(resolver: ModelResolver, name: str, surface: PrescriptionSurfaceV1 | PosedSurfaceV1, where: str) -> PublicCoatingV1 | None:
-    if surface.coating_id is None:
+def _coating(resolver: ModelResolver, name: str, coating_id: str | None, where: str) -> PublicCoatingV1 | None:
+    if coating_id is None:
         return None
-    coating = resolver.coating(surface.coating_id)
+    coating = resolver.coating(coating_id)
     if coating is None:
-        raise _problem(resolver.missing_code, f"{name} surface {surface.surface_id}: coating {surface.coating_id} {resolver.missing_text}", where)
+        raise _problem(resolver.missing_code, f"{name}: coating {coating_id} {resolver.missing_text}", where)
     return coating
 
 
+_MirrorSide = Literal["positive", "negative", "both"]
+_MIRROR_SIDES: dict[str, _MirrorSide] = {
+    "FRONT": "positive", "OUTSIDE": "positive", "BACK": "negative", "INSIDE": "negative", "BOTH": "both",
+}
+
+
+def _negative_response(coating: PublicCoatingV1 | None, design_point: DesignPointTolerances) -> MirrorResponse:
+    """The second response of a mirror with independent sides. No coating means ideal on this side."""
+    return MirrorResponse(coating=engine_coating(coating, design_point) if coating is not None else None,
+                          phases=engine_phases(coating))
+
+
 def _interaction(surface: PrescriptionSurfaceV1 | PosedSurfaceV1, coating: PublicCoatingV1 | None, before: str, after: str, sku: str,
-                 where: str, *, reflective_side: str = "positive", design_point: DesignPointTolerances = DEFAULT_DESIGN_POINT):
+                 where: str, *, reflective_side: _MirrorSide = "positive", negative_response: MirrorResponse | None = None,
+                 design_point: DesignPointTolerances = DEFAULT_DESIGN_POINT):
     compiled = engine_coating(coating, design_point) if coating is not None else None
     phases = engine_phases(coating)
     scatter = _scatter(surface.scatter)
@@ -1204,7 +1232,8 @@ def _interaction(surface: PrescriptionSurfaceV1 | PosedSurfaceV1, coating: Publi
         return RefractInteraction(coating=compiled, trace_fresnel_reflection=True, phases=phases, scatter=scatter)
     if surface.traced is TracedBranches.REFLECTED:
         # (no coating stated: the Engine's ideal reflector, R = 1 with the reflection phases pi / 0 -- module docstring)
-        return MirrorInteraction(reflective_side=reflective_side, coating=compiled, phases=phases, scatter=scatter)  # type: ignore[arg-type]
+        return MirrorInteraction(reflective_side=reflective_side, coating=compiled, phases=phases, scatter=scatter,
+                                 negative_response=negative_response)
     if compiled is None:
         raise _problem(
             LocalRunErrorCode.SURFACE_COATING_REQUIRED,
@@ -1365,8 +1394,10 @@ def _contains(outline: CircularAperture | RectangularAperture, aperture: EngineA
         return o0 - OUTLINE_TOLERANCE_MM <= u0 and u1 <= o1 + OUTLINE_TOLERANCE_MM and p0 - OUTLINE_TOLERANCE_MM <= v0 and v1 <= p1 + OUTLINE_TOLERANCE_MM
     cu, cv = outline.center_offset_mm
     reach = outline.radius_mm + OUTLINE_TOLERANCE_MM
-    if isinstance(aperture, CircularAperture):  # (any other shape: its bounding box)
+    if isinstance(aperture, CircularAperture):
         return math.hypot(aperture.center_offset_mm[0] - cu, aperture.center_offset_mm[1] - cv) + aperture.radius_mm <= reach
+    if not isinstance(aperture, RectangularAperture):
+        return aperture_regions.contains_contour(lower_aperture(outline), lower_aperture(aperture), OUTLINE_TOLERANCE_MM)
     return all(math.hypot(u - cu, v - cv) <= reach for u in (u0, u1) for v in (v0, v1))
 
 
@@ -1570,9 +1601,21 @@ def _materials(resolver: ModelResolver, name: str, model, where: str) -> tuple[M
     return tuple(sorted(materials, key=lambda m: m.material_id))
 
 
-def _envelope(surface, coating: PublicCoatingV1 | None) -> SurfaceEnvelope:
-    return SurfaceEnvelope(surface_id=surface.surface_id, traced=surface.traced.value, coating=coating,
-                           valid_aoi_deg=coating.valid_aoi_deg if coating is not None else None)
+def _envelope(surface_id: str, traced: str, coating: PublicCoatingV1 | None, *, reflective_side: str | None = None,
+              negative_response: SurfaceEnvelope | None = None) -> SurfaceEnvelope:
+    return SurfaceEnvelope(surface_id=surface_id, traced=traced, coating=coating, reflective_side=reflective_side,
+                           valid_aoi_deg=coating.valid_aoi_deg if coating is not None else None, negative_response=negative_response)
+
+
+def _check_compiled_holes(face: PlaneSurface | SphereSurface | SagSurface, where: str) -> None:
+    """A fit at the exact decimal limit may be lost on conversion to the trace's binary64 coordinates."""
+    if isinstance(face, SphereSurface) or not face.holes:
+        return
+    problem = aperture_regions.hole_problem(lower_aperture(face.aperture), tuple(lower_aperture(h) for h in face.holes),
+                                             DEFAULT_NUMERICAL_CONFIG.aperture_edge_tol_mm)
+    if problem is not None:
+        raise _problem(LocalRunErrorCode.OPTICAL_MODEL_INVALID,
+                       f"surface {face.surface_id}: {problem} after conversion to Engine precision", where)
 
 
 def _surface_sequence(instance_id: str, identity: ElementIdentity, model: SurfaceSequenceModelV1, resolver: ModelResolver,
@@ -1581,10 +1624,12 @@ def _surface_sequence(instance_id: str, identity: ElementIdentity, model: Surfac
     envelopes: list[SurfaceEnvelope] = []
     for index, surface in enumerate(model.surfaces):
         before, after = _media(model, index)
-        coating = _coating(resolver, identity.name, surface, where)
+        coating = _coating(resolver, f"{identity.name} surface {surface.surface_id}", surface.coating_id, where)
         interaction = _interaction(surface, coating, before, after, identity.name, where, design_point=resolver.design_point)
         surfaces.append(_sequence_surface(model, index, surface, interaction, before, after, resolver.engine_material_id))
-        envelopes.append(_envelope(surface, coating))
+        if surface.holes:
+            _check_compiled_holes(surfaces[-1], where)
+        envelopes.append(_envelope(surface.surface_id, surface.traced.value, coating))
     return CompiledElement(instance_id=instance_id, identity=identity, model=model, surfaces=tuple(surfaces),
                            materials=_materials(resolver, identity.name, model, where), envelopes=tuple(envelopes),
                            material_namespace=resolver.namespace, crystal_media=resolver.crystal_media())
@@ -1595,11 +1640,19 @@ def _surface_set(instance_id: str, identity: ElementIdentity, model: SurfaceSetM
     surfaces: list[PlaneSurface | SphereSurface | SagSurface] = []
     envelopes: list[SurfaceEnvelope] = []
     for surface in model.surfaces:
-        coating = _coating(resolver, identity.name, surface, where)
+        name = f"{identity.name} surface {surface.surface_id}"
+        coating = _coating(resolver, name, surface.coating_id, where)
+        back = _coating(resolver, name, surface.back_coating_id, where)
         interaction = _interaction(surface, coating, surface.medium_back, surface.medium_front, identity.name, where,
+                                   reflective_side=_MIRROR_SIDES[surface.reflective_side or "FRONT"],
+                                   negative_response=_negative_response(back, resolver.design_point) if back is not None else None,
                                    design_point=resolver.design_point)
         surfaces.append(_posed_surface(surface, solid, interaction, resolver.engine_material_id))
-        envelopes.append(_envelope(surface, coating))
+        if surface.holes:
+            _check_compiled_holes(surfaces[-1], where)
+        negative = _envelope(surface.surface_id, surface.traced.value, back) if back is not None else None
+        envelopes.append(_envelope(surface.surface_id, surface.traced.value, coating, reflective_side=surface.reflective_side,
+                                   negative_response=negative))
     return CompiledElement(instance_id=instance_id, identity=identity, model=model, surfaces=tuple(surfaces),
                            materials=_materials(resolver, identity.name, model, where), envelopes=tuple(envelopes), solid=solid,
                            material_namespace=resolver.namespace, crystal_media=resolver.crystal_media())
@@ -2086,47 +2139,49 @@ def _nonlinear_crystal(instance_id: str, identity: ElementIdentity, model: Nonli
     return replace(element, materials=materials, declared_kind=NONLINEAR_CRYSTAL)
 
 
-def _facet_interaction(traced: str, coating: PublicCoatingV1 | None, design_point: DesignPointTolerances = DEFAULT_DESIGN_POINT
+def _facet_interaction(traced: str, coating: PublicCoatingV1 | None, design_point: DesignPointTolerances = DEFAULT_DESIGN_POINT,
+                       *, reflective_side: _MirrorSide = "negative", negative_response: MirrorResponse | None = None
                        ) -> RefractInteraction | MirrorInteraction | AbsorberInteraction:
-    """A facet's Engine interaction: refracting (bare Fresnel, or its coating), mirrored on the inside (the solid is the
-    negative side; ideal without a coating) or absorbing."""
+    """The solid is on the negative side of each facet. A mirror reflects there unless a group selects another side."""
     compiled = engine_coating(coating, design_point) if coating is not None else None
     if traced == "ABSORBED":
         return AbsorberInteraction()
     if traced == "REFLECTED":
-        return MirrorInteraction(reflective_side="negative", coating=compiled, phases=engine_phases(coating))
+        return MirrorInteraction(reflective_side=reflective_side, coating=compiled, phases=engine_phases(coating),
+                                 negative_response=negative_response)
     return RefractInteraction(coating=compiled, phases=engine_phases(coating))
 
 
 def _facet_solid(instance_id: str, identity: ElementIdentity, model: FacetSolidModelV1, resolver: ModelResolver) -> CompiledElement:
-    def coating_of(coating_id: str | None) -> PublicCoatingV1 | None:
-        if coating_id is None:
-            return None
-        coating = resolver.coating(coating_id)
-        if coating is None:
-            raise _problem(resolver.missing_code, f"{identity.name}: coating {coating_id} {resolver.missing_text}", instance_id)
-        return coating
-
     material = resolver.material(model.medium)
     if material is None:
         raise _problem(resolver.missing_code, f"{identity.name}: material {model.medium} {resolver.missing_text}", instance_id)
-    default = coating_of(model.coating_id)
-    groups = tuple((group.traced, coating_of(group.coating_id), group) for group in model.facet_groups or ())
+    default = _coating(resolver, identity.name, model.coating_id, instance_id)
+    groups = []
+    # The first entry is the default interface. The rest follow the mesh's one-based facet group numbering.
+    group_envelopes = [_envelope(FACET_SURFACE_ID, "TRANSMITTED", default)]
+    for group in model.facet_groups or ():
+        coating = _coating(resolver, identity.name, group.coating_id, instance_id)
+        outside = _coating(resolver, identity.name, group.outside_coating_id, instance_id)
+        primary = outside if outside is not None else coating
+        interaction = _facet_interaction(group.traced, primary, resolver.design_point,
+                                         reflective_side=_MIRROR_SIDES[group.reflective_side or "INSIDE"],
+                                         negative_response=_negative_response(coating, resolver.design_point) if outside is not None else None)
+        groups.append(MeshFacetGroup(triangles=tuple(group.triangles), interaction=interaction))
+        negative = _envelope(FACET_SURFACE_ID, group.traced, coating) if outside is not None else None
+        group_envelopes.append(_envelope(FACET_SURFACE_ID, group.traced, primary, reflective_side=group.reflective_side,
+                                         negative_response=negative))
     approximation = FacetApproximation(kind=model.approximation, source=model.source, max_chord_deviation_mm=(
         None if model.max_chord_deviation_mm is None else _number(model.max_chord_deviation_mm)))
     surface = MeshSurface(
         surface_id=FACET_SURFACE_ID, vertices_mm=model.vertex_floats(), triangles=tuple(tuple(t) for t in model.triangles),
         approximation=approximation, closed=True, medium_positive=ENGINE_AIR, medium_negative=resolver.engine_material_id(model.medium),
         interaction=_facet_interaction("TRANSMITTED", default, resolver.design_point),
-        facet_groups=tuple(MeshFacetGroup(triangles=tuple(g.triangles), interaction=_facet_interaction(traced, coating, resolver.design_point))
-                           for traced, coating, g in groups) or None)
+        facet_groups=tuple(groups) or None)
     # one validity envelope per planar patch the run traces (its facet group's surface and coating)
-    kinds = (("TRANSMITTED", default), *((traced, coating) for traced, coating, _g in groups))
     envelopes = []
     for patch in planar_patches(model.vertex_floats(), model.triangles, surface.facet_group_of()):
-        traced, coating = kinds[patch.group]
-        envelopes.append(SurfaceEnvelope(surface_id=f"{FACET_SURFACE_ID}.t{patch.first}", traced=traced, coating=coating,
-                                         valid_aoi_deg=coating.valid_aoi_deg if coating is not None else None))
+        envelopes.append(group_envelopes[patch.group].renamed(f"{FACET_SURFACE_ID}.t{patch.first}"))
     return CompiledElement(instance_id=instance_id, identity=identity, model=model, surfaces=(surface,),
                            materials=(resolver.engine_material(material),), envelopes=tuple(envelopes),
                            material_namespace=resolver.namespace, crystal_media=resolver.crystal_media())
@@ -2254,7 +2309,7 @@ def _as_member(element: CompiledElement, member_id: str, pose: PoseV1) -> Compil
     return replace(
         element,
         surfaces=tuple(renamed(s) for s in element.surfaces),
-        envelopes=tuple(replace(e, surface_id=prefix + e.surface_id) for e in element.envelopes),
+        envelopes=tuple(e.renamed(prefix + e.surface_id) for e in element.envelopes),
         member_pose=pose,
     )
 
@@ -3021,12 +3076,15 @@ def paraxial_matrix(element: CompiledElement, wavelength_nm: float, *, axis: str
     if reflector is not None:
         if reflector is not model.surfaces[-1]:
             raise ValueError(f"{name} surface {reflector.surface_id} is a reflector the light reaches through other surfaces of the element")
+        # The radius of a posed mirror is signed in its normal frame. A standalone two-sided mirror
+        # reports the front power. A placed ray on its back sees the opposite curvature (paraxial.py).
+        factor = 2.0 if getattr(reflector, "reflective_side", None) == "BACK" else -2.0
         if reflector.has_section_powers:
             curvature = _section_curvature(reflector.sag, axis)  # type: ignore[arg-type]
-            return IDENTITY if curvature == 0.0 else ((1.0, 0.0), (-2.0 * curvature, 1.0))
+            return IDENTITY if curvature == 0.0 else ((1.0, 0.0), (factor * curvature, 1.0))
         if reflector.radius_mm is None or (reflector.curved_axis is not None and reflector.curved_axis != axis):
             return IDENTITY
-        return ((1.0, 0.0), (-2.0 / _number(reflector.radius_mm), 1.0))
+        return ((1.0, 0.0), (factor / _number(reflector.radius_mm), 1.0))
     return _sequence_matrix(element, wavelength_nm, axis, air, range(len(model.surfaces)))
 
 

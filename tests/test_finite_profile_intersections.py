@@ -11,6 +11,7 @@ from os_optics import ValidationRequest, builders as B
 from os_optics.config import DEFAULT_NUMERICAL_CONFIG as CFG
 from os_optics.contracts import (
     CircularAperture,
+    EllipticalAperture,
     PlaneSurface,
     ProfileEdge,
     ProjectSnapshot,
@@ -21,6 +22,7 @@ from os_optics.contracts import (
 from os_optics.errors import EngineInputError
 from os_optics.contracts.optics import BiconicSag, ToroidalSag, XyPolynomialSag, XySagTerm
 from os_optics.local import lower_project
+from os_optics.local.compile import _contains
 from os_optics.optics.materials.library import MaterialLibrary
 from os_optics.optics.rays.footprint.bounds import cap_extent, inside_cap
 from os_optics.optics.rays.share_bounds import _sag_range_between, _sag_ranges_between, _wall_contact
@@ -145,11 +147,8 @@ def test_equal_edges_close_the_wall_when_declared_opaque(opaque):
     assert path.segments[1].end_mm == pytest.approx((2.0, 0.0, 0.75 * math.sqrt(2 * glass_index**2 - 1)), abs=1e-10)
 
 
-@pytest.mark.parametrize("thickness, chief_on_wall", [("1.40", False), ("1.45", True)])
-def test_wall_cut_uses_the_passing_pupil_fraction_and_balances_power(thickness, chief_on_wall):
-    # Change only the thickness. At 1.40 the chief passes while marginal rays hit the wall. At 1.45
-    # the chief itself meets the wall and a sample which passed becomes the new reference.
-    request, _, lib = _native(surface(2, thickness, clear="2"), opaque=True)
+def _wall_cut_trace(thickness, front_radius):
+    request, _, lib = _native(surface(2, thickness, clear="2"), opaque=True, front=surface(1, "0", clear=front_radius))
     laser = B.laser("src", position=(0.25, 0.0, -1.0), direction=(1.0, 0.0, 1.0), up=Y_UP,
                     waist_radius_mm=0.07, wavelength_nm=632.8, power_W=0.001)
     lens = next(c for c in request.project.components if c.instance_id == "E")
@@ -157,7 +156,14 @@ def test_wall_cut_uses_the_passing_pupil_fraction_and_balances_power(thickness, 
                              observations=(B.observation_plane("image", position=(0, 0, 6), normal=Z, up=Y_UP,
                                                               radius_mm=10, absorbing=True),))
     scene, _ = lower_scene(design, CFG, lib)
-    out = Tracer(scene, lib, CFG).run()
+    return Tracer(scene, lib, CFG).run()
+
+
+@pytest.mark.parametrize("thickness, chief_on_wall", [("1.40", False), ("1.45", True)])
+def test_wall_cut_uses_the_passing_pupil_fraction_and_balances_power(thickness, chief_on_wall):
+    # Keep the entrance wide so the wall is the first cut. At 1.40 the chief passes while marginal rays
+    # hit the wall. At 1.45 the chief hits the wall and a passing sample becomes the new reference.
+    out = _wall_cut_trace(thickness, "2")
     assert out.paths[0].termination == "DETECTED"
     ctx = next(i for i in out.issues if i.code == "GEOMETRIC_POWER_BASIS").numerical_context
     assert 0 < ctx["pupil_rays_cut"] < ctx["pupil_rays_live"]
@@ -166,8 +172,26 @@ def test_wall_cut_uses_the_passing_pupil_fraction_and_balances_power(thickness, 
     assert bool(clips) is chief_on_wall
     if chief_on_wall:
         assert clips[0].numerical_context["contact"] == "side_wall"
+        assert clips[0].numerical_context["reference_promoted"] is True
         assert clips[0].numerical_context["pupil_rays_on_wall"] == ctx["pupil_rays_cut"]
         assert clips[0].numerical_context["pupil_rays_passing"] == ctx["pupil_rays_live"] - ctx["pupil_rays_cut"]
+    assert sum(flow.power_W for flow in out.power_flows) == pytest.approx(0.001, abs=1e-12)
+
+
+def test_wall_after_entrance_truncation_keeps_an_upper_bound_without_promoting_a_ray():
+    # The first rim removes a Gaussian tail. The surviving field cannot be split again by promoting a pupil ray.
+    out = _wall_cut_trace("1.45", "1.5")
+    assert out.paths[0].termination == "CLIPPED"
+    ctx = next(i for i in out.issues if i.code == "CLIPPED").numerical_context
+    assert ctx["contact"] == "side_wall" and ctx["reference_promoted"] is False
+    assert 0 < ctx["pupil_rays_on_wall"] < ctx["pupil_rays_live"]
+    assert not any(i.code == "GEOMETRIC_POWER_BASIS" for i in out.issues)
+    assert any(f.surface_id == "E/S1" and f.kind == "APERTURE_TRUNCATION" and f.power_W > 0 for f in out.power_flows)
+    assert not any(f.kind == "DETECTED" for f in out.power_flows)
+    limit = next(i for i in out.issues if i.code == "OUT_OF_MODEL_SCOPE").numerical_context
+    pending, = [f for f in out.power_flows if f.kind == "TERMINATED_OUT_OF_MODEL"]
+    assert pending.surface_id == "E/S2" and 0 < pending.power_W < 0.001
+    assert pending.power_W == pytest.approx(limit["power_upper_bound_W"], abs=1e-12)
     assert sum(flow.power_W for flow in out.power_flows) == pytest.approx(0.001, abs=1e-12)
 
 
@@ -196,6 +220,20 @@ def test_through_holes_stay_open_while_the_flange_still_blocks():
     hit = _hits(s, [(0.3, 0, 3), (0.6, 0, 3), (1.5, 0, 3)], [(0, 0, -1)] * 3)
     assert np.isinf(hit.t[0]) and hit.inside[1] and not hit.inside[2]
     assert hit.point[1:, 2] == pytest.approx([0.6**4, 1.0])
+
+
+def test_decentred_ellipse_fits_the_round_edge_even_when_its_bounding_box_does_not():
+    # The squared radius 0.81*(1-u²) + (0.25+0.3*u)² stays below 1.
+    # The bounding box reaches sqrt(0.9²+0.55²) > 1.
+    clear = EllipticalAperture(semi_axes_mm=(0.9, 0.3), center_offset_mm=(0.0, 0.25))
+    edge = CircularAperture(radius_mm=1.0)
+    assert _contains(edge, clear)
+    assert not _contains(CircularAperture(radius_mm=0.9), clear)
+    face = sag("s", coeffs=(0.1,), aperture=clear)
+    (s,) = _scene(face.model_copy(update={"profile_edge": ProfileEdge(edge=edge),
+                                         "mount_outline": CircularAperture(radius_mm=1.2)}))
+    hits = _hits(s, [(0.85, 0.25, 3), (1.1, 0, 3)], [(0, 0, -1)] * 2)
+    assert hits.inside.tolist() == [True, False]
 
 
 def test_rectangular_profile_holds_height_along_each_half_line():

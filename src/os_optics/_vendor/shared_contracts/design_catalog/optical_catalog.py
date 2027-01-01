@@ -61,8 +61,8 @@ using any of these features states ``schema_version = "3.6"`` (``catalog_schema_
 declaration uses schema 3.8. Documents recorded in
 earlier schema versions keep their existing payloads and hashes.
 
-All derived checks below run in exact decimal arithmetic in ``DECIMAL_CONTEXT``, so a document is accepted or refused
-identically on every runtime, with the same message.
+Derived checks use ``DECIMAL_CONTEXT``. The shared hole predicates use their own higher-precision decimal context
+for conic intersections. Both contexts are explicit so acceptance and diagnostics agree across runtimes.
 """
 
 from __future__ import annotations
@@ -80,6 +80,7 @@ from ..base import OmitAbsentFields, StrictContractModel
 from ..common.decimal_string import OpticalDecimal, decimal_to_string, read_decimal
 from ..common.text import AuthorName, AuthorText
 from ..common.ordering import duplicate_keys
+from ..common.aperture_contours import Contour, hole_problem
 from ..common.polygons import MAX_POLYGON_VERTICES, polygon_problem
 from ..common.sag_shapes import (
     BICONIC,
@@ -1768,6 +1769,19 @@ def _turn_points() -> tuple[tuple[Decimal, Decimal], ...]:
     return tuple(dict.fromkeys((*half, *((-x, -y) for x, y in half))))
 
 
+def _contour(center: tuple[Decimal, Decimal], radius: Decimal | None, half_widths: tuple[Decimal, Decimal] | None,
+             shape: ClearShapeV1 | None) -> Contour:
+    """The stated shape, in the surface's own X / Y frame."""
+    if shape is not None and shape.kind == "POLYGON":
+        return Contour("polygon", center, vertices=shape.corners())
+    if radius is not None:
+        if shape is None:
+            return Contour("circle", center, radius)
+        return Contour("d_shape", center, radius, Decimal(shape.flat_mm), shape.flat_axis())  # type: ignore[arg-type]
+    assert half_widths is not None
+    return Contour("rectangle" if shape is None else "ellipse", center, *half_widths)
+
+
 class SurfaceHoleV1(StrictContractModel):
     """An opening through the element (a holed mirror, a perforated plate) inside a surface's clear aperture, in the
     surface's local X / Y: there is no surface there and light passes straight through. A circle (``radius_mm``) or a
@@ -1793,6 +1807,9 @@ class SurfaceHoleV1(StrictContractModel):
         if self.radius_mm is not None:
             return _positive(self.radius_mm, "hole radius_mm"), None
         return None, (_positive(self.half_widths_mm[0], "hole half_widths_mm"), _positive(self.half_widths_mm[1], "hole half_widths_mm"))  # type: ignore[index]
+
+    def contour(self) -> Contour:
+        return _contour((Decimal(self.center_mm[0]), Decimal(self.center_mm[1])), *self.bounding(), self.shape)
 
     def reach(self) -> Decimal:
         """The radius of the circle about its centre that holds it."""
@@ -2008,26 +2025,17 @@ class _SurfaceProfile:
         return None, (Decimal(self.clear_half_widths_mm[0]), Decimal(self.clear_half_widths_mm[1]))  # type: ignore[index]
 
     def _check_shape_and_holes(self) -> None:
-        """A clear shape fits its circle / rectangle; every hole lies inside the clear aperture (its bounding box's corners
-        in it: the whole hole for a convex aperture; the Engine checks the exact distance) and the holes lie apart (their
-        enclosing circles do not overlap)."""
+        """A shape fits its stated envelope. Hole containment and separation use the same contours as the tracer."""
 
         sid = self.surface_id
         radius, half_widths = self._bounding()
         if self.clear_shape is not None:
             self.clear_shape.check_within(radius, half_widths, f"surface {sid}")
-        holes = self.holes or ()
-        with localcontext(DECIMAL_CONTEXT):
-            for i, hole in enumerate(holes):
-                if not all(self.aperture_contains(x, y, holes=False) for x, y in hole.corner_points()):
-                    raise ValueError(f"surface {sid}: hole {i} does not lie inside the clear aperture")
-                for j in range(i):
-                    other = holes[j]
-                    dx = Decimal(hole.center_mm[0]) - Decimal(other.center_mm[0])
-                    dy = Decimal(hole.center_mm[1]) - Decimal(other.center_mm[1])
-                    reach = hole.reach() + other.reach()
-                    if dx * dx + dy * dy < reach * reach:
-                        raise ValueError(f"surface {sid}: holes {j} and {i} are not apart (their enclosing circles overlap)")
+        if self.holes:
+            aperture = _contour(self._center(), radius, half_widths, self.clear_shape)
+            problem = hole_problem(aperture, tuple(hole.contour() for hole in self.holes), _VERTEX_TOLERANCE_MM)
+            if problem is not None:
+                raise ValueError(f"surface {sid}: {problem}")
 
     @property
     def has_clear_shape_or_holes(self) -> bool:
@@ -2099,15 +2107,7 @@ class _SurfaceProfile:
                     return False
             if holes and self.holes:
                 for hole in self.holes:
-                    radius, half_widths = hole.bounding()
-                    hx, hy = x_mm - Decimal(hole.center_mm[0]), y_mm - Decimal(hole.center_mm[1])
-                    if hole.shape is not None:
-                        within = hole.shape.contains(hx, hy, radius, half_widths)
-                    elif radius is not None:
-                        within = hx * hx + hy * hy < radius * radius
-                    else:
-                        within = abs(hx) < half_widths[0] and abs(hy) < half_widths[1]  # type: ignore[index]
-                    if within:
+                    if hole.contour().interior((x_mm, y_mm), _VERTEX_TOLERANCE_MM):
                         return False
             if self.clear_shape is not None:
                 return True
@@ -3007,9 +3007,12 @@ class PosedSurfaceV1(_SurfaceProfile, OmitAbsentFields, StrictContractModel):
     ``normal``) is its local X and ``v = normal x u_axis`` its local Y. The profile and clear aperture are those of
     ``PrescriptionSurfaceV1`` in this (u, v) frame (``radius_mm`` positive when the centre of curvature lies on the
     +normal side; ``cylinder_axis = "X"``: straight along u). ``medium_front`` fills the +normal (front) side,
-    ``medium_back`` the other; a ``REFLECTED`` surface reflects light arriving on its front side.
+    ``medium_back`` the other. A ``REFLECTED`` surface reflects light arriving on its front side by default. ``BACK``
+    selects the opposite side. ``BOTH`` uses ``coating_id`` on both sides (ideal when omitted) unless ``back_coating_id``
+    overrides the back.
     """
 
+    _omit_when_none: ClassVar[tuple[str, ...]] = ("reflective_side", "back_coating_id")
     surface_id: SurfaceId
     origin_mm: DecimalTriple
     normal: DecimalTriple
@@ -3033,6 +3036,8 @@ class PosedSurfaceV1(_SurfaceProfile, OmitAbsentFields, StrictContractModel):
     medium_front: MaterialId
     medium_back: MaterialId
     coating_id: CoatingId | None = None
+    reflective_side: Literal["FRONT", "BACK", "BOTH"] | None = None
+    back_coating_id: CoatingId | None = None
     traced: TracedBranches
     status: FactStatus
 
@@ -3052,6 +3057,10 @@ class PosedSurfaceV1(_SurfaceProfile, OmitAbsentFields, StrictContractModel):
         self._check_profile()
         self._check_scatter()
         self._check_diffractive()
+        if self.reflective_side is not None and self.traced is not TracedBranches.REFLECTED:
+            raise ValueError(f"surface {self.surface_id}: reflective_side applies only to a REFLECTED surface")
+        if self.back_coating_id is not None and self.reflective_side != "BOTH":
+            raise ValueError(f"surface {self.surface_id}: back_coating_id overrides one side of a mirror with reflective_side BOTH")
         if (self.medium_front == self.medium_back and self.traced is TracedBranches.TRANSMITTED and self.coating_id is None
                 and self.diffractive is None):
             raise ValueError(f"surface {self.surface_id}: an uncoated transmitting surface between the same medium does nothing")
@@ -3245,7 +3254,7 @@ class SurfaceSetModelV1(StrictContractModel):
         return tuple(sorted({m for s in self.surfaces for m in (s.medium_front, s.medium_back) if m not in RESERVED_MEDIA}))
 
     def coating_ids(self) -> tuple[str, ...]:
-        return tuple(sorted({s.coating_id for s in self.surfaces if s.coating_id is not None}))
+        return tuple(sorted({c for s in self.surfaces for c in (s.coating_id, s.back_coating_id) if c is not None}))
 
 
 # ---------------------------------------------------------------------------------- JOINED_BODIES model

@@ -33,6 +33,7 @@ class HeldData:
     surface_id: str
     code: str
     parameters: tuple[tuple[str, str, float, float, float, float], ...]
+    mirror_incidence_side: str | None = None
 
 
 @dataclass(frozen=True)

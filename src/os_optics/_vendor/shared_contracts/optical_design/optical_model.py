@@ -1281,20 +1281,27 @@ MAX_FACET_GROUPS = 64
 FacetIndex = Annotated[int, Field(strict=True, ge=0)]
 
 
-class FacetGroupV1(StrictContractModel):
+class FacetGroupV1(OmitAbsentFields, StrictContractModel):
     """Facets of a ``FACET_SOLID`` with their own surface: ``triangles`` (indices into the model's ``triangles``) are
-    ``TRANSMITTED`` (a refracting face, with ``coating_id`` its coating), ``REFLECTED`` (a mirrored face: light inside the
-    solid reflects there, with ``coating_id`` its reflectance; no coating: an ideal reflector) or ``ABSORBED`` (a blackened
-    face: light meeting it ends there)."""
+    ``TRANSMITTED`` (a refracting face with optional coating), ``REFLECTED`` (a mirrored face) or ``ABSORBED`` (a blackened
+    face). A mirror reflects from inside the solid by default. ``OUTSIDE`` selects its outward, air-facing side.
+    ``BOTH`` uses ``coating_id`` on both sides (ideal when omitted) unless ``outside_coating_id`` overrides the outside."""
 
+    _omit_when_none: ClassVar[tuple[str, ...]] = ("reflective_side", "outside_coating_id")
     triangles: tuple[FacetIndex, ...] = Field(min_length=1, max_length=MAX_MESH_TRIANGLES)
     traced: Literal["TRANSMITTED", "REFLECTED", "ABSORBED"]
     coating_id: CoatingId | None = None
+    reflective_side: Literal["INSIDE", "OUTSIDE", "BOTH"] | None = None
+    outside_coating_id: CoatingId | None = None
 
     @model_validator(mode="after")
     def _consistent(self) -> FacetGroupV1:
         if self.traced == "ABSORBED" and self.coating_id is not None:
             raise ValueError("an absorbing facet group states no coating")
+        if self.reflective_side is not None and self.traced != "REFLECTED":
+            raise ValueError("reflective_side applies only to a REFLECTED facet group")
+        if self.outside_coating_id is not None and self.reflective_side != "BOTH":
+            raise ValueError("outside_coating_id overrides one side of a mirror with reflective_side BOTH")
         return self
 
 
@@ -1360,7 +1367,7 @@ class FacetSolidModelV1(StrictContractModel):
         return (self.medium,)
 
     def coating_ids(self) -> tuple[str, ...]:
-        ids = {self.coating_id} | {group.coating_id for group in self.facet_groups or ()}
+        ids = {self.coating_id} | {c for group in self.facet_groups or () for c in (group.coating_id, group.outside_coating_id)}
         return tuple(sorted(i for i in ids if i is not None))
 
 

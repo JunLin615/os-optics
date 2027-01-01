@@ -1271,6 +1271,13 @@ class Tracer:
                 return aperture
             h, plane_normal, chief_cos = aperture
 
+        if inter.negative_response is not None:
+            # Select by incidence on the local normal before weighing polarization, phases and energy.
+            from_positive = float(dot(pk.d[0], h.normal[0])) < 0.0
+            inter = inter.from_side(from_positive)
+            if pk.segments:
+                pk.segments[-1] = pk.segments[-1].model_copy(
+                    update={"mirror_incidence_side": "positive" if from_positive else "negative"})
         if pk.polarization_open and (interfaces.weighs_polarization(inter, incidence_deg(chief_cos, pk.d[0], plane_normal))
                                      or crystal_optics.crystal_face(self.scene, surf)):
             self._open_power(pk, surf)
@@ -1495,8 +1502,9 @@ class Tracer:
                      promoted: dict[str, Any] | None = None) -> None:
         return clipping.report_clip(self.power, pk, surf, h, chief_cos, promoted=promoted)
 
-    def _live_coating(self, pk: _Packet, surf: SurfaceG, coating: CoatingEvaluator, aoi_deg: Array) -> CoatingCoefficients | None:
-        return self.interfaces.live_coating(pk, surf, coating, aoi_deg)
+    def _live_coating(self, pk: _Packet, surf: SurfaceG, coating: CoatingEvaluator, aoi_deg: Array,
+                      *, mirror_side: str | None = None) -> CoatingCoefficients | None:
+        return self.interfaces.live_coating(pk, surf, coating, aoi_deg, mirror_side=mirror_side)
 
     def _do_refract(self, pk: _Packet, surf: SurfaceG, h: Hits, inter: InteractionG) -> str | None:
         return self.interfaces.refract(pk, surf, h, inter)

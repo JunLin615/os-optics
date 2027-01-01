@@ -291,7 +291,7 @@ class _ImagingRecorder(_RayPathRecorder):
         self.extinguished: set[str] = set()
         # How each path's rays used the elements: per meeting (surface id, end event, index of the medium they arrive from, each
         # ray's angle of incidence), per leg (medium, start and end points), and how many of both lie before each crossing.
-        self.meetings: dict[str, list[tuple[str, str, float, Array]]] = {}
+        self.meetings: dict[str, list[tuple[str, str, float, Array, bool]]] = {}
         self.legs: dict[str, list[tuple[str, Array, Array]]] = {}
         self.used_at_plane: dict[str, list[tuple[int, int]]] = {}
 
@@ -314,11 +314,13 @@ class _ImagingRecorder(_RayPathRecorder):
         event = READS_ELEMENT.get(surf.interaction.kind)
         if event is None or pk.path_id not in self.meetings:
             return
-        cos = np.minimum(np.abs(dot(pk.d, h.normal)), 1.0)
+        dn = dot(pk.d, h.normal)
+        cos = np.minimum(np.abs(dn), 1.0)
         aoi = np.full(cos.shape, np.nan)
         rows = np.flatnonzero(pk.alive & np.isfinite(cos))
         aoi[rows] = incidence_deg(cos[rows], pk.d[rows], h.normal[rows])
-        self.meetings[pk.path_id].append((surf.surface_id, event, pk.n, aoi))
+        negative = surf.interaction.negative_response is not None and float(dn[0]) >= 0.0
+        self.meetings[pk.path_id].append((surf.surface_id, event, pk.n, aoi, negative))
 
     def packet_advanced(self, pk: _Packet, surface_id: str | None) -> None:
         super().packet_advanced(pk, surface_id)
@@ -372,9 +374,10 @@ class _ImagingTracer(_PupilTracer):
             self.recorder.meeting(pk, surf, h)
         return super()._interact(pk, surf, h)
 
-    def _live_coating(self, pk: _Packet, surf: SurfaceG, coating: CoatingEvaluator, aoi_deg: Array) -> CoatingCoefficients | None:
+    def _live_coating(self, pk: _Packet, surf: SurfaceG, coating: CoatingEvaluator, aoi_deg: Array,
+                      *, mirror_side: str | None = None) -> CoatingCoefficients | None:
         outside = _outside_coating(pk, coating, aoi_deg, self)
-        response = super()._live_coating(pk, surf, coating, aoi_deg)
+        response = super()._live_coating(pk, surf, coating, aoi_deg, mirror_side=mirror_side)
         if outside.size and isinstance(self.recorder, _ImagingRecorder):
             self.recorder.outside[pk.path_id].append((surf.surface_id, outside, not bool(pk.alive[outside].all())))
         return response
@@ -391,10 +394,11 @@ class _DirectImagingTracer(_PupilTracer):
     def _extinction(self, pk: _Packet, medium: str | None = None, wavelength_nm: float | None = None) -> float:
         return 0.0 if self.geometry_only else super()._extinction(pk, medium, wavelength_nm)
 
-    def _live_coating(self, pk: _Packet, surf: SurfaceG, coating: CoatingEvaluator, aoi_deg: Array) -> CoatingCoefficients | None:
+    def _live_coating(self, pk: _Packet, surf: SurfaceG, coating: CoatingEvaluator, aoi_deg: Array,
+                      *, mirror_side: str | None = None) -> CoatingCoefficients | None:
         if _outside_coating(pk, coating, aoi_deg).size:
             self.unavailable_response[pk.path_id] = f"coating data do not cover all pupil rays at {surf.surface_id}"
-        return super()._live_coating(pk, surf, coating, aoi_deg)
+        return super()._live_coating(pk, surf, coating, aoi_deg, mirror_side=mirror_side)
 
 
 def _legs_kept(arrived: NDArray[np.bool_], grid: LaunchGrid) -> NDArray[np.intp]:
@@ -416,13 +420,13 @@ def _arrived_scope(recorder: _ImagingRecorder, members: list[tuple[str, int]], a
     scope, kept = SampledScope(), _legs_kept(arrived, grid)
     for path_id, crossing in members:
         meetings, legs = recorder.used_at_plane[path_id][crossing]
-        for surface_id, event, index, aoi in recorder.meetings[path_id][:meetings]:
+        for surface_id, event, index, aoi, negative in recorder.meetings[path_id][:meetings]:
             angles = aoi[1:1 + len(arrived)][arrived]
             angles = angles[np.isfinite(angles)]
             if not angles.size:
                 continue
             low, high = float(angles.min()), float(angles.max())
-            met = scope.meets.setdefault((surface_id, source_id, spectral_index, event, index), [low, high, 0])
+            met = scope.meets.setdefault((surface_id, source_id, spectral_index, event, index, negative), [low, high, 0])
             met[0], met[1], met[2] = min(met[0], low), max(met[1], high), met[2] + int(angles.size)
         for medium, start, end in recorder.legs[path_id][:legs]:
             scope.segments.setdefault((source_id, spectral_index, medium), []).extend(

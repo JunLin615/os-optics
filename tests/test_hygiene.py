@@ -215,8 +215,8 @@ def test_only_declared_third_party_dependencies_are_imported():
         # Atomic Project edits use an exclusively created sibling file for concurrent writers.
         permitted |= {"tempfile"} if rel == "cli_project.py" else set()
         permitted |= {"contextlib", "os", "fcntl"} if rel == "local/artifacts.py" else set()
-        # MappingProxyType keeps selected AGF records and substitutions read-only.
-        permitted |= {"types"} if rel == "prescription/agf.py" else set()
+        # MappingProxyType keeps AGF records, substitutions and per-session surface groups read-only.
+        permitted |= {"types"} if rel in {"prescription/agf.py", "optics/rays/sample_history.py"} else set()
         # A context manager collects located ZMX errors while checking independent records.
         permitted |= {"contextlib"} if rel == "prescription/zmx.py" else set()
         # signature.bind checks the selected radiometry query's arguments before tracing.

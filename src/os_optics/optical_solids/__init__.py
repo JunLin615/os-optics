@@ -25,9 +25,10 @@ Per pair of placed bodies (``checks.pair_issues``): ``OPTICAL_BODIES_OVERLAP`` (
 volume deeper than ``TOLERANCE_MM`` (1e-6 mm), ``OPTICAL_BODIES_TOUCH`` when they meet: an error where light would cross
 from one body into the other (traced surfaces of both inside their clear apertures, checked at the contact and, on one
 axis, at the axial surface points -- the tracer cannot pass two surfaces at one point), info anywhere else. Exact for two
-solids of revolution on one axis (lens trains: the largest axial overlap of their spans over the common radii); any other
-pair is searched on sampled boundary points of both bodies (points well outside the other body's box skipped) and
-refined on the deepest ones. The bodies are optical solids only
+solids of revolution on one axis (lens trains: the largest axial overlap of their spans over the common radii).
+For two boxes a conservative projection can prove separation, or containment of a member in a box envelope.
+Other unresolved pairs are searched on sampled boundary points of both bodies (points well outside the other
+body's box skipped) and refined on the deepest ones. The bodies are optical solids only
 (``bodies``): the glass between surfaces, a surface set's solid, the physical design body of a thin coated element (behind
 a mirror's coated face), an aperture stop's stated plate minus its opening, a facet solid's closed facets themselves (a
 ``FACET_SOLID``, convex or not: a lens may sit inside a ring mount, tube or cell of facets) -- never mounts, posts or boards

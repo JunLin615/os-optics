@@ -357,7 +357,7 @@ from .project_address import AddressError, AddressErrorCode, read_value, resolve
 from .lowering import COHERENCE_METRICS, LoweredProject, lower_project, metric_descriptors, pure_optical_engine_configuration, target_metrics
 from .record import detect_runtime_kind, local_validation_record
 from .run import LocalOpticalRun, run_optical_project
-from .evaluate import Evaluation, EvaluationSession, evaluate_project
+from .evaluate import Evaluation, EvaluationSession, SampleHistory, evaluate_project
 from .compiled_cache import CompiledElementCache
 from .parametric import ParametricError, ParametricSession, ParametricVariable
 from .configurations import (
@@ -399,6 +399,7 @@ __all__ = [
     "EvaluationSession",
     "ExtendedEmitterSourceV1",
     "FluorescenceSourceV1",
+    "SampleHistory",
     "SampledFieldSourceV1",
     "SampledIntensitySourceV1",
     "SpeckleSourceV1",

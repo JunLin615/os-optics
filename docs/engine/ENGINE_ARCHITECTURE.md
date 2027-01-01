@@ -410,6 +410,16 @@ compiled elements keyed by what each compiles from, with the optical bodies its 
 model-scope findings it read last. The local workflow's catalog store memoizes the parsed releases it reads
 (`local/catalog.py`, at most four) and holds the releases a host installs in memory.
 
+The [optical-solid checks](../../src/os_optics/optical_solids/checks.py) keep placed bounds, axial crossings
+and sampled points on each placement. Replacing the pose starts with an empty memo. For two bodies defined
+by exactly six rectangular half-spaces, the check projects the corners of each into the other frame.
+The intervals include face slack and outward rounding through both transforms. Only a proved separation
+beyond the contact tolerance in both directions removes the boundary searches. The axial surface test
+remains independent. A box member wholly inside a rectangular unit envelope can be certified by the same
+projection. Ambiguous cases retain the original sampling and refinement. The report still counts every pair.
+The [box tests](../../tests/test_optical_solids_boxes.py) compare the resulting findings against the full
+search for offset bodies, rotations, large translations and near contacts.
+
 Composable evaluation. An evaluation is a plan over named capabilities, one constant
 table (`os_optics/evaluation/capabilities.py`), each with one implementation:
 
@@ -438,6 +448,33 @@ The run directory is no capability of an evaluation (an evaluation writes nothin
 `os-optics project run --out-dir`. `layout` and `control` run from an Engine request
 (`os_optics.evaluate(request, capabilities=["layout"])`); a Project evaluation neither lists nor
 accepts them.
+
+An optional [sample history](../../src/os_optics/optics/rays/sample_history.py) belongs to a session's
+recorder. The policy is fixed at session construction. When `secondary_rays` traces extended emitters,
+the instrumented `SampleTracer` reads the same packets as the ordinary trace. It uses each native
+known-power row as it is appended, including off-area and rejected crossings. The selected policy has no
+effect on the evaluation plan, validation result, physical identity, trace hash or run files. Consumers
+caching these side records separately should include the policy (`selection`), schema, version and
+evaluation identity. A new trace replaces the recorder's evidence. Each completed evaluation retains its
+own read-only snapshot. See the [history tests](../../tests/test_sample_history.py).
+
+The `opensci.sample_history` version 1 document covers the traced extended emitters only. `coverage`
+is sparse by monitor, source and spectral line. `unknown_power_crossings` counts geometrical crossings
+omitted from the native row table because their power is unknown. The per-line `summaries` count
+distinct samples and paths within each bin. Only `counted` rows contribute to `power_W`.
+Missing entries of `group_counts` have zero interactions. Branches inherit a cursor per monitor at
+the split so preceding rows remain unique. For multi-plane details, the cursor order gives the most
+recent selected crossing. `preceding_observation_id` and `preceding_row_index` identify that row
+within the same source and spectral line. `previous_row_index` links only within the current plane.
+Coincident crossings follow the trace's native order. A crossing includes the physical events of its ancestors.
+In `events` mode each entry of `paths` keeps only its own events and declares how many events of
+the parent's full history it inherits. `representatives` retains the first counted example of each
+distinct monitor, source and interaction-count signature up to the chosen limit, across wavelengths.
+An example identifies the source line, sampling seed (in `lines`), sample and branch for replay.
+`terminations` counts path ends. `sinks` copies the sample tracer's booked power, including any
+unfollowed shares. A system-wide budget, including beam light or uncertain excitation of a sample,
+requires `power_ledger`. The [user guide](../en/results.md#follow-samples-from-an-extended-emitter)
+describes selection, limits and crossing order.
 
 `plan_evaluation` adds the requirements of what is requested (and of each selected
 target's metric) and refuses a selection it cannot run: an excluded capability that something

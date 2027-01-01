@@ -25,6 +25,10 @@
 | `optical_scene.json` | 结构化光学场景 |
 | `optical_scene.glb` | glTF 二进制格式的三维场景 |
 
+对项目声明的 `COMPOUND`，两个场景文件都保留每个阵列单元的独立位姿和成员编号。
+每个组合件最多声明 64 项成员，单个阵列最多 256 格，全部展开后每个组合件最多 512 个实体。
+若某个组合件展开后超过 64 个实体，请使用支持展开阵列场景的引擎和配套查看器。旧版读取器可能拒绝该场景。
+
 ```bash
 os-optics results describe run
 os-optics results monitor run output
@@ -289,6 +293,48 @@ os-optics results metrics --name waist_distance_x_mm
 ```
 
 可导出的内容包括观测面、到达光束、光线、路径、路径分段、功率收支、叠加结果、波前、辐照度和指标定义。使用 `export --help` 查看格式与筛选参数。波前导出采用追迹光程差，辐照度图采用近轴高斯光束叠加模型。
+
+## 跟踪扩展源的采样光线
+
+`SampleHistory` 在生成读数的同一次追迹中保存路径证据。下面的示例适用于带扩展源且有 `image` 观测面的工程。
+示例单独保存一个 JSON 文件，无需请求完整运行。
+
+```python
+import json
+from pathlib import Path
+from os_optics.local import EvaluationSession, SampleHistory
+
+policy = SampleHistory(observation_ids=["image"], detail="crossings", representatives=4)
+ev = EvaluationSession(sample_history=policy).evaluate(Path("project.json"), outputs="readings")
+data = ev.sample_history
+if data is not None:
+    Path("samples.json").write_text(json.dumps(data, allow_nan=False), encoding="utf-8")
+```
+
+默认关闭记录。记录策略不向评估计划添加计算项。未开启记录或评估中没有完成的扩展源追迹时，
+`sample_history` 返回 `None`。同一评估扩算时可复用这些行，请将返回值视为只读数据。显示预览无法还原未记录的历史。
+
+- `detail="summary"` 按观测面、光源、谱线及物理交互次数汇总。传入 `surface_groups={"fold": ["M1/S1", "M2/S1"]}`
+  还可按场景面完整 ID 统计组内交互。分组可以重叠。解释零命中前先查看 `unmatched_surface_ids` 和
+  `unmatched_observation_ids`。
+- `detail="crossings"` 另存设计坐标系中的发射位置、初始方向、交点和方向，以及有序物理事件、分支和终止原因。
+  长度单位为 mm，功率单位为 W。`counted` 表示交点落在有效区且满足接纳角条件。`accepted=null` 表示未设置接纳角。
+- `detail="events"` 同时保留中间状态和未到达所选观测面的路径。`max_crossings` 与 `max_paths` 分别限制两项明细，
+  `truncated` 标记明细截断。`representatives` 独立限制从不同分组中保留的已接纳样例数。
+  `summaries` 仍按所选面的全部原生交点统计次数和功率，不受显示预览影响。
+
+对同一光源、谱线和观测面，`row_index` 对应原生交点行号。`crossing_index` 从零起，包含分支产生前的同面穿越。
+`previous_row_index` 指向上一次同面穿越。`is_last` 表示本路径及其后继分支均无更晚的同面穿越记录。
+这些标记也考虑有效区外的交点。
+
+实际选中两个及以上的观测面时，`crossings` 和 `events` 明细还会指向沿途上一次穿越任一所选面的交点。
+在同一 `source_id` 和 `spectral_index` 下，按 `preceding_observation_id` 和 `preceding_row_index` 回查。
+首次穿越的这两个字段均为 null。分支只继承分光前的历史，不受各分支结束顺序影响。未选择的观测面会跳过。
+若要查找接纳了光线的入口，还需检查前驱交点的 `counted`。
+
+多条谱线共用发射样本时，按 `(source_id, sample_index)` 去重。
+往返光线多次穿越同一面或通过多个透明面时，交点功率之和可以超过发射功率。采样光的功率收支见 `sinks`。
+判断未跟踪光路的影响前请核对 `trace_budget_reached`、`lines`、`coverage` 和评估结果的模型适用范围。
 
 ## 其他光学分析
 

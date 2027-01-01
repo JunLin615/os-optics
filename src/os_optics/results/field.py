@@ -327,7 +327,7 @@ class _PhaseSpaceTracer(_LineageTracer):
 
     def __init__(self, *args: Any, **kwargs: Any) -> None:
         super().__init__(*args, **kwargs)
-        #: path id -> its meetings ``(surface id, end event, index of the medium it arrives from, angle of incidence)``, and
+        #: path id -> its meetings (surface id, end event, index, angle, uses independent negative response), and
         #: its legs ``(medium, start and end)``; a branch starts with its parent's
         self._met: dict[str, tuple[list, list]] = {}
         #: per crossing row (as ``crossing_lineages``), the same up to the crossing
@@ -336,8 +336,10 @@ class _PhaseSpaceTracer(_LineageTracer):
     def _interact(self, pk, surf, h) -> str | None:  # type: ignore[no-untyped-def]
         event = READS_ELEMENT.get(surf.interaction.kind)
         if event is not None:
-            cos = min(1.0, abs(float(dot(pk.d[0], h.normal[0]))))
-            self._met.setdefault(pk.path_id, ([], []))[0].append((surf.surface_id, event, pk.n, float(incidence_deg(cos, pk.d[0], h.normal[0]))))
+            dn = float(dot(pk.d[0], h.normal[0]))
+            negative = surf.interaction.negative_response is not None and dn >= 0.0
+            angle = float(incidence_deg(min(1.0, abs(dn)), pk.d[0], h.normal[0]))
+            self._met.setdefault(pk.path_id, ([], []))[0].append((surf.surface_id, event, pk.n, angle, negative))
         return super()._interact(pk, surf, h)
 
     def _spawn(self, pk, surf, kind, power_W):  # type: ignore[no-untyped-def]
@@ -370,8 +372,8 @@ class _PhaseSpaceTracer(_LineageTracer):
             for sample, lineage, (meetings, legs) in zip(trace.rows[key].sample_index, self.crossing_lineages[key], uses, strict=True):
                 if sample not in wanted or _interactions(lineage) != axis:
                     continue
-                for surface_id, event, index, angle in meetings:
-                    met = scope.meets.setdefault((surface_id, key[1], key[2], event, index), [angle, angle, 0])
+                for surface_id, event, index, angle, negative in meetings:
+                    met = scope.meets.setdefault((surface_id, key[1], key[2], event, index, negative), [angle, angle, 0])
                     met[0], met[1], met[2] = min(met[0], angle), max(met[1], angle), met[2] + 1
                 for medium, ends in legs:
                     scope.segments.setdefault((key[1], key[2], medium), []).extend(ends)

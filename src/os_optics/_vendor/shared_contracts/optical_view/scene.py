@@ -85,7 +85,7 @@ from ..design_catalog.optical_catalog import (
 from ..optical_design.design_content import ApertureV1
 from ..optical_design.component import ModelId, OpticalRoleV1, require_unit_quaternion
 from ..common.meshes import MAX_MESH_TRIANGLES, MAX_MESH_VERTICES
-from ..optical_design.optical_model import MAX_FACET_GROUPS, MemberId
+from ..optical_design.optical_model import MAX_COMPOUND_CELLS, MAX_COMPOUND_MEMBERS, MAX_FACET_GROUPS, MemberId
 from ..optical_design.local_validation import ENGINE_PACKAGE_NAME, EnginePackageName, ValidatedProjectRefV1
 
 
@@ -249,6 +249,7 @@ class OpticSurfaceV1(OmitAbsentFields, StrictContractModel):
     the same model by the view builder.
     """
 
+    _omit_when_none: ClassVar[tuple[str, ...]] = ("reflective_side", "back_coating_kind")
     surface_id: OpticSurfaceId
     role: OpticSurfaceRoleV1
     vertex_z_mm: float | None = None
@@ -272,6 +273,8 @@ class OpticSurfaceV1(OmitAbsentFields, StrictContractModel):
     edge_radius_mm: float | None = Field(None, gt=0)
     edge_half_widths_mm: tuple[float, float] | None = None
     coating_kind: CoatingKind | None = None
+    reflective_side: Literal["FRONT", "BACK", "BOTH"] | None = None
+    back_coating_kind: CoatingKind | None = None
     obstruction_radius_mm: float | None = Field(None, gt=0)
     focal_length_mm: float | None = None
 
@@ -282,6 +285,10 @@ class OpticSurfaceV1(OmitAbsentFields, StrictContractModel):
 
     @model_validator(mode="after")
     def _check(self) -> OpticSurfaceV1:
+        if self.reflective_side is not None and (self.role != OpticSurfaceRoleV1.REFLECT or self.origin_mm is None):
+            raise ValueError("reflective_side describes a posed mirror")
+        if self.back_coating_kind is not None and self.reflective_side != "BOTH":
+            raise ValueError("back_coating_kind describes the back of a two-sided mirror")
         numbers = [v for v in (self.vertex_z_mm, self.radius_mm, self.conic, self.clear_radius_mm, self.obstruction_radius_mm,
                                self.focal_length_mm, self.linear_sag_coefficient, self.edge_radius_mm) if v is not None]
         for group in (self.origin_mm, self.normal, self.u_axis, self.aspheric_coefficients, self.odd_aspheric_coefficients, self.clear_half_widths_mm, self.aperture_center_mm,
@@ -451,13 +458,24 @@ class OpticGratingV1(StrictContractModel):
         return self
 
 
-class OpticFacetGroupV1(StrictContractModel):
+class OpticFacetGroupV1(OmitAbsentFields, StrictContractModel):
     """Facets of a ``FACET_SOLID`` body with their own surface: ``REFRACT`` (a coated refracting face, ``coating_kind`` its
     coating), ``REFLECT`` (a mirrored face) or ``ABSORB`` (a blackened face)."""
 
+    _omit_when_none: ClassVar[tuple[str, ...]] = ("reflective_side", "outside_coating_kind")
     triangles: tuple[int, ...] = Field(min_length=1, max_length=MAX_MESH_TRIANGLES)
     role: Literal["REFRACT", "REFLECT", "ABSORB"]
     coating_kind: CoatingKind | None = None
+    reflective_side: Literal["INSIDE", "OUTSIDE", "BOTH"] | None = None
+    outside_coating_kind: CoatingKind | None = None
+
+    @model_validator(mode="after")
+    def _check(self) -> OpticFacetGroupV1:
+        if self.reflective_side is not None and self.role != "REFLECT":
+            raise ValueError("reflective_side describes mirrored facets")
+        if self.outside_coating_kind is not None and self.reflective_side != "BOTH":
+            raise ValueError("outside_coating_kind describes the outside of a two-sided mirror")
+        return self
 
 
 class OpticFacetsV1(StrictContractModel):
@@ -849,7 +867,8 @@ class OpticalUnitGeometryV1(OmitAbsentFields, StrictContractModel):
     half_extents_mm: Vector3 | None = None
     vertices_mm: tuple[Vector3, ...] | None = Field(None, min_length=4, max_length=MAX_POLYHEDRON_VERTICES)
     ports: tuple[UnitPortV1, ...] | None = Field(None, min_length=1)
-    members: tuple[UnitMemberV1, ...] = Field(min_length=1, max_length=64)
+    # A declared array is expanded to one scene body per cell, each with its own member id and pose.
+    members: tuple[UnitMemberV1, ...] = Field(min_length=1, max_length=MAX_COMPOUND_CELLS)
     status: Literal[GeometryStatusV1.NOMINAL] = GeometryStatusV1.NOMINAL
     basis: Literal[GeometryBasisV1.PROJECT_DECLARED_MODEL, GeometryBasisV1.PUBLIC_CATALOG_DESIGN_GEOMETRY] = GeometryBasisV1.PROJECT_DECLARED_MODEL
     category: OpticalCategory | None = None
@@ -881,6 +900,8 @@ class OpticalUnitGeometryV1(OmitAbsentFields, StrictContractModel):
             if self.category is not None or self.form is not None:
                 raise ValueError("a declared unit has no catalog category or form")
         else:
+            if len(self.members) > MAX_COMPOUND_MEMBERS:
+                raise ValueError(f"a catalog OPTICAL_UNIT has at most {MAX_COMPOUND_MEMBERS} member bodies")
             if self.form not in POLARIZING_PRISM_FORMS or self.form not in FORMS_BY_CATEGORY.get(self.category, frozenset()):  # type: ignore[arg-type]
                 raise ValueError("a catalog OPTICAL_UNIT is a polarizing prism product: its category and one of its forms")
             if any(m.body.category is not self.category or m.body.form is not self.form for m in self.members):

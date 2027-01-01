@@ -6,6 +6,7 @@ import math
 from collections import Counter
 from dataclasses import replace
 from collections.abc import Mapping
+from decimal import Context, Decimal, localcontext
 from typing import Any
 
 import numpy as np
@@ -110,6 +111,8 @@ def _source_jones(jones: object, cfg: NumericalConfig, location: str) -> Array:
 #: Degrees per quarter turn and per half turn.
 QUARTER_TURN_DEG = 90.0
 HALF_TURN_DEG = 180.0
+# Enough digits for a binary64 angle's shortest decimal spelling and a half turn.
+_ANGLE_CONTEXT = Context(prec=20)
 
 
 def _turn(angle_deg: float) -> tuple[float, float]:
@@ -117,7 +120,16 @@ def _turn(angle_deg: float) -> tuple[float, float]:
     quarter = angle_deg / QUARTER_TURN_DEG
     if quarter == int(quarter):
         return ((1.0, 0.0), (0.0, 1.0), (-1.0, 0.0), (0.0, -1.0))[int(quarter) % 4]
+    # Opposite flats must share one line. Independent trigonometric evaluations
+    # of e.g. 17.3° and -162.7° can put a spurious sliver between two D shapes.
+    # Reduce the stated decimal angle first, then negate the same unit vector.
+    opposite = abs(angle_deg) > QUARTER_TURN_DEG
+    if opposite:
+        with localcontext(_ANGLE_CONTEXT):
+            angle_deg = float(Decimal(str(angle_deg)) - Decimal(math.copysign(HALF_TURN_DEG, angle_deg)))
     c, s = cos_sin(np.array([angle_deg * (math.pi / HALF_TURN_DEG)]))
+    if opposite:
+        return -float(c[0]), -float(s[0])
     return float(c[0]), float(s[0])
 
 
@@ -156,24 +168,21 @@ def _with_holes(ap: ApertureG, outline: ApertureG | None, margin: float, holes: 
     if not holes:
         return ap, outline
     lowered = tuple(_lower_aperture(hole) for hole in holes)
-    for i, hole in enumerate(lowered):
-        room = apertures.room(ap, hole.offset_u, hole.offset_v)
-        if room + cfg.aperture_edge_tol_mm < apertures.reach(hole):
-            raise EngineInputError(ErrorCode.DEGENERATE_SURFACE, f"hole {i} does not lie inside the clear aperture (it reaches "
-                                   f"{apertures.reach(hole):.6g} mm from its centre, {max(room, 0.0):.6g} mm of the aperture lie around it)",
-                                   location=loc,
-                                   reason="HOLE_OUTSIDE", hole_index=i, hole_reach_mm=apertures.reach(hole), room_mm=max(room, 0.0))
-        for j in range(i):
-            other = lowered[j]
-            du, dv = hole.offset_u - other.offset_u, hole.offset_v - other.offset_v
-            if math.sqrt(du * du + dv * dv) < apertures.reach(hole) + apertures.reach(other):
-                raise EngineInputError(ErrorCode.DEGENERATE_SURFACE, f"holes {j} and {i} are not apart (their enclosing circles "
-                                       "about their centres overlap)", location=loc,
-                                       reason="HOLES_OVERLAP", hole_indices=[j, i])
+    problem = apertures.hole_issue(ap, lowered, cfg.aperture_edge_tol_mm)
+    if problem is not None:
+        if problem.other is None:
+            hole = lowered[problem.index]
+            room = apertures.room(ap, hole.offset_u, hole.offset_v)
+            raise EngineInputError(ErrorCode.DEGENERATE_SURFACE, str(problem), location=loc,
+                                   reason="HOLE_OUTSIDE", hole_index=problem.index,
+                                   hole_reach_mm=apertures.reach(hole), room_mm=max(room, 0.0))
+        raise EngineInputError(ErrorCode.DEGENERATE_SURFACE, str(problem), location=loc,
+                               reason="HOLES_OVERLAP", hole_indices=[problem.index, problem.other])
     return replace(ap, holes=lowered), (None if outline is None else replace(outline, holes=lowered))
 
 
-def _phases(inter: co.RefractInteraction | co.MirrorInteraction | co.BeamSplitterInteraction, cfg: NumericalConfig) -> PhaseEvaluator | None:
+def _phases(inter: co.RefractInteraction | co.MirrorInteraction | co.MirrorResponse | co.BeamSplitterInteraction,
+            cfg: NumericalConfig) -> PhaseEvaluator | None:
     return PhaseEvaluator(inter.phases, cfg) if inter.phases is not None else None
 
 
@@ -213,9 +222,15 @@ def _lower_interaction(inter: co.Interaction, pose: Pose, cfg: NumericalConfig, 
                             trace_reflection=inter.trace_fresnel_reflection, phases=_phases(inter, cfg), scatter=_scatter(inter, cfg, location),
                             diffractive=lower_diffractive(inter.diffractive))
     if isinstance(inter, co.MirrorInteraction):
-        return InteractionG("mirror", coating=CoatingEvaluator(inter.coating, cfg) if inter.coating else None,
-                            reflective_side=inter.reflective_side, phase_s=inter.phase_s_rad, phase_p=inter.phase_p_rad,
-                            phases=_phases(inter, cfg), scatter=_scatter(inter, cfg, location))
+        mirror = InteractionG("mirror", coating=CoatingEvaluator(inter.coating, cfg) if inter.coating else None,
+                              reflective_side=inter.reflective_side, phase_s=inter.phase_s_rad, phase_p=inter.phase_p_rad,
+                              phases=_phases(inter, cfg), scatter=_scatter(inter, cfg, location))
+        other = inter.negative_response
+        if other is None:
+            return mirror
+        negative = replace(mirror, coating=CoatingEvaluator(other.coating, cfg) if other.coating else None,
+                           phases=_phases(other, cfg))
+        return replace(mirror, negative_response=negative)
     if isinstance(inter, co.ThinLensInteraction):
         return InteractionG("thin_lens", focal_length=inter.focal_length_mm, transmittance=inter.transmittance)
     if isinstance(inter, co.TabulatedThinLensInteraction):
@@ -509,7 +524,9 @@ def _profile_edge(s: SurfaceG, profile: co.ProfileEdge, cfg: NumericalConfig) ->
         raise EngineInputError(ErrorCode.DEGENERATE_SURFACE, "profile edge needs a matching centred mount containing it",
                                location=s.surface_id,
                                reason="PROFILE_MOUNT")
-    if edge.shape == "circle":
+    if s.aperture.shape not in ("circle", "rectangle"):
+        fits = apertures.contains_contour(edge, s.aperture, tol)
+    elif edge.shape == "circle":
         fits = apertures.rho_range(s.aperture)[1] <= edge.p1 + tol
     else:
         x0, x1, y0, y1 = apertures.bounds(s.aperture)

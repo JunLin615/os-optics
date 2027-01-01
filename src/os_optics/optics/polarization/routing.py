@@ -52,7 +52,7 @@ from __future__ import annotations
 
 import math
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Literal
 
 import numpy as np
@@ -65,8 +65,7 @@ from ...contracts.project import ProjectSnapshot
 from ...errors import EngineInputError
 from ...math.exact_trig import acos_deg
 from ...math.vectors import dot, normalize, parallel_transport_basis, transverse_basis
-from ...contracts.optics import MeshSurface
-from ...scene.lower import facet_patches, lower_scene
+from ...scene.lower import lower_scene
 from ...scene.model import SurfaceG
 from .. import apertures
 from ..materials.coatings import CoatingEvaluator
@@ -118,15 +117,8 @@ COATING_AOI_OUTSIDE_RANGE = "COATING_AOI_OUTSIDE_RANGE"
 ELEMENT_AOI_OUTSIDE_RANGE = "ELEMENT_AOI_OUTSIDE_RANGE"
 MODEL_WAVELENGTH_OUTSIDE_BAND = "MODEL_WAVELENGTH_OUTSIDE_BAND"
 MODEL_POLARIZATION_NOT_VALIDATED = "MODEL_POLARIZATION_NOT_VALIDATED"
-#: ``check(aoi_deg, refractive_index) -> out-of-range code | None`` of one surface (``local.validity.surface_aoi_checks``).
-AoiCheck = Callable[[float, float], "str | None"]
-
-
-def _scene_interactions(owner: str, surface) -> tuple[tuple[str, object], ...]:
-    """The scene id and contract interaction of each surface a declared surface lowers to (a facet surface: its patches)."""
-    if isinstance(surface, MeshSurface):
-        return facet_patches(owner, surface)
-    return ((f"{owner}/{surface.surface_id}", surface.interaction),)
+#: ``check(aoi_deg, refractive_index, wavelength_nm[, positive])`` of one surface (``local.validity.surface_aoi_checks``).
+AoiCheck = Callable[..., "str | None"]
 
 
 @dataclass(frozen=True)
@@ -274,9 +266,6 @@ class PolarizationRouter:
                     raise KeyError(f"interaction kind {surface.interaction.kind!r} at {surface.surface_id} is neither followed nor not followed")
                 self._surfaces.setdefault(surface.owner_id, []).append(surface)
         self._sources = {source.owner_id: source for source in scene.sources}
-        self._coatings = {sid: inter.coating for component in project.components for surface in component.surfaces
-                          for sid, inter in _scene_interactions(component.instance_id, surface)
-                          if getattr(inter, "coating", None) is not None}
 
     @classmethod
     def for_lowered(cls, lowered, config: NumericalConfig = DEFAULT_NUMERICAL_CONFIG) -> PolarizationRouter:
@@ -382,15 +371,15 @@ class PolarizationRouter:
         return None if best is None else (best[2], best[3])
 
     def _coefficients(self, surface: SurfaceG, wavelength_nm: float, cos_i: Array, walk: _Walk,
-                      refractive_index: float | None) -> CoatingPowers | None:
+                      refractive_index: float | None, *, negative: bool = False) -> CoatingPowers | None:
         """The coating's (rs, rp, ts, tp) at the nominal angle, held inside the angles its table covers (noted, as is an
         angle outside the surface's characterized range); ``None`` outside its wavelength range."""
 
-        model = self._coatings.get(surface.surface_id)
         evaluator: CoatingEvaluator = surface.interaction.coating  # type: ignore[assignment]
+        model = evaluator.model
         aoi = acos_deg(cos_i)
         nominal = float(aoi[0])
-        self._check_aoi(surface, nominal, refractive_index, walk, wavelength_nm)
+        self._check_aoi(surface, nominal, refractive_index, walk, wavelength_nm, negative=negative)
         if isinstance(model, ConstantCoating):
             if nominal > model.max_aoi_deg + _AOI_RANGE_TOLERANCE_DEG:
                 walk.notes.add(COATING_AOI_OUTSIDE_RANGE)
@@ -405,14 +394,15 @@ class PolarizationRouter:
         return cc.rs, cc.rp, cc.ts, cc.tp
 
     def _check_aoi(self, surface: SurfaceG, aoi_deg: float, refractive_index: float | None, walk: _Walk,
-                   wavelength_nm: float | None = None) -> None:
+                   wavelength_nm: float | None = None, *, negative: bool = False) -> None:
         """Note an angle outside the surface's characterized range (``aoi_checks``; the incident medium's absolute index at
         the vacuum wavelength for a range stated as an equivalent angle in the environment's air; no index known: that air)."""
 
         check = self._aoi_checks.get(surface.surface_id)
         if check is None:
             return
-        code = check(aoi_deg, 1.0, None) if refractive_index is None else check(aoi_deg, refractive_index, wavelength_nm)
+        args = (aoi_deg, 1.0, None) if refractive_index is None else (aoi_deg, refractive_index, wavelength_nm)
+        code = check(*args, False) if negative else check(*args)
         if code is not None:
             walk.notes.add(code)
 
@@ -435,8 +425,8 @@ class PolarizationRouter:
         return False if issue is not None else values
 
     def _peak(self, surface: SurfaceG, reflected: bool) -> float | None:
-        model = self._coatings.get(surface.surface_id)
-        return None if model is None else _coating_peak(model, reflected)
+        coating = surface.interaction.coating
+        return None if coating is None else _coating_peak(coating.model, reflected)
 
     def _interact(self, surface: SurfaceG, walk: _Walk, wavelength_nm: float, route: str) -> bool:
         """Apply one surface to both rows; ``False``: the element cannot be followed (module docstring)."""
@@ -491,6 +481,10 @@ class PolarizationRouter:
             return True
         if kind == "mirror":
             from_pos = float(dot(d[0], normal[0])) < 0.0
+            negative = not from_pos and inter.negative_response is not None
+            if negative:
+                inter = inter.from_side(False)
+                surface = replace(surface, interaction=inter)
             if not (inter.reflective_side == "both" or (inter.reflective_side == "positive") == from_pos):
                 walk.jones = np.zeros_like(walk.jones)  # the non-reflective side: blocked
                 walk.factor(None)
@@ -498,7 +492,7 @@ class PolarizationRouter:
             d_out, n_or, cos_i = reflect_dir(d, normal, cfg.zero_vector_tol)
             if inter.coating is not None:
                 medium = surface.medium_pos if from_pos else surface.medium_neg
-                cc = self._coefficients(surface, wavelength_nm, cos_i, walk, self._index(medium, wavelength_nm))
+                cc = self._coefficients(surface, wavelength_nm, cos_i, walk, self._index(medium, wavelength_nm), negative=negative)
                 if cc is None:
                     return False
                 rs, rp = np.sqrt(cc[0]), np.sqrt(cc[1])

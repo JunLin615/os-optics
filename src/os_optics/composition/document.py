@@ -101,6 +101,7 @@ def reference_problems(project: Any, code_prefix: str = "") -> list[CompositionP
 
 
 MATERIAL_KEYS = ("medium_front", "medium_back", "medium")
+COATING_KEYS = ("coating_id", "back_coating_id", "outside_coating_id")
 
 
 def _referenced(model: Any, kind: str) -> set[str]:
@@ -115,7 +116,7 @@ def _referenced(model: Any, kind: str) -> set[str]:
                     found.add(value)
                 elif kind == "material" and key == "media" and isinstance(value, list):
                     found.update(v for v in value if isinstance(v, str) and v != "AIR")
-                elif kind == "coating" and key == "coating_id" and isinstance(value, str):
+                elif kind == "coating" and key in COATING_KEYS and isinstance(value, str):
                     found.add(value)
                 else:
                     walk(value)

@@ -680,7 +680,7 @@ def _coefficients(s: SurfaceG, side: int, low: float, high: float, library: Mate
     receives the codes of the bounds that are not a stated or computed reflectance (``_saturation``); it changes no value."""
     inter = s.interaction
     kind = _kind(s)
-    air = _air_index(library, wavelength_nm) if inter.coating is not None else 1.0
+    air = _air_index(library, wavelength_nm) if inter.coating is not None or inter.negative_response is not None else 1.0
 
     def use_of(from_side: int):
         use = uses.get((s.surface_id, from_side)) if uses else None
@@ -693,9 +693,13 @@ def _coefficients(s: SurfaceG, side: int, low: float, high: float, library: Mate
         for from_side in _sides(side):
             if mirror and side == EITHER and inter.reflective_side != "both" and (inter.reflective_side == "positive") != (from_side == POSITIVE):
                 continue
+            coating = inter.from_side(from_side == POSITIVE).coating
+            if coating is None:  # an ideal side of a two-sided mirror
+                r_best = 1.0
+                continue
             n = _index(library, s.medium_pos if from_side == POSITIVE else s.medium_neg, wavelength_nm)
-            found = _dense_coating(inter.coating, n, low, high, use_of(from_side), wavelength_nm, why=why, air=air)
-            r, t = _coating(inter.coating, wavelength_nm, low * _DEGREES, high * _DEGREES, why) if found is None else found
+            found = _dense_coating(coating, n, low, high, use_of(from_side), wavelength_nm, why=why, air=air)
+            r, t = _coating(coating, wavelength_nm, low * _DEGREES, high * _DEGREES, why) if found is None else found
             r_best, t_best = max(r_best, math.sqrt(r)), max(t_best, math.sqrt(t))
         return r_best, t_best
 
@@ -706,7 +710,7 @@ def _coefficients(s: SurfaceG, side: int, low: float, high: float, library: Mate
         if s.geometry == "plane" and inter.reflective_side != "both" and side != EITHER:
             if (inter.reflective_side == "positive") != (side == POSITIVE):
                 return 0.0, 0.0  # (its back side stops the light)
-        if inter.coating is None:
+        if inter.coating is None and inter.negative_response is None:
             return 1.0, 0.0
         return thin(True)
     if kind == "beam_splitter":
