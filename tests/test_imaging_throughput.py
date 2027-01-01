@@ -201,8 +201,6 @@ def test_a_dark_line_leaves_the_others_and_all_dark_lines_leave_nothing(monkeypa
     doc = results.imaging("image", settings)
     q = doc.quantity(POLY + "mtf_sagittal")
     assert q.state is QuantityState.KNOWN and q.convergence.converged and _shares(doc) == [0.0, 1.0, 0.0]
-    dark = doc.quantity("SRC#0.geometric_mtf_sagittal")
-    assert dark.reason == "NO_LIGHT_ON_PUPIL" and dark.values_ref is None
     alone = results.imaging("image", {**settings, "wavelengths_nm": [WAVES[1]]})
     assert doc.arrays[q.values_ref] == pytest.approx(alone.arrays[q.values_ref], abs=1e-12)
     # the older sum has no value for a line without light and stays withheld

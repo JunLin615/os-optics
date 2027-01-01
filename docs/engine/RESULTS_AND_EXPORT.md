@@ -1866,13 +1866,6 @@ Automatic sampling expands a partly vignetted disc until the rim clears. If it c
 `OUT_OF_MODEL_SCOPE` / `PUPIL_UNDERSAMPLED` and the analysis withholds the spot and other metrics of that line. Increase `max_launch_radius_beam_radii` or
 `launch_grid`. Refining a grid alone can reproduce the same truncated pupil. See the [tilted stop example](../../tests/test_imaging_launch_disc.py).
 
-An aperture can leave the run's integrated Gaussian power bounded while the imaging grid still resolves which
-rays pass. Imaging, through-focus analysis and the direct geometric PSF keep each surviving ray's optical
-transmission. The grid integral describes uniform illumination of the launch disc and cannot establish the
-Gaussian beam's power or decide its power targets. A missing element response can leave the pupil weights
-unknown (`TRANSMITTED_POWER_UNKNOWN`). A pupil with established zero transmission has no normalized MTF
-(`NO_LIGHT_ON_PUPIL`). See the [filtered stop and missing filter tests](../../tests/test_imaging_capture.py).
-
 **On the observation plane.** `image_plane: OBSERVATION` places the spot, the point spread function, the MTF and the encircled energy
 on the observation plane itself, such as a tilted detector. The default `BEAM_NORMAL` uses the plane across the light's mean
 direction. The option works for whatever the run traces, including mirrors and beams from a finite distance. The quantity ids stay the
@@ -1950,7 +1943,7 @@ ids and the per-line quantities stay the same. `spectrum.normalization` names th
 
 A dark line has a DC of 0, no OTF and no influence on the other lines. A line is dark when its rays reach the
 plane without light, or when a surface on the image's route extinguishes all of them. A line that is
-missing for another reason still withholds the combined curves. The flux-weighted result uses these states.
+missing for another reason still withholds the combined curves. These states are specific to this mode:
 
 | Reason | State | Cause |
 | --- | --- | --- |
