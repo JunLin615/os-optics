@@ -369,7 +369,7 @@ class _Level:
         self.parts = [part[arrived] for part in rays.component_irradiance] or [self.intensity]
         if rays.problem is not None:  # (the source's polarization components cannot be added on this route)
             self.problems["wavefront"] = self.problems["diffraction"] = rays.problem
-        # A missing response can clear the packet fields. Neither that placeholder nor
+        # A missing response can clear the packet fields. Neither those cleared fields nor
         # a genuinely dark pupil defines weights for an MTF, even a geometric one.
         dark = not float(self.intensity.sum()) > 0.0
         if rays.unknown_transmission is not None and (dark or rays.unknown_transmission[0] == TRANSMITTED_POWER_UNKNOWN):

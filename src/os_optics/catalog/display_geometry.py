@@ -27,6 +27,9 @@ from .store import CatalogStore, display_store, read_bounded_file, sha256_hex
 ENV_DISPLAY_TRIAL_TOKEN = "OPENSCI_DISPLAY_TRIAL_TOKEN"
 _INDEX_FILE = "index.v2"
 _CHECK_FILE = "checked.v2"
+# The check marker: one kind byte and a 64-digit SHA-256, or the kind byte and a random no-store nonce.
+_MARKER_MAX_BYTES = 65
+_NO_STORE_NONCE_BYTES = 16
 _DIGEST = re.compile(r"[a-f0-9]{64}")
 _INDEX_LIMIT = remote.MAX_MANIFEST_BYTES
 _MAX_TRIAL_CAD_BYTES = 256 * 1024 * 1024
@@ -175,7 +178,7 @@ class DisplayAssets:
     def _marker(self) -> bytes | None:
         if self._store is not None:
             try:
-                return read_bounded_file(self._store.root / _CHECK_FILE, 65)
+                return read_bounded_file(self._store.root / _CHECK_FILE, _MARKER_MAX_BYTES)
             except (OSError, ValueError):
                 pass
         return None
@@ -219,7 +222,7 @@ class DisplayAssets:
                 self._use_local(cached, self.reason)
             else:
                 # A no-store offer lives only on this handle. Persist no response metadata.
-                self._offer = b"?" + os.urandom(16) if self._no_store else b"+" + self.index_sha256.encode("ascii")
+                self._offer = b"?" + os.urandom(_NO_STORE_NONCE_BYTES) if self._no_store else b"+" + self.index_sha256.encode("ascii")
                 self._store._write_atomic(self._store.root / _CHECK_FILE, self._offer)
 
     def _request(self, url: str, *, accept: str, limit: int, etag: str | None):

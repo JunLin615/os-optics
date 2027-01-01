@@ -47,7 +47,9 @@ def test_a_shifted_source_stays_on_axis_and_a_narrow_plane_is_named_as_not_reach
     shifted = example["at_field"](lens, 0.0)
     shifted["components"][0]["nominal_pose"]["position_mm"][0] = -20 * math.tan(math.radians(5))
     height, issues = example["image_height"](shifted)
-    assert abs(height - axis) < 0.01 and issues == []  # a parallel beam moved across still focuses at the axial point
+    # a parallel beam moved across still focuses at the axial point; off the axis its spread at the sensor is dominated by
+    # the lens's aberrations, which the check before a finite area names (#585) without withholding the chief-ray height
+    assert abs(height - axis) < 0.01 and set(issues) <= {"GAUSSIAN_ABERRATION_DOMINATED"}
     narrow = example["at_field"](lens, 5.0)
     narrow["observations"][0]["aperture"].update(half_width_mm=1.0, half_height_mm=1.0)
     height, issues = example["image_height"](narrow)

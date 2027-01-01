@@ -158,7 +158,7 @@ class FieldRays:
     # The launch-plane area one grid cell covers. Offsets count beam radii at the source plane, which differ between lines.
     launch_cell_mm2: float | None = None
     # Why the grid's transmission is unknown: (reason, detail). Unstated bulk loss leaves an upper envelope,
-    # while a missing element response can leave only placeholder fields.
+    # while a missing element response can leave only cleared fields.
     unknown_transmission: tuple[str, str] | None = None
     # The surfaces met by a line that never reaches the plane because the last of them extinguishes every pupil ray.
     extinguished_routes: tuple[tuple[str, ...], ...] = ()
