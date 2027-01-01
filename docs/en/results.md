@@ -26,6 +26,11 @@ After an interruption, use `project verify RUN` to check the saved files and
 | `optical_scene.json` | Structured optical scene |
 | `optical_scene.glb` | 3D scene in glTF binary format |
 
+For a declared `COMPOUND`, each array cell has its own pose and member ID in both scene files.
+A Project allows up to 64 member declarations per unit, up to 256 cells per array, and up to 512
+bodies per unit after expansion. To open a scene with more than 64 bodies in one unit, use a viewer
+with an Engine that supports expanded array scenes. Older readers can reject such scenes.
+
 ```bash
 os-optics results describe run
 os-optics results monitor run output
@@ -333,6 +338,55 @@ os-optics results metrics --name waist_distance_x_mm
 ```
 
 Exports include monitors, arrivals, rays, paths, segments, power budgets, superpositions, wavefronts, irradiance, and metric definitions. Use `export --help` for formats and selectors. Wavefront exports use traced optical-path differences; irradiance maps use the paraxial Gaussian superposition model.
+
+## Follow samples from an extended emitter
+
+Use `SampleHistory` to keep evidence from the same trace that produces the readings. This example selects
+a monitor named `image` in a Project with an extended emitter. It saves a separate JSON file without asking
+for a complete run.
+
+```python
+import json
+from pathlib import Path
+from os_optics.local import EvaluationSession, SampleHistory
+
+policy = SampleHistory(observation_ids=["image"], detail="crossings", representatives=4)
+ev = EvaluationSession(sample_history=policy).evaluate(Path("project.json"), outputs="readings")
+data = ev.sample_history
+if data is not None:
+    Path("samples.json").write_text(json.dumps(data, allow_nan=False), encoding="utf-8")
+```
+
+Recording is off by default. The policy adds no capabilities to the plan. `sample_history` returns
+`None` when disabled or when the evaluation has no completed extended-emitter trace. Keep this data
+read-only. Extensions can share the rows. A display preview cannot recover unrecorded histories.
+
+- `detail="summary"` groups crossings by plane, source, spectral line and interaction counts.
+  `surface_groups={"fold": ["M1/S1", "M2/S1"]}` also counts interactions with those exact scene surfaces.
+  Groups can overlap. Check `unmatched_surface_ids` and `unmatched_observation_ids` before interpreting zero hits.
+- `detail="crossings"` adds the origin, launch direction, crossing point and direction in design coordinates,
+  ordered physical events, branch and termination. Lengths use mm and powers use W. A counted crossing lies on
+  the active area and passes any acceptance cone. `accepted=null` means no cone was specified.
+- `detail="events"` also keeps intermediate states and paths that missed the selected monitors.
+  `max_crossings` and `max_paths` cap their respective detailed lists. `truncated` flags omitted detail.
+  `representatives` separately keeps up to that many counted examples from distinct groups. The counts and
+  powers in `summaries` still use every native crossing of the selected planes, independent of the display preview.
+
+Within a source and spectral line, `row_index` locates the monitor's original crossing row.
+`crossing_index` starts at zero and includes earlier crossings before a branch split. `previous_row_index`
+links to the preceding crossing of this plane. `is_last` means the trace recorded no later crossing of this
+plane along the packet or its descendants. These labels include crossings outside the active area.
+
+When at least two selected monitors exist, `crossings` and `events` also link each row to the immediately
+preceding crossing on any selected monitor. Look up `preceding_observation_id` and `preceding_row_index`
+within the same `source_id` and `spectral_index`. Both values are null on the first crossing. A split
+inherits the prefix up to the split point, independently of which branch finishes first. Unselected
+monitors are skipped. Check `counted` separately when searching for an accepted entrance crossing.
+
+Count `(source_id, sample_index)` pairs when several wavelengths share launches. Adding all crossings of
+a returning ray or summing multiple transparent monitors can exceed the emitted power. Read `sinks` for the sampled
+power account. Check `trace_budget_reached`, `lines`, `coverage` and the evaluation's model scope before
+drawing conclusions about paths the trace did not follow.
 
 ## Further optical analyses
 

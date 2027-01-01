@@ -147,9 +147,11 @@ class CoatingUse:
 CoatingUses = dict[float, dict[tuple[str, int], CoatingUse]]
 
 
-def declared_air_equivalent(s: SurfaceG):
-    """The declared air-equivalent validity of the surface's coating (``None``: no coating, no record, another reference)."""
-    inter = s.interaction
+def declared_air_equivalent(s: SurfaceG, side: int | None = None):
+    """The air-equivalent record seen from this side. With no side, find any record to decide whether to check."""
+    if side is None and s.interaction.negative_response is not None:
+        return declared_air_equivalent(s, POSITIVE) or declared_air_equivalent(s, NEGATIVE)
+    inter = s.interaction.from_side(side != NEGATIVE)
     if inter.kind not in ("refract", "mirror", "beam_splitter") or inter.coating is None:
         return None
     declared = inter.coating.declared_validity
@@ -234,9 +236,9 @@ class _Walk:
         self.high: dict[tuple[int, int], float] = {}
         self.dense: dict[int, list[tuple[int, float]]] = {}  # surface -> (side, index) of its coated dense sides
         for i, s in enumerate(scene.surfaces):
-            if declared_air_equivalent(s) is None:
-                continue
             for side, medium in ((POSITIVE, s.medium_pos), (NEGATIVE, s.medium_neg)):
+                if declared_air_equivalent(s, side) is None:
+                    continue
                 n = self.index(medium)
                 if n is not None and not is_air(n):
                     self.dense.setdefault(i, []).append((side, n))
@@ -378,7 +380,7 @@ class _Walk:
             bend = _atan(x, abs(focal)) if math.isfinite(x) else math.inf
             turned = None if state is None else _usable(apply_thin_lens(state, d, out[0], c, focal, self.cfg, normal=surface.normal))
             return _Branch(here, out[0], branch.n, turned, branch.k, x, branch.a + bend, surface.owner_id)
-        if kind in STRAIGHT or (kind == "mirror" and surface.interaction.coating is not None):
+        if kind in STRAIGHT or (kind == "mirror" and surface.interaction.from_side(side == POSITIVE).coating is not None):
             return _Branch(here, d, branch.n, state, branch.k, x, branch.a, surface.owner_id)
         return None  # (a mirror without a coating, an absorber, a grating: its next reflection, or the light ends)
 
@@ -422,9 +424,9 @@ def _snell_widening(n1: float, n2: float, aoi: float, width: float) -> tuple[flo
     return max(m_low, m_high, ratio), max(1.0, w_low, w_high)
 
 
-def _powers(hit: SurfaceHit, s: SurfaceG, n1: float, n2: float | None, cos_i: float) -> tuple[float, float]:
+def _powers(hit: SurfaceHit, s: SurfaceG, n1: float, n2: float | None, cos_i: float, side: int) -> tuple[float, float]:
     """(the smaller of the s and p power reflectances, of the transmittances) of the chief ray at the hit."""
-    coating = s.interaction.coating
+    coating = s.interaction.from_side(side == POSITIVE).coating
     if coating is not None:
         c = coating.coefficients(hit.wavelength_nm, np.array([float(hit.aoi_deg)]), location="left-out light")
         if c.issue is None:
@@ -464,7 +466,7 @@ def _envelope(hit: SurfaceHit, i: int, walk: _Walk, level: float, cfg: Numerical
 def left_out(hit: SurfaceHit, s: SurfaceG, side: int, n1: float, n2: float | None, level: float, every: bool) -> tuple[bool, bool]:
     """Whether the trace leaves out a followed hit's reflection at surface ``s``, met from ``side``, and its transmission
     (``every``: any branch counts). A grating's orders and a surface whose light all ends or is followed: neither."""
-    inter, kind = s.interaction, s.interaction.kind
+    inter, kind = s.interaction.from_side(side == POSITIVE), s.interaction.kind
     if inter.diffractive is not None or kind in ("observe", "absorber", "modulator", "diffraction_grating"):
         # (a diffractive surface's reflection and other orders are in the ledger, its followed order traced on; a modulator's
         # face leaves no unfollowed branch: its back stops light)
@@ -473,13 +475,13 @@ def left_out(hit: SurfaceHit, s: SurfaceG, side: int, n1: float, n2: float | Non
     if kind == "mirror":
         if s.geometry == "plane" and inter.reflective_side != "both" and (inter.reflective_side == "positive") != (side == POSITIVE):
             return False, False  # (its back side stops the light)
-        r, t = (1.0, 0.0) if inter.coating is None else _powers(hit, s, n1, n2, c)
+        r, t = (1.0, 0.0) if inter.coating is None else _powers(hit, s, n1, n2, c, side)
     elif kind == "neutral_density":
         r, t = (inter.attenuator.reflectance if inter.attenuator is not None else 1.0), 1.0
     elif kind == "refract" and n2 is not None and n1 > n2 and (n1 / n2) * math.sqrt((1.0 - c) * (1.0 + c)) >= 1.0:
         r, t = 1.0, 0.0  # (total internal reflection: the trace follows it)
     elif kind in ("refract", "beam_splitter"):
-        r, t = _powers(hit, s, n1, n2, c)
+        r, t = _powers(hit, s, n1, n2, c, side)
     else:
         r, t = 0.0, 1.0
     return r > 0.0 and (every or hit.power_W * r <= level), t > 0.0 and (every or hit.power_W * t <= level)
@@ -597,7 +599,7 @@ def coating_uses(scene: Scene, library: MaterialLibrary, cfg: NumericalConfig, h
         uses: dict[tuple[str, int], CoatingUse] = {}
         for (i, side), high in sorted(walk.high.items()):
             s = scene.surfaces[i]
-            declared = declared_air_equivalent(s)
+            declared = declared_air_equivalent(s, side)
             low = walk.low[(i, side)]
             n = next(n for dense_side, n in walk.dense[i] if dense_side == side)
             air, refused = judge(low, high, n, declared, wavelength)

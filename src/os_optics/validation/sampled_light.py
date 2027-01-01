@@ -25,6 +25,7 @@ from ..contracts.request import ProjectSnapshot
 from ..contracts.results import PI_SR, SampledCrossings, SampledLightAtPlane, SampledSourceLine
 from ..optics.materials.library import MaterialLibrary
 from ..optics.rays.emitter_samples import SEQUENCE_ID
+from ..optics.rays.sample_history import HistoryTracer, SampleHistory
 from ..optics.rays.sampled import SampledLine, SampledRows, SampledTrace, SampleTracer
 from ..optics.rays.records import SINK_SOURCE_NOT_DERIVED
 from ..optics.rays.tracer import (
@@ -47,7 +48,12 @@ def trace_sampled_light(scene: Scene, library: MaterialLibrary, cfg: NumericalCo
                         recorder: TraceObserver | None = None) -> SampledTrace:
     """Trace the emitters' samples and add what they booked to ``trace``: inputs, ledger, issues, kept paths and surface hits,
     and one trace-hash event per line and plane (their rows are not events)."""
-    tracer = SampleTracer(scene, library, cfg, recorder=recorder, quad_rule=quad_rule)
+    policy = getattr(recorder, "sample_history_request", None)
+    tracer: SampleTracer
+    if isinstance(policy, SampleHistory):
+        tracer = HistoryTracer(scene, library, cfg, history=policy, recorder=recorder, quad_rule=quad_rule)
+    else:
+        tracer = SampleTracer(scene, library, cfg, recorder=recorder, quad_rule=quad_rule)
     sampled = tracer.run_samples()
     trace.inputs.extend(tracer.out.inputs)
     trace.power_flows.extend(tracer.out.power_flows)

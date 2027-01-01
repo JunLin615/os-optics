@@ -157,9 +157,9 @@ class GhostSampleTracer(SampleTracer):
         return super()._spawn(pk, surf, kind, power_W)
 
     def _live_coating(self, pk: _Packet, surf: SurfaceG, coating: CoatingEvaluator,
-                      aoi_deg: np.ndarray) -> CoatingCoefficients | None:
+                      aoi_deg: np.ndarray, *, mirror_side: str | None = None) -> CoatingCoefficients | None:
         angle = float(aoi_deg[0])
-        result = super()._live_coating(pk, surf, coating, aoi_deg)
+        result = super()._live_coating(pk, surf, coating, aoi_deg, mirror_side=mirror_side)
         refusal = _declared_range(coating, pk.wavelength_nm, angle, pk.n)
         if refusal:
             self.samples.failures.add(refusal)

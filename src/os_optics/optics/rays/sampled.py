@@ -36,7 +36,9 @@ not followed (``optics/rays/scatter.py``: one scatter per traced beam).
 from __future__ import annotations
 
 import math
+from collections.abc import Callable
 from dataclasses import dataclass, field
+from typing import Any
 
 import numpy as np
 
@@ -142,22 +144,26 @@ class SampledLine:
 @dataclass
 class SampledScope:
     """What the model-scope check reads of every ray, kept rays or not. ``meets``: (surface id, source id, spectral index, end event, index of the
-    medium the light arrives from) -> [smallest angle of incidence, largest, rays] (``None`` angles: an event that states none). ``stops``: (surface
-    id, source id, spectral index, termination). ``exits``: (surface entered by, surface the medium ends on or ``None``, source id, spectral index,
+    medium the light arrives from, uses independent negative response) -> [smallest angle of incidence, largest, rays]
+    (``None`` angles: an event that states none). ``stops``: (surface
+    id, source id, spectral index, termination, uses independent negative response). ``held`` has the same key with the held data code in place of
+    termination. ``exits``: (surface entered by,
+    surface the medium ends on or ``None``, source id, spectral index,
     medium) -> rays. ``segments``: (source id, spectral index, medium) -> the straight segments as a flat list of ``x0, y0, z0, x1, y1, z1``.
 
     Where the rays went on to: ``places`` gives every plane whose active area they crossed (``("plane", observation id)``: its numbers rest on these
     rays, not on those that cross its extension) and surface (``("surface", surface id)``) they came to a
-    bit, and the sets are sums of these bits: ``met_behind`` by (surface id, source id, spectral index), ``exit_behind`` by the key of ``exits`` (from the start of the run),
+    bit, and the sets are sums of these bits: ``met_behind`` by (surface id, source id, spectral index, uses independent
+    negative response), ``exit_behind`` by the key of ``exits`` (from the start of the run),
     ``segment_behind`` by the key of ``segments``, one set per segment. Rays an analysis reads for itself (``results/own_rays.py``) have none."""
 
-    meets: dict[tuple[str, str, int, str, float], list] = field(default_factory=dict)
-    held: set[tuple[str, str, int, str]] = field(default_factory=set)
-    stops: set[tuple[str, str, int, str]] = field(default_factory=set)
+    meets: dict[tuple[str, str, int, str, float, bool], list] = field(default_factory=dict)
+    held: set[tuple[str, str, int, str, bool]] = field(default_factory=set)
+    stops: set[tuple[str, str, int, str, bool]] = field(default_factory=set)
     exits: dict[tuple[str | None, str | None, str, int, str], int] = field(default_factory=dict)
     segments: dict[tuple[str, int, str], list[float]] = field(default_factory=dict)
     places: dict[tuple[str, str], int] = field(default_factory=dict)
-    met_behind: dict[tuple[str, str, int], int] = field(default_factory=dict)
+    met_behind: dict[tuple[str, str, int, bool], int] = field(default_factory=dict)
     exit_behind: dict[tuple[str | None, str | None, str, int, str], int] = field(default_factory=dict)
     segment_behind: dict[tuple[str, int, str], list[int]] = field(default_factory=dict)
 
@@ -186,6 +192,8 @@ class SampledTrace:
     ray_steps: int = 0
     step_budget: int = 0
     budget_reached: bool = False
+    # Optional sample history. Like scope, it is separate from the result and its hashes.
+    history: dict[str, Any] | None = None
 
 
 def field_bases(directions: np.ndarray, e1: np.ndarray, e2: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
@@ -214,6 +222,9 @@ class SampleTracer(Tracer):
     #: an incoherent sampled ray carries no beam to convert: it passes a crystal that generates a second harmonic as a linear
     #: crystal (``SecondHarmonic.generate`` is for Gaussian beams)
     _converts_harmonics = False
+    # Only the history recorder listens here. The observer reads the row just appended, including its actual
+    # footprint and cone decisions, before the packet records this observation in its lineage.
+    _crossing_observer: Callable[[_Packet, SurfaceG, SampledRows, bool, bool | None], None] | None = None
 
     def __init__(self, scene: Scene, library: MaterialLibrary, cfg: NumericalConfig, *, recorder: TraceObserver | None = None,
                  quad_rule=None) -> None:
@@ -229,8 +240,9 @@ class SampleTracer(Tracer):
         self._sample_index = 0
         self._keep = False
         self._geometric_pupil = False
-        self._seen: dict[tuple[str, str | None], int] = {}
-        self._meeting: tuple[str, float] | None = None  # the surface being met and the index of the medium the light arrives from
+        self._seen: dict[tuple[str, str | None, str | None], int] = {}
+        # A child can finish during its parent's interaction, before the parent records its end event.
+        self._meeting: tuple[str, float, bool, str] | None = None  # surface, incident index, negative response, path id
         self._entered: dict[str, str | None] = {}  # path id -> the surface its current run through a medium began on
         # path id -> what the ray has done so far, as the entries of ``SampledScope``'s sets (container, key) its next place is added to
         self._done: dict[str, list[tuple[dict | list, object]]] = {}
@@ -349,14 +361,15 @@ class SampleTracer(Tracer):
     def _issue(self, issue: ValidationIssue) -> None:
         """One issue per code and place, with how many rays met it (a per-ray location names the source's rays together)."""
         location = None if issue.location is None or issue.location.startswith(_PATH_PREFIX) else issue.location
-        key = (issue.code.value, location)
+        side = issue.numerical_context.get("mirror_incidence_side")
+        key = (issue.code.value, location, side)
         seen = self._seen.get(key, 0)
         self._seen[key] = seen + 1
         if seen == 0:
             self.out.issues.append(issue.model_copy(update={"location": location}))
             return
         for i, kept in enumerate(self.out.issues):
-            if kept.code is issue.code and kept.location == location:
+            if kept.code is issue.code and kept.location == location and kept.numerical_context.get("mirror_incidence_side") == side:
                 context = {**kept.numerical_context, "sampled_ray_events": seen + 1}
                 self.out.issues[i] = kept.model_copy(update={"numerical_context": context})
                 return
@@ -378,7 +391,10 @@ class SampleTracer(Tracer):
         self._done.pop(pk.path_id, None)
         self._run_reached.pop(pk.path_id, None)
         if surface_id is not None:
-            self.sampled.scope.stops.add((surface_id, pk.src.source_id, pk.spectral_index, termination))
+            negative = self._meeting is not None and self._meeting[2]
+            self.sampled.scope.stops.add((surface_id, pk.src.source_id, pk.spectral_index, termination, negative))
+        if self._meeting is not None and self._meeting[3] == pk.path_id:
+            self._meeting = None
         surface = None if surface_id is None else self._surface_by_id.get(surface_id)
         if termination != GRATING_ORDERS:  # (a grating's handler booked all of it)
             self._flow(pk, TERMINATION_SINKS.get(termination, SINK_TERMINATED_OUT_OF_MODEL), pk.chief_power(), surface, termination)
@@ -417,21 +433,24 @@ class SampleTracer(Tracer):
         self._done.setdefault(pk.path_id, []).append((sets, key))
 
     def _interact(self, pk: _Packet, surf: SurfaceG, h: Hits) -> str | None:
-        self._meeting = (surf.surface_id, pk.n)
+        negative = surf.interaction.negative_response is not None and float(dot(pk.d[0], h.normal[0])) >= 0.0
+        self._meeting = (surf.surface_id, pk.n, negative, pk.path_id)
         if surf.interaction.kind != "observe":
             self._came_to(pk, SURFACE, surf.surface_id)
-            self._did(pk, self.sampled.scope.met_behind, (surf.surface_id, pk.src.source_id, pk.spectral_index))
+            self._did(pk, self.sampled.scope.met_behind, (surf.surface_id, pk.src.source_id, pk.spectral_index, negative))
         termination = super()._interact(pk, surf, h)
         for hold in pk.held:
-            self.sampled.scope.held.add((hold.surface_id, pk.src.source_id, pk.spectral_index, hold.code))
-        self._meeting = None
+            self.sampled.scope.held.add((hold.surface_id, pk.src.source_id, pk.spectral_index, hold.code,
+                                         hold.mirror_incidence_side == "negative"))
+        if termination is None:  # otherwise _finish needs the side that stopped this ray
+            self._meeting = None
         return termination
 
     def _end_event(self, pk: _Packet, event: str, aoi_deg: float | None = None) -> None:
         super()._end_event(pk, event, aoi_deg)
         if self._meeting is None:
             return
-        key = (self._meeting[0], pk.src.source_id, pk.spectral_index, event, self._meeting[1])
+        key = (self._meeting[0], pk.src.source_id, pk.spectral_index, event, self._meeting[1], self._meeting[2])
         met = self.sampled.scope.meets.get(key)
         if met is None:
             self.sampled.scope.meets[key] = [aoi_deg, aoi_deg, 1]
@@ -508,6 +527,8 @@ class SampleTracer(Tracer):
         rows.direction_n.append(float(dot(d, surf.normal)))
         rows.power_W.append(pk.chief_power() if pk.power_bound_W is None else None)
         rows.counted.append(on_area and accepted is not False)
+        if self._crossing_observer is not None:
+            self._crossing_observer(pk, surf, rows, on_area, accepted)
         if self._geometric_pupil:
             rows.path_ids.append(pk.path_id)
             rows.refractive_indices.append(pk.n)

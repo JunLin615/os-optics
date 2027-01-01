@@ -96,6 +96,9 @@
       role: "Role", radius_mm: "Radius R (mm)", conic: "Conic k", odd_aspheric_coefficients: "Aspheric A3, A5, ...", aspheric_coefficients: "Aspheric A4, A6, ...", linear_sag_coefficient: "Axicon slope (dz/dρ)", cylinder_axis: "Cylinder straight along", sag: "Freeform sag",
       vertex_z_mm: "Vertex z (mm, element frame)", clear_radius_mm: "Clear aperture radius (mm)", clear_half_widths_mm: "Clear aperture half widths (mm)",
       aperture_center_mm: "Aperture centre (mm)", coating_kind: "Coating", medium_before: "Medium before", medium_after: "Medium after",
+      reflective_side: "Reflective side", back_coating_kind: "Back coating", mirror_facets: "Mirrored facet groups",
+      side_FRONT: "Front (+normal)", side_BACK: "Back (−normal)", side_BOTH: "Both sides",
+      side_INSIDE: "Inside the solid", side_OUTSIDE: "Outside the solid", triangles: "triangles",
       solid_medium: "Solid medium", placement: "Placement", origin_mm: "Vertex (mm, element frame)", normal: "Axis",
       chord_tolerance_mm: "Drawn within (mm)", profile_domain_limit_mm: "Profile defined out to (mm)",
       REFRACT: "Refracting", REFLECT: "Reflecting", SPLIT: "Splitting", POLARIZATION_ELEMENT: "Jones plane",
@@ -198,6 +201,9 @@
       role: "作用", radius_mm: "曲率半径 R（mm）", conic: "圆锥系数 k", odd_aspheric_coefficients: "非球面系数 A3, A5, ...", aspheric_coefficients: "非球面系数 A4, A6, ...", linear_sag_coefficient: "锥面斜率（dz/dρ）", cylinder_axis: "柱面直线方向", sag: "自由曲面矢高",
       vertex_z_mm: "顶点 z（mm，元件坐标系）", clear_radius_mm: "通光孔径半径（mm）", clear_half_widths_mm: "通光孔径半宽（mm）",
       aperture_center_mm: "孔径中心（mm）", coating_kind: "膜层", medium_before: "前侧介质", medium_after: "后侧介质",
+      reflective_side: "反射侧", back_coating_kind: "背面膜层", mirror_facets: "反射面组",
+      side_FRONT: "正面（沿法向）", side_BACK: "背面（逆法向）", side_BOTH: "双面",
+      side_INSIDE: "固体内侧", side_OUTSIDE: "固体外侧", triangles: "个三角面",
       solid_medium: "实体介质", placement: "位置", origin_mm: "顶点（mm，元件坐标系）", normal: "轴向",
       chord_tolerance_mm: "绘制精度（mm）", profile_domain_limit_mm: "面形定义范围（mm）",
       REFRACT: "折射", REFLECT: "反射", SPLIT: "分束", POLARIZATION_ELEMENT: "琼斯平面",
@@ -240,6 +246,12 @@
     return String(v);
   }
   function pickedFactText(k, v) {
+    if (k === "mirror_facets" && Array.isArray(v)) {
+      return v.map(function (g) {
+        return (g.member_id ? g.member_id + " " : "") + "#" + g.group_index + " · " + t("side_" + g.reflective_side)
+          + " (" + g.triangle_count + " " + t("triangles") + ")";
+      }).join(" / ");
+    }
     if (k === "jaw_angles_deg" && Array.isArray(v) && v.every(Number.isFinite)) {
       return v.map(function (angle) { return angle.toFixed(4); }).join(", ");
     }
@@ -2178,6 +2190,7 @@
       var v = sf[k];
       if (v === undefined || v === null) return;
       var text = Array.isArray(v) ? v.map(function (x) { return typeof x === "number" ? fmt(x) : x; }).join(", ") : (k === "role" ? t(v) : valueText(v));
+      if (k === "reflective_side") text = t("side_" + v);
       var tr = el("tr");
       tr.append(el("td", "", t(k === "surface_id" ? "surface" : k)), el("td", "", text));
       table.appendChild(tr);

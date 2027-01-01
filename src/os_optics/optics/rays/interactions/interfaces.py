@@ -135,19 +135,21 @@ def side(pk: _Packet, surf: SurfaceG, h: Hits) -> tuple[bool, NDArray[np.bool_]]
     return from_pos, (dn < 0.0) == from_pos
 
 
-def hold_coating(accounting: TraceAccounting, pk: _Packet, surf: SurfaceG, values: CoatingCoefficients) -> None:
+def hold_coating(accounting: TraceAccounting, pk: _Packet, surf: SurfaceG, values: CoatingCoefficients,
+                 *, mirror_side: str | None) -> None:
     """The chief ray met ``surf``'s coating outside its data and goes on with the values held at the nearest stated point
     (``_live_coating``): the surface joins the packet's ``power_scope`` and ``held``, once, with a notice that names the
     path, the wavelength and angle asked for, the data's range and the point the values were read at."""
     point = values.held
-    if point is None or any(item.surface_id == surf.surface_id and item.code == ErrorCode.COATING_OUT_OF_RANGE.value for item in pk.held):
+    if point is None or any(item.surface_id == surf.surface_id and item.code == ErrorCode.COATING_OUT_OF_RANGE.value
+                            and item.mirror_incidence_side == mirror_side for item in pk.held):
         return
     parameters = []
     if point.wavelength_nm != point.asked_wavelength_nm:
         parameters.append(("wavelength_nm", "nm", point.asked_wavelength_nm, point.wavelength_nm, *point.valid_wavelength_nm))
     if point.aoi_deg != point.asked_aoi_deg:
         parameters.append(("aoi_deg", "deg", point.asked_aoi_deg, point.aoi_deg, *point.valid_aoi_deg))
-    pk.held = (*pk.held, HeldData(surf.surface_id, ErrorCode.COATING_OUT_OF_RANGE.value, tuple(parameters)))
+    pk.held = (*pk.held, HeldData(surf.surface_id, ErrorCode.COATING_OUT_OF_RANGE.value, tuple(parameters), mirror_side))
     if surf.surface_id not in pk.power_scope:
         pk.power_scope = (*pk.power_scope, surf.surface_id)
     asked = " and ".join(f"{value:.6g} {unit}" for _name, unit, value, *_rest in parameters)
@@ -159,6 +161,7 @@ def hold_coating(accounting: TraceAccounting, pk: _Packet, surf: SurfaceG, value
         location=f"surface:{surf.surface_id}", path_id=pk.path_id, wavelength_nm=point.asked_wavelength_nm,
         aoi_deg=point.asked_aoi_deg, valid_wavelength_nm=list(point.valid_wavelength_nm), valid_aoi_deg=list(point.valid_aoi_deg),
         held_wavelength_nm=point.wavelength_nm, held_aoi_deg=point.aoi_deg,
+        **({"mirror_incidence_side": mirror_side} if mirror_side else {}),
         suggested_action="Supply coating data covering the incident wavelength and angle."))
 
 
@@ -253,7 +256,8 @@ class Interfaces:
     keep_faint: bool
     crystal: CrystalInteractions
 
-    def live_coating(self, pk: _Packet, surf: SurfaceG, coating: CoatingEvaluator, aoi_deg: Array) -> CoatingCoefficients | None:
+    def live_coating(self, pk: _Packet, surf: SurfaceG, coating: CoatingEvaluator, aoi_deg: Array,
+                     *, mirror_side: str | None = None) -> CoatingCoefficients | None:
         """Coating coefficients of the rays this packet still follows.
 
         Only live rays are judged: a retired pupil ray's row holds whatever its last (possibly missed) intersection left, so
@@ -281,11 +285,15 @@ class Interfaces:
             if not self.hold_coating_data:
                 chief = coating.coefficients(pk.wavelength_nm, aoi[:1], location=location)
                 if chief.issue is not None:
-                    self.accounting.issue(chief.issue)
+                    issue = chief.issue
+                    if mirror_side is not None:
+                        context = {**issue.numerical_context, "mirror_incidence_side": mirror_side}
+                        issue = issue.model_copy(update={"numerical_context": context})
+                    self.accounting.issue(issue)
                 pk.alive[:] = False
                 return None
             values = coating.coefficients(pk.wavelength_nm, aoi, location=location)
-            hold_coating(self.accounting, pk, surf, values)
+            hold_coating(self.accounting, pk, surf, values, mirror_side=mirror_side)
             return values
         outside = pk.alive & ~ok
         if not bool(outside.any()):
@@ -507,7 +515,8 @@ class Interfaces:
         if term:
             return term
         if inter.coating is not None:
-            cc = self.accounting.live_coating(pk, surf, inter.coating, aoi_deg)
+            mirror_side = None if surf.interaction.negative_response is None else ("positive" if from_pos else "negative")
+            cc = self.accounting.live_coating(pk, surf, inter.coating, aoi_deg, mirror_side=mirror_side)
             if cc is None:
                 return COATING_RANGE
             rs, rp = np.sqrt(cc.rs), np.sqrt(cc.rp)
