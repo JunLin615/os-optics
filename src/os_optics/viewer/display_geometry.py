@@ -5,7 +5,6 @@ from __future__ import annotations
 import math
 import re
 from dataclasses import replace
-from functools import cached_property
 from hashlib import sha256
 from threading import Lock
 from typing import TYPE_CHECKING, Any, Protocol
@@ -213,6 +212,7 @@ class StaticDisplay:
         self.selections: dict[tuple[str, tuple[str, ...], str | None], tuple[_DisplayBodies, dict[str, Any]]] = {}
         self.glb: dict[tuple, tuple[ViewMesh, ...]] = {}
         self.styles: dict[str, list[DisplayGeometryStyleV1]] = {}
+        self._retained: tuple[StaticDisplay, ...] | None = None
         if not valid_binding:
             self.reason = "no independently verified mechanical binding"
         elif binding != (display.mechanical_version, display.mechanical_sha256):
@@ -278,13 +278,16 @@ class StaticDisplay:
             self.selections[key] = result
         return self.selections[key]
 
-    @cached_property
+    @property
     def _history(self) -> tuple[StaticDisplay, ...]:
-        # A retained index has its own styles, decoded meshes and assembly binding.
-        history = getattr(self.display, "local_history", None)
-        if self.display.usage not in ("customer_cache", "export") or history is None:
-            return ()
-        return tuple(StaticDisplay(source, self.binding) for source in history())
+        # A retained index has its own styles, decoded meshes and assembly binding (read once per resolver).
+        if self._retained is None:
+            history = getattr(self.display, "local_history", None)
+            if self.display.usage not in ("customer_cache", "export") or history is None:
+                self._retained = ()
+            else:
+                self._retained = tuple(StaticDisplay(source, self.binding) for source in history())
+        return self._retained
 
     def _bound_selection(
         self, sku: str, chain: tuple[str, ...], assembly_sha256: str | None,

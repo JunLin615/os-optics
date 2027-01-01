@@ -951,9 +951,8 @@ the beam's `value_basis` and `gaussian.value_basis`, and the export columns `mod
   that share, the level at which the trace itself reports `GAUSSIAN_TRUNCATION`), `UNAVAILABLE` (no Gaussian state, e.g.
   after `GAUSSIAN_SEVERE_TRUNCATION`) or `POWER_OUT_OF_MODEL_SCOPE` (the beam's power is out of model scope behind
   `validity.power_out_of_scope_at`: `power_W` null, no field), `tem00_field_applicable` and a statement of what the
-  numbers mean. For a bounded shortfall, `POWER_TAKEN_BEFORE_PLANE` lists the surfaces in
-  `power_taken_before_at` and withholds field construction. `truncated_upstream` lists the
-  cuts booked in the ledger (`power_W`), their share of the arriving power (`power_fraction`) and whether that share is above
+  numbers mean. Every cut is stated in numbers, whatever its size: `truncated_upstream` lists each aperture with the
+  power it removed (`power_W`), the share of the arriving power that is (`power_fraction`) and whether that share is above
   the warning share (`warned`), with the run issues there; `truncated_power_fraction` is their sum and
   `field_intensity_ripple` the sum of `2 sqrt(f) + f` over the shares `f`: the largest relative change of the on-axis
   intensity behind a centred round hard edge that cuts `f` of a Gaussian beam (1 % at `f = 2.5e-5`, an opening of 2.3 beam
@@ -978,15 +977,9 @@ with time dependence `exp(-i w t)`, `k = 2 pi n / lambda0`, x and y measured fro
 Gaussian axes in the plane perpendicular to the beam, |E|² in W/mm² integrating to `power_W`, the phase at the chief ray
 `phase_rad` (or 0) and the Gouy phase omitted. It holds for a TEM00 beam only. M² > 1 alone does not determine the modal
 content or the coherence of a beam, and intensity or power alone does not determine a complex field: OpenSci exports beam
-parameters, never a sampled field. The first cut integrates the incident Gaussian. Behind it q describes
-the reference envelope. [Further openings](PHYSICS_SCOPE.md#successive-openings) can leave a power interval.
-When a rim takes a bounded share, `total_power_W` carries the traced ceiling. Read `power_lower_bound_W`
-and `power_upper_bound_W` for the interval including other light. In particular, light that may pass
-beside a later lens can raise the upper bound without contributing to the traced value. When capture
-is unresolved, an exterior monitor can have a zero lower bound and a launch-power upper bound with
-`total_power_W` null. Ordinary power targets use the interval. Even after a single resolved cut, a
-Gaussian peak or irradiance map is unavailable. Start diffraction propagation before the first aperture.
-The export kind `handoff` writes one row per beam (CSV / JSON Lines) or the whole document
+parameters, never a sampled field. After `GAUSSIAN_TRUNCATION` the power is exact (the Gaussian power the aperture passes)
+while q, spot size and irradiance remain those of the untruncated Gaussian: start a diffraction-accurate propagation at a
+plane before the aperture. The export kind `handoff` writes one row per beam (CSV / JSON Lines) or the whole document
 (JSON: rows plus the plane, the element and the conventions in `summary`).
 
 Verification (`tests/test_transverse_handoff.py`): a field built from the exported q by the stated convention and
@@ -1873,13 +1866,6 @@ Automatic sampling expands a partly vignetted disc until the rim clears. If it c
 `OUT_OF_MODEL_SCOPE` / `PUPIL_UNDERSAMPLED` and the analysis withholds the spot and other metrics of that line. Increase `max_launch_radius_beam_radii` or
 `launch_grid`. Refining a grid alone can reproduce the same truncated pupil. See the [tilted stop example](../../tests/test_imaging_launch_disc.py).
 
-An aperture can leave the run's integrated Gaussian power bounded while the imaging grid still resolves which
-rays pass. Imaging, through-focus analysis and the direct geometric PSF keep each surviving ray's optical
-transmission. The grid integral describes uniform illumination of the launch disc and cannot establish the
-Gaussian beam's power or decide its power targets. A missing element response can leave the pupil weights
-unknown (`TRANSMITTED_POWER_UNKNOWN`). A pupil with established zero transmission has no normalized MTF
-(`NO_LIGHT_ON_PUPIL`). See the [filtered stop and missing filter tests](../../tests/test_imaging_capture.py).
-
 **On the observation plane.** `image_plane: OBSERVATION` places the spot, the point spread function, the MTF and the encircled energy
 on the observation plane itself, such as a tilted detector. The default `BEAM_NORMAL` uses the plane across the light's mean
 direction. The option works for whatever the run traces, including mirrors and beams from a finite distance. The quantity ids stay the
@@ -1957,7 +1943,7 @@ ids and the per-line quantities stay the same. `spectrum.normalization` names th
 
 A dark line has a DC of 0, no OTF and no influence on the other lines. A line is dark when its rays reach the
 plane without light, or when a surface on the image's route extinguishes all of them. A line that is
-missing for another reason still withholds the combined curves. The flux-weighted result uses these states.
+missing for another reason still withholds the combined curves. These states are specific to this mode:
 
 | Reason | State | Cause |
 | --- | --- | --- |

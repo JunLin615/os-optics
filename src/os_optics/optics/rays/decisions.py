@@ -1555,11 +1555,8 @@ def counts_on_active_area(gstate: GState, surf: SurfaceG, h: Hits, cos_a: float,
     # beyond aperture_quad_extent_sigmas beam radii (projected onto the plane) the Gaussian power is negligible
     reach = cfg.aperture_quad_extent_sigmas * max(gstate.radius("x"), gstate.radius("y")) / max(cos_a, cfg.zero_vector_tol)
     if aperture_miss_distance(ap, u0, v0) > reach:
-        return False, gstate.capture_bounds(0.0)[0] if gstate.truncated else 0.0
+        return False, 0.0
     frac = transmission_fraction(gstate, ap, (u0, v0), surf.u_axis, surf.v_axis, cos_a, cfg, quad_rule)
-    if gstate.truncated:
-        # A tail estimate cannot establish capture after a rim. Keep its upper bound.
-        return False, gstate.capture_bounds(frac)[0]
     return frac >= cfg.capture_min_power_fraction, frac
 
 
@@ -1609,9 +1606,7 @@ class ObservationReading:
     crossing, whether the Gaussian tail is (``tail_accepted``), the share of the beam an absorbing plane stops beside its
     active area (``outside``, quantized to ``power_ledger_fraction_resolution``), and the power it detects
     (``detected_W``, ``None``: not an absorbing plane that counts; ``detected_min_W``: the least of it behind a central
-    obstruction where part of the annulus may fall beside the area). After a mild cut,
-    capture_shortfall bounds the additional missing share and outside_upper bounds
-    what can continue beside the area."""
+    obstruction where part of the annulus may fall beside the area)."""
 
     counted: bool
     area_fraction: float | None
@@ -1620,8 +1615,6 @@ class ObservationReading:
     outside: float
     detected_W: float | None
     detected_min_W: float | None
-    capture_shortfall: float
-    outside_upper: float
 
 
 def observation_reading(beam: BeamView, surf: SurfaceG, h: Hits, cos_i: float, aoi_deg: float, annulus: AnnulusOnArea | None,
@@ -1651,20 +1644,16 @@ def observation_reading(beam: BeamView, surf: SurfaceG, h: Hits, cos_i: float, a
     # the detector's acceptance cone (chief-ray AOI): a beam outside it reaches the plane but is not detected
     accepted = None if inter.acceptance_half_angle_deg is None else aoi_deg <= inter.acceptance_half_angle_deg
     tail_accepted = None
-    if not counted and inter.acceptance_half_angle_deg is not None and area_fraction and not beam.gstate.truncated:
+    if not counted and inter.acceptance_half_angle_deg is not None and area_fraction:
         tail_accepted = tail_within_acceptance(beam.gstate, surf, h, aoi_deg, inter.acceptance_half_angle_deg, cfg)
-    outside = outside_upper = shortfall = 0.0
+    outside = 0.0
     if inter.absorbing and counted and inter.active_aperture is not None and not beam.chief_obstructed:
         # only the beam's power on the active area is detected; the rest is stopped beside it (not followed)
         frac = (transmission_fraction(beam.gstate, inter.active_aperture, (float(h.u[0]), float(h.v[0])), surf.u_axis,
                                       surf.v_axis, cos_i, cfg, quad_rule) if beam.gstate.valid else area_share)
-        if frac is not None and beam.gstate.valid and beam.gstate.truncated and apertures.bounded(inter.active_aperture):
-            high, shortfall, outside_upper = beam.gstate.capture_bounds(frac)
-            outside = 1.0 - high
-        elif frac is not None:
+        if frac is not None:
             quantum = cfg.power_ledger_fraction_resolution
-            outside = outside_upper = round((1.0 - min(max(frac, 0.0), 1.0)) / quantum) * quantum
+            outside = round((1.0 - min(max(frac, 0.0), 1.0)) / quantum) * quantum
     detected_W = (incident_W * (1.0 - outside) if accepted is not False else 0.0) if inter.absorbing and counted else None
     detected_min_W = detected_W * (1.0 - beside) if detected_W is not None and beside > 0.0 else None
-    return ObservationReading(counted, area_fraction, accepted, tail_accepted, outside, detected_W, detected_min_W,
-                              shortfall, outside_upper)
+    return ObservationReading(counted, area_fraction, accepted, tail_accepted, outside, detected_W, detected_min_W)

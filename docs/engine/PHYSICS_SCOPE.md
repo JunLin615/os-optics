@@ -397,19 +397,7 @@ Ray `r(t) = o + t d̂`, `|d̂| = 1`, `t > t_min`.
   `surface_ids` for the other surfaces and `pupil_rays_escaping` for departing samples that leave the scene.
   A detector that cannot count the annulus whole reports `pupil_rays_on_area` and `pupil_rays_live`
   as geometric counts. They do not determine the annular power fraction.
-* An aberration-dominated beam at a finite opening (P4.2b) has no established encircled
-  power. The trace checks the **incident** pupil before the edge removes samples.
-  The RMS discrepancy diagnoses failure of the Gaussian profile. Neither that discrepancy
-  nor the fraction of rays inside the opening bounds the power of the diffracted spot.
-  When the edge is in reach, the ledger books the incident power once to
-  `TERMINATED_OUT_OF_MODEL`. The detected power or the power carried behind the stop
-  is unknown, bounded above by what arrived. Independent known contributions still
-  add to the plane's subtotal. A power target is decided only if the interval allows it.
-  As for unresolved diffraction below, a distant edge is treated as clear of the beam.
-  The reach here is `aperture_quad_extent_sigmas` times the quadrature sum of the
-  farthest live pupil offset on the surface and the larger paraxial radius projected
-  by the chief incidence cosine. This footprint approximation does not model diffraction by the opening.
-* Geometric pupil-sample basis. A beam already without a valid Gaussian state (`GAUSSIAN_SEVERE_TRUNCATION` upstream,
+* Geometric pupil-sample basis. A beam without a valid Gaussian state (`GAUSSIAN_SEVERE_TRUNCATION` upstream,
   `GAUSSIAN_SURFACE_TOO_STRONG`, or another reason) whose chief ray passes a clear aperture that cuts some of
   its pupil rays: the pupil samples carry equal shares of the line's power (equal-power rings and azimuths,
   `pupil_offsets`) and keep them along their rays, so the aperture passes `f = n_pass / n_live` of the power that
@@ -1128,77 +1116,6 @@ about as fast as a round beam. Circular aperture, centred round beam closed
 form: `T = 1 − exp(−2a²/w²)`; rectangle with the beam's axes: `erf` products
 (both used as tests).
 
-#### Successive openings
-
-The first resolved cut transmits `P T`. For a mild cut the trace retains q for the
-uncut reference beam. Neither a power reduction nor q predicts the peak of the
-remaining field. Even a cut below `gaussian_clip_warn_fraction` matters here.
-The warning setting controls the first-cut warning, independently of the
-quadrature's `cross_runtime_abs_tol` for resolving a cut.
-
-For a later opening the trace bounds the incident field's power on the opening
-and on its complement. Normalize the reference field `g` to unit power, and use
-the same scale for the clipped field `u`. Let `e²` bound `‖g − u‖²`, initially zero.
-In the paraxial model free propagation and ideal focusing preserve this norm.
-Uniform losses and branch coefficients scale both fields together. For a hard
-opening with projection `A`, let `T = ‖Ag‖²`. Orthogonality gives
-
-```
-‖g − Au‖² = ‖(1 − A)g‖² + ‖A(g − u)‖² ≤ 1 − T + e².
-```
-
-Thus each path carries a running sum of reference losses as its squared error
-bound. Before adding this opening's loss, the triangle inequality bounds
-the new normalized power interval from the incident interval `[L, H]`.
-
-```
-H′ = min(H, (√T + e)²)
-L′ = max(max(0, √T − e)², L − (√(1 − T) + e)²)
-```
-
-The ledger carries the ceiling and books only its reduction. Any increase
-in interval width travels as a possible shortfall in watts
-(`POWER_TAKEN_BEFORE_PLANE`). Earlier shortfalls remain on each branch in
-watts even after attenuation, so the stored lower end may be more conservative.
-A tighter or offset opening can lower the ceiling. Even a later opening
-that passes the whole reference beam can widen the interval because the
-clipped field may extend beyond the opening. An absorbing area uses
-the same calculation and bounds the light passing beside it separately.
-Transparent monitors still read crossing power.
-
-When the beam meets a finite body from outside, let `B` be the reference
-fraction beyond the support, including the mount in the support. Restriction
-to that exterior gives `‖A_ext u‖ ≤ √B + e`. For incident ceiling `P` in watts,
-at most `P min(H, (√B + e)²) / H` can pass beside the body. Even `B = 0`
-allows light there after an earlier cut. For an uncertain tilted curved
-shadow the entire complement of the opening is eligible. Inside the body
-the edge stops that light. A plain lossless stop passes the opening and
-the exterior on the same path, so one projection covers their union.
-
-Otherwise the exterior misses the surface response, including a splitter's
-branch weights or a filter's attenuation. Its possible crossings and
-exposures enter the bounds separately, with no assumed Gaussian profile.
-The through and exterior ceilings can overlap. Only the through ceiling
-continues as traced power and its reduction is booked once. The exterior
-bound adds no watts to the ledger and starts no pupil rays.
-
-For a parallel monitor beyond all launches and physical surfaces in a
-passive, uniform, non-scattering exterior, each watt can cross at most once.
-Even internal reflections then leave ordinary crossing power bounded by the
-launch. This argument gives no bound on a sum of field amplitudes. A return
-path across the monitor can also leave ordinary power without an upper bound.
-The aberration check runs before clipping. Where it rules out fractional
-capture, the trace can still report a passive interval without a value.
-Severe first cuts retain the geometric pupil-sample rules.
-
-These are bounds within the embedded Gaussian and first-order propagation
-model. They do not simulate edge diffraction or cover surface aberrations,
-unmodelled spatial variation of coatings or unknown input modes. For a
-diffraction calculation start before the first rim. See the
-[successive opening tests](../../tests/test_repeated_gaussian_edges.py).
-
-#### Light beside an element
-
 The light beside a support, or beside a surface the beam coincides with, is the part of the
 beam outside the edge. Its share is integrated directly
 (`optics/gaussian/tail.py`): with the beam centre inside the edge, in the beam's whitened
@@ -1237,9 +1154,8 @@ launches none.
       (`GAUSSIAN_SURFACE_TOO_STRONG`, `GAUSSIAN_LARGE_AOI`). This is necessary
       but not sufficient: a beam well inside it can still be focused into an
       aberration-dominated spot (a fast singlet turned the wrong way round).
-   b. at every arrival on an observation plane and before computing power through
-      a finite opening, against the Engine's own pupil rays
-      (`optics/gaussian/spread.py::gaussian_ray_spread`). In an
+   b. at every arrival on an observation plane, against the Engine's own pupil
+      rays (`validation/observations.py::gaussian_ray_spread`). In an
       aberration-free first-order (ABCD) system a Gaussian beam is exactly the
       two-ray (complex-ray) decomposition `w² = x_A² + x_B²` per axis (`x_A`:
       the ray launched at the 1/e² radius along the wavefront curvature,
@@ -1260,9 +1176,8 @@ launches none.
       arrival's Gaussian state is withheld: `GAUSSIAN_ABERRATION_DOMINATED`,
       `OUT_OF_MODEL_SCOPE`, with the ratio, the plane and both RMS values; its
       Gaussian metrics (radius, waist, divergence, capture margin, active-area
-      fraction, interference) become `OUT_OF_MODEL_SCOPE`. Integrated power
-      remains available when it does not depend on a finite capture fraction.
-      Meaning of the limit: it lies above √2, the largest value an
+      fraction, interference) become `OUT_OF_MODEL_SCOPE`, its power is still
+      reported. Meaning of the limit: it lies above √2, the largest value an
       aberration-free beam can reach whatever pupil rays were lost on the way,
       so a flagged arrival is aberrated; with the full sample its rays spread
       at least twice as wide as any aberration-free beam with that Gaussian
@@ -1271,10 +1186,7 @@ launches none.
       Below the limit the Gaussian numbers carry the aberration unflagged (the
       real second-moment radius is up to about `√(1 + r²)` times the Gaussian
       one, `r` the ratio); they are paraxial values, not diffraction-limited
-      guarantees, and `pupil_rms_radius_mm` gives the rays' own spot. In particular,
-      a small detector near focus can lose appreciable power to aberrated wings
-      below the limit. The reported interval accounts for light left out of
-      the trace within the model. It does not cover paraxial model error.
+      guarantees, and `pupil_rms_radius_mm` gives the rays' own spot.
       Waist-derived metrics read at a plane far from the waist are validated
       through the waist-plane check.
 3. Truncation: power loss at an aperture `> gaussian_clip_warn_fraction` →

@@ -1576,8 +1576,6 @@ class GaussianBeamState(BasisCarrier, OmitAbsentFields, StrictModel):
     (positive after the waist). ``valid=False`` means the model left its applicability domain (``reason`` gives the code);
     its numeric fields are then ``None``, and ``validity`` states the accuracy check that failed where a limit of the
     first-order model was exceeded.
-    With valid=True, reason GAUSSIAN_TRUNCATION marks a resolved cut. The parameters describe
-    the reference envelope and cannot establish the intensity of the remaining field.
     """
 
     absent_omitted: ClassVar[tuple[str, ...]] = ("value_basis", "validity")

@@ -184,8 +184,7 @@ class ArrivalResult(BasisCarrier, OmitAbsentFields, StrictModel):
         "outside it is not detected: on an absorbing plane detected_power_W is 0 (the plane stops it on its active area, the power "
         "ledger's OUTSIDE_ACCEPTANCE), and a transparent plane receives no power from it.")
     acceptance_margin_deg: float | None = None
-    active_area_power_fraction: float | None = Field(None, description="Gaussian power fraction inside the active area. "
-                                                    "Unavailable after a resolved upstream cut.")
+    active_area_power_fraction: float | None = Field(None, description="Gaussian power fraction inside the active area.")
     capture_margin_mm: float | None = Field(
         None, description="Distance from the 1/e^2 beam edge (along the radial direction) to the active-area edge; negative = clipped."
     )
@@ -198,12 +197,12 @@ class ArrivalResult(BasisCarrier, OmitAbsentFields, StrictModel):
         None, description="On an absorbing plane: the power it detects from this beam (the power ledger's DETECTED): the beam's power on "
         "the active area (beam.power_W x active_area_power_fraction), or the whole beam without an active area; 0 for a beam outside "
         "the acceptance cone. None on a transparent plane, where beam.power_W is the power crossing it. beam.power_W is always the "
-        "incident beam's power. A bounded shortfall at this area makes detected_power_W an upper value.")
+        "incident beam's power.")
     detected_power_min_W: float | None = Field(
         None, description="A lower bound of detected_power_W when that value is not exact: an annular beam (behind a central "
         "obstruction) counted whole on an active area that may miss up to capture_min_power_fraction of it. The detected power lies "
         "between this and detected_power_W; a power target whose limit falls in between is UNKNOWN (INCOMPLETE_ENVELOPE). None: "
-        "no annular correction. See power_taken_before_upper_W for other bounded shortfalls.")
+        "detected_power_W is exact.")
     parent_path_id: str | None = None
     lineage: tuple[str, ...] = Field((), description="'<surface_id>:<event>' interactions from the source up to this plane.")
     direction_uvn: Vector3 | None = Field(None, description="Chief-ray direction in the plane frame (components along u, v, n).")
@@ -267,12 +266,12 @@ class ArrivalResult(BasisCarrier, OmitAbsentFields, StrictModel):
         "whose cells may straddle the edges (convergence evidence of the sampled value, not a proven bound). A power target is "
         "decided only where its limit lies outside the received power plus or minus it.")
     power_taken_before_at: tuple[str, ...] = Field(
-        (), description="Surfaces or absorbing areas (observation/<id>) that divert a bounded share before readout "
-        "(POWER_TAKEN_BEFORE_PLANE). Subtract power_taken_before_upper_W from the received power for the lower "
+        (), description="Surfaces or absorbing planes (observation/<id>) that divert a bounded share before this crossing "
+        "(POWER_TAKEN_BEFORE_PLANE). Subtract power_taken_before_upper_W from beam.power_W for the lower "
         "endpoint and power_taken_before_lower_W for the upper endpoint. Omitted when empty.")
     power_taken_before_upper_W: float | None = Field(
         None, ge=0.0, description="The most power the surfaces of power_taken_before_at take from the beam before this plane "
-        "together, including the possible shortfall from successive Gaussian aperture cuts. A share taken on an "
+        "together: the larger of the parallel-ray and the paraxial energy-flow bounds of each share; a share taken on an "
         "earlier leg counts with its bound in W there (later elements pass at most what arrives). Omitted with "
         "power_taken_before_at.")
     power_taken_before_lower_W: float | None = Field(

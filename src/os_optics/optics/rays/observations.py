@@ -51,7 +51,6 @@ from .records import (
     OBSERVATION_PREFIX,
     SINK_BULK_ABSORPTION,
     SINK_OUTSIDE_ACTIVE_AREA,
-    TRUNCATED_NOT_FOLLOWED,
     ArrivalRecord,
     TakenShares,
     TraceOutput,
@@ -169,8 +168,7 @@ class Observations:
             whole = obstruction.annulus_on_area(self.cfg, self.quad_rule, pk, surf, hit, cos_i)[0]
             stops = whole is not False and not (whole is None and self.passes_area(pk, surf))
         else:
-            stops = (counts_on_active_area(pk.gstate, surf, hit, cos_i, self.cfg, self.quad_rule)[0]
-                     or self.clipping.aberrated_cut(pk, hit, surf.interaction.active_aperture, cos_i) is not None)
+            stops = counts_on_active_area(pk.gstate, surf, hit, cos_i, self.cfg, self.quad_rule)[0]
         restore(pk, held)
         return bool(stops)
 
@@ -356,10 +354,7 @@ class Observations:
             annulus = None
         area_share, sampling = None, pk.sampling
         area = inter.active_aperture
-        spread = self.clipping.aberrated_cut(pk, h, area, cos_i) if inter.absorbing else None
-        if spread is not None:
-            self.clipping.withhold_capture(pk, surf, spread)
-        elif (inter.absorbing and area is not None and apertures.bounded(area) and not pk.chief_obstructed and not pk.gstate.valid
+        if (inter.absorbing and area is not None and apertures.bounded(area) and not pk.chief_obstructed and not pk.gstate.valid
                 and not self.bounding and bool(aperture_inside(area, h.u[:1], h.v[:1], self.cfg.aperture_edge_tol_mm)[0])):
             # no valid Gaussian state and the chief ray on the active area: the area takes the share of the equal-power pupil
             # samples on it, where they represent the beam; else the power it detects is not computed (a probe counts its
@@ -372,8 +367,6 @@ class Observations:
         reading = observation_reading(straight.view(self.accounting, pk), surf, h, cos_i, aoi, annulus, self.cfg, self.quad_rule,
                                       None if inter.active_aperture is None else lambda: self.straight.open_leg(pk, h), area_share=area_share)
         counted, outside, accepted = reading.counted, reading.outside, reading.accepted
-        if reading.capture_shortfall and accepted is not False and not self.bounding and pk.power_bound_W is None:
-            self.clipping.record_shortfall(pk, surf, pk.chief_power(), 1.0 - outside, reading.capture_shortfall)
         crossing = pk.crossings.get(oid, 0)
         pk.crossings[oid] = crossing + 1
         alive_pupil = np.zeros_like(pk.alive)
@@ -424,13 +417,9 @@ class Observations:
         self.out.trace_events.append({"path": pk.path_id, "observe": inter.observation_id, "power": pk.chief_power()})
         pk.lineage.append(f"{surf.surface_id}:observe")
         self.paths.end_event(pk, "observed", aoi)
-        if spread is not None and (self.bounding or not counted):
-            # Neither the detected share nor the light continuing beside the area is resolved, even on a chief-ray miss.
-            pk.alive[:] = False
-            return TRUNCATED_NOT_FOLLOWED
         if inter.absorbing and counted:
             # (light beside the active area goes on; an annulus is counted whole, with a bound of what lies beside)
-            beside = reading.outside_upper if annulus is None else annulus.beside
+            beside = outside if annulus is None else annulus.beside
             if self.bounding and annulus is None and not pk.gstate.valid and area is not None and rays.size:
                 # (a probe without a valid Gaussian state counts whole on the area: up to all of it passes where a pupil ray does)
                 beside = 0.0 if bool(np.all(aperture_inside(area, h.u[rays], h.v[rays], self.cfg.aperture_edge_tol_mm))) else 1.0

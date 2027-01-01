@@ -31,7 +31,7 @@ from ..optics.polarization.partial import source_components
 from ..optics.rays.hits import HeldData
 from ..optics.rays.path_ids import root_path_id
 from ..optics.rays.propagation.grin import gradient_rays
-from ..optics.rays.records import ANNULUS_NOT_FOLLOWED, TRUNCATED_NOT_FOLLOWED, ZERO_POWER
+from ..optics.rays.records import ZERO_POWER
 from ..optics.rays.sampled import SampledScope
 from ..optics.rays.tracer import Tracer, _Packet
 from ..optics.surfaces import Hits
@@ -157,8 +157,7 @@ class FieldRays:
     out_of_range_coatings: tuple[str, ...] = ()
     # The launch-plane area one grid cell covers. Offsets count beam radii at the source plane, which differ between lines.
     launch_cell_mm2: float | None = None
-    # Why the grid's transmission is unknown: (reason, detail). Unstated bulk loss leaves an upper envelope,
-    # while a missing element response can leave only placeholder fields.
+    # Why ``irradiance`` is only an upper bound on the transmission: (reason, detail); None when every loss is established.
     unknown_transmission: tuple[str, str] | None = None
     # The surfaces met by a line that never reaches the plane because the last of them extinguishes every pupil ray.
     extinguished_routes: tuple[tuple[str, ...], ...] = ()
@@ -346,28 +345,10 @@ class _ImagingRecorder(_RayPathRecorder):
                 self.extinguished.add(path.path_id)
 
 
-class _PupilTracer(Tracer):
-    """Trace the launch grid's fields independently of the integrated beam capture."""
+class _ImagingTracer(Tracer):
+    """Keep the regular trace intact and record marginal coating failures for spectral analysis, and the rays' use of the elements."""
 
     _follows_beside = False
-
-    def __init__(self, scene: Scene, library: MaterialLibrary, cfg: NumericalConfig, *, recorder: _RayPathRecorder) -> None:
-        super().__init__(scene, library, cfg, include_pupil=True, recorder=recorder)
-        self.unavailable_response: dict[str, str] = {}
-
-    def _power_not_computed(self, pk: _Packet, surf: SurfaceG | None, detail: str) -> None:
-        if surf is not None and detail in (TRUNCATED_NOT_FOLLOWED, ANNULUS_NOT_FOLLOWED):
-            # The opening still retires the rays it cuts. Only the beam total is out of scope.
-            # Keep the surviving fields for subsequent interactions and the grid's own integral.
-            if surf.surface_id not in pk.power_scope:
-                pk.power_scope = (*pk.power_scope, surf.surface_id)
-            return
-        self.unavailable_response[pk.path_id] = detail if surf is None else f"{detail} at {surf.surface_id}"
-        super()._power_not_computed(pk, surf, detail)
-
-
-class _ImagingTracer(_PupilTracer):
-    """Record marginal coating failures for spectral analysis, and the rays' use of the elements."""
 
     def _interact(self, pk: _Packet, surf: SurfaceG, h: Hits) -> str | None:
         if isinstance(self.recorder, _ImagingRecorder):
@@ -383,16 +364,27 @@ class _ImagingTracer(_PupilTracer):
         return response
 
 
-class _DirectImagingTracer(_PupilTracer):
+class _DirectImagingTracer(Tracer):
     """Retain evidence of marginal samples for which the coating response is undefined."""
+
+    _follows_beside = False
 
     def __init__(self, scene: Scene, library: MaterialLibrary, cfg: NumericalConfig, *,
                  recorder: _RayPathRecorder, geometry_only: bool) -> None:
-        super().__init__(scene, library, cfg, recorder=recorder)
+        super().__init__(scene, library, cfg, include_pupil=True, recorder=recorder)
         self.geometry_only = geometry_only
+        self.unavailable_response: dict[str, str] = {}
 
     def _extinction(self, pk: _Packet, medium: str | None = None, wavelength_nm: float | None = None) -> float:
         return 0.0 if self.geometry_only else super()._extinction(pk, medium, wavelength_nm)
+
+    def _not_computed(self, pk: _Packet, surf: SurfaceG, where: str, **ctx) -> None:
+        # A Gaussian envelope or its diffraction estimate cannot clear the actual geometric ray fields.
+        return None
+
+    def _power_not_computed(self, pk: _Packet, surf: SurfaceG | None, detail: str) -> None:
+        self.unavailable_response[pk.path_id] = detail if surf is None else f"{detail} at {surf.surface_id}"
+        super()._power_not_computed(pk, surf, detail)
 
     def _live_coating(self, pk: _Packet, surf: SurfaceG, coating: CoatingEvaluator, aoi_deg: Array,
                       *, mirror_side: str | None = None) -> CoatingCoefficients | None:
@@ -477,7 +469,7 @@ def trace_scene_fields(scene: Scene, library: MaterialLibrary, cfg: NumericalCon
     whole, scene = scene, replace(scene, sources=sources, emitters=[])
     recorder = _RayPathRecorder(keep_fields=True) if direct_only else _ImagingRecorder(OBSERVATION_PREFIX + observation_id)
     tracer = (_DirectImagingTracer(scene, library, cfg, recorder=recorder, geometry_only=geometry_only) if direct_only else
-              _ImagingTracer(scene, library, cfg, recorder=recorder))
+              _ImagingTracer(scene, library, cfg, include_pupil=True, recorder=recorder))
     traced = tracer.run()
     held = {(a.path_id, a.crossing_index): a.held for a in traced.arrivals if a.observation_id == observation_id and a.held}
     if evidence is not None:
@@ -512,11 +504,8 @@ def trace_scene_fields(scene: Scene, library: MaterialLibrary, cfg: NumericalCon
         ids = {c: root_path_id(source_id, spectral_index, c) + branch for c in (0, 1)}
         if key in preferred and preferred[key] not in ids.values():
             continue
-        # A chief-ray estimate outside its scope cannot establish a route's integrated power.
-        paths = [member[0] for member in members.values()]
-        power = (None if any(p.final_power_W is None or p.power_out_of_scope_at for p in paths)
-                 else math.fsum(p.final_power_W for p in paths))
-        if key in out and (out[key].path_power_W or 0.0) >= (power or 0.0):
+        power = math.fsum(m[0].final_power_W or 0.0 for m in members.values())
+        if key in out and (out[key].path_power_W or 0.0) >= power:
             continue
         src = by_source[source_id]
         components = source_components(src)  # ((the source, 1.0),) or its two polarization components with their shares

@@ -221,8 +221,10 @@ def test_a_beam_is_judged_by_its_own_cut_not_by_another_beams_warning_at_the_sam
     assert [i["code"] for i in narrow_validity["issues"]] == ["GAUSSIAN_TRUNCATION"]
 
 
-def test_a_return_through_the_same_stop_carries_the_first_cut_and_bounds_the_second():
-    """A mirror at 200 mm returns the beam through the 2.5 mm stop at 100 mm."""
+def test_each_pass_through_a_stop_states_its_own_cut_share():
+    """The beam passes a 2.5 mm stop at 100 mm, a mirror at 200 mm returns it through the stop: two cuts on one path at one
+    surface. Each row's share is that pass's own -- exp(-2 a^2 / w^2) with the beam radius at the stop after 100 mm and after
+    300 mm (closed forms) -- so the second is taken against the power arriving the second time, not the first."""
 
     coating = next(c for c in catalog_document()["coatings"] if c["kind"] == "DIELECTRIC_HIGH_REFLECTOR")
     mirror = {"model_id": "m", "model": sequence([surface(1, "0", clear="12", traced="REFLECTED", coating_id=coating["coating_id"])], [], edge="12.7")}
@@ -234,12 +236,12 @@ def test_a_return_through_the_same_stop_carries_the_first_cut_and_bounds_the_sec
     results = _results(doc)
     (returned,) = [beam for beam in results.handoff("back")["beams"] if beam["crossing_index"] == 1]
     rows = returned["validity"]["truncated_upstream"]
-    (first,) = rows
-    assert first["surface_id"] == "STOP/stop" and first["warned"] is False
-    assert first["power_W"] == pytest.approx(1e-3 * _cut_share(2.5), rel=1e-6)
-    assert "STOP/stop" in returned["validity"]["power_taken_before_at"]
-    assert returned["validity"]["beam_parameters"] == "POWER_TAKEN_BEFORE_PLANE"
-    assert returned["validity"]["tem00_field_applicable"] is False
+    rayleigh = math.pi * 1.0**2 / (532.0 * NM)
+    shares = [math.exp(-2 * 2.5**2 / (1 + (z / rayleigh) ** 2)) for z in (100.0, 300.0)]
+    assert [row["surface_id"] for row in rows] == ["STOP/stop", "STOP/stop"] and len({row["path_id"] for row in rows}) == 1
+    assert [row["power_fraction"] for row in rows] == pytest.approx(shares, rel=1e-6, abs=2e-12)
+    assert returned["validity"]["truncated_power_fraction"] == pytest.approx(sum(shares), rel=1e-6, abs=4e-12)
+    assert all(row["warned"] is False for row in rows) and returned["validity"]["beam_parameters"] == "TEM00"
     # the first crossing of the plane, before the stop, has no cut upstream
     (outgoing,) = [beam for beam in results.handoff("back")["beams"] if beam["crossing_index"] == 0]
     assert outgoing["validity"]["truncated_upstream"] == [] and outgoing["validity"]["truncated_power_fraction"] == 0.0

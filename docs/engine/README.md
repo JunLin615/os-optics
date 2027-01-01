@@ -438,9 +438,6 @@ the 1/e² radius), so they show the lenses' real aberrations; the Gaussian beam 
 `simulation_result.json` and the footprints. Where the rays spread more than twice as wide as the Gaussian beam allows
 (an aberration-dominated focus), the Engine reports that beam's Gaussian numbers as `OUT_OF_MODEL_SCOPE`
 (`GAUSSIAN_ABERRATION_DOMINATED`) and `pupil_rms_radius_mm` gives the rays' own spot.
-Where a finite detector or stop cuts that beam, the captured power is unknown and only a
-decisive bound can settle a power target. Below the spread limit, [finite-area power and
-its target assessment remain paraxial](https://github.com/JunLin615/os-optics/blob/main/docs/engine/KNOWN_LIMITATIONS.md).
 
 **Four answers, four fields** (section "Read the result"): `run.summary()`, the `run_project` and `evaluate_project` replies and the `project run` JSON list `execution`, `requirements` and the diagnostic summary in that order.
 

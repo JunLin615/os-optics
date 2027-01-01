@@ -77,45 +77,10 @@ class GState:
     passed: tuple[Limit, ...] = ()
     failed_alignment: GaussianAlignment | None = None
     failed_alignment_at: str | None = None
+    # A valid q may still describe a clipped beam. Its magnitude and spectrum need not be Gaussian.
+    truncated: bool = False
     # Evidence for the reason travels with the beam, including forks and later power refusals.
     reason_facts: tuple[tuple[str, float | str | None], ...] = ()
-    # In units of the power this path would have without rims. Scalar attenuation and splitting
-    # scale that reference and the clipped field together. A fork inherits the same bounds.
-    aperture_transmission: float = 1.0
-    aperture_shortfall: float = 0.0
-    aperture_error_squared: float = 0.0
-
-    @property
-    def truncated(self) -> bool:
-        """The reference q may still be useful, but its profile no longer gives the intensity."""
-        return self.aperture_error_squared > 0.0
-
-    def capture_bounds(self, fraction: float) -> tuple[float, float, float]:
-        """Passage ceiling, additional shortfall and rejection ceiling relative to the incident ceiling.
-
-        For unit reference field g and actual field u, let ||u-g|| <= e. Restriction to
-        either side of a rim is a contraction, so the passed and rejected amplitudes are
-        at most sqrt(T)+e and sqrt(1-T)+e. The passed amplitude is at least sqrt(T)-e.
-        Earlier shortfalls travel in the packet's taken_path, so only charge any increase.
-        """
-        error = math.sqrt(self.aperture_error_squared)
-        amplitude = math.sqrt(fraction)
-        passed = amplitude + error
-        rejected = math.sqrt(1.0 - fraction) + error
-        ceiling = self.aperture_transmission
-        high = min(ceiling, passed * passed)
-        least = max(0.0, amplitude - error)
-        low = max(least * least, ceiling - self.aperture_shortfall - rejected * rejected)
-        extra = max(0.0, high - low - self.aperture_shortfall)
-        return high / ceiling, extra / ceiling, min(1.0, rejected * rejected / ceiling)
-
-    def after_aperture(self, fraction: float, upper: float, shortfall: float = 0.0) -> GState:
-        """For aperture projection A, ||g-Au||² = ||(1-A)g||² + ||A(g-u)||².
-        First-order propagation preserves this norm between cuts.
-        """
-        return replace(self, aperture_transmission=self.aperture_transmission * upper,
-                       aperture_shortfall=self.aperture_shortfall + self.aperture_transmission * shortfall,
-                       aperture_error_squared=self.aperture_error_squared + (1.0 - fraction))
 
     # --- derived quantities (mm, rad) ------------------------------------------------------------
     def _lam_mm(self) -> float:
@@ -238,7 +203,7 @@ class GState:
         return GaussianBeamState(
             valid=True,
             status=self.status,
-            reason=ErrorCode.GAUSSIAN_TRUNCATION.value if self.truncated else None,
+            reason=None,
             value_basis=basis,
             e1=tuple(float(v) for v in self.bx),  # type: ignore[arg-type]
             e2=tuple(float(v) for v in self.by),  # type: ignore[arg-type]

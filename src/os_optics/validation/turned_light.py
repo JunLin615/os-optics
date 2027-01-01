@@ -181,34 +181,6 @@ class TurnedLight:
         self._spans: dict[tuple[int, int], tuple[float, float]] = {}
         self._hidden_behind: dict[tuple[int, int, int], bool] = {}
 
-    def exit_planes(self) -> set[str]:
-        """Parallel monitors beyond a train of coaxial apertures in a non-scattering exterior.
-
-        All launches and all possible turns must lie strictly on one side. Even
-        an unbounded transverse footprint then crosses at most once. Keep the
-        usual return analysis for folds, tilted faces and nonuniform media.
-        """
-        from .stopped_light import scattering_possible
-
-        scene = self.scene
-        if (not self.physical or scene.gradients or scene.nonlinear or scene.emitters
-                or scattering_possible(scene, self.library, {s.medium for s in scene.sources})):
-            return set()
-        exits: set[str] = set()
-        axes = [self.faces[k].axis for k in self.physical] + [source.direction for source in scene.sources]
-        for i in self.planes:
-            plane = self.faces[i]
-            # An unbounded transverse plane at each rim also has to lie on that side.
-            sides = {_side_from(plane, *self._span(k, i)) for k in self.physical}
-            for source in scene.sources:
-                depth = _dot(source.position, plane.axis)
-                sides.add(_side_from(plane, depth, depth))
-            if len(sides) != 1 or EITHER in sides:
-                continue
-            if all(abs(_dot(axis, plane.axis)) >= 1.0 for axis in axes):
-                exits.add(scene.surfaces[i].interaction.observation_id or "")
-        return exits
-
     def crossings(self, share: TurnedShare, floor: float, counted: frozenset[str] = frozenset()) -> dict[str, Crossing]:
         """Per observation plane (id) the share may reach: what it may bring there, as a multiple of the share. ``floor``: the
         fraction of the share at or below which a piece is left out. ``counted``: the planes (ids) whose crossing by light that
@@ -311,8 +283,7 @@ class TurnedLight:
         curved = share.medium in self.scene.gradients  # (light does not travel straight there)
         beam = _Light(_point(tuple(start[k] + ahead * d[k] for k in range(3)), share.radius_mm, d),
                       _cone(d, _HALF_PI if curved else share.reach_rad, EITHER), None if curved else sc.index(share.medium))
-        # Light beyond a finite body or an active area misses the interaction.
-        straight_on = share.bypass or self.scene.surfaces[first].interaction.kind == "observe"
+        straight_on = self.scene.surfaces[first].interaction.kind == "observe"  # (it passes beside that plane's active area)
         lit = None if straight_on else self._lit(beam, first)
         graph = _Graph()
         if lit is None and not straight_on:  # (only the opaque mount ring around its aperture, or nothing of it)
@@ -332,14 +303,7 @@ class TurnedLight:
         else:
             along = _dot(d, face.axis)
             patch = replace(face, centre=start, radius=share.radius_mm / abs(along) if along != 0.0 else math.inf, rectangle=None)
-            side = POSITIVE if along > 0.0 else NEGATIVE
-            if share.bypass:
-                # The exterior starts on the aperture plane. No spherical cap
-                # hides other surfaces from a ray that missed the cap.
-                patch = replace(patch, plane=True, low=0.0, high=0.0)
-                if not face.plane or abs(along) < 1.0:
-                    side = EITHER
-            passed = replace(beam, patch=patch, cone=replace(beam.cone, side=side))
+            passed = replace(beam, patch=patch, cone=replace(beam.cone, side=POSITIVE if along > 0.0 else NEGATIVE))
             waiting.append((-1.0, order, 0, (first, passed.cone.side, "passed"), passed, 1.0, frozenset()))
             order += 1
         return self._spread(sc, graph, waiting, floor, straight_on, counted, order)

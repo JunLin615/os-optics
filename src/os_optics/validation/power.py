@@ -152,7 +152,7 @@ _CAUSE_TEXT = {
     SINK_UNTRACED_REFLECTION: "{w} W of surface reflections the trace does not follow may reach it (UNTRACED_REFLECTION)",
     SINK_UNTRACED_TRANSMISSION: "{w} W that a reflector's coating transmits, not followed, may reach it (UNTRACED_TRANSMISSION)",
     SINK_CLIPPED: "at most {w} W of a beam booked CLIPPED may reach it through the opening or past the opaque edge",
-    SINK_APERTURE_TRUNCATION: "at most {w} W may reach it beside an element (beyond its support)",
+    SINK_APERTURE_TRUNCATION: "{w} W of a beam passes beside an element (beyond its support) and may reach it",
     ACTIVE_AREA_TAIL: ("at most {w} W of a beam crossing the plane beside its active area falls on the area (the beam is not "
                        "counted as an arrival: its chief ray is outside the area and less than capture_min_power_fraction of "
                        "it lies on the area where the chief ray crosses)"),
@@ -223,7 +223,6 @@ class LineFate:
     level_W: float = 0.0
     # Samples whose additional emission has no upper end, even on an absorbing plane.
     unbounded_sources: tuple[str, ...] = ()
-    single_pass: bool = False  # exterior monitor for unresolved aperture light
 
     @property
     def faint_accounted(self) -> bool:

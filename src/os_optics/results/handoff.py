@@ -9,8 +9,8 @@ component, transformed into the same (u, v, n) frame. It exports no sampled fiel
 says how a client builds one when the beam is a TEM00 Gaussian.
 
 Each beam carries a ``validity`` block: whether a TEM00 field may be constructed from it, what an upstream aperture
-truncation means for its numbers (the first cut integrates the Gaussian, later openings can leave only bounds, and
-a diffraction-accurate field downstream needs an external propagation from a plane before the
+truncation means for its numbers (the transmitted power is exact; q, spot size and irradiance remain those of the
+untruncated Gaussian, so a diffraction-accurate field downstream needs an external propagation from a plane before the
 aperture), how much each aperture cut (``truncated_upstream[].power_fraction``, their sum ``truncated_power_fraction``) with
 the intensity ripple a hard edge cutting that share makes (``field_intensity_ripple``), and whether its chief-ray phase and optical path length are defined: behind an ideal or tabulated thin lens, a Faraday rotator
 or a diffraction grating they are not (the lens states a focal length, not the optical path through it), so ``phase_rad`` and
@@ -321,8 +321,8 @@ def _validity(arrival: ArrivalResult, truncations: list[dict[str, Any]], issues:
     g = arrival.beam.gaussian
     valid = g is not None and g.valid
     m2_one = valid and g.m2_x == 1.0 and g.m2_y == 1.0  # type: ignore[union-attr]
-    # Handoff uses the run's warning share. Even a smaller resolved cut changes the intensity profile.
-    truncated = any(t["warned"] for t in truncations)
+    # (the trace's own judgement: a cut above the run's warning share, or the beam's Gaussian state says so)
+    truncated = any(t["warned"] for t in truncations) or (g is not None and g.reason == ErrorCode.GAUSSIAN_TRUNCATION.value)
     fractions = [t.get("power_fraction") for t in truncations]
     cut = None if any(f is None for f in fractions) else math.fsum(fractions)  # type: ignore[arg-type]
     ripple = None if cut is None else math.fsum(edge_ripple(f) for f in fractions)  # type: ignore[arg-type]
