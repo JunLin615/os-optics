@@ -154,7 +154,7 @@ The description of a two-beam pair's `phase_difference_rad` now names the gratin
   otherwise the surface has no exposure upper bound. Weak turns at non-lens faces are followed at any share (the 1 % threshold
   is gone), wedges and tilted rows of glasses whose returns the solid analysis cannot certify withhold their crossing counts
   and bounds, and all closed walks inside a solid are counted. Some ratings that were decided become `INDETERMINATE`;
-  see Known issues for #601.
+  a proven overload of a singlet with a flat face, or beside a stop or beam dump, stays `FAIL` (#609, closes #601).
 - **Light left beside the traced beams** (#455, #457, #476). A probe of an untraced branch keeps the optical history of its
   parent, light a turned share may send into a harmonic-generating crystal stops the reach and power searches there, and
   sampled light left behind is charged only to the planes its ray cones may reach.
@@ -299,7 +299,9 @@ The description of a two-beam pair's `phase_difference_rad` now names the gratin
   `export-prescription` names its `optical_sku` (#599).
 - Declared surface inputs are normalized and thin-sample validity reaches the plane, detector and targets (#468); declared
   optics compile in their supplied model frame with missing hulls extended (#484); large facet patches stay whole (#474).
-- Tests pass with pytest 9.2 and NumPy 2.6 (#602).
+- Tests pass with pytest 9.2 and NumPy 2.6 (#602). The share of a beam stopped before a plane is computed in bounded
+  batches, so a small bench no longer needs about 4 GB (#608, closes #598). Identical one-sample LCOS fields give the
+  per-pixel power bit for bit on every platform (#610, closes #590).
 
 ### Changed
 
@@ -315,15 +317,11 @@ The description of a two-beam pair's `phase_difference_rad` now names the gratin
 
 ### Known issues
 
-- A lens far above its power rating reads `UNKNOWN` (`CONDITIONS_NOT_VERIFIED`) instead of `FAIL` when the lens-return
-  enclosure does not take it (a plano-convex singlet, a beam dump or stop beside it) (#601). Nothing is reported as met.
 - Clipped Gaussian beams are treated as in 0.19.0 (#583, #584, #587): a beam clipped by several similar rims in turn
   reuses the Gaussian share at each rim, and a power target on a small detector or pinhole at an aberration-dominated focus
   is decided from the paraxial Gaussian, so such a power limit or window rating can read as met where wave optics says it
   is exceeded. Fixes merged to `main` (#585, #591, #595, #600) withheld coherent sums, peaks, exposure bounds and ghost
   bounds for ordinary designs and were reverted before this release (#607).
-- A small bench can need about 4 GB of memory in the taken-before check (#598); on Windows one modulator test sees two ulps
-  in a delivered power (#590).
 
 ### Development
 
