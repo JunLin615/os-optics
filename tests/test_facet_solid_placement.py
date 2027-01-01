@@ -274,7 +274,9 @@ def _ray_through(surface, at, direction, *, back: float = 40.0):
     d = np.array(direction, float) / np.linalg.norm(direction)
     laser = B.laser("S", wavelength_nm=WL, power_W=1e-3, waist_radius_mm=0.3, position=tuple(np.array(at, float) - back * d), direction=tuple(d))
     plane = B.observation_plane("o", position=tuple(float(x) for x in np.array(at, float) + back * d), normal=tuple(d))
-    result = validate(request(part("P", surface), laser, observations=(plane,)))
+    # an explicitly lossless glass: without a stated bulk loss the power is withheld (BULK_LOSS_NOT_ESTABLISHED) and
+    # there would be no power to compare (os-optics#602)
+    result = validate(request(part("P", surface), laser, observations=(plane,), materials=(glass(lossless=True),)))
     (obs,) = result.observations
     (arrival,) = obs.arrivals
     return arrival
@@ -291,7 +293,7 @@ def test_a_placed_facet_surface_traces_as_its_vertices_moved_by_the_placement():
     placed = solid("cube", vertices, triangles).model_copy(update={"placement": Pose3D(position_mm=p, quaternion_wxyz=q)})
     at, direction = np.array(p) + m @ np.array([0.3, -0.8, 0.0]), m @ np.array([0.1, 0.05, 1.0])
     a, b = _ray_through(placed, at, direction), _ray_through(solid("cube", moved, triangles), at, direction)
-    assert b.beam.power_W == pytest.approx(a.beam.power_W, rel=1e-12)
+    assert a.beam.power_W is not None and b.beam.power_W == pytest.approx(a.beam.power_W, rel=1e-12)
     assert np.allclose(a.beam.direction, b.beam.direction, atol=1e-12, rtol=0)
     assert np.allclose(a.beam.position_mm, b.beam.position_mm, atol=1e-9, rtol=0)
     assert a.beam.optical_path_length_mm == pytest.approx(b.beam.optical_path_length_mm, rel=1e-12)

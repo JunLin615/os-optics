@@ -184,8 +184,9 @@ def test_an_array_member_is_one_member_per_cell_at_its_lattice_offset():
     assert [m.member_id for m in element.members] == ["L_0_0", "L_0_1", "L_0_2", "L_1_0", "L_1_1", "L_1_2"]
     positions = [tuple(m.member_pose.position_mm) for m in element.members]
     # rows 0.866 below / above the centre, alternately shifted by -/+ pitch / 4
-    assert positions == pytest.approx([(-2.5, -0.866, 0.0), (-0.5, -0.866, 0.0), (1.5, -0.866, 0.0),
-                                       (-1.5, 0.866, 0.0), (0.5, 0.866, 0.0), (2.5, 0.866, 0.0)])
+    expected = [(-2.5, -0.866, 0.0), (-0.5, -0.866, 0.0), (1.5, -0.866, 0.0), (-1.5, 0.866, 0.0), (0.5, 0.866, 0.0), (2.5, 0.866, 0.0)]
+    assert len(positions) == len(expected)
+    assert [c for xyz in positions for c in xyz] == pytest.approx([c for xyz in expected for c in xyz])
     (component,) = [c for c in lowered.request.project.components if c.instance_id == "MLA"]
     assert [s.surface_id for s in component.surfaces][:2] == ["L_0_0-lens", "L_0_1-lens"]
 
