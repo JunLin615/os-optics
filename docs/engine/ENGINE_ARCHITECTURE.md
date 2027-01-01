@@ -450,6 +450,11 @@ table (`os_optics/evaluation/capabilities.py`), each with one implementation:
 | `record` | local | solid_check, model_scope, the request's complete scope, every declared target | record | `local/run.py` `run_record` |
 | `view` | local | ray_paths, plane_readings | scene | `local/run.py` `run_view` |
 
+When [the evaluation CLI](../../src/os_optics/cli_evaluate.py) determines whether a target assessment
+sets the exit code, it lowers the project for its request without inspecting solids. The evaluation plan
+owns that work. A readings-only request skips it, `solid_check` can report findings on its own, and
+`record` still applies the full check. The [CLI tests](../../tests/test_evaluation_cli.py) check these paths.
+
 The run directory is no capability of an evaluation (an evaluation writes nothing): the table's
 `EXPORTS` row `run_files` (`local/artifacts.py`, phase write) says how it is written --
 `Evaluation.write_run(dir)`, `run_optical_project(project, output_dir=...)` or

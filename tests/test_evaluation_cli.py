@@ -206,6 +206,47 @@ def test_a_target_outside_the_model_scope_is_undecided(tmp_path, capsys):
             assert refusal["code"] == "EXCLUDED_CAPABILITY_REQUIRED" and "requires model_scope" in refusal["message"]
 
 
+def test_exit_planning_never_runs_the_solid_check_for_the_evaluation(tmp_path, capsys, monkeypatch):
+    """Only the evaluation checks the bodies, once if selected or needed by a record."""
+    from os_optics import optical_solids
+
+    calls = []
+    inspect = optical_solids.inspect_elements
+
+    def counted(*args, **kwargs):
+        calls.append(True)
+        return inspect(*args, **kwargs)
+
+    monkeypatch.setattr(optical_solids, "inspect_elements", counted)
+    monkeypatch.delenv("OS_OPTICS_STATUS_CONTRACT", raising=False)
+    catalog = _write(tmp_path, "catalog.json", with_lossless_bulk(catalog_document()))
+    path = _write(tmp_path, "focus.json", _focus())
+
+    def run(*selection, expected=0, checks=0):
+        calls.clear()
+        assert main(["project", "evaluate", str(path), "--catalog", str(catalog), *selection]) == expected
+        reply = json.loads(capsys.readouterr().out)
+        assert len(calls) == checks, selection
+        return reply
+
+    assert run()["exit_contract"] == "execution"
+    assert run("--outputs", "readings", "--targets", "focus_position")["exit_contract"] == "requirements"
+    assert run("--status-contract", "requirements", expected=64)["error"]["code"] == "REQUIREMENTS_NOT_SELECTED"
+    for selected in ("readings,solid_check", "record", "complete"):
+        reply = run("--outputs", selected, "--status-contract", "execution", checks=1)
+        assert "solid_check" in reply["evaluation"]["executed"]
+
+    # A record still refuses invalid solids, even when the caller selected no separate check.
+    overlap = _focus()
+    lens = copy.deepcopy(next(c for c in overlap["components"] if c["optical_role"] != "source"))
+    lens["instance_id"] = "DUP"
+    overlap["components"].append(lens)
+    _write(tmp_path, "focus.json", overlap)
+    error = run("--outputs", "complete", checks=1, expected=65)["error"]
+    assert error["code"] == "LOCAL_RUN_ERROR"
+    assert "OPTICAL_BODIES_OVERLAP" in {p["code"] for p in error["problems"]}
+
+
 def test_refusals_and_usage(tmp_path, capsys):
     path = _write(tmp_path, "focus.json", _focus())
     assert main(["project", "evaluate", str(path), "--outputs", "record", "--exclude", "untraced_light"]) == 64
