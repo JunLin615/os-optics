@@ -420,6 +420,14 @@ projection. Ambiguous cases retain the original sampling and refinement. The rep
 The [box tests](../../tests/test_optical_solids_boxes.py) compare the resulting findings against the full
 search for offset bodies, rotations, large translations and near contacts.
 
+For two nondegenerate rectangular bodies with complete face patches, the contact search also bounds
+the depth it could reach from either side. Each coordinate of a planar patch is monotone in each
+parameter. The search encloses the face corners in local coordinates and again after the world
+transform, then bounds each signed plane depth in the other body. It can stop at the first witness
+that reaches the upper bound because a tie keeps the earlier point. The batched depth calculation
+preserves the scalar operation order and the sample indices. Incomplete bounds use the original search.
+The [contact tests](../../tests/test_optical_solids_contacts.py) compare both search orders and diagnostics.
+
 Composable evaluation. An evaluation is a plan over named capabilities, one constant
 table (`os_optics/evaluation/capabilities.py`), each with one implementation:
 
