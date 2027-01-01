@@ -339,7 +339,8 @@ def test_a_u_turn_through_one_large_plane_with_two_45_degree_mirrors_is_drawn_wi
     assert second.beam.power_W == pytest.approx(reflectance * reflectance * POWER_W, rel=1e-12)
     _check_repeated_crossings_are_drawn(run, "WIDE")
     (wide,) = [p for p in run.optical_view.observation_planes if p.observation_id == "WIDE"]
-    assert [f.chief_uv_mm for f in wide.footprints] == pytest.approx([(0.0, 0.0), (U_TURN_OFFSET_MM, 0.0)], abs=1e-6)
+    chiefs = [f.chief_uv_mm for f in wide.footprints]
+    assert len(chiefs) == 2 and [c for uv in chiefs for c in uv] == pytest.approx([0.0, 0.0, U_TURN_OFFSET_MM, 0.0], abs=1e-6)
     assert wide.absorbing_extent.value == "NONE"
 
 

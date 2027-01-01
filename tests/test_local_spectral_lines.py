@@ -98,7 +98,8 @@ def test_every_line_arrives_as_its_own_beam_with_its_own_power():
         assert arrival.beam.source_id == "SRC"
         assert arrival.beam.power_W == pytest.approx(power, rel=1e-12)
     (screen,) = result.observations
-    assert [(s.wavelength_nm, s.power_W) for s in screen.power_by_wavelength] == pytest.approx(sorted(LINES))
+    rows = [(s.wavelength_nm, s.power_W) for s in screen.power_by_wavelength]
+    assert len(rows) == len(LINES) and [x for row in rows for x in row] == pytest.approx([x for row in sorted(LINES) for x in row])
     budget = {(line.source_id, line.spectral_index): line for line in result.power_budget.lines}
     assert set(budget) == {("SRC", 0), ("SRC", 1)}
     for index, (wavelength, power) in enumerate(LINES):
@@ -128,7 +129,10 @@ def test_each_line_focuses_where_its_own_dispersion_puts_it():
         assert engine == pytest.approx(predicted, abs=1e-6)
         (alone,) = arrivals(separate.result, "screen", name)
         assert by_line[wavelength].beam.gaussian.waist_distance_x_mm == pytest.approx(alone.beam.gaussian.waist_distance_x_mm, abs=1e-12)
-        assert by_line[wavelength].beam.power_W == pytest.approx(alone.beam.power_W, rel=1e-12)
+        # the same power as the line alone, or withheld the same way (os-optics#602: a withheld power is None on both)
+        combined_power, alone_power = by_line[wavelength].beam.power_W, alone.beam.power_W
+        assert (combined_power is None) == (alone_power is None)
+        assert alone_power is None or combined_power == pytest.approx(alone_power, rel=1e-12)
     assert by_line[LINES[1][0]].beam.gaussian.waist_distance_x_mm < by_line[LINES[0][0]].beam.gaussian.waist_distance_x_mm  # C focuses later
 
 
