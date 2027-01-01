@@ -108,9 +108,8 @@ combination are three different statements; the catalog keeps them apart.
 * Intensity or power alone does not determine a complex field. OpenSci exports beam parameters; a sampled field built
   from them is your construction under the stated convention, valid for a TEM00 beam.
 * Sparse pupil rays are samples of the geometric wavefront, not a sampled pupil field: fit modes of a stated order.
-* The Gaussian trace integrates the first cut. Later openings can leave
-  [only power bounds](PHYSICS_SCOPE.md#successive-openings). The remaining q describes the uncut reference.
-  For peak irradiance, propagate the field from before the first cut.
+* The Engine's Gaussian and geometric results contain no diffraction at hard apertures. After `GAUSSIAN_TRUNCATION` the
+  transmitted power is exact while spot size and irradiance are those of the untruncated Gaussian;
   `GAUSSIAN_SEVERE_TRUNCATION` withholds the Gaussian state.
 * M² > 1 alone does not determine the modal content or the coherence of a beam.
 * Power transmittance and amplitude transmission are different quantities: `t = sqrt(T) exp(i phi)` needs the phase.

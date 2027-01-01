@@ -74,7 +74,7 @@ Beams a map cannot hold. Three kinds of beam of the map's scope have no profile 
   light scattered from such a beam counts the same;
 * ``POWER_TAKEN_BEFORE_PLANE``: surfaces take part of the beam before the plane (``ArrivalResult.power_taken_before_at``), and where is not known: its power
   lies between ``power_lower_bound_W`` and ``power_upper_bound_W``;
-* ``GAUSSIAN_NOT_AVAILABLE``: the beam has a power (``power_W``) but its profile is clipped or its Gaussian state invalid.
+* ``GAUSSIAN_NOT_AVAILABLE``: the beam has a power (``power_W``) and no valid Gaussian state, so no profile.
 
 The map of the other beams and lines stays: ``map_complete`` is false, the most the excluded beams carry adds to ``untraced_power_W`` (null when one of them has
 no bound), and one that shares a coherence group with a beam in the map opens ``interference_open``. Where no beam or line of the scope is left, no map
@@ -589,7 +589,7 @@ class _Selection:
             return _refusal(POWER_TAKEN_BEFORE_PLANE, taken_before_message(taken, "its irradiance map"), quantity_state="BOUNDED",
                             power_taken_before_at=taken, path_ids=sorted(a.beam.path_id for a in self.taken), **context)
         if self.shapeless:
-            return _refusal(GAUSSIAN_NOT_AVAILABLE, "The Gaussian profile is unavailable or has been clipped.", **context)
+            return _refusal(GAUSSIAN_NOT_AVAILABLE, "a beam here has no valid Gaussian state", **context)
         count = len(self.left_out)
         return _refusal(BEAM_POWER_UNKNOWN, f"{count} {'beam reaches' if count == 1 else 'beams reach'} this plane at a known position with no known power: state the element's efficiency",
                         omitted_beams=_omitted_beams(self.left_out), **context)

@@ -140,11 +140,6 @@ behind it. Section letters are kept so that references to them stay valid.
   stated relief has no efficiency, and powers behind it are upper bounds (`PHYSICS_SCOPE.md`, P10o).
 * **Partial clipping.** The [aperture calculation](../../src/os_optics/optics/rays/footprint/clipping.py)
   uses a Gaussian fraction where the beam permits it, or a sampled fraction on the geometric basis.
-  After the first mild cut, q describes the uncut reference. A later opening can remove a
-  [bounded share](PHYSICS_SCOPE.md#successive-openings). Read both power endpoints.
-  The trace cannot infer downstream peak irradiance, fluence or linear density from q and
-  the remaining power. Ratings that require those values may be indeterminate even after
-  one cut. A warning threshold does not establish that diffraction is negligible.
   A chief ray on an opaque rim can leave other pupil rays inside the opening. In supported cases one
   becomes the reference ray and the passing rays continue (`reference_ray_promoted_at`).
   See [the vignetted beam example](../../tests/test_local_run_artifacts.py). Light beside a small lens
