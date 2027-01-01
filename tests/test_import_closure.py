@@ -43,8 +43,18 @@ class _Origin:
                 frame = frame.f_back
         return None
 
+class _NoTestRunner:
+    # The test runner is installed beside the package here but not in a host's environment. NumPy 2.6's numpy.testing
+    # (reached through scipy) imports pytest when it can, which would list pytest and its dependencies as packages the
+    # JSON API loads (os-optics#602): import the module as a host without pytest does.
+    def find_spec(self, name, path=None, target=None):
+        if name.split(".")[0] in ("pytest", "_pytest"):
+            raise ModuleNotFoundError(f"No module named {name!r}", name=name)
+        return None
+
 hook = _Origin()
 startup = set(sys.modules)
+sys.meta_path.insert(0, _NoTestRunner())
 sys.meta_path.insert(0, hook)
 import importlib
 importlib.import_module(MODULE)
