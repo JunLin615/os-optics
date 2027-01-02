@@ -95,6 +95,11 @@ in the same PR. Keep published artifacts intact.
 
 ## GitHub issues
 
+When choosing maintenance work automatically, skip issues labeled `deferred` and any scope
+explicitly deferred in a linked issue. Leave that work, its dependencies and any prototype
+branches untouched until the stated condition is met and the deferral is lifted. A draft,
+prerelease, tag or merged release PR does not count as a published stable release.
+
 Owner-authorized Developers may create, update, comment on, close and reopen GitHub issues
 within their assignment without further approval. Never delete issues.
 
