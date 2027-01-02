@@ -226,6 +226,13 @@ class PlacedBody:
             self.memo["axis_crossings"] = self.body.axis_crossings()
         return self.memo["axis_crossings"]
 
+    def box_margin(self) -> float:
+        if "box_margin" not in self.memo:
+            assert self.body.box is not None
+            lo, hi = self.body.box
+            self.memo["box_margin"] = BOX_MARGIN * math.sqrt(sum((h - l) ** 2 for l, h in zip(lo, hi))) + BOX_ALLOWANCE_MM
+        return self.memo["box_margin"]
+
     def near_box(self, local: Vec3, slack_mm: float = 0.0) -> bool:
         """Whether an element-frame point lies within the body's sampled box grown by ``BOX_MARGIN`` of its diagonal (and by
         ``slack_mm``: the chord deviation of tessellated facets, within which a gap is not determined)."""
@@ -234,9 +241,7 @@ class PlacedBody:
         if box is None:
             return True
         lo, hi = box
-        if "box_margin" not in self.memo:
-            self.memo["box_margin"] = BOX_MARGIN * math.sqrt(sum((h - l) ** 2 for l, h in zip(lo, hi))) + BOX_ALLOWANCE_MM
-        grow = self.memo["box_margin"] + slack_mm  # slack is specific to the pair being inspected
+        grow = self.box_margin() + slack_mm  # slack is specific to the pair being inspected
         return (lo[0] - grow <= local[0] <= hi[0] + grow
                 and lo[1] - grow <= local[1] <= hi[1] + grow
                 and lo[2] - grow <= local[2] <= hi[2] + grow)
@@ -297,13 +302,14 @@ def _maximize_1d(f: Callable[[float], float | None], lo: float, hi: float, sampl
     return best
 
 
-def _climb(f: Callable[[float, float], float | None], u: float, v: float, step: float, *, wrap_v: bool = False) -> tuple[float, float, float]:
+def _climb(f: Callable[[float, float], float | None], u: float, v: float, step: float, *,
+           wrap_v: bool = False, ceiling: float = math.inf) -> tuple[float, float, float]:
     """Pattern search for the largest ``f`` on the unit square from ``(u, v)``: ``(u, v, f)``."""
 
     best = f(u, v)
     if best is None:
         return u, v, -math.inf
-    while step > MIN_STEP:
+    while step > MIN_STEP and best < ceiling:
         moved = False
         for du, dv in ((step, 0.0), (-step, 0.0), (0.0, step), (0.0, -step), (step, step), (-step, -step), (step, -step), (-step, step)):
             nu = min(1.0, max(0.0, u + du))
@@ -1113,15 +1119,66 @@ def _samples(placed: PlacedBody) -> list[tuple[Patch, float, float, Vec3]]:
     return out
 
 
+def _boundary_box(placed: PlacedBody) -> tuple[Vec3, ...] | None:
+    """Enclose every valid point of the six face patches, including intermediate steps of _climb.
+
+    On a planar Convex patch each coordinate is monotone in each parameter, even with rounding:
+    each of u and v occurs once. Require all corners to be present. Each coordinate of to_world
+    and to_local is also monotone in each input taken separately. Make a new interval box after
+    each transform, evaluating its corners with the same operations as the actual search.
+    """
+
+    box = placed.exact_box
+    if box is None or any(lo >= hi for lo, hi in zip(box.low, box.high)):
+        return None
+    faces = placed.body.pieces[0].patches()
+    if len(faces) != 6:
+        return None
+    corners = []
+    for face in faces:
+        for u, v in product((0.0, 1.0), repeat=2):
+            p = face.point(u, v)
+            if p is None or not all(abs(x) <= MAX_BOX_SCALE_MM for x in p):
+                return None
+            corners.append(p)
+    local = product(*((min(axis), max(axis)) for axis in zip(*corners)))
+    world = [placed.to_world(p) for p in local]
+    return tuple(product(*((min(axis), max(axis)) for axis in zip(*world))))
+
+
+def _contact_ceiling(a: PlacedBody, b: PlacedBody) -> float:
+    """Upper bound on both searches. Attaining it fixes the witness: neither search replaces a tie."""
+
+    if a.exact_box is None or b.exact_box is None:
+        return math.inf
+    ceiling = -math.inf
+    for src, dst in ((a, b), (b, a)):
+        if "boundary_box" not in src.memo:
+            src.memo["boundary_box"] = _boundary_box(src)
+        corners = src.memo["boundary_box"]
+        if corners is None:
+            return math.inf
+        # Convex.depth is the minimum over the six signed plane depths. Bound each independently.
+        box = dst.exact_box
+        assert box is not None
+        axes = zip(*(dst.to_local(p) for p in corners))
+        ceiling = max(ceiling, min(min(hi - min(axis), max(axis) - lo)
+                                   for axis, lo, hi in zip(axes, box.low, box.high)))
+    return ceiling
+
+
 def _sampled_contact(a: PlacedBody, b: PlacedBody) -> Contact | None:
     """Two bodies in any placement: every sampled boundary point of each is tested inside the other, and the deepest
     candidates are refined on their boundary patch (pattern search) until the step is below 1e-9 of the patch."""
 
     best: Contact | None = None
     slack = a.body.allowance_mm + b.body.allowance_mm
+    ceiling = _contact_ceiling(a, b)
     for src, dst in ((a, b), (b, a)):
         heap: list[tuple[float, int, Patch, float, float]] = []
-        for n, patch, u, v, d in _sample_depths(src, dst, slack):
+        samples = (_box_depths(src, dst) if math.isfinite(ceiling) and dst.body.box is not None
+                   else _sample_depths(src, dst, slack))
+        for n, patch, u, v, d in samples:
             if d == -math.inf:
                 continue
             item = (d, n, patch, u, v)
@@ -1136,13 +1193,45 @@ def _sampled_contact(a: PlacedBody, b: PlacedBody) -> Contact | None:
                     return None
                 return dst.body.depth(dst.to_local(src.to_world(p)))
 
-            uu, vv, d = _climb(depth, u, v, 1.0 / max(patch.grid))
+            uu, vv, d = _climb(depth, u, v, 1.0 / max(patch.grid), ceiling=ceiling)
             if best is None or d > best.depth:
                 p = patch.point(uu, vv)
                 point = src.to_world(p)  # type: ignore[arg-type]
                 where_dst = _deepest_piece(dst, point)
                 best = Contact(d, point, patch.where if src is a else where_dst, where_dst if src is a else patch.where)
+                if d == ceiling:
+                    return best
     return best
+
+
+def _box_depths(src: PlacedBody, dst: PlacedBody):
+    """Same sample order, near-box test and depths as _sample_depths for two exact rectangular boxes.
+
+    Keep the order of the scalar operations of to_local (no matrix multiply or fused operations).
+    Ordered sample indices matter for equal depths: the heap and the subsequent search keep ties.
+    """
+
+    import numpy as np
+
+    box = dst.exact_box
+    assert box is not None and dst.body.box is not None
+    if "sample_xyz" not in src.memo:
+        src.memo["sample_xyz"] = np.asarray([p for _, _, _, p in src.samples], dtype=np.float64).T.copy()
+    lo, hi = dst.body.box
+    grow = dst.box_margin()
+    m, t = dst.rotation, dst.position_mm
+    with np.errstate(under="ignore"):
+        x, y, z = (axis - offset for axis, offset in zip(src.memo["sample_xyz"], t))
+        near = np.ones(len(x), dtype=bool)
+        depth = np.full(len(x), math.inf)
+        for i in range(3):
+            local = m[0][i] * x + m[1][i] * y + m[2][i] * z
+            near &= (lo[i] - grow <= local) & (local <= hi[i] + grow)
+            depth = np.minimum(depth, np.minimum(box.high[i] - local, local - box.low[i]))
+    samples = src.samples
+    for n, d in zip(np.flatnonzero(near).tolist(), depth[near].tolist()):
+        patch, u, v, _ = samples[n]
+        yield n, patch, u, v, d
 
 
 def _sample_depths(src: PlacedBody, dst: PlacedBody, slack: float = 0.0):

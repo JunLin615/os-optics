@@ -420,6 +420,14 @@ projection. Ambiguous cases retain the original sampling and refinement. The rep
 The [box tests](../../tests/test_optical_solids_boxes.py) compare the resulting findings against the full
 search for offset bodies, rotations, large translations and near contacts.
 
+For two nondegenerate rectangular bodies with complete face patches, the contact search also bounds
+the depth it could reach from either side. Each coordinate of a planar patch is monotone in each
+parameter. The search encloses the face corners in local coordinates and again after the world
+transform, then bounds each signed plane depth in the other body. It can stop at the first witness
+that reaches the upper bound because a tie keeps the earlier point. The batched depth calculation
+preserves the scalar operation order and the sample indices. Incomplete bounds use the original search.
+The [contact tests](../../tests/test_optical_solids_contacts.py) compare both search orders and diagnostics.
+
 Composable evaluation. An evaluation is a plan over named capabilities, one constant
 table (`os_optics/evaluation/capabilities.py`), each with one implementation:
 
@@ -441,6 +449,11 @@ table (`os_optics/evaluation/capabilities.py`), each with one implementation:
 | `model_scope` | local | ray_paths, plane_readings | model_scope | `local/run.py` `scope_findings` |
 | `record` | local | solid_check, model_scope, the request's complete scope, every declared target | record | `local/run.py` `run_record` |
 | `view` | local | ray_paths, plane_readings | scene | `local/run.py` `run_view` |
+
+When [the evaluation CLI](../../src/os_optics/cli_evaluate.py) determines whether a target assessment
+sets the exit code, it lowers the project for its request without inspecting solids. The evaluation plan
+owns that work. A readings-only request skips it, `solid_check` can report findings on its own, and
+`record` still applies the full check. The [CLI tests](../../tests/test_evaluation_cli.py) check these paths.
 
 The run directory is no capability of an evaluation (an evaluation writes nothing): the table's
 `EXPORTS` row `run_files` (`local/artifacts.py`, phase write) says how it is written --
