@@ -110,6 +110,18 @@ os-optics results freshness run --project project.json
 `project verify` 检查记录中的文件哈希及一致性，不会与独立光学解或实验进行比较。
 完整案例中的解析参考提供单独的校验，并注明适用假设。
 
+## 小探测器上或光阑后的功率
+
+在焦点附近，先看探测器或光阑能接收光斑的多大一部分。光线展宽低于阈值时，接收功率、
+功率区间和 `power_W` 目标判定都采用近轴高斯模型。即使运行状态是 `PASS`，区间也可能未涵盖
+像差的影响。在一个 1 mW 的单透镜算例中，引擎给出半径 12 µm 的探测器接收 0.9070 mW，
+把最低 0.88 mW 的目标判为 `MET`。衍射计算给出 0.8494 mW，本例中引擎高估了 6.8%。
+
+将 `pupil_rms_radius_mm` 与有效半径比较。光斑大小与开口相近且结果接近判定限值时，
+请用独立的光场计算复核。出现 `GAUSSIAN_ABERRATION_DOMINATED` 或多个大小相近的开口
+依次截光时，也请复核。后一种情况要从第一次截光之前开始传播，以免重复扣除同一部分光束尾部。
+详见[高斯模型的局限](../engine/KNOWN_LIMITATIONS.md)。
+
 ## 如何读未追迹功率
 
 在 `os-optics results monitor run output` 中，`untraced_power_W` 是观测面 `output`

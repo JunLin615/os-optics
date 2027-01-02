@@ -109,7 +109,9 @@ combination are three different statements; the catalog keeps them apart.
   from them is your construction under the stated convention, valid for a TEM00 beam.
 * Sparse pupil rays are samples of the geometric wavefront, not a sampled pupil field: fit modes of a stated order.
 * The Engine's Gaussian and geometric results contain no diffraction at hard apertures. After `GAUSSIAN_TRUNCATION` the
-  transmitted power is exact while spot size and irradiance are those of the untruncated Gaussian;
+  transmitted power uses the incident Gaussian share inside the opening. Spot size and irradiance still describe
+  the untruncated Gaussian, so successive openings can count the same loss twice.
+  See [the handoff conventions](RESULTS_AND_EXPORT.md).
   `GAUSSIAN_SEVERE_TRUNCATION` withholds the Gaussian state.
 * M² > 1 alone does not determine the modal content or the coherence of a beam.
 * Power transmittance and amplitude transmission are different quantities: `t = sqrt(T) exp(i phi)` needs the phase.

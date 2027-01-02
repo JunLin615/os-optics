@@ -67,8 +67,16 @@ behind it. Section letters are kept so that references to them stay valid.
   (without it the finesse is an upper bound and the injected powers are bounded for any loss).
 * **Gaussian model domain**: paraxial/moderate-NA, untwisted astigmatism only. Twisted astigmatism, anisotropic `M²` with rotated axes, severe truncation, high NA,
   strongly curved or steeply tilted surfaces, and arrivals whose pupil rays spread more than `gaussian_max_ray_spread_ratio` (2) times as wide as any
-  aberration-free beam with that Gaussian envelope (`GAUSSIAN_ABERRATION_DOMINATED`, PHYSICS_SCOPE P4.2b) → `OUT_OF_MODEL_SCOPE` (no numbers). Below that
+  aberration-free beam with that Gaussian envelope (`GAUSSIAN_ABERRATION_DOMINATED`, PHYSICS_SCOPE P4.2b) → `OUT_OF_MODEL_SCOPE` (Gaussian metrics withheld). Below that
   limit the Gaussian numbers are paraxial and carry the aberration unflagged (the real spot may be up to about `√(1 + r²)` times the Gaussian radius). Diffraction from apertures, pinholes and spatial filters is not propagated.
+* **Power on a finite active area or behind a stop.** Below the spread limit, the transmitted or captured
+  share, its power interval and its target assessment are paraxial. The interval does not account for aberration.
+  In [the singlet example](https://github.com/JunLin615/os-optics/issues/584), a collimated 1 mW beam at 632.8 nm
+  (1/e² radius 2.5 mm) enters the flat face of an uncoated N-BK7 lens (4 mm thick, exit radius of curvature
+  −51.5 mm). A disc of radius 12 µm at the paraxial focus reads 0.9070 mW, 6.8% above the Debye integral
+  of the traced wavefront (0.8494 mW). This difference reverses the decision at a minimum of 0.88 mW.
+  The error depends on the design. Even when `GAUSSIAN_ABERRATION_DOMINATED` withholds Gaussian metrics,
+  the reported power can still use the Gaussian share and give a misleading decision.
 * **Chief ray and deterministic pupil samples in a beam packet.** Where the chief ray meets a physical surface or an absorbing plane (on its active area), the pupil rays
   that would first meet another such surface are retired (`diverged`); a transparent observation plane never retires a ray. The packet's power and Gaussian
   beam stay those of the chief's path, so a beam partly falling on a physical surface its chief ray misses is delivered at full power downstream. The ray-path
