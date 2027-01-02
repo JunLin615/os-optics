@@ -3,41 +3,52 @@
 Earlier releases are summarized in `src/os_optics/_version.py` and on
 [PyPI](https://pypi.org/project/os-optics/#history).
 
-## Unreleased
+## 0.20.0
 
-Imaging accepts `mtf_only` for diffraction MTF scans. It skips the PSF map where every grid supplies a
-smooth pupil and otherwise uses an internal map with the usual sampling limits. This option alone leaves
-the imaging analysis version unchanged.
+Projects need no change, and a Project that uses none of the new fields keeps its hash. The Engine schema is 1.15.0 (was
+1.14.0) and the numerical config 1.8.0 (was 1.7.0); both are part of the engine input, so every Engine input hash changes:
+a run saved with 0.19.0 reads `HISTORICAL` (reason `ENGINE_CHANGED`) in `results freshness`. **Run the Project again** to
+compare it with this version; `project verify` still reads the saved run. The ray geometry model (1.3) is unchanged and
+json_api stays 1.9 (with added methods: `cold_stop`, `thermal_sweep`).
 
-Changes merged to `main` since 0.19.0. `main` still reports `__version__` 0.19.0, so a run made from `main` differs from a
-0.19.0 run in `engine_build_id`, and in the analysis or model versions named below where one moved.
+Version fields that moved: ghost analysis 1.6 (was 1.3), modulator field analysis 1.1 (was 1.0), model
+`birefringence_uniaxial` 1.1 (was 1.0), run manifest 1.3 (1.1 and 1.2 still read), ray data 2.1 (2.0 still read), assembly
+plan checks 1.2.0 (was 1.1.0), resolver kernel 1.1.0, Assembly Detail and the local drawing 4.3 (4.1 and 4.2 still read),
+assembly preview scene 3.2, mechanical catalog USER schema up to 1.4 (1.0 still read); the Engine reads public catalog schema
+3.8 (3.0 to 3.7 still read). New: imaging 1.5 (with `polychromatic_psf` or `image_plane: OBSERVATION`), cold-stop analysis
+and request 1.0, thermal sweep 1.0, display geometry index and catalog 1.0. Unchanged although their numbers change for the
+same input (see below): imaging 1.2, 1.3 and 1.4, through-focus 1.0, sensor imaging report 1.0 and cavity analysis 1. For
+these, `engine_build_id` and the run's `engine_input_hash` tell the two results apart.
 
-Projects need no change and keep their hashes. The Engine schema is 1.15.0 (was 1.14.0) and is part of the engine input, so
-every Engine input hash changes: a run saved with 0.19.0 reads `HISTORICAL` (reason `ENGINE_CHANGED`) in
-`results freshness`. **Run the Project again** to compare it with this version. The ray geometry model (1.3), numerical
-config (1.7.0) and json_api (1.9, with added methods) are unchanged.
-
-Version fields that moved: ghost analysis 1.4 (was 1.3), model `birefringence_uniaxial` 1.1 (was 1.0), assembly plan checks
-1.2.0 (was 1.1.0). New: imaging 1.5 (with `polychromatic_psf` or `image_plane: OBSERVATION`), cold-stop analysis and request
-1.0, thermal sweep 1.0. Unchanged although their numbers change for the same input (see below): imaging 1.2, 1.3 and
-1.4, through-focus 1.0, sensor imaging report 1.0, modulator field 1.0 and cavity analysis 1. For these, `engine_build_id`
-and the run's `engine_input_hash` tell the two results apart.
+Numerical config 1.8.0 adds the sampling, surface-crossing, integration, return, scatter, probe and harmonic budgets that a
+Project now sets through `compute_budget` (#490, #525, #532); every default keeps the earlier size.
 
 Engine schema 1.15.0 adds, all optional: `DetectionQuantity.interval`; `DetectionValidity.within` may be null (a reader that
 expects a boolean must allow it); the omitted part `WAVELENGTH_OUTSIDE_QE_TABLE`; `RefractInteraction.diffractive` with its
 issue codes and the sink `UNTRACED_DIFFRACTION_ORDERS`; `SampleEmission.excitation_power_max_W`,
 `SampleEmissionLine.power_max_W` and the sink `SOURCE_NOT_DERIVED`; `AxialGradientIndexMaterial.gradient`; the issue code
-`CRYSTAL_LAYER_INTERFERENCE`; `SurfaceExposure.turned_light` with its model `TurnedLightAtSurface`. The description of a
-two-beam pair's `phase_difference_rad` now names the grating groove phase (#405).
+`CRYSTAL_LAYER_INTERFERENCE`; `SurfaceExposure.turned_light` with its model `TurnedLightAtSurface`; odd radial asphere
+coefficients and A19 / A20; `SourceSpec.point_pupil_sine` and `GAUSSIAN_POINT_PUPIL`; a surface's `rim_finish`,
+`surface_quality` and `substrate_free`; sided mirrors and physical aperture contours; and `numerical_context` on issues.
+The description of a two-beam pair's `phase_difference_rad` now names the grating groove phase (#405).
 
-### Breaking: removed modulator-field output keys
+### Breaking changes and migration
 
-The modulator field analysis no longer writes the keys `null_share` and `stated_relative_error_estimate` in the entries of
-`validity.normalization_unresolved` (#303). 0.19.0 published them (for a beam of stated polarization) and its own tests read
-them. Their place is taken by `relative_error_estimate` and the cause `QUADRATURE_NOT_CONVERGED` (see Modulator fields
-below). The modulator field analysis version is still 1.0, so a reader cannot tell the two forms apart by the version.
-Whether to restore these keys or to raise the modulator field analysis version before the next release is the owner's
-decision; neither has been done.
+- **Hosted design ordering is retired in the client** (#459, closes #117). `OpenSciClient` no longer has `submit`, the
+  mounting sheets, `assembly_preview`, `validate_assembly`, `assembly_detail`, `assembly_drawing`, the artifact sets and
+  files, and the optical layouts of a resolution or an Order; multipart uploads are gone. `os-optics resolve` and the other
+  retired design-ordering forms answer `USE_LOCAL_PLAN` and exit 67 locally, with no HTTP request, credential lookup or
+  anonymous probe. Migrate to the local path: `os-optics assembly plan derive PROJECT --out PLAN`, `assembly plan bom PLAN
+  --purchase --out BOM.json`, `order quote BOM.json` (previews and drawings: `assembly plan preview` / `draw`). BOM quotes,
+  order tracking and reading historical documents remain. `project update-catalog` ends its `next_steps` with
+  `PLAN_AND_QUOTE` (was `SUBMIT` with the retired `os-optics resolve RUN_DIR`) (#599).
+- **Pyodide is no longer an engine target** (#442). The CLI, Python API and JSON API run on native CPython; the local
+  viewer still displays completed simulations in a browser. New validations record `PYTHON_LOCAL`; historical records keep
+  their original identity.
+- **Modulator field output keys** (#303). The entries of `validity.normalization_unresolved` no longer carry `null_share` and
+  `stated_relative_error_estimate`, which 0.19.0 published for a beam of stated polarization: read `relative_error_estimate`
+  and the cause `QUADRATURE_NOT_CONVERGED` (see Modulator fields below). The modulator field analysis version is 1.1, so a
+  reader can tell the two forms apart.
 
 ### Results that change for the same input
 
@@ -62,8 +73,9 @@ decision; neither has been done.
   light near the horizon: a lossless blaze's order table now sums to 1 within 0.2 % (one towards the horizon summed to 6.8),
   and ordinary devices move by about 1e-6. An unresolved normalization is named in `validity.normalization_unresolved` with
   `relative_error_estimate` and the cause `QUADRATURE_NOT_CONVERGED`. The keys `null_share` and
-  `stated_relative_error_estimate` are removed (a breaking change; see above).
-- **Ghost bounds** (#339, #388, #389, #400; ghost analysis 1.4). The bound on ghosts not listed is proven in fast lenses,
+  `stated_relative_error_estimate` are removed (a breaking change; see above). An unresolved aperture moment states its
+  error as an absolute share of the incident power (`aperture_moment_error_basis`, #461).
+- **Ghost bounds** (#339, #388, #389, #400, #453, #481; ghost analysis 1.6). The bound on ghosts not listed is proven in fast lenses,
   annular beams and aspheres (`completeness.proven` true where it was `NOMINAL`) and is tighter: on the double Gauss fixture
   (on axis / 5°) it is 0.198 / 0.205 of the line's input, `PROVEN` (#388); 0.19.0 gave 0.22 / 0.34, `NOMINAL`.
 - **Light beside the traced beams.** Planes that read `KNOWN_ZERO` now read `BOUNDED` where light can reach them, and a
@@ -137,6 +149,41 @@ decision; neither has been done.
   failed now derive.
 - **Samples named as fields** (#385, #393). A sample's emission named in `fields` of `results ghosts`, `results imaging` or
   through-focus is refused (was `COMPLETED` with no quantities, or `NO_ARRIVAL`).
+- **Returns inside lenses, wedges and plane-faced solids** (#462, #473, #482, #495, #529). A finite lens exposure bound needs
+  the continuous calculation through every order of internal reflection (isotropic spherical singlets and supported trains);
+  otherwise the surface has no exposure upper bound. Weak turns at non-lens faces are followed at any share (the 1 % threshold
+  is gone), wedges and tilted rows of glasses whose returns the solid analysis cannot certify withhold their crossing counts
+  and bounds, and all closed walks inside a solid are counted. Some ratings that were decided become `INDETERMINATE`;
+  a proven overload of a singlet with a flat face, or beside a stop or beam dump, stays `FAIL` (#609, closes #601).
+- **Light left beside the traced beams** (#455, #457, #476). A probe of an untraced branch keeps the optical history of its
+  parent, light a turned share may send into a harmonic-generating crystal stops the reach and power searches there, and
+  sampled light left behind is charged only to the planes its ray cones may reach.
+- **Coherence** (#477). A pair whose differing pass has an unbounded delay reports `[0, 1]` beside its zero-delay estimate,
+  and thin-element chief paths and phases are carried through arrivals, monitors and exports.
+- **Ghosts** (#453, #481; ghost analysis 1.5, 1.6). The default ghost analysis needs a beam source (an emitter-only run is
+  `GHOSTS_INVALID`) and its bound covers the selected beam lines only; a ghost cell is charged once across successive surfaces.
+- **Held optical data** (#471, #505). Light outside a material's or table's stated range is traced at the nearest endpoint
+  or row, and the affected geometry, Gaussian state, polarization and powers are marked with the requested and held
+  wavelengths; affected targets stay `INDETERMINATE`.
+- **Samples without an excitation upper bound** (#499). The sample emits from the supported lower end and readings that
+  count it carry `SOURCE_NOT_DERIVED`.
+- **A failed beam line no longer stops the run** (#478). When arithmetic fails while launching or tracing one line, the run
+  continues without it, books its input as `SOURCE_NOT_TRACED` and reports execution `PARTIAL` (`NUMERICAL_FAILURE`).
+- **Near-parallel unbounded observation planes** (#504). The crossing decision needs more than 8 ulp beyond
+  `parallel_dot_tol`, so a plane nearly parallel to a beam reads the same after a tiny pose scaling.
+- **Curved stops and coated planes in air** (#486, #497). A curved stop with air on both sides is traced at its sag as one
+  transmitting face (`substrate_free`), and a freestanding coated plane keeps its coating in sequential imports.
+- **Cavity injection** (#411, #450). A double-pass path never takes a first-pass bound as its own, and each modulator beam
+  keeps its own bound.
+- **Crystal waves** (#414, #451). Two crystal waves found apart after their split are traced as two beams; hard-clipped waves
+  are not separated as Gaussians.
+- **Assembly plans** (#454, #460, #539, #547). Beam paths end on entry to an optic with no defined exit, an explicit hole
+  beyond slot travel is `FIXATION_HOLE_INVALID` (`BEYOND_SLOT_TRAVEL`), assumed transmission apertures stay unverified
+  during mount selection and a shared mount profile with conflicting axial stops is `MOUNT_SEAT_STOP_VARIES`.
+- **Prescriptions** (#447, #536). AGF reference air uses the record's TD temperature, and named ZMX glasses with the
+  placeholder pair n = 1.5, V = 40 are resolved by name or reported `GLASS_UNKNOWN` instead of being read as measurements.
+- **System pupils** (#448). Moving a whole centred design along or about Z carries its entrance pupil planes and configured
+  component poses.
 
 ### Added
 
@@ -187,6 +234,45 @@ decision; neither has been done.
   (also in `capabilities` `check_warnings`): a declared system aperture that a Gaussian-beam field source does not
   propagate along, as after such a turn, which the pupil analyses, the cold stop, prescription export and the thermal sweep
   do not describe. A Project whose field sources propagate towards +Z, as every imported one, gets no new warning.
+- **Imaging** (#417, #464, #466). `mtf_only` computes diffraction MTF scans from pupil pairs without a point image map where
+  every grid supplies a smooth pupil (otherwise an internal map with the usual sampling limits is used); MTF scopes identify
+  their object field and reference axis.
+- **MTF acceptance in Project runs** (#541, closes #104). Optional monochromatic diffraction MTF points and sampled
+  lower-limit curves with direct samples, signed margins and the limiting condition.
+- **Aspheres** (#467, #534). Odd radial coefficients (A3 to A19) beside the even ones, and A20, in Projects, tracing, CSV and
+  ZMX (`ODDASPHE`, `XOSPHERE`).
+- **Prescription exchange** (#472, #537, #542, #548, #500, #463, #573; closes #204, #57, #317, #35). Placed mirror trains
+  export with an AGF read-back of the model glasses; CODE V and OSLO radial phase imports; wedged and immersed folds,
+  elliptical lens apertures and joined prisms import; external index tables, provenance and Cauchy model glasses round-trip;
+  `--all-configurations` verifies every zoom state of an edited ZMX hand-off; non-air image loss is reported on export.
+- **Sided mirrors, aperture contours and ray histories** (#606). Independent mirror faces and coatings (also on facets),
+  finite apertures and through holes traced against their physical contours, and opt-in sampled-ray histories in selective
+  evaluations.
+- **Budgets and work limits** (#490, #491, #498, #508, #511, #516, #525 to #532). Every sampling, refinement, integration,
+  return, scatter, probe and harmonic limit is a Project `compute_budget` setting or a per-request `work_limits` entry of
+  imaging, through-focus, sensor imaging, sampled sources, pupils, focal fields, ghosts, cold stops, detectors, PSF,
+  radiometry, irradiance, modulators and cavities, each with a default, a schema description and a preflight cost
+  (`capabilities().analysis_work_limits`). An input beyond a limit is refused before allocation.
+- **Structured diagnostics** (#493, #502, #507, #509, #510, #512 to #524, #533). Every issue code has a registered set of
+  facts in `numerical_context`; messages are one sentence and actions stay within the tools.
+- **Evaluation sessions** (#469, #483, #496). Bounded evaluation products and catalogs are retained across candidate
+  switches (capacities and evictions visible), a checked edit's lowering is reused by the next run, and every evaluation
+  capability states bilingual text and measured costs.
+- **Point pupils** (#480). `point_pupil_sine` traces a finite geometric cone from a point, independently of Gaussian validity.
+- **Lens surfaces** (#465, #479). Optional `surface_quality` (scratch-dig, ISO callouts, Ra, Rq) and `rim_finish: FLAT` for a
+  sharp opaque flat rim.
+- **Primary views** (#488, #569, #570). `primary_view` previews the primary trace, `display=True` a lighter mesh; optical
+  views can show registered CAD parts with measured path crossings.
+- **Optomechanical assemblies** (#441, #603; from #440 and #588). Plan, compare and reopen compositions with verified catalog
+  bindings and on-demand display geometry; delivered models and assembly inputs stay usable across catalog refreshes and
+  refusals.
+- **Assembly plans** (#475, #485, #492, #494, #456). Editable insertion paths and compound member steps; customer hardware and
+  declared boxes in the preview scene (3.2); plan findings in the local drawing (4.3) and outlined in views; refusal
+  commands under `error.details`; generic ADAPTER and OTHER rows in USER mechanical catalogs (schema 1.4).
+- **LCOS subframes** (#580). `results.modulator_subframes` averages the focal irradiance of synchronized subframes.
+- **Materials** (#449, #538, #546). Documented 3-5 µm temperature models, supplier-specific MWIR absorption comparisons and the
+  Fairfield PVD ZnSe record `ZNSE_HOWE2026_FAIRFIELD`.
+- **Examples** (#540, #545). A two-lens 2x design example, and how to build and orient native mirrors.
 
 ### Fixed
 
@@ -205,6 +291,17 @@ decision; neither has been done.
 - The `cavity` and `thermal` rows of `os-optics capabilities` name the `pattern_files` and `pattern_dir` arguments their
   entry points take (#416). A grating order's groove path adds its three components in index order, the same bits on
   every Python, as its description says; the built-in `sum` compensated them from Python 3.12 (#413).
+- Catalog checks and lookups work in read-only stores (`CATALOG_STORE_READ_ONLY` for writes) (#452).
+- Runs verify at read boundaries and reuse the evaluated optics (#458); local Project saves and runs are protected against
+  concurrent writes and upgrades, and verification recomputes the digest from the stored request (#596).
+- Monitor providers: `doctor` reports them and the disable switch takes 0, off, false and no (#489).
+- The package description links resolve outside the source tree (#572 and this release); a refused catalog product in
+  `export-prescription` names its `optical_sku` (#599).
+- Declared surface inputs are normalized and thin-sample validity reaches the plane, detector and targets (#468); declared
+  optics compile in their supplied model frame with missing hulls extended (#484); large facet patches stay whole (#474).
+- Tests pass with pytest 9.2 and NumPy 2.6 (#602). The share of a beam stopped before a plane is computed in bounded
+  batches, so a small bench no longer needs about 4 GB (#608, closes #598). Identical one-sample LCOS fields give the
+  per-pixel power bit for bit on every platform (#610, closes #590).
 
 ### Changed
 
@@ -218,6 +315,14 @@ decision; neither has been done.
   move a relative power. The run's check `aperture_moment_omitted_share` fails, and above a bound of 0.01 every value but
   the incident power is `OUT_OF_MODEL_SCOPE`. A beam the moments resolve keeps its payload and hashes.
 
+### Known issues
+
+- Clipped Gaussian beams are treated as in 0.19.0 (#583, #584, #587): a beam clipped by several similar rims in turn
+  reuses the Gaussian share at each rim, and a power target on a small detector or pinhole at an aberration-dominated focus
+  is decided from the paraxial Gaussian, so such a power limit or window rating can read as met where wave optics says it
+  is exceeded. Fixes merged to `main` (#585, #591, #595, #600) withheld coherent sums, peaks, exposure bounds and ghost
+  bounds for ordinary designs and were reverted before this release (#607).
+
 ### Development
 
 - `scripts/dev_wheel.py` builds a wheel from any commit or working tree, with a build record for downstream repositories
@@ -225,6 +330,10 @@ decision; neither has been done.
 - The checks of `tests/test_hygiene.py` pass again on main: the quarter turn of the `PROJECT_POSE` recipe, the decimals of a
   `SYSTEM_APERTURE_AXIS_MISMATCH` warning's beam axes and the floor share of followed stopped light are named, documented
   module constants, and the degree of an aperture moment is added without the built-in `sum`. No result changes.
+- The Node parity harness, its lockfile and the Pyodide CI shards are removed; the optical regressions run on native Python
+  (#442). The paired evaluation benchmark measures run writes (#470).
+- The full suite passes again on `main` (#607): the Dec 31 clipping series is reverted, hygiene findings in the display
+  geometry and imaging modules are fixed without behaviour change and the unreleased 1.15.0 contract baseline is re-recorded.
 
 ## 0.19.0
 

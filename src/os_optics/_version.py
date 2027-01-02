@@ -260,7 +260,19 @@
 # The Engine schema is 1.14.0, part of the lowered request, so every Engine input hash moves and a run saved with 0.18.0
 # reads HISTORICAL (ENGINE_CHANGED): run it again. The numerical config (1.7.0), json_api (1.9) and every Project hash are
 # unchanged.
-__version__ = "0.19.0"
+# 0.20.0 adds cold-stop analysis (`project cold-stop`), thermal sweeps (`project thermal`), diffractive surfaces, odd radial
+# aspheres (A3 to A19) and A20, tilted, decentred, folded and immersed prescriptions and apertures on lens faces in all
+# readers, prescription export of placed mirror trains with an AGF read-back, optional MTF points and lower-limit curves on
+# a Project run, sided finite mirrors and physical aperture contours, opt-in sampled-ray histories, per-analysis
+# `work_limits` and Project `compute_budget` settings for every sampling, refinement and probe budget (numerical config
+# 1.8.0), structured facts (`numerical_context`) on every issue, optomechanical assembly composition with on-demand display
+# geometry (mechanical catalog USER schema 1.1 to 1.4, Assembly Detail and drawing 4.3, preview scene 3.2), and tighter
+# bounds on returns, ghosts (ghost analysis 1.6), coherence, detectors and cavities. It removes the hosted design-ordering
+# client methods (the retired commands refuse locally, exit 67), the Pyodide runtime and the modulator-field keys
+# `null_share` and `stated_relative_error_estimate` (modulator field analysis 1.1). The Engine schema is 1.15.0, part of the
+# lowered request, so every Engine input hash moves and a run saved with 0.19.0 reads HISTORICAL (ENGINE_CHANGED): run it
+# again. A Project that uses none of the new fields keeps its hash; json_api stays 1.9 with added methods.
+__version__ = "0.20.0"
 ENGINE_VERSION = __version__
 
 # The PyPI distribution this package is published as (``importlib.metadata.distribution(DISTRIBUTION_NAME)``; the import
@@ -313,8 +325,8 @@ SCHEMA_VERSION = "1.15.0"
 # --freeze --unreleased (re-recording the contract baseline within an unpublished SCHEMA_VERSION) refuses unless
 # SCHEMA_VERSION is past the published one; __version__ may still be the published version, but not older
 # (tests/test_fixtures_cli_freeze.py).
-LAST_PUBLISHED_VERSION = "0.19.0"
-LAST_PUBLISHED_SCHEMA_VERSION = "1.14.0"
+LAST_PUBLISHED_VERSION = "0.20.0"
+LAST_PUBLISHED_SCHEMA_VERSION = "1.15.0"
 MANIFEST_VERSION = "1.0.0"
 # The version of the NumericalConfig defaults. Like SCHEMA_VERSION it moves once per release: the first change of a default
 # (or a new setting) after a published release bumps it, and later changes before the next release keep that unreleased
