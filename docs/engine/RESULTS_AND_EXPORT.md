@@ -977,9 +977,10 @@ with time dependence `exp(-i w t)`, `k = 2 pi n / lambda0`, x and y measured fro
 Gaussian axes in the plane perpendicular to the beam, |E|² in W/mm² integrating to `power_W`, the phase at the chief ray
 `phase_rad` (or 0) and the Gouy phase omitted. It holds for a TEM00 beam only. M² > 1 alone does not determine the modal
 content or the coherence of a beam, and intensity or power alone does not determine a complex field: OpenSci exports beam
-parameters, never a sampled field. After `GAUSSIAN_TRUNCATION` the power is exact (the Gaussian power the aperture passes)
-while q, spot size and irradiance remain those of the untruncated Gaussian: start a diffraction-accurate propagation at a
-plane before the aperture. The export kind `handoff` writes one row per beam (CSV / JSON Lines) or the whole document
+parameters, never a sampled field. For a single cut of a Gaussian, the power uses the fraction of that Gaussian
+inside the aperture. After `GAUSSIAN_TRUNCATION`, q, spot size and irradiance still describe the untruncated Gaussian.
+A later aperture can remove the same tail again. This can understate the reported upper bound and make a maximum
+power target appear met. Start a diffraction calculation before the first cut. The export kind `handoff` writes one row per beam (CSV / JSON Lines) or the whole document
 (JSON: rows plus the plane, the element and the conventions in `summary`).
 
 Verification (`tests/test_transverse_handoff.py`): a field built from the exported q by the stated convention and

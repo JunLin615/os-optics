@@ -125,6 +125,21 @@ when reproducing the calculation. See the [comparison recipes](https://github.co
 the calculation with an independent optical solution or an experiment. The analytical
 references in the worked cases provide separate checks with stated assumptions.
 
+## Power on a small detector or behind a stop
+
+Near a focus, check how much of the spot the detector or stop admits. Below the ray spread
+limit, the captured power, its interval and the `power_W` target decision all use the
+paraxial Gaussian. The interval can miss the effect of aberration even in a `PASS` run.
+In a 1 mW singlet example, the Engine reports 0.9070 mW on a detector of radius 12 µm
+and marks a 0.88 mW minimum `MET`. A diffraction calculation gives 0.8494 mW,
+so the Engine overestimates the power by 6.8% in this example.
+
+Compare `pupil_rms_radius_mm` with the active radius. If the spot is comparable to the
+opening, check a close decision with an independent field calculation. Do the same when
+`GAUSSIAN_ABERRATION_DOMINATED` appears or several similar openings clip the beam.
+In the latter case, start propagation before the first cut to avoid removing the same
+tail twice. See [Gaussian model limits](../engine/KNOWN_LIMITATIONS.md).
+
 ## Reading untraced power
 
 In `os-optics results monitor run output`, `untraced_power_W` is a diagnostic for the
