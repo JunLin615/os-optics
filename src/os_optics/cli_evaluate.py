@@ -131,15 +131,21 @@ def _assesses_targets(args: argparse.Namespace, project: bytes, catalog: bytes |
 
     from .evaluation.capabilities import LOCAL, REQUIREMENTS
     from .evaluation.plan import EvaluationPlanError, plan_evaluation
+    from .local.compiled_cache import CompiledElementCache
     from .local.configurations import configured_project
     from .local.errors import LocalRunError
-    from .local.evaluate import EvaluationSession
+    from .local.lowering import lower_project
+    from .local.run import project_catalog
 
     if args.targets is not None:
         return True
     try:
         document = configured_project(project, args.configuration_id)
-        lowered = EvaluationSession(catalog=catalog, pattern_dir=pattern_dir).lowering(document, check_solids=False)
+        # Planning the exit contract needs only the request. Let the evaluation perform the optical-solid
+        # check exactly when selected, including when a requested record requires it.
+        public_catalog = project_catalog(document, catalog)
+        lowered = lower_project(document, public_catalog, pattern_dir=pattern_dir, compiled=CompiledElementCache(),
+                                inspect_solids=False)
         return plan_evaluation(_ids(args.outputs) or ["readings"], exclude=_ids(args.exclude) or (), request=lowered.request,
                                level=LOCAL, what="outputs").runs(REQUIREMENTS)
     except (LocalRunError, EvaluationPlanError):
