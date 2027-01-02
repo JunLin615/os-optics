@@ -4179,7 +4179,7 @@ its thickness.
 
 ## P10n. Modulator field: focal pattern, directions and orders of a pixelated modulator
 
-Module `os_optics/results/modulator_field.py` (analysis `MODULATOR_FIELD` 1.0, model basis `scalar_fraunhofer_pixelated_modulator`; request
+Module `os_optics/results/modulator_field.py` (analysis `MODULATOR_FIELD` 1.1, model basis `scalar_fraunhofer_pixelated_modulator`; request
 `os-optics schema modulator-field-request`). A post-process that traces no ray: it takes a `MODULATOR` device (pixel grid, fill factor, LCOS
 response or DMD tilts), the pattern it shows, the TEM00 beams on its active face in the device frame and one output, and returns maps and
 scalars for the analysis document.

@@ -104,14 +104,16 @@ Up to 0.9.0 the package was published as `opensci-engine` (command `opensci-engi
 Then use the `os-optics` command and `import os_optics`. A `uv tool` installation under the
 earlier name installs the new one with `uv tool install os-optics`, then uses `os-optics`.
 
-Projects need no change for 0.19.0 and keep their hashes. The engine input does change (Engine schema 1.14.0),
-so a run made with 0.18.0 or earlier reports `HISTORICAL` (reason `ENGINE_CHANGED`) in `os-optics results freshness`.
-Run the Project again to compare or continue it with 0.19.0. The saved files stay readable, and
-`os-optics project verify` reports a run made with 0.18.0 as `CONSISTENT`.
+Projects need no change for 0.20.0, and a Project that uses none of the new fields keeps its hash. The engine input
+does change (Engine schema 1.15.0, numerical config 1.8.0), so a run made with 0.19.0 or earlier reports `HISTORICAL`
+(reason `ENGINE_CHANGED`) in `os-optics results freshness`. Run the Project again to compare or continue it with
+0.20.0. The saved files stay readable, and `os-optics project verify` reports a run made with 0.19.0 as `CONSISTENT`.
 
-Light that meets the flange or the side of a lens is now blocked there, so results can differ where a beam reaches
-the edge of a lens: see [finite rims](finite-rims.md). Reopen a `.zmx` file in which the mechanical radius `MEMA` is
-larger than `DIAM` and check the import report for `PROFILE_EXTENT_AMBIGUOUS`: see [ZMX files](zmx.md).
+The commands of the retired design-ordering path (`os-optics resolve`, design orders, hosted previews, drawings, layouts
+and mounting sheets) answer `USE_LOCAL_PLAN` and exit 67 without contacting the service: plan the assembly on this
+device (`os-optics assembly plan derive`) and quote its parts as a BOM (`os-optics order quote`), see
+[assembly plans](assembly-plan.md). The modulator-field analysis (1.1) no longer writes `null_share` and
+`stated_relative_error_estimate`; read `relative_error_estimate` instead.
 
 Tools, cases and agent skills are a separate package. `python -m pip install os-optics-kit` installs them into the same environment; the package declares the os-optics releases it supports.
 
