@@ -16,9 +16,10 @@ Version fields that moved: ghost analysis 1.6 (was 1.3), modulator field analysi
 plan checks 1.2.0 (was 1.1.0), resolver kernel 1.1.0, Assembly Detail and the local drawing 4.3 (4.1 and 4.2 still read),
 assembly preview scene 3.2, mechanical catalog USER schema up to 1.4 (1.0 still read); the Engine reads public catalog schema
 3.8 (3.0 to 3.7 still read). New: imaging 1.5 (with `polychromatic_psf` or `image_plane: OBSERVATION`), cold-stop analysis
-and request 1.0, thermal sweep 1.0, display geometry index and catalog 1.0. Unchanged although their numbers change for the
-same input (see below): imaging 1.2, 1.3 and 1.4, through-focus 1.0, sensor imaging report 1.0 and cavity analysis 1. For
-these, `engine_build_id` and the run's `engine_input_hash` tell the two results apart.
+and request 1.0, thermal sweep 1.0 and display geometry index 1.0. The Viewer requests display geometry catalog 2.0.
+Results for the same input can change without a format change in imaging 1.2, 1.3 and 1.4, through-focus 1.0, sensor
+imaging report 1.0 and cavity analysis 1 (see below). Compare `engine_build_id` and `engine_input_hash` to identify the
+calculation behind a saved result.
 
 Numerical config 1.8.0 adds the sampling, surface-crossing, integration, return, scatter, probe and harmonic budgets that a
 Project now sets through `compute_budget` (#490, #525, #532); every default keeps the earlier size.
@@ -276,6 +277,9 @@ The description of a two-beam pair's `phase_difference_rad` now names the gratin
 
 ### Fixed
 
+- **Large rectangular arrays** (#613). The CLI skips a redundant solid inspection when deciding how to report an
+  evaluation's exit status. A requested inspection, a record or a complete run still checks the geometry. For suitable
+  boxes, the contact search stops at the first point that reaches the maximum possible contact depth.
 - `results imaging` with a dense launch grid needs about half the memory and time (#342); lens Projects with power
   ratings take 25 % to 45 % less time (#359, #360).
 - A run never replaces a person's own modulator pattern file in its run directory (#378), and removes the staged files an
@@ -322,6 +326,8 @@ The description of a two-beam pair's `phase_difference_rad` now names the gratin
   is decided from the paraxial Gaussian, so such a power limit or window rating can read as met where wave optics says it
   is exceeded. Fixes merged to `main` (#585, #591, #595, #600) withheld coherent sums, peaks, exposure bounds and ghost
   bounds for ordinary designs and were reverted before this release (#607).
+  For a close decision, [check the power independently](docs/en/results.md#power-on-a-small-detector-or-behind-a-stop)
+  even when the run reports `PASS`. Propagate the field from before the first aperture when several openings clip it (#612).
 
 ### Development
 

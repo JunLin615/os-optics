@@ -235,6 +235,12 @@ freshness separately. Target assessments are `MET`, `UNMET`, `INDETERMINATE` or
 interval, and an unrelated unavailable quantity does not invalidate every result.
 No configured target means no requirement was assessed.
 
+On a small detector, behind a pinhole or after clipping by several similar apertures,
+a Gaussian power interval can miss the actual power. Before relying on a close target
+or window rating, [check the spot against the opening](docs/en/results.md#power-on-a-small-detector-or-behind-a-stop)
+and verify with an independent field calculation starting before the first cut.
+Report the uncertainty if this check is unavailable, even when the target reads `MET`.
+
 `project run`, `workspace run` and `validate` exit by `--status-contract`, named as
 `exit_contract` in the run summary. Default `requirements`: 0 completed with every declared
 target `MET` (or none declared), 1 a target `UNMET`, 2 `INDETERMINATE` or `NOT_APPLICABLE`,
